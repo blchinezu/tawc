@@ -115,6 +115,12 @@ android {
         // Plain release counter, single source of truth; see notes/release.md.
         versionName = "8"
         versionCode = versionName!!.toInt()
+        // Locally signed releases (scripts/docker/build-apk.sh --release)
+        // carry their own version and name ahead of upstream's, e.g.
+        // "1.2.3-some-feature-v8"; versionCode stays upstream's.
+        providers.environmentVariable("TAWC_LOCAL_VERSION").orNull?.let {
+            versionName = it + "-v" + versionName
+        }
         ndk {
             abiFilters.addAll(tawcAbis)
         }

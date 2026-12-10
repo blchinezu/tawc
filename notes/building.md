@@ -28,6 +28,12 @@ hand, use the matching script under `scripts/` or `tawcroot/build.sh`.
 The result is `app/build/outputs/apk/debug/app-debug.apk`. Install
 and launch as documented in AGENTS.md's Common Commands.
 
+## Docker build
+
+`scripts/docker/build-apk.sh [build-app.sh args]` builds the debug APK in a Debian trixie container instead of on the host; the host needs only Docker. Without arguments it passes `--abi=arm64-v8a --no-mesa` (the release graphics set, no Mesa/gfxstream sysroots). The image (`scripts/docker/Dockerfile`, ~1.6 GB) holds just the "Host packages" apt set below, minus `rustup`. On first run `scripts/docker/inside.sh` installs Android cmdline-tools, the SDK platform, build-tools and the pinned NDK (accepting the SDK licenses), rustup with the `rust-toolchain.toml` toolchain, and cargo-ndk into the container's `$HOME`, bind-mounted from `tmp/docker-home/`; later runs reuse them. The repo is mounted at its host path and the container runs as the host uid, so outputs and deps land in the repo owned by the host user, exactly as a host build would leave them. The debug signing key lives in `tmp/docker-home/.android/`; keep it so later builds install over earlier ones. Reclaim the space with `rm -rf tmp/docker-home && docker rmi tawc-build`.
+
+`scripts/docker/build-apk.sh --release --version X.Y.Z --name some-feature [build-release-apk.sh args]` runs `scripts/build-release-apk.sh` in the same container instead: a `me.phie.tawc` release APK signed with a locally held key, for a personal build that replaces the official app (it can't update a maintainer-signed install; uninstall that first, which deletes its distros). Create the key once with `scripts/docker/new-release-key.sh`: `signing/tawc-release.jks` plus its generated password in `signing/tawc-release.pass` (both mode 600, gitignored; back them up, every later build must use the same key). The wrapper reads the password file unless `KEYSTORE_PASS` is set, and `KEYSTORE_PATH` overrides the key (it must be inside the repo, the only host dir the container sees). Every such release takes its own version, above all of those recorded in `signing/releases.txt` (the wrapper refuses anything else and appends the new one after a successful build). `TAWC_LOCAL_VERSION` (`X.Y.Z-some-feature`) makes the app's `versionName` `X.Y.Z-some-feature-v<upstream>` (shown in Settings, About and in Android's app info), while `versionCode` stays upstream's, so these builds install over each other. Output: `app/build/outputs/apk/release/tawc-vX.Y.Z-some-feature-v<upstream>.apk`, copied to the repo root. This is not the release process in [release.md](release.md), whose APKs come from the F-Droid rig.
+
 ## Host packages
 
 ### Always required
@@ -61,7 +67,7 @@ F-Droid recipe installs, verified by building a release APK from scratch
 in a container with none of it preinstalled:
 
 ```bash
-apt install git openjdk-21-jdk rustup build-essential make pkg-config curl \
+apt install git openjdk-21-jdk rustup build-essential make pkg-config curl gawk \
     libarchive-tools file meson ninja-build bison autoconf automake libtool \
     libtool-bin libltdl-dev perl python3 python3-libxml2 xsltproc libexpat1-dev \
     libwayland-dev libwayland-bin libwayland-egl-backend-dev wayland-protocols \

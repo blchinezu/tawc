@@ -27,6 +27,8 @@ internal data class EntryForm(
     /** Override of the global setting, or null for none. */
     val graphics: GraphicsBackend? = null,
     val pointer: PointerEmulation? = null,
+    /** Null: a normal window. */
+    val fullscreen: StartFullscreen? = null,
 ) {
     val hasImage: Boolean get() = iconFile != null || pendingIcon != null
 
@@ -48,6 +50,7 @@ internal data class EntryForm(
             env = envMap(),
             graphics = graphics?.key,
             pointer = pointer?.key,
+            fullscreen = fullscreen?.key,
         )
     }
 
@@ -64,6 +67,7 @@ internal data class EntryForm(
             env = envMap(),
             graphics = graphics?.key,
             pointer = pointer?.key,
+            fullscreen = fullscreen?.key,
         )
     }
 
@@ -87,6 +91,7 @@ internal data class EntryForm(
             env = entry.env.toList(),
             graphics = GraphicsBackend.fromKeyOrNull(entry.graphics),
             pointer = PointerEmulation.fromKeyOrNull(entry.pointer),
+            fullscreen = StartFullscreen.fromKeyOrNull(entry.fullscreen),
         )
 
         /** The form for a shortcut's store [fields]. Terminal is
@@ -102,6 +107,7 @@ internal data class EntryForm(
             env = fields.env.orEmpty().toList(),
             graphics = GraphicsBackend.fromKeyOrNull(fields.graphics),
             pointer = PointerEmulation.fromKeyOrNull(fields.pointer),
+            fullscreen = StartFullscreen.fromKeyOrNull(fields.fullscreen),
         )
 
         /** [value] as an override of [packaged]: null when blank or the same. */

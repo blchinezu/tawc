@@ -60,8 +60,8 @@ use smithay::wayland::shell::kde::decoration::{
     KdeDecorationHandler, KdeDecorationState,
 };
 use smithay::wayland::shell::xdg::{
-    PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
-    XdgToplevelSurfaceData,
+    PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
+    XdgShellState, XdgToplevelSurfaceData,
 };
 use smithay::wayland::shell::xdg::decoration::{XdgDecorationHandler, XdgDecorationState};
 use smithay::wayland::shm::{ShmHandler, ShmState};
@@ -672,15 +672,41 @@ impl TawcState {
             return Some((w, h));
         }
         let fullscreen = self.host_fullscreen(host_id);
+        let size = crate::window_fit::fill_size((w, h), toplevel_min_size(toplevel));
         toplevel.with_pending_state(|state| {
-            state.size = Some((w, h).into());
+            state.size = Some(size.into());
             // Clients that ignore Maximized still need a cap for their
             // natural size. GTK4 otherwise picks buffers wider than the
             // logical screen and renders mostly off-screen.
-            state.bounds = Some((w, h).into());
+            state.bounds = Some(size.into());
         });
         set_toplevel_fullscreen_state(toplevel, fullscreen, None);
         Some((w, h))
+    }
+
+    /// A toplevel's minimum size comes with its commits (Firefox sets
+    /// 450 px wide after mapping). Reconfigure it when that changes the
+    /// size it should get.
+    fn refit_committed_toplevel(&self, surface: &WlSurface) {
+        let Some(toplevel) = self.desktop.window(surface).and_then(|w| w.toplevel()) else {
+            return;
+        };
+        if toplevel.parent().is_some() || !toplevel.is_initial_configure_sent() {
+            return;
+        }
+        let Some(host_id) = self.desktop.assigned_host(surface) else {
+            return;
+        };
+        let Some(host) = self.host_logical_size(host_id) else {
+            return;
+        };
+        let want = crate::window_fit::fill_size(host, toplevel_min_size(toplevel));
+        if toplevel.with_pending_state(|state| state.size) == Some(want.into()) {
+            return;
+        }
+        if self.configure_toplevel_for_host(toplevel, host_id).is_some() {
+            toplevel.send_pending_configure();
+        }
     }
 
     /// Outcome of a host assignment: the host the toplevel ends up on,
@@ -1015,6 +1041,14 @@ impl TawcState {
     }
 }
 
+/// A toplevel's committed minimum size; 0 on an axis means no limit.
+fn toplevel_min_size(toplevel: &ToplevelSurface) -> (i32, i32) {
+    compositor::with_states(toplevel.wl_surface(), |states| {
+        let min = states.cached_state.get::<SurfaceCachedState>().current().min_size;
+        (min.w, min.h)
+    })
+}
+
 fn xdg_toplevel_metadata(toplevel: &ToplevelSurface) -> (String, String) {
     compositor::with_states(toplevel.wl_surface(), |states| {
         let attributes = states
@@ -1114,6 +1148,7 @@ impl CompositorHandler for TawcState {
         crate::xwayland::associate_committed_x11_surface(self, surface);
         smithay::backend::renderer::utils::on_commit_buffer_handler::<TawcState>(surface);
         self.desktop.commit_surface(surface);
+        self.refit_committed_toplevel(surface);
         self.sync_desktop_hosts();
         // Smithay imports textures while building render elements; this
         // only wakes the frame clock for new buffers, damage, viewport

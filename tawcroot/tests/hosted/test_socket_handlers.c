@@ -323,6 +323,84 @@ test(hosted_so_peercred_reports_virtual_root)
 	th_teardown(&v);
 }
 
+/* ----- SCM_CREDENTIALS on send ------------------------------------- */
+
+/* libpulse and GDBus send SCM_CREDENTIALS filled from the virtual ids
+ * (uid/gid 0); the kernel refuses ids that aren't the sender's with
+ * EPERM, and the handler retries with the real ones. Root may send any
+ * ids, so only a non-root run exercises the retry. */
+static long send_creds(TestCtx *test_ctx, int fd, uint32_t uid,
+		       uint32_t gid, size_t extra)
+{
+	char byte = 'x';
+	struct iovec iov = { &byte, 1 };
+	union {
+		struct cmsghdr hdr;
+		char buf[CMSG_SPACE(sizeof(struct test_ucred)) + 256];
+	} ctl;
+	memset(&ctl, 0, sizeof ctl);
+	struct msghdr mh = {
+		.msg_iov = &iov, .msg_iovlen = 1,
+		.msg_control = &ctl,
+		.msg_controllen = CMSG_SPACE(sizeof(struct test_ucred)) + extra,
+	};
+	struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+	c->cmsg_level = SOL_SOCKET;
+	c->cmsg_type = SCM_CREDENTIALS;
+	c->cmsg_len = CMSG_LEN(sizeof(struct test_ucred));
+	struct test_ucred cred = { getpid(), uid, gid };
+	memcpy(CMSG_DATA(c), &cred, sizeof cred);
+	/* `extra` zero bytes only grow msg_controllen: the kernel refuses
+	 * the creds block before it reaches them. */
+	return th_sys(TAWC_SYS_sendmsg, fd, &mh, MSG_NOSIGNAL, 0, 0, 0);
+}
+
+static void recv_creds(TestCtx *test_ctx, int fd, struct test_ucred *out)
+{
+	char byte;
+	struct iovec iov = { &byte, 1 };
+	union {
+		struct cmsghdr hdr;
+		char buf[CMSG_SPACE(sizeof(struct test_ucred))];
+	} ctl;
+	struct msghdr mh = {
+		.msg_iov = &iov, .msg_iovlen = 1,
+		.msg_control = &ctl, .msg_controllen = sizeof ctl,
+	};
+	test_int_eq(recvmsg(fd, &mh, 0), 1);
+	struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+	test_true(c != NULL);
+	test_int_eq(c->cmsg_type, SCM_CREDENTIALS);
+	memcpy(out, CMSG_DATA(c), sizeof *out);
+}
+
+test(hosted_sendmsg_scm_credentials_virtual_ids)
+{
+	th_view v;
+	th_setup(&v, "sock-scmcred");
+
+	int sv[2];
+	test_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+	int on = 1;
+	test_int_eq(setsockopt(sv[1], SOL_SOCKET, SO_PASSCRED, &on, sizeof on), 0);
+
+	/* What libpulse sends from getuid()/getgid() under tawcroot. */
+	test_int_eq(send_creds(test_ctx, sv[0], 0, 0, 0), 1);
+	struct test_ucred got;
+	recv_creds(test_ctx, sv[1], &got);
+	test_int_eq(got.pid, getpid());
+	test_int_eq(got.uid, getuid());  /* 0 when the run is root */
+	test_int_eq(got.gid, getgid());
+
+	/* A control buffer too big to copy keeps the kernel's answer. */
+	if (getuid() != 0)
+		test_int_eq(send_creds(test_ctx, sv[0], 0, 0, 200), TAWC_EPERM);
+
+	test_int_eq(close(sv[0]), 0);
+	test_int_eq(close(sv[1]), 0);
+	th_teardown(&v);
+}
+
 /* ----- uevent monitor socket --------------------------------------- */
 
 /* libudev's device_monitor_new_full() sequence must complete, or every

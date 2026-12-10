@@ -53,6 +53,8 @@ data class LauncherEntry(
     val graphics: String? = null,
     /** [me.phie.tawc.PointerEmulation.key] override, or null. */
     val pointer: String? = null,
+    /** [StartFullscreen.key], or null for a normal window. */
+    val fullscreen: String? = null,
     val builtin: Builtin? = null,
 ) {
     enum class Source { DESKTOP, SHORTCUT, BUILTIN }
@@ -214,6 +216,7 @@ data class LauncherEntry(
                                 env = strings(o.optJSONObject("env")),
                                 graphics = o.optString("graphics").ifEmpty { null },
                                 pointer = o.optString("pointer").ifEmpty { null },
+                                fullscreen = o.optString("fullscreen").ifEmpty { null },
                             )
                         )
                     }

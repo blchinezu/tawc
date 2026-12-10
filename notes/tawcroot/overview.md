@@ -143,22 +143,11 @@ against native and proot (`results.md`).
 
 ## Designed for expansion
 
-Scope is the proot-replacement envelope plus what workloads have needed:
-path translation with binds and RO binds, fake-root identity and
-`CAP_DAC_OVERRIDE` emulation, hardlink emulation (link-emulation.md),
-`/proc/self/exe` and `/proc` shadows, `getcwd`/fd reverse translation,
-`chroot(2)`, `/dev/shm`, netlink stubs, and the in-process ELF loader.
-Add more on demand, not proactively (status.md §"Future work").
+Scope is the proot-replacement envelope plus what workloads have needed: path translation with binds and RO binds, fake-root identity and `CAP_DAC_OVERRIDE` emulation, hardlink emulation (link-emulation.md), `/proc/self/exe` and `/proc` shadows, `getcwd`/fd reverse translation, `chroot(2)`, `/dev/shm`, netlink stubs, virtual V4L2 cameras (`/dev/video*`, ../camera.md), and the in-process ELF loader. Add more on demand, not proactively (status.md §"Future work").
 
 What keeps additions cheap:
 
-- **Per-subsystem handler files** (`syscalls_fs.c` and its
-  `syscalls_{stat,link,xattr,ioctl,legacy_x86}.c` siblings sharing
-  `syscalls_fs_internal.h`, `syscalls_fd.c`, `exec_handler.c`,
-  `syscalls_socket.c`, `syscalls_control.c`, `identity.c`, plus
-  `chroot.c` / `shm.c` / `linkstore.c` / `rtnl_emu.c` /
-  `proc_shadow.c` for the bigger features). Each has a
-  `tawcroot_*_register()` that fills its dispatch slots.
+- **Per-subsystem handler files** (`syscalls_fs.c` and its `syscalls_{stat,link,xattr,ioctl,legacy_x86}.c` siblings sharing `syscalls_fs_internal.h`, `syscalls_fd.c`, `exec_handler.c`, `syscalls_socket.c`, `syscalls_control.c`, `identity.c`, plus `chroot.c` / `shm.c` / `linkstore.c` / `rtnl_emu.c` / `proc_shadow.c` / `v4l2_emu.c` for the bigger features). Each has a `tawcroot_*_register()` that fills its dispatch slots.
 - **The dispatch table is a fixed array indexed by syscall number**,
   `NULL` for unhandled. `tawcroot_dispatch_init` fills it at startup,
   and the BPF filter is generated from it (`tawcroot_dispatch_trap_list`
@@ -185,16 +174,7 @@ future-needed thing harder?"
   fake-root identity surface TAWC needs, and fix up a few syscalls
   Android's stacked filter rejects. Everything else flows straight
   through.
-- **Not a full userland-namespace replacement.** We do fake the
-  small root identity surface that TAWC already depends on from
-  proot's `-0`: `getuid`/`geteuid`/`getgid`/`getegid` report 0,
-  `SO_PEERCRED` reports same-uid unix-socket peers as root (so
-  peer-cred-authenticating servers like tmux/dbus accept guest
-  clients; `SCM_CREDENTIALS` is deliberately not rewritten — see
-  the handler comment in `syscalls_socket.c`), `stat`-family
-  results are decorated to look root-owned where appropriate, and
-  ownership-changing syscalls are treated as compatibility
-  operations rather than real privilege changes. We
+- **Not a full userland-namespace replacement.** We do fake the small root identity surface that TAWC already depends on from proot's `-0`: `getuid`/`geteuid`/`getgid`/`getegid` report 0, `SO_PEERCRED` reports same-uid unix-socket peers as root (so peer-cred-authenticating servers like tmux/dbus accept guest clients), a `sendmsg` the kernel refuses for carrying the virtual ids in `SCM_CREDENTIALS` (libpulse, GDBus) is retried with the real ones, while received `SCM_CREDENTIALS` are deliberately not rewritten (see the handler comments in `syscalls_socket.c`), `stat`-family results are decorated to look root-owned where appropriate, and ownership-changing syscalls are treated as compatibility operations rather than real privilege changes. We
   do **not** provide pid namespaces, mount namespaces, user
   namespace semantics, or a general-purpose privilege model.
 

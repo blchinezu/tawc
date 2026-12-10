@@ -2,6 +2,8 @@ package me.phie.tawc
 
 import android.app.Application
 import android.util.Log
+import me.phie.tawc.audio.AudioStack
+import me.phie.tawc.camera.CameraServer
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.install.BootstrapCache
 import me.phie.tawc.install.InstallationStore
@@ -40,6 +42,7 @@ class TawcApplication : Application() {
         OperationsNotificationCenter.start(this)
         // Before anything can spawn into a rootfs.
         SessionService.install(this)
+        AudioStack.init(this)
         thread(name = "tawc-startup", isDaemon = true) {
             // Production ando broker (run Android commands from rootfs
             // guests; notes/ando.md). Per-distro: one listener per
@@ -61,6 +64,11 @@ class TawcApplication : Application() {
                 AndoBrokers.refresh(this)
             } catch (t: Throwable) {
                 Log.w(TAG, "ando broker start failed", t)
+            }
+            try {
+                CameraServer.refresh(this)
+            } catch (t: Throwable) {
+                Log.w(TAG, "camera server start failed", t)
             }
             try {
                 val n = BootstrapCache(this).sweepStale()

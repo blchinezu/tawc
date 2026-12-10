@@ -2,6 +2,7 @@ package me.phie.tawc.install
 
 import android.content.Context
 import me.phie.tawc.GraphicsBackend
+import me.phie.tawc.audio.AudioStack
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.session.Reason
 import me.phie.tawc.session.SessionHolds
@@ -26,6 +27,8 @@ internal object UserRootfsSession {
         CompositorService.ensureActivation(context)
         // The hold follows the process, so no caller has to cooperate.
         val hold = SessionHolds.acquire(Reason.Command(commandLabel(command)))
+        // After the hold: the audio stack only runs while one exists.
+        AudioStack.ensure(method, rootfs)
         val proc = try {
             method.startInside(rootfs, command, graphics)
         } catch (t: Throwable) {

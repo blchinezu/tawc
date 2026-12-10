@@ -820,8 +820,9 @@ test(proc_magic_link_classify_table)
 					    TAWCROOT_PROC_MAGIC_ROOT_OWN },
 		{ own_root, (long)strlen(own_root), TAWCROOT_PROC_MAGIC_ROOT_OWN,
 						     TAWCROOT_PROC_MAGIC_NONE },
-		/* Another process's root, and any cwd: contained. */
-		{ "1/root", 6, TAWCROOT_PROC_MAGIC_CONTAIN, TAWCROOT_PROC_MAGIC_NONE },
+		/* Another process's root: resolved by its target (path.c).
+		 * Any cwd: contained. */
+		{ "1/root", 6, TAWCROOT_PROC_MAGIC_ROOT_PEER, TAWCROOT_PROC_MAGIC_NONE },
 		{ "self/cwd", 8, TAWCROOT_PROC_MAGIC_CONTAIN, TAWCROOT_PROC_MAGIC_NONE },
 		{ "self/cwd/x", 8, TAWCROOT_PROC_MAGIC_CONTAIN,
 				   TAWCROOT_PROC_MAGIC_CONTAIN },
@@ -1007,7 +1008,11 @@ test(hosted_proc_self_root_bare_link)
 	th_teardown(&v);
 }
 
-test(hosted_proc_other_pid_root_contained)
+/* A peer whose kernel root is ours (every process of the app has the
+ * host "/") shares our view, so its root is the guest root, as our own
+ * is: PipeWire opens each client's /proc/<pid>/root to probe for
+ * flatpak and must find a directory there. */
+test(hosted_proc_other_pid_root_is_guest_root)
 {
 	th_view v;
 	th_setup(&v, "proc-otherroot");
@@ -1020,34 +1025,44 @@ test(hosted_proc_other_pid_root_contained)
 		_exit(0);
 	}
 
-	/* The child's root is the HOST root, and it is not ours, so the
-	 * link is resolved and contained rather than rewritten. Naming a
-	 * host file outside the view through it must miss. */
+	/* Traversal lands in the guest root. */
+	char path[4400];
+	snprintf(path, sizeof path, "/proc/%d/root/etc/probe", (int)child);
+	long fd = th_sys(TAWC_SYS_openat, AT_FDCWD, path, O_RDONLY, 0, 0, 0);
+	test_true(fd >= 0);
+	char buf[64] = {0};
+	test_true(read((int)fd, buf, sizeof buf - 1) > 0);
+	test_str_eq(buf, "from-rootfs\n");
+	test_int_eq(close((int)fd), 0);
+
+	/* So does the bare link, FOLLOWed (PipeWire's O_DIRECTORY open). */
+	char link[64];
+	snprintf(link, sizeof link, "/proc/%d/root", (int)child);
+	fd = th_sys(TAWC_SYS_openat, AT_FDCWD, link, O_RDONLY | O_DIRECTORY,
+		    0, 0, 0);
+	test_true(fd >= 0);
+	struct stat opened, guest_root;
+	test_int_eq(fstat((int)fd, &opened), 0);
+	test_int_eq(stat(v.root, &guest_root), 0);
+	test_true(opened.st_dev == guest_root.st_dev);
+	test_true(opened.st_ino == guest_root.st_ino);
+	test_int_eq(close((int)fd), 0);
+
+	/* No escape: a host file outside the view, named through the link,
+	 * resolves inside the guest root and misses. */
 	char host_out[4300];
 	snprintf(host_out, sizeof host_out, "%s-outside", v.root);
 	test_true(rh_write_text(host_out, "from-host\n"));
-
-	char esc[4400];
-	snprintf(esc, sizeof esc, "/proc/%d/root%s", (int)child, host_out);
-	test_int_eq(th_sys(TAWC_SYS_openat, AT_FDCWD, esc, O_RDONLY, 0, 0, 0),
+	test_int_eq(access(host_out, F_OK), 0);  /* the probe is meaningful */
+	snprintf(path, sizeof path, "/proc/%d/root%s", (int)child, host_out);
+	test_int_eq(th_sys(TAWC_SYS_openat, AT_FDCWD, path, O_RDONLY, 0, 0, 0),
 		    TAWC_ENOENT);
 	test_int_eq(unlink(host_out), 0);
 
-	/* But a host path that IS in view stays reachable, deliberately:
-	 * containment asks "can the guest name this?", and the rootfs's own
-	 * host path names the guest's /etc/probe. It is an alias for an
-	 * inode the guest already has, not an escape. */
-	snprintf(esc, sizeof esc, "/proc/%d/root%s/etc/probe", (int)child,
-		 v.root);
-	long alias = th_sys(TAWC_SYS_openat, AT_FDCWD, esc, O_RDONLY, 0, 0, 0);
-	test_true(alias >= 0);
-	test_int_eq(close((int)alias), 0);
-
-	/* Reading the bare link is unchanged — cross-process /proc stays
+	/* Reading the bare link is unchanged: cross-process /proc stays
 	 * kernel-verbatim (notes/tawcroot/status.md "Accepted
 	 * syscall-fidelity divergences"). */
-	char link[64], buf[64] = {0};
-	snprintf(link, sizeof link, "/proc/%d/root", (int)child);
+	memset(buf, 0, sizeof buf);
 	test_int_eq(th_sys(TAWC_SYS_readlinkat, AT_FDCWD, link,
 			   buf, sizeof buf - 1, 0, 0), 1);
 	test_str_eq(buf, "/");

@@ -171,6 +171,8 @@ pub struct Entry {
     /// setting.
     pub graphics: String,
     pub pointer: String,
+    /// How the launched window starts (`bars`, `app`), or empty.
+    pub fullscreen: String,
 }
 
 impl Entry {
@@ -193,6 +195,7 @@ impl Entry {
             env: BTreeMap::new(),
             graphics: String::new(),
             pointer: String::new(),
+            fullscreen: String::new(),
         };
         e.apply(f, false);
         if e.name.trim().is_empty() {
@@ -241,13 +244,14 @@ impl Entry {
                 self.overridden.push("env".into());
             }
         }
-        for key in ["graphics", "pointer"] {
+        for key in ["graphics", "pointer", "fullscreen"] {
             let Some(v) = str_field(fields, key) else { continue };
-            if key == "graphics" {
-                self.graphics = v.to_string();
-            } else {
-                self.pointer = v.to_string();
-            }
+            let slot = match key {
+                "graphics" => &mut self.graphics,
+                "pointer" => &mut self.pointer,
+                _ => &mut self.fullscreen,
+            };
+            *slot = v.to_string();
             if record {
                 self.overridden.push(key.into());
             }
@@ -369,6 +373,7 @@ fn scan_entries(rootfs: &Path, launchable_only: bool) -> Vec<Entry> {
             env: BTreeMap::new(),
             graphics: String::new(),
             pointer: String::new(),
+            fullscreen: String::new(),
         });
     }
 
@@ -477,7 +482,7 @@ fn normalize_desktop_id(value: &str) -> String {
 /// JSON-encode the scan result for the JNI boundary. Each element is an
 /// object: `{id, name, comment, exec, terminal, icon, iconFile, iconPath,
 /// path, shadows, source, overridden, packaged, hidden, env, graphics,
-/// pointer}` (merged; see [merge_store]). Always returns a valid JSON
+/// pointer, fullscreen}` (merged; see [merge_store]). Always returns a valid JSON
 /// array (empty `[]` if the rootfs has no apps).
 ///
 /// This is where icons get resolved for the launcher list — Kotlin calls
@@ -510,6 +515,7 @@ pub fn scan_json(rootfs: &Path) -> String {
                 "env": e.env,
                 "graphics": e.graphics,
                 "pointer": e.pointer,
+                "fullscreen": e.fullscreen,
             })
         })
         .collect();

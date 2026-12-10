@@ -205,6 +205,8 @@ pub enum SurfaceEvent {
         launch_id: ActivityId,
         desktop_id: String,
         pointer_emulation: Option<crate::pointer_emulation::Mode>,
+        /// The window starts fullscreen (the entry's "Like F11").
+        fullscreen: bool,
         response: mpsc::Sender<String>,
     },
     /// The launched program's session id is known, or it exited.

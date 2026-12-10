@@ -176,6 +176,8 @@ object NativeBridge {
         /** The entry's [me.phie.tawc.PointerEmulation.ordinal] override,
          *  or -1 for the global setting. */
         pointerEmulation: Int,
+        /** Start the window fullscreen ([me.phie.tawc.launcher.StartFullscreen.APP]). */
+        fullscreen: Boolean,
     ): String?
 
     /** The launched program's session id (0: unknown), or that it exited. */
@@ -488,6 +490,12 @@ object NativeBridge {
 
     fun fullscreenForActivity(activityId: String): Boolean =
         synchronized(fullscreenByActivity) { fullscreenByActivity[activityId] == true }
+
+    /** A launch's splash task starts fullscreen; the compositor learns it
+     *  from [nativeReserveLaunchHost]. */
+    fun presetActivityFullscreen(activityId: String) {
+        synchronized(fullscreenByActivity) { fullscreenByActivity[activityId] = true }
+    }
 
     @JvmStatic
     fun setActivityFullscreen(activityId: String, fullscreen: Boolean) {

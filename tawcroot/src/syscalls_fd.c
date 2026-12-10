@@ -21,6 +21,7 @@
 #include "sysnr.h"
 #include "tawc_string.h"
 #include "tawc_uapi.h"
+#include "v4l2_emu.h"
 
 int    tawcroot_reserved_fds[TAWCROOT_MAX_RESERVED_FDS];
 size_t tawcroot_n_reserved_fds;
@@ -100,8 +101,10 @@ static long handle_close(const tawcroot_syscall_args *args, ucontext_t *uc)
 	int fd = (int)args->a;
 	/* A reserved fd fakes success. The BPF trap covers every fd above
 	 * the base, guest-owned ones too: those really close. */
-	if (!tawcroot_fd_is_reserved(fd))
+	if (!tawcroot_fd_is_reserved(fd)) {
+		tawcroot_v4l2_closing(fd);
 		return TAWC_RAW(TAWC_SYS_close, fd, 0, 0, 0, 0, 0);
+	}
 	return 0;
 }
 
@@ -124,8 +127,10 @@ static void close_range_act(unsigned int fd, unsigned int flags)
 	if (flags & TAWC_CLOSE_RANGE_CLOEXEC)
 		(void)TAWC_RAW(TAWC_SYS_fcntl, (long)fd, F_SETFD,
 			       FD_CLOEXEC, 0, 0, 0);
-	else
+	else {
+		tawcroot_v4l2_closing((int)fd);
 		(void)TAWC_RAW(TAWC_SYS_close, (long)fd, 0, 0, 0, 0, 0);
+	}
 }
 
 /* Last-resort walk when /proc/self/fd can't be opened (EMFILE/ENFILE,

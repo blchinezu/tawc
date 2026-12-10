@@ -178,11 +178,7 @@ one.
   need the walk to handle it with containment re-checked per step.
 - **Deep paths cap at 256 components** (`-ENAMETOOLONG` from the fold);
   the kernel accepts ~2040 in 4096 bytes.
-- **`/proc` magic links are contained.** Resolving *through* `root`,
-  `cwd`, or another process's `fd`/`map_files` to a target outside the
-  view is `-ENOENT` where the kernel would hand over the host inode, and
-  our own `root` resolves to the guest root (what a real chroot
-  answers). See path-translation.md §"`/proc` magic-link containment".
+- **`/proc` magic links are contained.** Resolving *through* `root`, `cwd`, or another process's `fd`/`map_files` to a target outside the view is `-ENOENT` where the kernel would hand over the host inode, and our own `root`, or another app process's whose kernel root is `/`, resolves to the guest root (what a real chroot answers). See path-translation.md §"`/proc` magic-link containment".
 - **Cross-process `/proc/<pid>/*` is not reverse-translated.** Only the
   caller's own /proc views are shadowed or synthesized; another guest
   process's maps/cwd/exe/fd *read* as host paths (resolving through them

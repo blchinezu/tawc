@@ -172,7 +172,7 @@ size_t tawcroot_proc_magic_link_classify(const char *suf, int follow,
 		   (tail[4] == 0 || tail[4] == '/')) {
 		if (tail[4] || follow)
 			*kind = resolve_mine(tid) ? TAWCROOT_PROC_MAGIC_ROOT_OWN
-						  : TAWCROOT_PROC_MAGIC_CONTAIN;
+						  : TAWCROOT_PROC_MAGIC_ROOT_PEER;
 		return (size_t)(tail + 4 - suf);
 	} else {
 		return 0;

@@ -664,6 +664,12 @@ backgrounded surfaces can still mark the compositor dirty, but Smithay
 only imports textures for windows when the foreground desktop render
 path asks for render elements.
 
+### Resizes and Activity recreation
+
+Split screen and pop-up view resize a `CompositorActivity` while another window usually has focus (the recents screen, the other half). `Register` and `SurfaceChanged` therefore render the host whose surface changed even when it is not the foreground host (`render_changed_host`): one frame of its windows' current buffers, placed for the new size, so a resized SurfaceView never stays black. Until it gains focus the host stays Suspended and gets no frame callbacks, so an unfocused split-screen window shows that frame and does not update ([issue](../issues/multi-window-unfocused-host-not-live.md)).
+
+`configChanges` includes `smallestScreenSize|screenLayout` so multi-window resizes don't recreate the Activity. Other configuration changes still do (dark mode, density, locale, hardware keyboard). `onDestroy` with `isChangingConfigurations` skips `nativeOnActivityDestroyed`, IME state clearing and `removeWindow`: reporting the Activity as destroyed would send `xdg_toplevel.close` and drop the host. The new instance gets the same `activityId` from the same Intent and rebinds the retained host from `surfaceCreated` (`Register` on an existing host).
+
 ### Activity cleanup on last toplevel
 
 The frame-timer cleanup pass collects each dead toplevel along with

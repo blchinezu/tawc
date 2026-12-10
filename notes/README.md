@@ -43,6 +43,8 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [input.md](input.md) - touch, mouse/pointer, cursor, and Android Back behavior.
 - [text-input.md](text-input.md) - Android IME to `zwp_text_input_v3` bridge.
 - [clipboard.md](clipboard.md) - Android/Wayland clipboard bridge: announce-only syncs, paste-time fetch, eager client mirror.
+- [audio.md](audio.md) - PipeWire in the rootfs bridged to AudioTrack/AudioRecord over FIFOs: lifetime, microphone gating, device picks.
+- [camera.md](camera.md) - virtual `/dev/video*` webcams: tawcroot's V4L2 emulation and the app's camera server protocol.
 - [firefox.md](firefox.md) - Firefox setup, libhybris fixes, browser-specific issues.
 
 ## Rootfs Methods And Distros

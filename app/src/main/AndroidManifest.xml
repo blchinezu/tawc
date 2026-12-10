@@ -8,6 +8,14 @@
          apart so it never listens on one (remote/LocalNetwork.kt). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Linux apps' microphone (notes/audio.md); asked for only when the
+         user turns the microphone on in Settings. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Linux apps' webcams (notes/camera.md); asked for only when the
+         user turns the camera on in Settings. No camera is required. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <!-- SessionService keeps the process in the foreground while anything
          is alive in a rootfs (terminals, commands, the compositor);
          specialUse is the correct foregroundServiceType on Android 14+
@@ -83,7 +91,9 @@
              reverse-JNI spawnActivity callback in NativeBridge.kt and a
              launcher tap's splash (CompositorActivity.launchIntent), both
              explicit Intents with the URI as data — no intent-filter or
-             exported needed.
+             exported needed. configChanges covers rotation and the
+             multi-window resizes (split screen, pop-up view), which
+             would otherwise recreate the Activity.
              See notes/multi-activity.md. -->
         <activity
             android:name=".compositor.CompositorActivity"
@@ -91,7 +101,7 @@
             android:theme="@style/Theme.Tawc.Compositor"
             android:documentLaunchMode="intoExisting"
             android:taskAffinity=""
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="stateHidden|adjustResize" />
 
         <service

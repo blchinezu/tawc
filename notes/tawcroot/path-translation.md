@@ -227,9 +227,7 @@ virtual `euid == 0`.
   fake_id0; makedev/postinst proceed and use fails later); if even that
   is refused (a host-`/dev` bind), plain success — except an EACCES in
   an app-owned dir, which the DAC rescue lifts.
-- `getsockopt(SO_PEERCRED)` reports uid/gid 0 for peers whose kernel
-  uid is ours (tmux, dbus peer-cred checks). `SCM_CREDENTIALS` is not
-  rewritten (that would mean trapping `recvmsg`).
+- `getsockopt(SO_PEERCRED)` reports uid/gid 0 for peers whose kernel uid is ours (tmux, dbus peer-cred checks). Received `SCM_CREDENTIALS` are not rewritten (that would mean trapping `recvmsg`). Sent ones carry the virtual ids, which the kernel refuses with `EPERM` (libpulse's AUTH packet, GDBus's EXTERNAL auth); after that `EPERM`, `sendmsg` puts the real pid/uid/gid in every `SCM_CREDENTIALS` block and retries once (`sendmsg_with_real_creds`).
 - Not modelled: `/proc/self/status` `Uid:`/`Gid:` (real app ids),
   setuid bits on exec, capabilities beyond the euid predicate. `chroot`
   and `mknod` are not gated on euid.
@@ -476,10 +474,8 @@ routes into a `/proc` bind whose suffix matches
 `(self|thread-self|<pid>)/(task/<tid>/)?(fd/<n>|map_files/<n>|cwd|root|exe)`
 (`tawcroot_proc_magic_link_classify`, proc_shadow.c):
 
-- **Own `root` is rewritten:** `/proc/self/root/X` is re-translated as
-  `/X` in the current view — kernel-faithful for a chrooted process,
-  composes with emulated chroot. Own `exe` is likewise rewritten to the
-  stashed guest exe path (§"`/proc/self/exe`").
+- **Own `root` is rewritten:** `/proc/self/root/X` is re-translated as `/X` in the current view: kernel-faithful for a chrooted process, composes with emulated chroot. Own `exe` is likewise rewritten to the stashed guest exe path (§"`/proc/self/exe`").
+- **A peer's `root` is the guest root when it is the kernel's `/`:** every process of the app, each guest included, has the host `/` as its kernel root, so another process whose `root` link reads `/` shares our view, as processes in one real chroot do (`ROOT_PEER`, resolved by one readlink in `translate_once`). PipeWire's access check opens each client's `/proc/<pid>/root` to probe for flatpak; the `-ENOENT` containment gave made it treat every client as a flatpak waiting for a portal, which hung every client. Any other target, or an unreadable link, is contained like the links below.
 - **Resolving through any other link is re-translated:** readlink
   exactly the link, join the remainder, reverse-translate, and translate
   that guest path again, so a guest `..` symlink behind
@@ -514,7 +510,7 @@ cross-process bare-link readlinks are verbatim (status.md
 §"Accepted syscall-fidelity divergences"); re-translation follows the
 target's current path, like a dirfd lift. Tests:
 `tests/hosted/test_proc_chroot.c` (`proc_magic_link_classify_table`,
-`hosted_proc_self_root_*`, `hosted_proc_other_pid_root_contained`,
+`hosted_proc_self_root_*`, `hosted_proc_other_pid_root_is_guest_root`,
 `hosted_proc_cwd_link_contained`, `hosted_proc_own_fd_links_not_contained`,
 `hosted_proc_magic_link_traversal_stays_in_view`).
 

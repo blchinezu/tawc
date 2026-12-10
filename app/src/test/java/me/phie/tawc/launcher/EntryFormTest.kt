@@ -47,6 +47,19 @@ class EntryFormTest {
     }
 
     @Test
+    fun startFullscreenRoundTrips() {
+        val e = firefox.copy(fullscreen = "app")
+        val f = EntryForm.of(e)
+        assertEquals(StartFullscreen.APP, f.fullscreen)
+        assertEquals("app", f.overrides(e, EntryFields()).fullscreen)
+        assertEquals("bars", f.copy(fullscreen = StartFullscreen.BARS).shortcut(EntryFields()).fullscreen)
+        // Off clears a stored value.
+        assertNull(f.copy(fullscreen = null).overrides(e, EntryFields(fullscreen = "app")).fullscreen)
+        assertEquals(StartFullscreen.BARS, EntryForm.of(EntryFields(fullscreen = "bars"), false).fullscreen)
+        assertNull(EntryForm.of(EntryFields(fullscreen = "nonsense"), false).fullscreen)
+    }
+
+    @Test
     fun overridesKeepFieldsTheFormDoesNotEdit() {
         val old = EntryFields(comment = "C", hidden = true, extra = mapOf("x" to "1"), graphics = "cpu")
         val o = EntryForm.of(firefox).overrides(firefox, old)

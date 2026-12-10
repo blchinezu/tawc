@@ -9,6 +9,7 @@ import android.util.Log
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
+import me.phie.tawc.audio.AudioStack
 import me.phie.tawc.session.Hold
 import me.phie.tawc.session.Reason
 import me.phie.tawc.session.SessionHolds
@@ -42,6 +43,7 @@ internal object TerminalSessions {
     fun add(id: String, session: TerminalSession) {
         entries.getOrPut(id) { ArrayList() }.add(session)
         holds[session] = SessionHolds.acquire(Reason.Terminal(id))
+        AudioStack.ensureForInstall(id)
     }
 
     /** Every live session, all installs. */

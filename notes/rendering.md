@@ -58,6 +58,8 @@ them, through that window's placement. A dialog's parent, mapped again, keeps
 its dialogs above it (`DesktopRegistry::map_window_to_host`). The visible
 host's placements are in `query-state` (`windows=`, `scrim=`).
 
+A toplevel whose minimum size (xdg_toplevel `set_min_size`, X11 `WM_NORMAL_HINTS`) doesn't fit its host is configured to the host's shape grown until it does (`window_fit::fill_size`, capped at 4x), so `s` scales it down to fill the host instead of leaving bars: Firefox is never narrower than 450 px, wider than a phone's portrait pop-up window. A window within a pixel of the host's shape covers it rather than leaving a hairline (`window_fit::fit_scale`). Wayland toplevels are re-checked on every commit, X11 ones when `WM_NORMAL_HINTS` changes. Host-testable: `rustc --edition 2021 --test compositor/src/window_fit.rs`.
+
 Downscaled windows are sampled with smithay's texture shader filtering; a
 per-window fractional `preferred_scale` (so clients render at the physical
 size) is not implemented.

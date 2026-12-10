@@ -36,12 +36,7 @@ screen"), plus pinned shortcuts.
    dir shadows the packaged one. Then the store is merged in (see
    "Entry store") and the list sorted by (possibly overridden)
    localised name.
-4. **LauncherEntry.parseList** turns the JSON into Kotlin records:
-   `id, name, comment, exec, terminal, icon, iconFile, iconPath, path,
-   shadows, source, overridden, packaged, hidden, env, graphics,
-   pointer` — `path` is the host path of the `.desktop` source (empty
-   for shortcuts), `shadows` the lower-priority copy the de-dup
-   dropped (informational), the rest as in "Entry store".
+4. **LauncherEntry.parseList** turns the JSON into Kotlin records: `id, name, comment, exec, terminal, icon, iconFile, iconPath, path, shadows, source, overridden, packaged, hidden, env, graphics, pointer, fullscreen`. `path` is the host path of the `.desktop` source (empty for shortcuts), `shadows` the lower-priority copy the de-dup dropped (informational), the rest as in "Entry store".
 5. **AppsPane** filters hidden entries + the search query, then
    renders rows (icon ImageView + name + comment). `IconLoader`
    async-decodes PNGs with `BitmapFactory.inSampleSize` keeping memory
@@ -317,14 +312,7 @@ The store is app-owned, so it works for every method (chroot too),
 travels with export/import (notes/installation.md "Export / import")
 and goes away on uninstall.
 
-- **Fields** (same for both maps, all optional): `name`, `comment`,
-  `exec`, `terminal`, `icon` (theme name or in-rootfs path),
-  `iconFile` (under `icons/`, wins over `icon`), `env` (exported at
-  launch, not spliced into Exec), `graphics`, `pointer`, `hidden`.
-  Unknown fields and top-level keys are kept on rewrite
-  (`EntryFields.extra`), so an older app doesn't drop a newer one's
-  data; wrongly typed known fields are dropped. A `version` newer than
-  1 is refused: Kotlin won't load or write the store, Rust ignores it.
+- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
 - **Overrides** apply field by field over the scanned entry; the rest
   still comes from the live file, so package upgrades reach it. An
   override whose entry is gone is kept and does nothing (it comes back
@@ -419,10 +407,7 @@ change (manifest, like the other activities), so the form survives it.
   re-enables it. New shortcuts default to Terminal checked (hand-made
   entries are usually CLI programs); an existing one with no `terminal`
   field shows unchecked, as it launches.
-- Form: Command, Name, Environment variables, Icon (below), Terminal,
-  Override graphics, Override pointer emulation (checkbox + the shared
-  radio group; the pick is kept while unchecked, so re-checking
-  restores it).
+- Form: Command, Name, Environment variables, Icon (below), Terminal, Override graphics, Override pointer emulation (checkbox + the shared radio group; the pick is kept while unchecked, so re-checking restores it), Start fullscreen.
 - **Environment variables** edit the store `env` directly. Rows are
   `[NAME] [value] ✕` plus a "+ Add" button; fully blank rows are
   ignored. An invalid name, or a name used in two rows (the store is a
@@ -460,6 +445,13 @@ The launch hands it to the compositor with `nativeReserveLaunchHost`,
 which applies it to the launched session and launch host — see
 notes/input.md ("Pointer emulation"). GUI launches with a splash only;
 terminal entries and launches without a reserved host get the global mode.
+
+### Start fullscreen
+
+A "Start fullscreen" radio group (`ui/StartFullscreenGroup`): Off, Hide Android bars, Like F11. Stored as `fullscreen` (`StartFullscreen.key`: `bars`, `app`; absent = off), resolved by `EntryLauncher.startFullscreenFor` and carried on the `Launch`. It applies to the launch's splash task, so to the window that maps into it; later windows of the app get normal tasks. GUI launches with a splash only.
+
+- `app` (Like F11): `launchGui` presets `NativeBridge.fullscreenForActivity` for the splash task before starting it, so the splash is immersive from `onCreate`, and `nativeReserveLaunchHost(..., fullscreen = true)` makes `reserve_launch` call `set_host_fullscreen` before the program starts. The window's first configure then carries the xdg Fullscreen state: the app enters its own fullscreen mode (Firefox hides tabs and address bar). Back (notes/input.md, "Android Back Button") or the app's own exit (F11) leave it, like any fullscreen.
+- `bars` (Hide Android bars): Kotlin only. `CompositorActivity` reads it from the `Launch` in `onCreate` (`hideBars`, so it survives recreation) and keeps the system bars hidden whatever the compositor's fullscreen state, with no system insets; the window stays maximized, so the app keeps its toolbars. A swipe from the edge shows the bars transiently.
 
 ### Icon field
 

@@ -44,8 +44,14 @@ impl TawcState {
         host: ActivityId,
         desktop_id: String,
         pointer_emulation: Option<Mode>,
+        fullscreen: bool,
     ) -> String {
         self.release_launch(&host);
+        if fullscreen {
+            // Before the program starts, so its window's first configure
+            // is already fullscreen. Kotlin preset its own side.
+            self.set_host_fullscreen(&host, true);
+        }
         let token = self.xdg_activation_state.create_external_token(None).0.clone();
         let token_str = token.as_str().to_string();
         info!("launch {} reserved for {:?}", host, desktop_id);

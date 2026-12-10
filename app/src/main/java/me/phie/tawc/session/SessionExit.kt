@@ -2,6 +2,7 @@ package me.phie.tawc.session
 
 import android.content.Context
 import android.util.Log
+import me.phie.tawc.audio.AudioStack
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.install.ChrootMethod
 import me.phie.tawc.install.Installation
@@ -30,6 +31,7 @@ internal object SessionExit {
         for (session in TerminalSessions.all()) session.kill()
         RemoteSession.stop()
         CompositorService.stop()
+        AudioStack.stopAll()
         val app = context.applicationContext
         // Rescans stop once anything new takes a hold: whatever the user
         // starts right after Exit must not be caught by a later pass.

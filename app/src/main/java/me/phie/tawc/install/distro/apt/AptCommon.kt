@@ -47,14 +47,22 @@ internal object AptCommon {
     // 5.4 phone kernels). The rootfs is systemd-less by design anyway, so
     // seed the standalone providers to steer the resolver away from it.
     // fonts-dejavu-core: a font, without which apps like foot exit.
+    // pipewire*, wireplumber, libpulse0: TAWC's audio stack
+    // (notes/audio.md). Recommends are off, so each is listed; libpulse0
+    // is the client library apps like Firefox load at run time for sound.
     val DEFAULT_BASE_PACKAGES: List<String> = listOf(
         "ca-certificates",
         "dbus-x11",
         "fonts-dejavu-core",
+        "libpulse0",
         "libwayland-client0",
         "libwayland-server0",
+        "pipewire",
+        "pipewire-alsa",
+        "pipewire-pulse",
         "systemd-standalone-sysusers",
         "systemd-standalone-tmpfiles",
+        "wireplumber",
     )
 
     fun configure(

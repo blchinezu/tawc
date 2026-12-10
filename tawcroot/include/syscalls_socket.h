@@ -12,3 +12,8 @@ void tawcroot_socket_register(void);
  * syscalls_socket.c). Test teardown only — the fds themselves live in
  * tawcroot_reserved_fds and are closed by the caller. */
 void tawcroot_socket_reset(void);
+
+/* connect() `fd` to the AF_UNIX socket at `guest_path`, translated
+ * like a guest connect. Returns 0 or -errno. For handler-side clients
+ * (v4l2_emu.c). */
+long tawcroot_unix_connect_guest(int fd, const char *guest_path);

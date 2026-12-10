@@ -1,5 +1,6 @@
 /* ioctl: the termios2 and netdevice fallbacks for Android's ioctl
- * allowlist. Everything else passes through. */
+ * allowlist, and the virtual V4L2 devices (v4l2_emu.c). Everything
+ * else passes through. */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -13,6 +14,7 @@
 #include "sysnr.h"
 #include "tawc_uapi.h"
 #include "usercopy.h"
+#include "v4l2_emu.h"
 
 /* termios2 ioctls: Android's tty xperm allowlist covers TCGETS/TCSETS*
  * but on some policies (the Android 15 emulator) not the termios2
@@ -75,12 +77,16 @@ static const struct ioctl_cmd {
 
 static long handle_ioctl(const tawcroot_syscall_args *args, ucontext_t *uc)
 {
-	(void)uc;
 	long fd  = args->a;
 	unsigned int cmd = (unsigned int)args->b;
 	long arg = args->c;
 
-	long rv = TAWC_RAW(TAWC_SYS_ioctl, fd, args->b, arg,
+	long rv;
+	if ((cmd & 0xff00U) == 'V' << 8 &&
+	    tawcroot_v4l2_ioctl((int)fd, cmd, arg, uc, &rv))
+		return rv;
+
+	rv = TAWC_RAW(TAWC_SYS_ioctl, fd, args->b, arg,
 	                   args->d, args->e, args->f);
 	if (rv != TAWC_EACCES) return rv;
 	/* Only g_cmds trap; anything else (a rescue re-run, a hosted

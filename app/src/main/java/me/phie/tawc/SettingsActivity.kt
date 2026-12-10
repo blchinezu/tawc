@@ -1,5 +1,6 @@
 package me.phie.tawc
 
+import android.Manifest
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
@@ -11,7 +12,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import me.phie.tawc.audio.AudioBridge
+import me.phie.tawc.audio.AudioDevices
+import me.phie.tawc.audio.AudioStack
+import me.phie.tawc.camera.CameraServer
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.AllFilesAccess
 import me.phie.tawc.install.Installation
@@ -54,6 +63,28 @@ class SettingsActivity : AppCompatActivity() {
      *  switch or uninstall while we were in the back stack re-renders. */
     private lateinit var distroSlot: FrameLayout
 
+    private lateinit var micCheckbox: CheckBox
+    private lateinit var cameraCheckbox: CheckBox
+
+    /** The microphone toggle asks for RECORD_AUDIO; a denial unticks it. */
+    private val requestMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        Settings.micEnabled = granted
+        if (!granted) {
+            micCheckbox.isChecked = false
+            Toast.makeText(this, R.string.settings_audio_mic_denied, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** The camera toggle asks for CAMERA; a denial unticks it. */
+    private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        Settings.cameraEnabled = granted
+        CameraServer.refresh(this)
+        if (!granted) {
+            cameraCheckbox.isChecked = false
+            Toast.makeText(this, R.string.settings_camera_denied, Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val scaffold = buildChildScreen(getString(R.string.title_settings))
@@ -81,6 +112,14 @@ class SettingsActivity : AppCompatActivity() {
                     NativeBridge.nativeSetPointerEmulation(it.ordinal)
                 },
             ),
+            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
+        )
+        column.addView(
+            buildSectionCard(getString(R.string.settings_audio), buildAudioSettings()),
+            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
+        )
+        column.addView(
+            buildSectionCard(getString(R.string.settings_camera), buildCameraSettings()),
             verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
         )
         column.addView(
@@ -211,6 +250,147 @@ class SettingsActivity : AppCompatActivity() {
                 NativeBridge.nativeSetTintBuffersByType(checked)
             }
         }
+    }
+
+    /**
+     * Linux audio (notes/audio.md): the stack on/off, where sound goes,
+     * and the microphone. Device picks apply to running streams at once;
+     * the on/off switch applies from the next app or terminal started.
+     */
+    private fun buildAudioSettings(): android.view.View {
+        val cardPad = (12 * resources.displayMetrics.density).toInt()
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val enabled = CheckBox(this).apply {
+            text = getString(R.string.settings_audio_enabled)
+            textSize = 15f
+            isChecked = Settings.audioEnabled
+            setPadding(0, cardPad / 2, 0, 0)
+            setOnCheckedChangeListener { _, checked ->
+                Settings.audioEnabled = checked
+                if (!checked) AudioStack.stopAll()
+            }
+        }
+        column.addView(enabled, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        column.addView(
+            TextView(this).apply {
+                text = getString(R.string.settings_audio_detail)
+                textSize = 13f
+                alpha = 0.7f
+                setPadding(0, 0, 0, cardPad / 2)
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+        )
+        column.addView(
+            devicePicker(R.string.settings_audio_output, { AudioDevices.outputs(this) },
+                { Settings.audioOutputDevice }, { Settings.audioOutputDevice = it }),
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = cardPad / 2 },
+        )
+        micCheckbox = CheckBox(this).apply {
+            text = getString(R.string.settings_audio_mic)
+            textSize = 15f
+            isChecked = Settings.micEnabled && AudioBridge.micPermitted(this@SettingsActivity)
+            setPadding(0, cardPad / 2, 0, cardPad / 2)
+            setOnCheckedChangeListener { _, checked ->
+                when {
+                    !checked -> Settings.micEnabled = false
+                    AudioBridge.micPermitted(this@SettingsActivity) -> Settings.micEnabled = true
+                    else -> requestMic.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        }
+        column.addView(micCheckbox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        column.addView(
+            devicePicker(R.string.settings_audio_input, { AudioDevices.inputs(this) },
+                { Settings.audioInputDevice }, { Settings.audioInputDevice = it }),
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT),
+        )
+        return column
+    }
+
+    /** Cameras for Linux apps as /dev/video* (notes/camera.md). */
+    private fun buildCameraSettings(): android.view.View {
+        val cardPad = (12 * resources.displayMetrics.density).toInt()
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        cameraCheckbox = CheckBox(this).apply {
+            text = getString(R.string.settings_camera_enabled)
+            textSize = 15f
+            isChecked = Settings.cameraEnabled && CameraServer.permitted(this@SettingsActivity)
+            setPadding(0, cardPad / 2, 0, 0)
+            setOnCheckedChangeListener { _, checked ->
+                when {
+                    !checked -> {
+                        Settings.cameraEnabled = false
+                        CameraServer.refresh(this@SettingsActivity)
+                    }
+                    CameraServer.permitted(this@SettingsActivity) -> {
+                        Settings.cameraEnabled = true
+                        CameraServer.refresh(this@SettingsActivity)
+                    }
+                    else -> requestCamera.launch(Manifest.permission.CAMERA)
+                }
+            }
+        }
+        column.addView(cameraCheckbox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        column.addView(
+            TextView(this).apply {
+                text = getString(R.string.settings_camera_detail)
+                textSize = 13f
+                alpha = 0.7f
+                setPadding(0, 0, 0, cardPad / 2)
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+        )
+        return column
+    }
+
+    /**
+     * Button showing the current pick; opens a list of the connected
+     * devices plus "Android default". A saved device that isn't
+     * connected stays listed, so it can stay picked for next time.
+     */
+    private fun devicePicker(
+        titleRes: Int,
+        devices: () -> List<AudioDevices.Device>,
+        get: () -> String,
+        set: (String) -> Unit,
+    ): MaterialButton {
+        lateinit var button: MaterialButton
+        fun label(list: List<AudioDevices.Device>): String {
+            val key = get()
+            val name = when {
+                key.isEmpty() -> getString(R.string.settings_audio_device_default)
+                else -> list.firstOrNull { it.key == key }?.label
+                    ?: getString(R.string.settings_audio_device_absent)
+            }
+            return getString(titleRes, name)
+        }
+        button = tonalButton(label(devices())) {
+            val list = devices()
+            val key = get()
+            val keys = ArrayList<String>()
+            val names = ArrayList<String>()
+            keys += ""
+            names += getString(R.string.settings_audio_device_default)
+            for (d in list) {
+                keys += d.key
+                names += d.label
+            }
+            if (key.isNotEmpty() && key !in keys) {
+                keys += key
+                names += getString(R.string.settings_audio_device_absent)
+            }
+            MaterialAlertDialogBuilder(this)
+                .setTitle(getString(titleRes, "").trimEnd(' ', ':'))
+                .setSingleChoiceItems(names.toTypedArray(), keys.indexOf(key).coerceAtLeast(0)) { dialog, which ->
+                    set(keys[which])
+                    AudioBridge.applyRouting()
+                    button.text = label(list)
+                    dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        return button
     }
 
     private fun buildCompatibilitySettings(): android.view.View {

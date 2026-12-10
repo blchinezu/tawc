@@ -130,8 +130,10 @@
 #define TAWC_SYS_renameat2           __NR_renameat2
 #define TAWC_SYS_rmdir               __NR_rmdir
 #define TAWC_SYS_rt_sigaction        __NR_rt_sigaction
+#define TAWC_SYS_rt_sigpending       __NR_rt_sigpending
 #define TAWC_SYS_rt_sigprocmask      __NR_rt_sigprocmask
 #define TAWC_SYS_rt_sigreturn        __NR_rt_sigreturn
+#define TAWC_SYS_sched_yield         __NR_sched_yield
 #define TAWC_SYS_seccomp             __NR_seccomp
 #define TAWC_SYS_select              __NR_select
 #define TAWC_SYS_sendmsg             __NR_sendmsg

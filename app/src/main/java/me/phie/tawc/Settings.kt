@@ -35,6 +35,11 @@ object Settings {
     private const val KEY_REMOTE_KEY_USER = "remote_key_user"
     private const val KEY_REMOTE_PASTED_KEY = "remote_pasted_key"
     private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
+    private const val KEY_AUDIO_ENABLED = "audio_enabled"
+    private const val KEY_AUDIO_OUTPUT_DEVICE = "audio_output_device"
+    private const val KEY_MIC_ENABLED = "mic_enabled"
+    private const val KEY_AUDIO_INPUT_DEVICE = "audio_input_device"
+    private const val KEY_CAMERA_ENABLED = "camera_enabled"
 
     const val MIN_OUTPUT_SCALE = 0.5f
     const val MAX_OUTPUT_SCALE = 4.0f
@@ -68,6 +73,11 @@ object Settings {
         var remoteKeyUser: String
         var remotePastedKey: String
         var batteryPromptShown: Boolean
+        var audioEnabled: Boolean
+        var audioOutputDevice: String
+        var micEnabled: Boolean
+        var audioInputDevice: String
+        var cameraEnabled: Boolean
     }
 
     private class SharedPreferencesStore(private val prefs: SharedPreferences) : Store {
@@ -162,6 +172,36 @@ object Settings {
             set(value) {
                 prefs.edit { putBoolean(KEY_BATTERY_PROMPT_SHOWN, value) }
             }
+
+        override var audioEnabled: Boolean
+            get() = prefs.getBoolean(KEY_AUDIO_ENABLED, true)
+            set(value) {
+                prefs.edit { putBoolean(KEY_AUDIO_ENABLED, value) }
+            }
+
+        override var audioOutputDevice: String
+            get() = prefs.getString(KEY_AUDIO_OUTPUT_DEVICE, null) ?: ""
+            set(value) {
+                prefs.edit { putString(KEY_AUDIO_OUTPUT_DEVICE, value) }
+            }
+
+        override var micEnabled: Boolean
+            get() = prefs.getBoolean(KEY_MIC_ENABLED, false)
+            set(value) {
+                prefs.edit { putBoolean(KEY_MIC_ENABLED, value) }
+            }
+
+        override var audioInputDevice: String
+            get() = prefs.getString(KEY_AUDIO_INPUT_DEVICE, null) ?: ""
+            set(value) {
+                prefs.edit { putString(KEY_AUDIO_INPUT_DEVICE, value) }
+            }
+
+        override var cameraEnabled: Boolean
+            get() = prefs.getBoolean(KEY_CAMERA_ENABLED, false)
+            set(value) {
+                prefs.edit { putBoolean(KEY_CAMERA_ENABLED, value) }
+            }
     }
 
     private class TestStore : Store {
@@ -182,6 +222,13 @@ object Settings {
         @Volatile override var remoteKeyUser: String = ""
         @Volatile override var remotePastedKey: String = ""
         @Volatile override var batteryPromptShown: Boolean = false
+        // Off in tests: the audio stack is extra guest processes that
+        // process-count and cleanup tests would trip over.
+        @Volatile override var audioEnabled: Boolean = false
+        @Volatile override var audioOutputDevice: String = ""
+        @Volatile override var micEnabled: Boolean = false
+        @Volatile override var audioInputDevice: String = ""
+        @Volatile override var cameraEnabled: Boolean = false
     }
 
     @Volatile private var store: Store? = null
@@ -302,6 +349,34 @@ object Settings {
     var batteryPromptShown: Boolean
         get() = requireStore().batteryPromptShown
         set(value) { requireStore().batteryPromptShown = value }
+
+    /**
+     * Run the audio stack (PipeWire bridged to Android, notes/audio.md)
+     * while a Linux app or terminal is open.
+     */
+    var audioEnabled: Boolean
+        get() = requireStore().audioEnabled
+        set(value) { requireStore().audioEnabled = value }
+
+    /** [me.phie.tawc.audio.AudioDevices] key of the output; "" = Android's default. */
+    var audioOutputDevice: String
+        get() = requireStore().audioOutputDevice
+        set(value) { requireStore().audioOutputDevice = value }
+
+    /** Let Linux apps record from the microphone (also needs RECORD_AUDIO). */
+    var micEnabled: Boolean
+        get() = requireStore().micEnabled
+        set(value) { requireStore().micEnabled = value }
+
+    /** [me.phie.tawc.audio.AudioDevices] key of the microphone; "" = Android's default. */
+    var audioInputDevice: String
+        get() = requireStore().audioInputDevice
+        set(value) { requireStore().audioInputDevice = value }
+
+    /** Serve cameras to Linux apps as /dev/video* (notes/camera.md). */
+    var cameraEnabled: Boolean
+        get() = requireStore().cameraEnabled
+        set(value) { requireStore().cameraEnabled = value }
 
     fun snapOutputScale(value: Float): Float {
         if (!value.isFinite()) return DEFAULT_OUTPUT_SCALE

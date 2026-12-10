@@ -105,6 +105,15 @@ class LauncherStoreTest {
     }
 
     @Test
+    fun fullscreenFieldRoundTrips() {
+        val f = EntryFields().with("fullscreen", "app")
+        assertEquals("app", f.fullscreen)
+        assertEquals(f, EntryFields.fromJson(f.toJson()))
+        assertEquals(emptyMap<String, String>(), EntryFields.fromJson(f.toJson()).extra)
+        assertNull(f.with("fullscreen", null).fullscreen)
+    }
+
+    @Test
     fun resetKeepsHideState() {
         val e = LauncherEntries().withOverride("x", EntryFields(name = "N", graphics = "cpu", hidden = true))
         assertEquals(EntryFields(hidden = true), e.withoutOverrides("x").overrides["x"])

@@ -118,6 +118,10 @@ class Launch internal constructor(
     internal val timeoutMs: Long,
     /** The entry's override, handed to the compositor at [LaunchRegistry.reserve]. */
     val pointerEmulation: PointerEmulation? = null,
+    /** How the window starts; [StartFullscreen.APP] goes to the compositor
+     *  at [LaunchRegistry.reserve], [StartFullscreen.BARS] is the splash
+     *  task's own. */
+    val fullscreen: StartFullscreen? = null,
 ) {
     private val _state = MutableStateFlow<LaunchState>(LaunchState.Waiting)
     val state: StateFlow<LaunchState> = _state
@@ -214,9 +218,12 @@ object LaunchRegistry {
         graphics: GraphicsBackend?,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         pointerEmulation: PointerEmulation? = null,
+        fullscreen: StartFullscreen? = null,
     ): Launch {
         val id = "launch-%016x".format(Random.nextLong())
-        val launch = Launch(id, installId, desktopId, name, iconPath, terminal, graphics, timeoutMs, pointerEmulation)
+        val launch = Launch(
+            id, installId, desktopId, name, iconPath, terminal, graphics, timeoutMs, pointerEmulation, fullscreen,
+        )
         launches[id] = launch
         scope.launch { schedule(launch, LaunchState.Waiting) }
         return launch
@@ -287,6 +294,7 @@ object LaunchRegistry {
                 launch.id,
                 launch.desktopId,
                 launch.pointerEmulation?.ordinal ?: -1,
+                launch.fullscreen == StartFullscreen.APP,
             )
             if (token != null) {
                 val releasedMeanwhile = synchronized(launch) {

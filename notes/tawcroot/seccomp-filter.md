@@ -15,8 +15,8 @@ load nr (offset 0)
 x86_64: nr >= 0x40000000 (x32 ABI): ERRNO(ENOSYS)
 binary search over the sorted trap set (JGE + JA per level,
   linear JEQ scan of <= 4 at the leaves); not found: ALLOW
-found: predicates, if any (low word of args[i] >= k / == k); none
-  holds: ALLOW
+found: predicates, if any (low word of args[i] >= k, == k,
+  & k2 == k, or within [k, k2]); none holds: ALLOW
 tail: instruction_pointer == &tawcroot_raw_syscall_ret (both 32-bit
   halves, offsets 8 and 12): ALLOW, else TRAP
 ```
@@ -30,17 +30,7 @@ plus a handful of loads, for n trapped numbers. Inner nodes jump with
 `BPF_JA` (32-bit offset), so `jt`/`jf` stay small constants however
 large the set grows.
 
-Predicates today: `close` traps only for fds at or above
-`TAWCROOT_RESERVED_FD_BASE` (the closefrom loops of fork+exec callers
-stay off the handler; fds reserved after install are covered too),
-`getsockopt` traps only for option 17 (`SO_PEERCRED`, any level), and
-`ioctl` only for the commands `handle_ioctl` acts on
-(`include/ioctl_cmds.h`: the four termios2 ones and seven netdevice
-gets, compared on the low word like the kernel's `unsigned int cmd`).
-Every other ioctl (GPU, binder, tty) runs natively: on the host an
-`ioctl(FIONREAD)` went from 620 ns to 65 ns (50 native), and blocking
-ioctls answer signals again. `hosted_ioctl_unlisted_cmds_pass_through`
-fails if the handler starts acting on a command the list lacks.
+Predicates today: `close` traps only for fds at or above `TAWCROOT_RESERVED_FD_BASE` (the closefrom loops of fork+exec callers stay off the handler; fds reserved after install are covered too), `getsockopt` traps only for option 17 (`SO_PEERCRED`, any level), `mmap` only for fds in [`TAWCROOT_RESERVED_FD_BASE`, `INT_MAX`] (the virtual V4L2 devices live there, see `v4l2_emu.c`; anonymous maps pass fd -1 and stay native), and `ioctl` only for the commands `handle_ioctl` acts on (`include/ioctl_cmds.h`: the four termios2 ones and seven netdevice gets, compared on the low word like the kernel's `unsigned int cmd`) plus every V4L2 command (type byte `'V'`, a masked compare). Every other ioctl (GPU, binder, tty) runs natively: on the host an `ioctl(FIONREAD)` went from 620 ns to 65 ns (50 native), and blocking ioctls answer signals again. `hosted_ioctl_unlisted_cmds_pass_through` fails if the handler starts acting on a command the list lacks.
 
 x32 numbers share x86_64's audit arch, so without the explicit refusal
 they would match no trap and run untranslated on x32-enabled kernels.

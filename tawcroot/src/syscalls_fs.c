@@ -33,6 +33,7 @@
 #include "tawc_string.h"
 #include "tawc_uapi.h"
 #include "usercopy.h"
+#include "v4l2_emu.h"
 
 /* ---- shared plumbing ------------------------------------------------ */
 
@@ -327,6 +328,16 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	long e = tawcroot_fs_fetch_path(scratch, 0,
 					(const char *)(uintptr_t)args->b);
 	if (e) return e;
+
+	/* /dev/video<N>: the app's cameras (v4l2_emu.h). Without a camera
+	 * the path resolves as before. */
+	if (!(flags & (O_DIRECTORY | O_PATH))) {
+		int vidx = tawcroot_v4l2_match(path);
+		if (vidx >= 0) {
+			long v = tawcroot_v4l2_open(vidx, flags);
+			if (v != TAWC_ENOENT) return v;
+		}
+	}
 
 	/* Shadowed /proc files (proc_shadow.h), plain read opens only: other
 	 * shapes get the kernel's ENOTDIR / O_PATH behavior. The memfds are

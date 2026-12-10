@@ -48,6 +48,7 @@ import me.phie.tawc.ui.GraphicsOverride
 import me.phie.tawc.ui.OverrideBlock
 import me.phie.tawc.ui.plainIconButton
 import me.phie.tawc.ui.pointerEmulationGroup
+import me.phie.tawc.ui.startFullscreenGroup
 import me.phie.tawc.ui.primaryButton
 import me.phie.tawc.ui.tonalButton
 import me.phie.tawc.ui.verticalLp
@@ -117,6 +118,9 @@ class EntryEditorActivity : AppCompatActivity() {
 
     /** The radio pick, meaningful while the override box is checked. */
     private var pointerChoice: PointerEmulation = PointerEmulation.DEFAULT
+
+    /** Null: a normal window. */
+    private var fullscreenChoice: StartFullscreen? = null
 
     /** The form as loaded; the dirty check compares against it. */
     private var initial: EntryForm? = null
@@ -212,6 +216,12 @@ class EntryEditorActivity : AppCompatActivity() {
             form, R.string.editor_override_pointer_emulation, initial.pointer != null, pad,
             pointerEmulationGroup(pointerChoice) { pointerChoice = it; revalidate() },
         )
+        fullscreenChoice = initial.fullscreen
+        label(form, R.string.editor_start_fullscreen)
+        form.addView(
+            startFullscreenGroup(fullscreenChoice) { fullscreenChoice = it; revalidate() },
+            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2),
+        )
 
         saveButton = primaryButton(getString(R.string.editor_save)) { save() }
         form.addView(saveButton, verticalLp(MATCH_PARENT, WRAP_CONTENT))
@@ -252,6 +262,7 @@ class EntryEditorActivity : AppCompatActivity() {
             .filter { (k, v) -> k.isNotEmpty() || v.isNotEmpty() },
         graphics = graphicsOverride.value,
         pointer = pointerChoice.takeIf { pointerOverride.isChecked },
+        fullscreen = fullscreenChoice,
     )
 
     private fun isDirty() = initial.let { it != null && it != form() }

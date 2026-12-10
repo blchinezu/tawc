@@ -22,6 +22,7 @@
 #include "syscalls_fs.h"
 #include "syscalls_socket.h"
 #include "sysnr.h"
+#include "v4l2_emu.h"
 
 static tawcroot_handler_fn g_dispatch[TAWCROOT_DISPATCH_MAX];
 
@@ -66,12 +67,18 @@ void tawcroot_dispatch_install(int nr, tawcroot_handler_fn fn)
 
 void tawcroot_dispatch_trap_if(int nr, int op, int arg, uint32_t k)
 {
-	tawcroot_trap_pred p = { (uint8_t)op, (uint8_t)arg, k };
+	tawcroot_dispatch_trap_if2(nr, op, arg, k, 0);
+}
+
+void tawcroot_dispatch_trap_if2(int nr, int op, int arg, uint32_t k,
+				uint32_t k2)
+{
+	tawcroot_trap_pred p = { (uint8_t)op, (uint8_t)arg, k, k2 };
 	int per_nr = 0;
 	for (size_t i = 0; i < g_n_preds; i++) {
 		if (g_preds[i].nr != nr) continue;
 		if (g_preds[i].p.op == p.op && g_preds[i].p.arg == p.arg &&
-		    g_preds[i].p.k == p.k)
+		    g_preds[i].p.k == p.k && g_preds[i].p.k2 == p.k2)
 			return;  /* re-registration */
 		per_nr++;
 	}
@@ -104,6 +111,7 @@ void tawcroot_dispatch_init(void)
 	tawcroot_identity_register();
 	tawcroot_fs_register();
 	tawcroot_fd_register();
+	tawcroot_v4l2_register();   /* after the ioctl handler */
 	tawcroot_control_register();
 	tawcroot_exec_register();
 	tawcroot_socket_register();

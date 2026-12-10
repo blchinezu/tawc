@@ -37,3 +37,9 @@ app/src/main/assets/mesa-zink/
 
 # Local default device selection (see scripts/lib/select-device.sh)
 .tawctarget
+
+# Local scratch (container home, logs, downloads)
+tmp/
+
+# Local release signing key (scripts/docker/new-release-key.sh)
+signing/

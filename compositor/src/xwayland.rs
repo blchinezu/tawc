@@ -64,9 +64,10 @@ enum StartResult {
     Unavailable,
 }
 
-/// Toplevels fill their host. Transients (dialogs) keep the size they ask
-/// for (`requested`, else their current one), clamped to the host; their
-/// placement centers them over the parent.
+/// Toplevels fill their host, grown in its shape when their minimum size
+/// doesn't fit (`window_fit::fill_size`). Transients (dialogs) keep the
+/// size they ask for (`requested`, else their current one), clamped to the
+/// host; their placement centers them over the parent.
 fn configure_x11_toplevel_for_host(
     state: &TawcState,
     surface: &X11Surface,
@@ -84,13 +85,19 @@ fn configure_x11_toplevel_for_host(
         let size = requested.unwrap_or(geo.size);
         (size.w.clamp(1, w), size.h.clamp(1, h)).into()
     } else {
-        (w, h).into()
+        x11_fill_size(surface, (w, h))
     };
     if let Err(e) = surface.configure(geo) {
         warn!("xwayland: configure failed: {}", e);
         return None;
     }
     Some((w, h))
+}
+
+/// The size a toplevel X11 window gets on a `host`-sized host.
+fn x11_fill_size(surface: &X11Surface, host: (i32, i32)) -> Size<i32, Logical> {
+    let min = surface.min_size().unwrap_or_default();
+    crate::window_fit::fill_size(host, (min.w, min.h)).into()
 }
 
 pub fn configure_x11_toplevels_for_hosts(state: &TawcState) -> bool {
@@ -668,13 +675,24 @@ impl XwmHandler for TawcState {
     }
 
     fn property_notify(&mut self, _xwm: XwmId, window: X11Surface, property: WmWindowProperty) {
-        if !matches!(property, WmWindowProperty::Title | WmWindowProperty::Class) {
-            return;
-        }
         let Some(host) = self.x11_surface_host(&window) else {
             return;
         };
-        self.update_host_window_metadata(&host, window.title(), window.class());
+        match property {
+            WmWindowProperty::Title | WmWindowProperty::Class => {
+                self.update_host_window_metadata(&host, window.title(), window.class());
+            }
+            // A new minimum size may change the size it should get.
+            WmWindowProperty::NormalHints if window.is_transient_for().is_none() => {
+                let Some(size) = self.host_logical_size(&host) else {
+                    return;
+                };
+                if !window.is_override_redirect() && window.geometry().size != x11_fill_size(&window, size) {
+                    configure_x11_toplevel_for_host(self, &window, &host, None);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn configure_request(

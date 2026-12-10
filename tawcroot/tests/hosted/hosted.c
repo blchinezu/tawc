@@ -20,6 +20,7 @@
 #include "syscalls_fs.h"
 #include "syscalls_socket.h"
 #include "usercopy.h"
+#include "v4l2_emu.h"
 
 #ifndef TAWCROOT_TEST_TMPDIR
 # define TAWCROOT_TEST_TMPDIR "/tmp"
@@ -129,6 +130,8 @@ void th_view_teardown_impl(TestCtx *test_ctx, th_view *v)
 	 * binds + anything a handler reserved mid-test, e.g. a chroot swap
 	 * or shm fd). */
 	size_t n_binds = tawcroot_n_binds;
+	/* V4L2 devices hold a reserved memfd and a mapping each. */
+	tawcroot_v4l2_reset();
 	for (size_t i = 0; i < tawcroot_n_reserved_fds; i++) {
 		if (tawcroot_reserved_fds[i] >= TAWCROOT_RESERVED_FD_BASE)
 			close(tawcroot_reserved_fds[i]);

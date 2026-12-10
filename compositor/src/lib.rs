@@ -34,6 +34,7 @@ mod cursor;
 mod desktop;
 mod render;
 mod placement;
+mod window_fit;
 mod scale;
 mod event_loop;
 mod input;
@@ -544,6 +545,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeReserveLa
     launch_id: JString,
     desktop_id: JString,
     pointer_emulation: jint,
+    fullscreen: jboolean,
 ) -> jobject {
     let launch_id = jstring_to_id(&mut env, launch_id);
     let desktop_id: String = env.get_string(&desktop_id).map(|s| s.into()).unwrap_or_default();
@@ -554,6 +556,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeReserveLa
         launch_id,
         desktop_id,
         pointer_emulation,
+        fullscreen: fullscreen != 0,
         response: tx,
     }) {
         return std::ptr::null_mut();

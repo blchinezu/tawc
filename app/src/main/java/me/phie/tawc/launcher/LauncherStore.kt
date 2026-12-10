@@ -34,6 +34,8 @@ data class EntryFields(
     val graphics: String? = null,
     /** [me.phie.tawc.PointerEmulation.key]. */
     val pointer: String? = null,
+    /** [StartFullscreen.key]. */
+    val fullscreen: String? = null,
     val hidden: Boolean? = null,
     val extra: Map<String, String> = emptyMap(),
 ) {
@@ -59,6 +61,7 @@ data class EntryFields(
             })
             "graphics" -> copy(graphics = str())
             "pointer" -> copy(pointer = str())
+            "fullscreen" -> copy(fullscreen = str())
             "hidden" -> copy(hidden = bool())
             else -> throw IllegalArgumentException("unknown entry field '$field'")
         }
@@ -75,12 +78,14 @@ data class EntryFields(
         env?.let { put("env", JSONObject(it.toSortedMap())) }
         graphics?.let { put("graphics", it) }
         pointer?.let { put("pointer", it) }
+        fullscreen?.let { put("fullscreen", it) }
         hidden?.let { put("hidden", it) }
     }
 
     companion object {
         val FIELDS = listOf(
-            "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "hidden",
+            "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "fullscreen",
+            "hidden",
         )
 
         private fun bad(field: String, value: Any?): Nothing =
@@ -102,6 +107,7 @@ data class EntryFields(
                 },
                 graphics = str("graphics"),
                 pointer = str("pointer"),
+                fullscreen = str("fullscreen"),
                 hidden = bool("hidden"),
                 extra = buildMap { for (k in o.keys()) if (k !in FIELDS) put(k, jsonText(o.get(k))) },
             )

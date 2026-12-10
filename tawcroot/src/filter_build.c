@@ -58,8 +58,37 @@ static size_t emit(struct bld *b, uint16_t code, uint32_t k, uint8_t jt,
 /* Low word of args[i] (both arches are little-endian). */
 #define ARG_LO(i)    (offsetof(struct seccomp_data, args) + 8 * (i))
 
+/* Instructions one predicate takes: LD, the test, JA to the tail. */
+static int pred_len(const tawcroot_trap_pred *p)
+{
+	return p->op == TAWC_TRAP_ARG_GE || p->op == TAWC_TRAP_ARG_EQ ? 3 : 4;
+}
+
 /* The JEQ on nr skips every predicate with an 8-bit jf. */
-_Static_assert(3 * TAWCROOT_TRAP_PREDS + 1 <= 255, "predicates per nr");
+_Static_assert(4 * TAWCROOT_TRAP_PREDS + 1 <= 255, "predicates per nr");
+
+static void emit_pred(struct bld *b, const tawcroot_trap_pred *p)
+{
+	LD(b, ARG_LO(p->arg));
+	switch (p->op) {
+	case TAWC_TRAP_ARG_GE:
+		emit(b, BPF_JMP | BPF_JGE | BPF_K, p->k, 0, 1);
+		break;
+	case TAWC_TRAP_ARG_EQ:
+		emit(b, BPF_JMP | BPF_JEQ | BPF_K, p->k, 0, 1);
+		break;
+	case TAWC_TRAP_ARG_MASK_EQ:
+		emit(b, BPF_ALU | BPF_AND | BPF_K, p->k2, 0, 0);
+		emit(b, BPF_JMP | BPF_JEQ | BPF_K, p->k, 0, 1);
+		break;
+	case TAWC_TRAP_ARG_RANGE:
+		/* Above k2 skips the next two (JGE, JA). */
+		emit(b, BPF_JMP | BPF_JGT | BPF_K, p->k2, 2, 0);
+		emit(b, BPF_JMP | BPF_JGE | BPF_K, p->k, 0, 1);
+		break;
+	}
+	JA(b, TO_TAIL);
+}
 
 static void emit_match(struct bld *b, const struct tawcroot_trap *t)
 {
@@ -68,16 +97,11 @@ static void emit_match(struct bld *b, const struct tawcroot_trap *t)
 		JA(b, TO_TAIL);
 		return;
 	}
-	/* Skip LD + Jcc + JA per predicate, then the RET ALLOW. */
-	emit(b, BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)t->nr, 0,
-	     (uint8_t)(3 * t->n_preds + 1));
-	for (int i = 0; i < t->n_preds; i++) {
-		const tawcroot_trap_pred *p = &t->preds[i];
-		uint16_t op = p->op == TAWC_TRAP_ARG_GE ? BPF_JGE : BPF_JEQ;
-		LD(b, ARG_LO(p->arg));
-		emit(b, BPF_JMP | op | BPF_K, p->k, 0, 1);
-		JA(b, TO_TAIL);
-	}
+	/* Skip every predicate, then the RET ALLOW. */
+	int skip = 1;
+	for (int i = 0; i < t->n_preds; i++) skip += pred_len(&t->preds[i]);
+	emit(b, BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)t->nr, 0, (uint8_t)skip);
+	for (int i = 0; i < t->n_preds; i++) emit_pred(b, &t->preds[i]);
 	RET(b, SECCOMP_RET_ALLOW);
 }
 
@@ -105,8 +129,12 @@ long tawcroot_build_filter(struct sock_filter *prog, size_t prog_cap,
 		if (traps[i].nr < 0 || traps[i].n_preds > TAWCROOT_TRAP_PREDS ||
 		    (i && traps[i].nr <= traps[i - 1].nr))
 			return TAWC_EINVAL;
-		for (int j = 0; j < traps[i].n_preds; j++)
-			if (traps[i].preds[j].arg > 5) return TAWC_EINVAL;
+		for (int j = 0; j < traps[i].n_preds; j++) {
+			const tawcroot_trap_pred *p = &traps[i].preds[j];
+			if (p->arg > 5 || p->op < TAWC_TRAP_ARG_GE ||
+			    p->op > TAWC_TRAP_ARG_RANGE)
+				return TAWC_EINVAL;
+		}
 	}
 
 	struct bld b = { prog, prog_cap > BPF_MAXINSNS ? BPF_MAXINSNS

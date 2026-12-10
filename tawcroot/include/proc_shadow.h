@@ -108,6 +108,10 @@ int tawcroot_proc_self_fd_num(const char *path);
  *             it is rewritten to the guest root instead.
  *   EXE_OWN   our own exe: names libtawcroot.so to the kernel, so it
  *             is rewritten to tawcroot_guest_exe_path.
+ *   ROOT_PEER another process's root. The kernel's "/" (every process
+ *             of the app has it, guests included) is the guest root, as
+ *             for ROOT_OWN; anything else is CONTAIN. path.c resolves
+ *             it with a readlink of the link.
  *   CONTAIN   anything else (cwd, other processes' links but exe): the
  *             target must be in view; a remainder is re-translated
  *             there. Another process's exe is NONE: the kernel's.
@@ -120,6 +124,7 @@ int tawcroot_proc_self_fd_num(const char *path);
 #define TAWCROOT_PROC_MAGIC_CONTAIN   3
 #define TAWCROOT_PROC_MAGIC_HIDDEN    4
 #define TAWCROOT_PROC_MAGIC_EXE_OWN   5
+#define TAWCROOT_PROC_MAGIC_ROOT_PEER 6
 size_t tawcroot_proc_magic_link_classify(const char *suf, int follow,
 					 int *kind);
 

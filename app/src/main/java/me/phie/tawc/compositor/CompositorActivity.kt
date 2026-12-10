@@ -50,6 +50,7 @@ import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.launcher.Launch
 import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.LaunchState
+import me.phie.tawc.launcher.StartFullscreen
 import java.io.File
 
 /**
@@ -90,6 +91,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      *  cleanup against the early-return path when intent.data is missing. */
     private var initialized = false
     private var compositorFullscreen = false
+    /** The launch's entry hides Android's bars ([StartFullscreen.BARS]),
+     *  whatever the compositor's fullscreen state. */
+    private var hideBars = false
     private val metadataScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val taskIconCache = HashMap<String, Bitmap?>()
     private var taskMetadataVersion = 0
@@ -161,6 +165,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         surfaceView.isFocusableInTouchMode = true
         surfaceView.requestFocus()
         surfaceView.setOnTouchListener { _, event -> dispatchTouchToCompositor(event) }
+        hideBars = launch?.fullscreen == StartFullscreen.BARS
         applyCompositorFullscreen(NativeBridge.fullscreenForActivity(activityId))
         registerBackCallback()
         getSystemService(DisplayManager::class.java)
@@ -215,12 +220,19 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             if (NativeBridge.activeInputConnection?.targetsView(surfaceView) == true) {
                 NativeBridge.activeInputConnection = null
             }
-            NativeBridge.clearActivityImeState(activityId)
-            // Drops only the reservation; the program keeps running.
-            launchId?.let { if (!isChangingConfigurations) LaunchRegistry.release(it) }
-            NativeBridge.nativeOnActivityDestroyed(activityId)
+            // A configuration change recreates this Activity at once under
+            // the same activityId. Telling native it is gone would close
+            // the window (xdg_toplevel.close) and drop its host, so keep
+            // the host, the IME state and the task metadata for the new
+            // instance; its surfaceCreated rebinds the host.
+            if (!isChangingConfigurations) {
+                NativeBridge.clearActivityImeState(activityId)
+                // Drops only the reservation; the program keeps running.
+                launchId?.let { LaunchRegistry.release(it) }
+                NativeBridge.nativeOnActivityDestroyed(activityId)
+            }
             compositorService?.unregisterActivity(activityId)
-            compositorService?.removeWindow(activityId)
+            if (!isChangingConfigurations) compositorService?.removeWindow(activityId)
             try {
                 unbindService(serviceConnection)
             } catch (e: IllegalArgumentException) {
@@ -439,7 +451,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     private fun applyCompositorFullscreen(fullscreen: Boolean) {
         compositorFullscreen = fullscreen
-        if (fullscreen) {
+        val immersive = fullscreen || hideBars
+        if (immersive) {
             window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
@@ -447,7 +460,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        if (fullscreen) {
+        if (immersive) {
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -458,7 +471,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun surfaceInsets(insets: WindowInsetsCompat): Insets {
-        val system = if (compositorFullscreen) {
+        val system = if (compositorFullscreen || hideBars) {
             Insets.NONE
         } else {
             insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())

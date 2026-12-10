@@ -50,6 +50,8 @@ debug broker without `--foreground-app` is the exception: Android 12+
 throws `ForegroundServiceStartNotAllowedException`; it is logged once and
 the spawn carries on unprotected (the next acquire retries).
 
+**Audio stack.** PipeWire and friends ([audio.md](audio.md)) start with the first user command or terminal and take no hold. When the last hold goes, the stray watch first calls `AudioStack.stopIfIdle()`, so the stack is gone before guests are counted and never shows up as background processes.
+
 **Stray tail.** A `nohup`/`setsid` job outlives its tab and holds nothing.
 When the last hold releases, the service runs `ProcessScanner.scan`
 off-thread; if guests remain it stays up as "N background processes" and

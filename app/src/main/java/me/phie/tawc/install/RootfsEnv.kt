@@ -77,6 +77,10 @@ internal object RootfsEnv {
         // symlink needed.
         put("WAYLAND_DISPLAY", "/usr/share/tawc/wayland-0")
         put("XDG_RUNTIME_DIR", "/tmp")
+        // pipewire-pulse from TAWC's audio stack (notes/audio.md);
+        // the same path libpulse derives from XDG_RUNTIME_DIR, spelled
+        // out so client.conf or a stray autospawn can't pick another.
+        put("PULSE_SERVER", "unix:/tmp/pulse/native")
         when (backend) {
             GraphicsBackend.LIBHYBRIS -> {
                 // libhybris is laid down by [TawcInstaller] /

@@ -80,5 +80,8 @@ class EntryLauncherTest {
         assertEquals("cpu", EntryLauncher.graphicsFor(e)?.key)
         assertNull(EntryLauncher.pointerEmulationFor(e))
         assertNull(EntryLauncher.graphicsFor(e.copy(graphics = null)))
+        assertNull(EntryLauncher.startFullscreenFor(e))
+        assertEquals(StartFullscreen.APP, EntryLauncher.startFullscreenFor(e.copy(fullscreen = "app")))
+        assertNull(EntryLauncher.startFullscreenFor(e.copy(fullscreen = "nonsense")))
     }
 }

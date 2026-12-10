@@ -180,6 +180,4 @@ view controllers, no Fragments; each supplies its own 48dp top row
 
 ## Audio
 
-Audio forwarding from the rootfs to Android is not implemented yet. The current
-plan is a PipeWire-first rootfs stack bridged through app-owned endpoints under
-`/usr/share/tawc/`; see [audio.md](../plans/audio.md).
+PipeWire in the rootfs, bridged to `AudioTrack`/`AudioRecord` through FIFOs under `/usr/share/tawc/audio/`; see [audio.md](audio.md).

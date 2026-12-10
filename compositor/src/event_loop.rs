@@ -1393,6 +1393,31 @@ fn render_visible_host(data: &mut TawcState) -> bool {
     rendered
 }
 
+/// Draw `id` right after its surface was created or resized. A resized
+/// SurfaceView stays black until something draws into it, and Android
+/// often resizes a window while another one has focus (split screen,
+/// pop-up view, the recents transition), so a host that is not the
+/// visible one still gets one frame of its windows' current buffers.
+fn render_changed_host(data: &mut TawcState, id: &ActivityId) {
+    data.needs_render = true;
+    if data.desktop_visible_host_id().as_ref() == Some(id) {
+        if render_visible_host(data) {
+            data.needs_render = false;
+        }
+        return;
+    }
+    if !data.hosts.get(id).is_some_and(|host| host.egl_surface.is_some()) {
+        return;
+    }
+    let Some(mut host) = data.hosts.remove(id) else {
+        return;
+    };
+    if let Err(e) = render::render_frame(data, &mut host) {
+        error!("Render error on host {}: {}", id, e);
+    }
+    data.hosts.insert(id.clone(), host);
+}
+
 /// The visible host's placements for `query-state`, back to front:
 /// `<surface id>:<role>:<gx>,<gy>,<gw>,<gh>:<offset x>,<offset y>:<scale>`
 /// joined by `;` (`-` for none), and whether a scrim is drawn.
@@ -1479,16 +1504,13 @@ fn handle_surface_event(
             data.sync_desktop_hosts();
             // Reconfigure existing toplevels with the new logical size.
             reconfigure_all_toplevels(data);
-            data.needs_render = true;
             info!(
                 "Host registered: {} ({}x{}) — bound={}, total hosts={}",
                 activity_id, width, height,
                 data.hosts.get(&activity_id).map(|h| h.egl_surface.is_some()).unwrap_or(false),
                 data.hosts.len(),
             );
-            if render_visible_host(data) {
-                data.needs_render = false;
-            }
+            render_changed_host(data, &activity_id);
         }
         SurfaceEvent::SurfaceChanged { activity_id, width, height } => {
             let scale = data.output_scale;
@@ -1501,10 +1523,7 @@ fn handle_surface_event(
             data.sync_advertised_output_to_host_if_visible(&activity_id);
             data.sync_desktop_hosts();
             reconfigure_all_toplevels(data);
-            data.needs_render = true;
-            if render_visible_host(data) {
-                data.needs_render = false;
-            }
+            render_changed_host(data, &activity_id);
         }
         SurfaceEvent::SurfaceDestroyed { activity_id } => {
             clear_pointer_focus_for_host(data, &activity_id);
@@ -1587,8 +1606,8 @@ fn handle_surface_event(
         SurfaceEvent::HardwareKey { activity_id, evdev_keycode, pressed, repeat_count } => {
             handle_hardware_key(data, &activity_id, evdev_keycode, pressed, repeat_count);
         }
-        SurfaceEvent::ReserveLaunch { launch_id, desktop_id, pointer_emulation, response } => {
-            let _ = response.send(data.reserve_launch(launch_id, desktop_id, pointer_emulation));
+        SurfaceEvent::ReserveLaunch { launch_id, desktop_id, pointer_emulation, fullscreen, response } => {
+            let _ = response.send(data.reserve_launch(launch_id, desktop_id, pointer_emulation, fullscreen));
         }
         SurfaceEvent::UpdateLaunch { launch_id, sid, exited } => {
             data.update_launch(&launch_id, sid, exited);

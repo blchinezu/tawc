@@ -33,6 +33,11 @@ void tawcroot_dispatch_install(int nr, tawcroot_handler_fn fn);
  * Android filter traps, so it must handle all arguments. */
 void tawcroot_dispatch_trap_if(int nr, int op, int arg, uint32_t k);
 
+/* The same with the second constant MASK_EQ and RANGE take
+ * (filter_build.h). */
+void tawcroot_dispatch_trap_if2(int nr, int op, int arg, uint32_t k,
+				uint32_t k2);
+
 /* The filter's view of `nr`: its predicates, none if unconditional. */
 void tawcroot_dispatch_trap(int nr, struct tawcroot_trap *out);
 

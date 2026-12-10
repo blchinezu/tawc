@@ -22,6 +22,8 @@ data class AppPaths(
     val xwaylandRuntimeDir: File get() = File(shareDir, "xtmp")
     val waylandSocket: File get() = File(shareDir, "wayland-0")
     val kumquatSocket: File get() = File(shareDir, "kumquat-gpu-0")
+    /** Camera server for tawcroot's /dev/video* (notes/camera.md). */
+    val cameraSocket: File get() = File(shareDir, "camera.sock")
 
     /** Legacy single shared ando socket node (pre per-distro ando,
      *  notes/ando.md). No longer bound; app startup unlinks any stale

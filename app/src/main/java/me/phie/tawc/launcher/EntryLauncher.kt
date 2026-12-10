@@ -108,6 +108,7 @@ object EntryLauncher {
             entry,
             graphics,
             pointerEmulation = pointerEmulationFor(entry),
+            fullscreen = startFullscreenFor(entry),
         )
     }
 
@@ -152,11 +153,16 @@ object EntryLauncher {
         graphics: GraphicsBackend?,
         timeoutMs: Long = LaunchRegistry.DEFAULT_TIMEOUT_MS,
         pointerEmulation: PointerEmulation? = null,
+        fullscreen: StartFullscreen? = null,
     ): Launch {
         val name = entry.name.ifEmpty { entry.id }
         val launch = LaunchRegistry.create(
             installId, entry.id, name, entry.iconPath, entry.terminal, graphics, timeoutMs, pointerEmulation,
+            fullscreen,
         )
+        // The splash starts fullscreen too; the compositor hears it from
+        // the reservation, before the window can map.
+        if (fullscreen == StartFullscreen.APP) NativeBridge.presetActivityFullscreen(launch.id)
         val splash = runCatching { appContext.startActivity(CompositorActivity.launchIntent(appContext, launch.id)) }
             .onFailure { Log.w(TAG, "launch ${entry.id}: no splash: $it") }
             .isSuccess
@@ -263,6 +269,10 @@ object EntryLauncher {
     /** [entry]'s pointer emulation override, or null for the global setting. */
     fun pointerEmulationFor(entry: LauncherEntry): PointerEmulation? =
         PointerEmulation.fromKeyOrNull(entry.pointer)
+
+    /** How [entry]'s window starts, or null for a normal window. */
+    fun startFullscreenFor(entry: LauncherEntry): StartFullscreen? =
+        StartFullscreen.fromKeyOrNull(entry.fullscreen)
 
     /** A terminal built-in: a new tab (a plain shell for TAWC Term). Add
      *  entry is the apps pane's own (it wants the editor's result). */

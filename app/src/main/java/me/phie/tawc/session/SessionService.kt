@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.phie.tawc.MainActivity
 import me.phie.tawc.R
+import me.phie.tawc.audio.AudioStack
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.terminal.TerminalSessions
@@ -140,7 +141,12 @@ class SessionService : Service() {
         if (strayJob != null) return
         strayJob = scope.launch {
             while (true) {
-                val count = withContext(Dispatchers.IO) { countGuests() }
+                val count = withContext(Dispatchers.IO) {
+                    // The audio stack serves holds and takes none: with
+                    // none left it goes, before it could count as strays.
+                    AudioStack.stopIfIdle()
+                    countGuests()
+                }
                 // An acquire may have landed during the scan.
                 if (SessionHolds.reasons.value.isNotEmpty()) return@launch
                 // No suspension between the check and stopSelf: starts are

@@ -563,9 +563,18 @@ PACMAN_EOF
      * `inetutils` for `hostname` (shell hooks like wezterm's fall
      * back to `hostnamectl` without it, which spams systemd errors
      * in our systemd-less rootfs). `ttf-dejavu`: fontconfig ships no
-     * font, and apps like foot exit without one.
+     * font, and apps like foot exit without one. `pipewire*` and
+     * `wireplumber`: TAWC's audio stack (notes/audio.md);
+     * `pipewire-pulse` pulls in libpulse for Pulse clients like Firefox.
      * Test/dev subsystems install their own deps via
      * `scripts/run-integration-tests.sh`.
      */
-    val DEFAULT_BASE_PACKAGES: List<String> = listOf("inetutils", "ttf-dejavu")
+    val DEFAULT_BASE_PACKAGES: List<String> = listOf(
+        "inetutils",
+        "pipewire",
+        "pipewire-alsa",
+        "pipewire-pulse",
+        "ttf-dejavu",
+        "wireplumber",
+    )
 }

@@ -75,6 +75,7 @@ internal object LauncherActions {
                 EntryLauncher.graphicsFor(entry),
                 timeoutMs,
                 EntryLauncher.pointerEmulationFor(entry),
+                EntryLauncher.startFullscreenFor(entry),
             )
             ctx.out(launch.id)
             return 0
@@ -160,6 +161,7 @@ internal object LauncherActions {
                     put("env", JSONObject(e.env))
                     put("graphics", e.graphics ?: "")
                     put("pointer", e.pointer ?: "")
+                    put("fullscreen", e.fullscreen ?: "")
                     put("hidden", e.hidden)
                     put("builtin", e.builtin != null)
                 })
@@ -203,6 +205,8 @@ internal object LauncherActions {
                     return ctx.fail("set-entry-override: backend '$raw' not in this build")
                 field == "pointer" && PointerEmulation.fromKeyOrNull(raw) == null ->
                     return ctx.fail("set-entry-override: unknown mode '$raw'")
+                field == "fullscreen" && StartFullscreen.fromKeyOrNull(raw) == null ->
+                    return ctx.fail("set-entry-override: unknown fullscreen '$raw'")
                 else -> raw
             }
             return ctx.updateStore("set-entry-override", args) { it.withField(entryId, field, value) }

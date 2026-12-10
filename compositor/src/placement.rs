@@ -25,14 +25,15 @@ impl Placement {
 
     /// Scale `geometry` down to fit `host` (never up), keeping its aspect
     /// ratio, and center it. A window that fills the host exactly gets the
-    /// identity.
+    /// identity; one in the host's shape, grown for its minimum size
+    /// (`window_fit::fill_size`), is scaled down to fill it.
     pub fn fit(geometry: Rectangle<i32, Logical>, host: Size<i32, Logical>) -> Self {
         if geometry.size.w <= 0 || geometry.size.h <= 0 || host.w <= 0 || host.h <= 0 {
             return Self::IDENTITY;
         }
         let (gw, gh) = (geometry.size.w as f64, geometry.size.h as f64);
         let (hw, hh) = (host.w as f64, host.h as f64);
-        let scale = (hw / gw).min(hh / gh).min(1.0);
+        let scale = crate::window_fit::fit_scale((gw, gh), (hw, hh));
         let offset = Point::from((
             (hw - gw * scale) / 2.0 - geometry.loc.x as f64 * scale,
             (hh - gh * scale) / 2.0 - geometry.loc.y as f64 * scale,

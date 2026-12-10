@@ -49,6 +49,12 @@ static uint32_t run(const struct sock_filter *prog, size_t len,
 		case BPF_JMP | BPF_JGE | BPF_K:
 			pc += A >= in.k ? in.jt : in.jf;
 			break;
+		case BPF_JMP | BPF_JGT | BPF_K:
+			pc += A > in.k ? in.jt : in.jf;
+			break;
+		case BPF_ALU | BPF_AND | BPF_K:
+			A &= in.k;
+			break;
 		case BPF_RET | BPF_K:
 			if (steps) *steps = st;
 			if (loads_other) *loads_other = other;
@@ -58,6 +64,17 @@ static uint32_t run(const struct sock_filter *prog, size_t len,
 		}
 	}
 	return BPF_BAD;
+}
+
+static int pred_holds(const tawcroot_trap_pred *p, uint32_t v)
+{
+	switch (p->op) {
+	case TAWC_TRAP_ARG_GE:      return v >= p->k;
+	case TAWC_TRAP_ARG_EQ:      return v == p->k;
+	case TAWC_TRAP_ARG_MASK_EQ: return (v & p->k2) == p->k;
+	case TAWC_TRAP_ARG_RANGE:   return v >= p->k && v <= p->k2;
+	}
+	return 0;
 }
 
 /* The policy, stated directly. */
@@ -73,9 +90,7 @@ static uint32_t reference(const struct tawcroot_trap *t, size_t n,
 		int hit = t[i].n_preds == 0;
 		for (int j = 0; j < t[i].n_preds; j++) {
 			const tawcroot_trap_pred *p = &t[i].preds[j];
-			uint32_t v = (uint32_t)d->args[p->arg];
-			if (p->op == TAWC_TRAP_ARG_GE ? v >= p->k : v == p->k)
-				hit = 1;
+			if (pred_holds(p, (uint32_t)d->args[p->arg])) hit = 1;
 		}
 		if (!hit) return SECCOMP_RET_ALLOW;
 		return d->instruction_pointer == stub ? SECCOMP_RET_ALLOW
@@ -200,6 +215,30 @@ test(filter_registered_predicates)
 	test_int_eq(run(g_prog, (size_t)len, &d, 0, 0), SECCOMP_RET_ALLOW);
 	d.args[2] = 17;  /* SO_PEERCRED */
 	test_int_eq(run(g_prog, (size_t)len, &d, 0, 0), SECCOMP_RET_TRAP);
+	/* mmap: only fds at or above the reserved floor (V4L2 buffers);
+	 * anonymous maps pass fd -1. */
+	memset(d.args, 0, sizeof d.args);
+	d.nr = TAWC_SYS_mmap;
+	const struct { uint64_t fd; uint32_t want; } M[] = {
+		{ 3, SECCOMP_RET_ALLOW }, { 999, SECCOMP_RET_ALLOW },
+		{ 1000, SECCOMP_RET_TRAP }, { 0x7fffffff, SECCOMP_RET_TRAP },
+		{ 0xffffffffu, SECCOMP_RET_ALLOW },
+		{ 0xffffffffffffffffULL, SECCOMP_RET_ALLOW },
+		{ 0x100000000ULL | 1000, SECCOMP_RET_TRAP },
+	};
+	for (size_t i = 0; i < sizeof M / sizeof M[0]; i++) {
+		d.args[4] = M[i].fd;
+		test_int_eq(run(g_prog, (size_t)len, &d, 0, 0), M[i].want);
+	}
+	/* ioctl: every V4L2 ('V') cmd. */
+	memset(d.args, 0, sizeof d.args);
+	d.nr = TAWC_SYS_ioctl;
+	d.args[1] = 0x80685600;   /* VIDIOC_QUERYCAP */
+	test_int_eq(run(g_prog, (size_t)len, &d, 0, 0), SECCOMP_RET_TRAP);
+	d.args[1] = 0xc0585611;   /* VIDIOC_DQBUF */
+	test_int_eq(run(g_prog, (size_t)len, &d, 0, 0), SECCOMP_RET_TRAP);
+	d.args[1] = 0xc0585711;
+	test_int_eq(run(g_prog, (size_t)len, &d, 0, 0), SECCOMP_RET_ALLOW);
 }
 
 test(filter_x32_numbers_are_enosys)
@@ -228,8 +267,11 @@ test(filter_predicates)
 		{ .nr = 55, .n_preds = 2,
 		  .preds = { { TAWC_TRAP_ARG_EQ, 2, 17 },
 			     { TAWC_TRAP_ARG_EQ, 1, 4 } } },
+		{ .nr = 60, .n_preds = 2,
+		  .preds = { { TAWC_TRAP_ARG_MASK_EQ, 1, 0x5600, 0xff00 },
+			     { TAWC_TRAP_ARG_RANGE, 4, 1000, 0x7fffffff } } },
 	};
-	long len = build(t, 2, AUDIT_ARCH_X86_64);
+	long len = build(t, 3, AUDIT_ARCH_X86_64);
 	struct seccomp_data d = { .nr = 3, .arch = AUDIT_ARCH_X86_64,
 				  .instruction_pointer = STUB + 2 };
 	const struct { int nr; int arg; uint64_t v; uint32_t want; } T[] = {
@@ -242,6 +284,17 @@ test(filter_predicates)
 		{ 55, 1, 4, SECCOMP_RET_TRAP },
 		{ 55, 2, 4, SECCOMP_RET_ALLOW },
 		{ 55, 0, 17, SECCOMP_RET_ALLOW },
+		{ 60, 1, 0x5600, SECCOMP_RET_TRAP },
+		{ 60, 1, 0xc0585611, SECCOMP_RET_TRAP },
+		{ 60, 1, 0x100005601ULL, SECCOMP_RET_TRAP },
+		{ 60, 1, 0x5500, SECCOMP_RET_ALLOW },
+		{ 60, 1, 0x56, SECCOMP_RET_ALLOW },
+		{ 60, 4, 999, SECCOMP_RET_ALLOW },
+		{ 60, 4, 1000, SECCOMP_RET_TRAP },
+		{ 60, 4, 0x7fffffff, SECCOMP_RET_TRAP },
+		{ 60, 4, 0x80000000u, SECCOMP_RET_ALLOW },
+		{ 60, 4, 0xffffffffu, SECCOMP_RET_ALLOW },
+		{ 60, 0, 1000, SECCOMP_RET_ALLOW },
 	};
 	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
 		d.nr = T[i].nr;
@@ -297,9 +350,10 @@ test(filter_builder_rejects_bad_input)
 	test_int_eq(build(many, 3000, AUDIT_ARCH_X86_64), -7);
 }
 
-/* ioctl traps exactly for the handler's commands (low word only, like
- * the kernel's unsigned int cmd), and narrowing it changed nothing
- * for any other syscall: same verdicts as with ioctl unconditional. */
+/* ioctl traps exactly for the handler's commands and the V4L2 ('V')
+ * type (low word only, like the kernel's unsigned int cmd), and
+ * narrowing it changed nothing for any other syscall: same verdicts as
+ * with ioctl unconditional. */
 test(filter_ioctl_traps_only_handled_cmds)
 {
 	static struct tawcroot_trap t[TAWCROOT_DISPATCH_MAX];
@@ -330,8 +384,9 @@ test(filter_ioctl_traps_only_handled_cmds)
 			int listed = 0;
 			for (size_t k = 0; k < nc; k++) listed |= cmds[k] == c;
 			uint32_t r = run(g_prog, (size_t)len, &d, 0, 0);
-			uint32_t want = listed ? SECCOMP_RET_TRAP
-					       : SECCOMP_RET_ALLOW;
+			int v4l2 = (c & 0xff00) == 0x5600;
+			uint32_t want = listed || v4l2 ? SECCOMP_RET_TRAP
+						       : SECCOMP_RET_ALLOW;
 			test_int_eq(r, want);
 			hits += listed;
 		}

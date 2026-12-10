@@ -10,12 +10,19 @@
 #include <linux/filter.h>
 
 /* A trap that only applies to some argument values: it holds when the
- * low 32 bits of args[arg] are >= k (GE) or == k (EQ). */
-enum { TAWC_TRAP_ARG_GE = 1, TAWC_TRAP_ARG_EQ };
+ * low 32 bits v of args[arg] satisfy v >= k (GE), v == k (EQ),
+ * (v & k2) == k (MASK_EQ) or k <= v <= k2 (RANGE). */
+enum {
+	TAWC_TRAP_ARG_GE = 1,
+	TAWC_TRAP_ARG_EQ,
+	TAWC_TRAP_ARG_MASK_EQ,
+	TAWC_TRAP_ARG_RANGE,
+};
 typedef struct {
 	uint8_t  op;
 	uint8_t  arg;
 	uint32_t k;
+	uint32_t k2;
 } tawcroot_trap_pred;
 
 #define TAWCROOT_TRAP_PREDS 12
