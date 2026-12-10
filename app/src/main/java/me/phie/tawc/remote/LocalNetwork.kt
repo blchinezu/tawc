@@ -15,7 +15,9 @@ import java.net.NetworkInterface
 object LocalNetwork {
     const val PORT = 2222
 
-    fun addresses(context: Context): List<String> {
+    /** [distroId]: leave out TAWC's addresses in ZeroTier networks not linked to it. */
+    fun addresses(context: Context, distroId: String? = null): List<String> {
+        val foreign = distroId?.let { me.phie.tawc.zerotier.ZeroTier.foreignAddresses(it) }.orEmpty()
         val cm = context.getSystemService(ConnectivityManager::class.java)
         @Suppress("DEPRECATION")
         val cellular = try {
@@ -38,7 +40,7 @@ object LocalNetwork {
             .filter { it.name !in cellular && CELLULAR_PREFIXES.none { p -> it.name.startsWith(p) } }
             .flatMap { it.inetAddresses.toList() }
             .filterIsInstance<Inet4Address>()
-            .filter { it.isSiteLocalAddress }
+            .filter { it.isSiteLocalAddress && it.hostAddress !in foreign }
             .map { "${it.hostAddress}:$PORT" }
             .distinct()
     }

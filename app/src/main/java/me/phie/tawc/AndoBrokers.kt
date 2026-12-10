@@ -43,7 +43,9 @@ object AndoBrokers {
         for (inst in store.list()) {
             // Read enablement off the already-parsed record (plus the
             // test override) rather than re-loading metadata per id.
-            if (!store.andoEnabled(inst)) {
+            // Off too while a "Route all traffic" network blocks it
+            // (ando commands run outside tawcroot's network policy).
+            if (!store.andoEnabled(inst) || me.phie.tawc.zerotier.ZeroTier.andoBlockedBy(inst.id) != null) {
                 // The native sync only unlinks sockets it starts or
                 // stops, so a node left by an unclean app shutdown
                 // would sit forever once the distro is disabled — and

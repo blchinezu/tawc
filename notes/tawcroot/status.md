@@ -63,6 +63,10 @@ Real gaps, not deliberate choices. The bigger ones have issue files:
   `SECCOMP_RET_KILL_PROCESS` (4.14) degrades to kill-thread, only on the
   arch-mismatch path. No such device is available.
 
+## ZeroTier network policy
+
+`src/net_policy.c` enforces TAWC's per-distro ZeroTier policy (`<appData>/distros/<id>/netpolicy`, format in `include/net_policy.h`, design in [../zerotier.md](../zerotier.md)): at inet `connect`, addressed `sendto`/`sendmsg`/`sendmmsg` (`sendmmsg` is trapped only for this) and `accept`, it refuses, ties to the tunnel interface (`SO_BINDTOIFINDEX`) and binds the source, or protects from the VPN via netd's `fwmarkd`; rtnetlink replies are filtered for route-all distros. No file, no effect beyond one failed `openat` per such call. Unit tests: `tests/unit/test_net_policy.c`.
+
 ## Accepted syscall-fidelity divergences
 
 Deliberate departures from kernel semantics, each judged not worth the

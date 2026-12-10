@@ -183,6 +183,16 @@ object NativeBridge {
     /** The launched program's session id (0: unknown), or that it exited. */
     external fun nativeUpdateLaunch(launchId: String, sid: Int, exited: Boolean)
 
+    // --- Linux notification taps (me.phie.tawc.notify.LinuxNotifications) ---
+
+    /** An activation token for a tap on a notification from process [pid]
+     *  (0: unknown), or null if no compositor answered. Blocks up to 1 s. */
+    external fun nativeNotificationToken(pid: Int): String?
+
+    /** The tap's grace period is over: front [token]'s sender's newest
+     *  window unless the app used the token. */
+    external fun nativeNotificationFallback(token: String)
+
     /** Drop the reservation: the splash is gone. */
     external fun nativeReleaseLaunchHost(launchId: String)
 
@@ -377,6 +387,20 @@ object NativeBridge {
 
     /** Agent status JSON; `{"state":"stopped"}` if nothing ever ran. */
     external fun nativeRemoteStatus(): String
+
+    // Embedded ZeroTier node (plans/zerotier.md). Inert until
+    // nativeZtStart; [onZtChanged] reports status changes.
+    /** Null when running, else why not. */
+    external fun nativeZtStart(stateDir: String): String?
+    external fun nativeZtStop()
+    external fun nativeZtJoin(networkId: String)
+    external fun nativeZtLeave(networkId: String)
+    /** [fd] is detached from its ParcelFileDescriptor: the node owns it.
+     *  Ids are comma-separated; [routeAllIds] those routing all traffic. */
+    external fun nativeZtSetTunnel(fd: Int, networkIds: String, routeAllIds: String): Int
+    external fun nativeZtClearTunnel()
+    external fun nativeZtSockets(): IntArray
+    external fun nativeZtStatus(): String
 
     // --- Reverse JNI: Compositor → Android (called from compositor thread) ---
 
@@ -648,6 +672,13 @@ object NativeBridge {
     @JvmStatic
     fun onRemoteEvent(json: String) {
         me.phie.tawc.remote.RemoteSession.onNativeEvent(json)
+    }
+
+    /** From the ZeroTier thread when the node's status changed. Must not
+     *  call [nativeZtStop] synchronously (it joins that thread). */
+    @JvmStatic
+    fun onZtChanged() {
+        me.phie.tawc.zerotier.ZeroTier.onNativeChanged()
     }
 
     /** Called from the compositor thread as its very last act. */

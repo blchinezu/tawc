@@ -43,6 +43,9 @@ resvg = { version = "0.48", default-features = false, features = ["svgz"] }
 # Remote access (sshyeet relay client + embedded sshd). Inert until
 # nativeRemoteStart; see notes/remote-access.md.
 tawc_remote = { path = "../remote" }
+# Embedded ZeroTier node (ZeroTierOne core from deps/ZeroTierOne). Inert
+# until nativeZtStart; see plans/zerotier.md.
+tawc_zerotier = { path = "../zerotier" }
 
 # gfxstream-bridge: kumquat server runs as a thread of the compositor
 # process. See notes/gfxstream-bridge.md "Kumquat in-process". The

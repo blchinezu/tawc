@@ -52,6 +52,8 @@ Remote access (`remote/`, [remote-access.md](remote-access.md)) added
 `licenses/rfc1751.txt`. Its `sftp-server` is OpenSSH (BSD-style
 `LICENCE`, from `deps/openssh-portable`).
 
+The embedded ZeroTier node (`zerotier/`, [zerotier.md](zerotier.md)) statically links the ZeroTierOne core from `deps/ZeroTierOne` (`node/`, `osdep/OSUtils`, MPL-2.0 per its `LICENSE.txt`, GPL-compatible) plus the header-only prometheus-cpp-lite (MIT) it includes; nothing from its `nonfree/` directory is built. libc++ is linked statically for it (Apache-2.0 with LLVM exceptions).
+
 ## How the obligations are met
 
 | Obligation | Where |

@@ -70,7 +70,8 @@ default), the notification's Exit, or the distro's uninstall.
   go nowhere but tests; the screen shows only the connection count. The
   debug broker's `remote-status` is the only other place the secret
   appears.
-- Forwarding is always on, since a login can do the same from the shell
+- ZeroTier: for a distro linked to a "Route all traffic" network ([zerotier.md](zerotier.md)), relay mode is refused and forwarding is off (`"forwarding": false` in the start request; `-L`/`-W` are rejected as administratively prohibited, `-R` refused), because both dial from the app process, outside the tunnel.
+- Otherwise forwarding is always on, since a login can do the same from the shell
   (the distro shares the app's network namespace): `-L`/`-W` dial from
   the app process; `-R` listens on loopback only — `localhost`,
   `127.0.0.1`, `::1`; a wildcard (`*`, `""`, `0.0.0.0`) or another

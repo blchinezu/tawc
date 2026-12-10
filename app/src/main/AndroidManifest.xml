@@ -140,6 +140,29 @@
             android:exported="false"
             android:label="@string/title_distro_info" />
 
+        <!-- ZeroTier networks (plans/zerotier.md): the screen, the start
+             gate's connect dialog, and the tunnel. -->
+        <activity
+            android:name=".zerotier.ZeroTierActivity"
+            android:exported="false"
+            android:label="@string/zt_title" />
+
+        <activity
+            android:name=".zerotier.ZtConnectActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true" />
+
+        <service
+            android:name=".zerotier.ZtVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".remote.RemoteAccessActivity"
             android:exported="false"
@@ -240,6 +263,20 @@
             android:noHistory="true"
             android:excludeFromRecents="true"
             android:taskAffinity="" />
+
+        <!-- Linux notifications (notes/notifications.md): the tap
+             trampoline stays visible while the app raises its window. -->
+        <activity
+            android:name=".notify.NotificationTapActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
+
+        <receiver
+            android:name=".notify.NotificationDismissReceiver"
+            android:exported="false" />
 
         <service
             android:name=".install.InstallationService"

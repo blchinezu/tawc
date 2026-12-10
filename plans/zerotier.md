@@ -1,6 +1,6 @@
 # ZeroTier networks in TAWC
 
-Status: behaviour agreed with the user on 2026-12-10, nothing implemented. Android and kernel facts below were checked against AOSP `main` and Linux v5.15 on 2026-12-10; re-check the ones marked "verify on the phone" before relying on them.
+Status: behaviour agreed with the user on 2026-12-10. All three releases are built (see [notes/zerotier.md](../notes/zerotier.md)); delete this plan once they're checked on the phone. Changes from this plan found while building: Android can't add addresses to a running VPN, so connecting another network while a route-all distro runs drops its open connections once; tawcroot ties sockets at connect/send time rather than at socket(), so loopback keeps working. Android and kernel facts below were checked against AOSP `main` and Linux v5.15 on 2026-12-10; re-check the ones marked "verify on the phone" before relying on them.
 
 ## Goal
 

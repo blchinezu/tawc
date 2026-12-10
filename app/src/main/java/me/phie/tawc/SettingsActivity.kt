@@ -123,6 +123,14 @@ class SettingsActivity : AppCompatActivity() {
             verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
         )
         column.addView(
+            buildSectionCard(getString(R.string.settings_notifications), buildNotificationSettings()),
+            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
+        )
+        column.addView(
+            buildSectionCard(getString(R.string.zt_title), buildZeroTierSettings()),
+            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
+        )
+        column.addView(
             buildSectionCard(getString(R.string.settings_compatibility), buildCompatibilitySettings()),
             verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
         )
@@ -304,6 +312,74 @@ class SettingsActivity : AppCompatActivity() {
                 { Settings.audioInputDevice }, { Settings.audioInputDevice = it }),
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT),
         )
+        return column
+    }
+
+    /** ZeroTier networks for distros (plans/zerotier.md): a summary and the way in. */
+    private fun buildZeroTierSettings(): android.view.View {
+        val cardPad = (12 * resources.displayMetrics.density).toInt()
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val nets = me.phie.tawc.zerotier.ZeroTier.state.value.networks
+        column.addView(TextView(this).apply {
+            text = if (nets.isEmpty()) {
+                getString(R.string.zt_settings_none)
+            } else {
+                resources.getQuantityString(R.plurals.zt_settings_count, nets.size, nets.size, nets.joinToString { it.label })
+            }
+            textSize = 14f
+            setPadding(0, cardPad / 2, 0, cardPad / 2)
+        })
+        column.addView(tonalButton(getString(R.string.zt_settings_open)) {
+            startActivity(me.phie.tawc.zerotier.ZeroTierActivity.intent(this))
+        })
+        return column
+    }
+
+    /**
+     * Linux app notifications in Android (notes/notifications.md): on/off,
+     * keeping them after the distro stops, and Android's per-app channels.
+     */
+    private fun buildNotificationSettings(): android.view.View {
+        val cardPad = (12 * resources.displayMetrics.density).toInt()
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun check(textRes: Int, detailRes: Int, value: Boolean, onChange: (Boolean) -> Unit) {
+            column.addView(
+                CheckBox(this).apply {
+                    text = getString(textRes)
+                    textSize = 15f
+                    isChecked = value
+                    setPadding(0, cardPad / 2, 0, 0)
+                    setOnCheckedChangeListener { _, checked -> onChange(checked) }
+                },
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+            )
+            column.addView(
+                TextView(this).apply {
+                    text = getString(detailRes)
+                    textSize = 13f
+                    alpha = 0.7f
+                    setPadding(0, 0, 0, cardPad / 2)
+                },
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+            )
+        }
+        check(R.string.settings_notifications_enabled, R.string.settings_notifications_detail, Settings.linuxNotifications) {
+            Settings.linuxNotifications = it
+            if (!it) {
+                me.phie.tawc.notify.SessionBus.stopAll()
+                me.phie.tawc.notify.LinuxNotifications.cancelAll()
+            }
+        }
+        check(R.string.settings_notifications_keep, R.string.settings_notifications_keep_detail, Settings.keepLinuxNotifications) {
+            Settings.keepLinuxNotifications = it
+            if (!it) me.phie.tawc.notify.LinuxNotifications.dropOrphans()
+        }
+        column.addView(tonalButton(getString(R.string.settings_notifications_per_app)) {
+            startActivity(
+                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName),
+            )
+        })
         return column
     }
 

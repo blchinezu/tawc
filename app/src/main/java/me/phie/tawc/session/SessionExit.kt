@@ -30,8 +30,10 @@ internal object SessionExit {
         // (or the detached client drops the entry) and releases the hold.
         for (session in TerminalSessions.all()) session.kill()
         RemoteSession.stop()
+        me.phie.tawc.zerotier.ZeroTier.disconnectAll(context.getString(me.phie.tawc.R.string.zt_why_exit))
         CompositorService.stop()
         AudioStack.stopAll()
+        me.phie.tawc.notify.SessionBus.stopAll()
         val app = context.applicationContext
         // Rescans stop once anything new takes a hold: whatever the user
         // starts right after Exit must not be caught by a later pass.

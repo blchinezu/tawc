@@ -42,7 +42,10 @@ class TawcApplication : Application() {
         OperationsNotificationCenter.start(this)
         // Before anything can spawn into a rootfs.
         SessionService.install(this)
+        me.phie.tawc.zerotier.ZeroTier.init(this)
         AudioStack.init(this)
+        me.phie.tawc.notify.SessionBus.init(this)
+        me.phie.tawc.notify.LinuxNotifications.init(this)
         thread(name = "tawc-startup", isDaemon = true) {
             // Production ando broker (run Android commands from rootfs
             // guests; notes/ando.md). Per-distro: one listener per

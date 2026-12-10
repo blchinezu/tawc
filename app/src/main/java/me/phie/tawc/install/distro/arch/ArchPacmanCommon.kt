@@ -566,11 +566,15 @@ PACMAN_EOF
      * font, and apps like foot exit without one. `pipewire*` and
      * `wireplumber`: TAWC's audio stack (notes/audio.md);
      * `pipewire-pulse` pulls in libpulse for Pulse clients like Firefox.
+     * `dbus` (dbus-daemon) and `libnotify`: the session bus and the
+     * library Firefox posts notifications with (notes/notifications.md).
      * Test/dev subsystems install their own deps via
      * `scripts/run-integration-tests.sh`.
      */
     val DEFAULT_BASE_PACKAGES: List<String> = listOf(
+        "dbus",
         "inetutils",
+        "libnotify",
         "pipewire",
         "pipewire-alsa",
         "pipewire-pulse",

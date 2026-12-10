@@ -15,6 +15,8 @@ name, install path (`/usr/local/bin/ando`), and flag surface are a
 public CLI contract users script against — treat as frozen post-release
 (see *Frozen identifiers* in notes/installation.md).
 
+**ZeroTier:** a distro linked to a "Route all traffic" network with "Block ando in linked distros" on (the default) has ando off whatever its own setting, and the switch is greyed: ando commands are plain Android processes outside tawcroot's network policy ([zerotier.md](zerotier.md)).
+
 **Per-distro, on for new installs.** ando is a per-install setting
 ([Installation.andoEnabled], field default `false`; absent in legacy
 metadata → `false`, so upgrades lose ando until re-enabled — fail-closed).

@@ -51,7 +51,11 @@ fun AppCompatActivity.showRunCommandDialog(installation: Installation) {
         .setNegativeButton(getString(R.string.action_cancel), null)
         .setPositiveButton(getString(R.string.action_run)) { _, _ ->
             val cmd = input.text.toString().trim()
-            if (cmd.isNotEmpty()) RunCommandOp.start(this, installation, cmd)
+            if (cmd.isNotEmpty()) {
+                me.phie.tawc.zerotier.ZtGate.runWhenConnected(this, installation.id) {
+                    RunCommandOp.start(this, installation, cmd)
+                }
+            }
         }
         .show()
     dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)

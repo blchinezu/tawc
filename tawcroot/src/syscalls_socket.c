@@ -60,6 +60,7 @@
 #include "path.h"
 #include "path_scratch.h"
 #include "raw_sys.h"
+#include "net_policy.h"
 #include "rtnl_emu.h"
 #include "syscalls_socket.h"
 #include "sysnr.h"
@@ -507,6 +508,9 @@ static long handle_bind(const tawcroot_syscall_args *args, ucontext_t *uc)
 static long handle_connect(const tawcroot_syscall_args *args, ucontext_t *uc)
 {
 	(void)uc;
+	long np = tawcroot_netpol_dest((int)args->a,
+				       (const void *)(uintptr_t)args->b, args->c);
+	if (np < 0) return np;
 	long rv = do_translate_unix_addr(TAWC_SYS_connect, args);
 	if (rv < 0 && guest_family(args->b, args->c) == AF_NETLINK_FAMILY &&
 	    tawcroot_stub_fd_is(TAWC_STUB_RTNL, (int)args->a))
@@ -562,6 +566,12 @@ static long sendto_native(const tawcroot_syscall_args *args)
 static long handle_sendto(const tawcroot_syscall_args *args, ucontext_t *uc)
 {
 	(void)uc;
+	if (args->e) {
+		long np = tawcroot_netpol_dest((int)args->a,
+					       (const void *)(uintptr_t)args->e,
+					       (long)(int)args->f);
+		if (np < 0) return np;
+	}
 	long rv = sendto_native(args);
 	if (rv >= 0) return rv;
 	struct tawc_rtnl_iov iov = { args->b, args->c };
@@ -601,6 +611,11 @@ static long sendmsg_native(const tawcroot_syscall_args *args)
 		return TAWC_RAW(TAWC_SYS_sendmsg, args->a, args->b, args->c,
 				0, 0, 0);
 	}
+	/* Here, not in handle_sendmsg: only addressed sends pay for it. */
+	long np = tawcroot_netpol_dest((int)args->a,
+				       (const void *)(uintptr_t)mh.msg_name,
+				       (long)(int)mh.msg_namelen);
+	if (np < 0) return np;
 	struct tawc_sockaddr_un un_out;
 	long new_addrlen;
 	int close_fd;
@@ -620,6 +635,26 @@ static long sendmsg_native(const tawcroot_syscall_args *args)
 			   0, 0, 0);
 	if (close_fd >= 0) tawc_close(close_fd);
 	return rv;
+}
+
+static long netpol_msghdr(int fd, const void *gmsg);
+
+/* sendmmsg(fd, mmsghdr*, vlen, flags): trapped only for the net policy
+ * (an unconnected UDP socket can address every message); each
+ * message's destination is checked, then the call goes through as is.
+ * struct mmsghdr is a msghdr plus a 4-byte length, padded to 64. */
+static long handle_sendmmsg(const tawcroot_syscall_args *args, ucontext_t *uc)
+{
+	(void)uc;
+	uint64_t vlen = (uint64_t)(uint32_t)args->c;
+	if (vlen > 1024) vlen = 1024;  /* UIO_MAXIOV, the kernel's cap */
+	for (uint64_t i = 0; args->b && i < vlen; i++) {
+		const char *m = (const char *)(uintptr_t)args->b + i * 64;
+		long np = netpol_msghdr((int)args->a, m);
+		if (np < 0) return np;
+	}
+	return TAWC_RAW(TAWC_SYS_sendmmsg, args->a, args->b, args->c, args->d,
+			0, 0);
 }
 
 /* struct ucred mirror (SO_PEERCRED out-value, SCM_CREDENTIALS data):
@@ -700,6 +735,17 @@ static int sendmsg_with_real_creds(const tawcroot_syscall_args *args,
 	retry.b = (long)(uintptr_t)&mh;
 	*out = sendmsg_native(&retry);
 	return 1;
+}
+
+/* The destination in a guest msghdr, checked against the net policy. */
+static long netpol_msghdr(int fd, const void *gmsg)
+{
+	if (!gmsg) return 0;
+	struct tawc_msghdr mh;
+	if (tawc_copy_from_guest(&mh, sizeof mh, gmsg) != 0) return TAWC_EFAULT;
+	if (!mh.msg_name || !mh.msg_namelen) return 0;
+	return tawcroot_netpol_dest(fd, (const void *)(uintptr_t)mh.msg_name,
+				    (long)(int)mh.msg_namelen);
 }
 
 static long handle_sendmsg(const tawcroot_syscall_args *args, ucontext_t *uc)
@@ -844,11 +890,20 @@ static long handle_getpeername(const tawcroot_syscall_args *args,
  * The peer address out-param is reverse-translated like getpeername:
  * an AF_UNIX peer that bound a filesystem path would otherwise hand the
  * accepting server the HOST sun_path. */
+/* A route-all distro's server only takes connections through loopback
+ * and its ZeroTier networks (net_policy.h); others are dropped as an
+ * aborted connection, which accept loops retry past. */
+static long accepted(long rv)
+{
+	if (rv >= 0 && tawcroot_netpol_accepted((int)rv)) return TAWC_ECONNABORTED;
+	return rv;
+}
+
 static long handle_accept(const tawcroot_syscall_args *args, ucontext_t *uc)
 {
 	(void)uc;
-	return getname_with_reverse(TAWC_SYS_accept4, args->a,
-				    args->b, args->c, 0);
+	return accepted(getname_with_reverse(TAWC_SYS_accept4, args->a,
+					     args->b, args->c, 0));
 }
 
 /* accept4 carries flags in arg d; route through the same reverse-
@@ -858,8 +913,8 @@ static long handle_accept(const tawcroot_syscall_args *args, ucontext_t *uc)
 static long handle_accept4(const tawcroot_syscall_args *args, ucontext_t *uc)
 {
 	(void)uc;
-	return getname_with_reverse(TAWC_SYS_accept4, args->a,
-				    args->b, args->c, args->d);
+	return accepted(getname_with_reverse(TAWC_SYS_accept4, args->a,
+					     args->b, args->c, args->d));
 }
 
 /* getsockopt(SOL_SOCKET, SO_PEERCRED) hands back KERNEL credentials,
@@ -971,6 +1026,7 @@ void tawcroot_socket_register(void)
 	tawcroot_dispatch_install(TAWC_SYS_accept4,     handle_accept4);
 	tawcroot_dispatch_install(TAWC_SYS_sendto,      handle_sendto);
 	tawcroot_dispatch_install(TAWC_SYS_sendmsg,     handle_sendmsg);
+	tawcroot_dispatch_install(TAWC_SYS_sendmmsg,    handle_sendmmsg);
 	tawcroot_dispatch_install(TAWC_SYS_getsockname, handle_getsockname);
 	tawcroot_dispatch_install(TAWC_SYS_getpeername, handle_getpeername);
 	tawcroot_dispatch_install(TAWC_SYS_getsockopt,  handle_getsockopt);

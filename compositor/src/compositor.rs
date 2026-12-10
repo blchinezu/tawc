@@ -238,6 +238,8 @@ pub struct TawcState {
     /// Hosts reserved by launcher taps, waiting for their window
     /// (launch.rs). Oldest first.
     pub pending_launches: Vec<crate::launch::PendingLaunch>,
+    /// Unused activation tokens of Linux notification taps (notify.rs).
+    pub notification_tokens: Vec<crate::notify::NotificationToken>,
     /// Matched launch hosts whose splash hides on their first frame with
     /// content.
     pub launch_first_frame: HashSet<ActivityId>,
@@ -462,6 +464,7 @@ impl TawcState {
             app_metadata_cache: HashMap::new(),
             pending_activity_spawns: Vec::new(),
             pending_launches: Vec::new(),
+            notification_tokens: Vec::new(),
             launch_first_frame: HashSet::new(),
             xdg_activation_state,
             // Phase 5: default to multi-window. Each non-child toplevel
@@ -1407,6 +1410,17 @@ impl XdgActivationHandler for TawcState {
             return;
         }
         self.xdg_activation_state.remove_token(&token);
+        // A notification tap's token: the user just tapped, on TAWC's
+        // visible tap trampoline, so the window comes to the front.
+        if self.take_notification_token(&token) {
+            if let Some(host) = self.desktop.host_for_surface(&surface) {
+                if self.desktop.foreground_host() != Some(&host) && self.hosts.contains_key(&host) {
+                    info!("notification: the app raised its window on {}", host);
+                    crate::activate_activity_from_native(&host);
+                }
+            }
+            return;
+        }
         // Otherwise the usual meaning: bring the window to the front, but
         // only on behalf of a client the user is looking at.
         let foreground = self.desktop.foreground_host().cloned();

@@ -150,6 +150,10 @@ internal class DistroHome(
     /** New tab running [command] (null: a plain shell), selected. */
     fun openTerminal(command: TerminalPane.CommandTab? = null) {
         val pane = terminal ?: return
+        if (!me.phie.tawc.zerotier.ZeroTier.isReady(installId)) {
+            me.phie.tawc.zerotier.ZtGate.runWhenConnected(activity, installId) { openTerminal(command) }
+            return
+        }
         val session = pane.spawn(command) ?: return // toast shown
         TerminalSessions.add(installId, session)
         val index = sessions().size - 1

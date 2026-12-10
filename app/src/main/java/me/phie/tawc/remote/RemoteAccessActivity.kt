@@ -258,9 +258,19 @@ class RemoteAccessActivity : AppCompatActivity() {
 
     private fun start() {
         if (starting) return
+        if (!me.phie.tawc.zerotier.ZeroTier.isReady(installId)) {
+            me.phie.tawc.zerotier.ZtGate.runWhenConnected(this, installId) { start() }
+            return
+        }
+        val mode = Settings.remoteMode
+        me.phie.tawc.zerotier.ZeroTier.routeAllNetworkFor(installId)?.let { net ->
+            if (mode == Settings.REMOTE_MODE_RELAY) {
+                Toast.makeText(this, getString(R.string.zt_remote_relay_refused, net.label), Toast.LENGTH_LONG).show()
+                return
+            }
+        }
         starting = true
         val idle = if (Settings.remoteIdleClose) Settings.REMOTE_IDLE_SECONDS else 0L
-        val mode = Settings.remoteMode
         val relay = Settings.remoteRelay.trim().ifEmpty { Settings.DEFAULT_REMOTE_RELAY }
         val loginKey = Settings.remoteLogin
         val keyUser = Settings.remoteKeyUser
@@ -273,7 +283,7 @@ class RemoteAccessActivity : AppCompatActivity() {
                     val transport = if (mode == Settings.REMOTE_MODE_RELAY) {
                         RemoteSession.Transport.Relay(relay)
                     } else {
-                        val addrs = LocalNetwork.addresses(applicationContext)
+                        val addrs = LocalNetwork.addresses(applicationContext, installId)
                         if (addrs.isEmpty()) throw IOException(getString(R.string.remote_no_local_network))
                         RemoteSession.Transport.Local(addrs)
                     }

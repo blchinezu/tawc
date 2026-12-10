@@ -213,6 +213,12 @@ pub enum SurfaceEvent {
     UpdateLaunch { launch_id: ActivityId, sid: Option<i32>, exited: bool },
     /// The launch's splash Activity is gone.
     ReleaseLaunch { launch_id: ActivityId },
+    /// A Linux notification from process `pid` was tapped: answer an
+    /// activation token for the app.
+    NotificationToken { pid: i32, response: mpsc::Sender<String> },
+    /// The tap's grace period is over: front the sender's window unless
+    /// the token was used.
+    NotificationFallback { token: String },
     /// Test hook: ask every attached client window to close.
     CloseAllClientsForTest { response: mpsc::Sender<usize> },
 }

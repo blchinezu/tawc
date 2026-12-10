@@ -12,6 +12,7 @@ import me.phie.tawc.install.InstallationMethod
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.MethodRunHelper
 import me.phie.tawc.session.SessionHolds
+import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessScanner
 import java.io.File
 import java.util.concurrent.Executors
@@ -119,6 +120,7 @@ internal object AudioStack {
         }
         runCatching { proc.outputStream.close() }
         val r = Running(rootfs, proc, MethodRunHelper.pidOf(proc))
+        GuestServices.add(r.pid)
         running = r
         thread(name = "tawc-audio-log", isDaemon = true) {
             runCatching {
@@ -130,6 +132,7 @@ internal object AudioStack {
     }
 
     private fun onExited(r: Running, code: Int) {
+        GuestServices.remove(r.pid)
         if (code == EXIT_NOT_INSTALLED) {
             notInstalledAt[r.rootfs] = SystemClock.uptimeMillis()
             Log.i(TAG, "audio: no sound for this distro until it has pipewire-pulse and wireplumber")
@@ -151,6 +154,7 @@ internal object AudioStack {
             r.proc.waitFor(1, TimeUnit.SECONDS)
         }
         AudioBridge.stop()
+        GuestServices.remove(r.pid)
         Log.i(TAG, "audio: stack stopped")
     }
 

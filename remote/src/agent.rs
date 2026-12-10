@@ -54,6 +54,9 @@ pub struct Config {
     /// Goes into the SSH server version string.
     pub version: String,
     pub launcher: Arc<dyn Launcher>,
+    /// `-L`/`-W`/`-R` forwarding allowed (off for a distro routing all
+    /// traffic through ZeroTier: forwards dial from the app process).
+    pub forwarding: bool,
     pub events: Sink,
 }
 
@@ -86,6 +89,12 @@ pub struct StartRequest {
     pub agent: String,
     pub version: String,
     pub envelope: crate::spawn::Envelope,
+    #[serde(default = "default_true")]
+    pub forwarding: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Config {
@@ -118,6 +127,7 @@ impl Config {
             agent: r.agent,
             version: r.version,
             launcher: Arc::new(r.envelope),
+            forwarding: r.forwarding,
             events,
         })
     }
@@ -247,7 +257,7 @@ impl Agent {
                     policy.clone(),
                     cfg.launcher.clone(),
                     events.clone(),
-                ));
+                ).with_forwarding(cfg.forwarding));
                 *s2.server.lock().unwrap() = Some(server.clone());
                 let mut run = Run {
                     url,

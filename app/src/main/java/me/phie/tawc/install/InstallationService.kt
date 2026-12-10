@@ -1277,6 +1277,9 @@ class InstallationService : Service() {
 
         fun startUninstall(context: Context, id: String) {
             me.phie.tawc.remote.RemoteSession.stopFor(id)
+            me.phie.tawc.zerotier.ZeroTier.forgetDistro(id)
+            me.phie.tawc.notify.SessionBus.forget(id)
+            me.phie.tawc.notify.LinuxNotifications.forgetDistro(id)
             val i = Intent(context, InstallationService::class.java)
                 .setAction(ACTION_UNINSTALL)
                 .putExtra(EXTRA_ID, id)

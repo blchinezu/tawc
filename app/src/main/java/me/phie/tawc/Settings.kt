@@ -40,6 +40,8 @@ object Settings {
     private const val KEY_MIC_ENABLED = "mic_enabled"
     private const val KEY_AUDIO_INPUT_DEVICE = "audio_input_device"
     private const val KEY_CAMERA_ENABLED = "camera_enabled"
+    private const val KEY_LINUX_NOTIFICATIONS = "linux_notifications"
+    private const val KEY_KEEP_LINUX_NOTIFICATIONS = "keep_linux_notifications"
 
     const val MIN_OUTPUT_SCALE = 0.5f
     const val MAX_OUTPUT_SCALE = 4.0f
@@ -78,6 +80,8 @@ object Settings {
         var micEnabled: Boolean
         var audioInputDevice: String
         var cameraEnabled: Boolean
+        var linuxNotifications: Boolean
+        var keepLinuxNotifications: Boolean
     }
 
     private class SharedPreferencesStore(private val prefs: SharedPreferences) : Store {
@@ -202,6 +206,18 @@ object Settings {
             set(value) {
                 prefs.edit { putBoolean(KEY_CAMERA_ENABLED, value) }
             }
+
+        override var linuxNotifications: Boolean
+            get() = prefs.getBoolean(KEY_LINUX_NOTIFICATIONS, true)
+            set(value) {
+                prefs.edit { putBoolean(KEY_LINUX_NOTIFICATIONS, value) }
+            }
+
+        override var keepLinuxNotifications: Boolean
+            get() = prefs.getBoolean(KEY_KEEP_LINUX_NOTIFICATIONS, false)
+            set(value) {
+                prefs.edit { putBoolean(KEY_KEEP_LINUX_NOTIFICATIONS, value) }
+            }
     }
 
     private class TestStore : Store {
@@ -229,6 +245,9 @@ object Settings {
         @Volatile override var micEnabled: Boolean = false
         @Volatile override var audioInputDevice: String = ""
         @Volatile override var cameraEnabled: Boolean = false
+        // Off in tests, like audio: the session bus is an extra guest process.
+        @Volatile override var linuxNotifications: Boolean = false
+        @Volatile override var keepLinuxNotifications: Boolean = false
     }
 
     @Volatile private var store: Store? = null
@@ -377,6 +396,19 @@ object Settings {
     var cameraEnabled: Boolean
         get() = requireStore().cameraEnabled
         set(value) { requireStore().cameraEnabled = value }
+
+    /**
+     * Run a session bus per distro and show its apps' notifications in
+     * Android (notes/notifications.md).
+     */
+    var linuxNotifications: Boolean
+        get() = requireStore().linuxNotifications
+        set(value) { requireStore().linuxNotifications = value }
+
+    /** Keep Linux notifications after their distro stops; a tap restarts the app. */
+    var keepLinuxNotifications: Boolean
+        get() = requireStore().keepLinuxNotifications
+        set(value) { requireStore().keepLinuxNotifications = value }
 
     fun snapOutputScale(value: Float): Float {
         if (!value.isFinite()) return DEFAULT_OUTPUT_SCALE

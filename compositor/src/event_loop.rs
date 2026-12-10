@@ -1615,6 +1615,12 @@ fn handle_surface_event(
         SurfaceEvent::ReleaseLaunch { launch_id } => {
             data.release_launch(&launch_id);
         }
+        SurfaceEvent::NotificationToken { pid, response } => {
+            let _ = response.send(data.notification_token(pid));
+        }
+        SurfaceEvent::NotificationFallback { token } => {
+            data.notification_fallback(&token);
+        }
         SurfaceEvent::CloseAllClientsForTest { response } => {
             let closed = data.request_close_all_client_windows_for_test();
             let _ = response.send(closed);

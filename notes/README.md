@@ -27,6 +27,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [launcher.md](launcher.md) - distro launcher and `.desktop` scanner.
 - [terminal.md](terminal.md) - in-app per-distro terminal (vendored termux terminal modules, tawcroot pty spawn path).
 - [remote-access.md](remote-access.md) - ssh into a distro from anywhere via the sshyeet.com relay: Rust client (`remote/`), trust model, protocol, tests.
+- [zerotier.md](zerotier.md) - TAWC's own ZeroTier node and per-distro networks through a TAWC-only VPN: core build, bridge, start gate.
 - [multi-activity.md](multi-activity.md) - one-Android-task-per-window design and implementation notes.
 - [task-icons-window-index.md](task-icons-window-index.md) - task recents icons/labels and Kotlin open-window metadata mirror.
 
@@ -45,6 +46,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [clipboard.md](clipboard.md) - Android/Wayland clipboard bridge: announce-only syncs, paste-time fetch, eager client mirror.
 - [audio.md](audio.md) - PipeWire in the rootfs bridged to AudioTrack/AudioRecord over FIFOs: lifetime, microphone gating, device picks.
 - [camera.md](camera.md) - virtual `/dev/video*` webcams: tawcroot's V4L2 emulation and the app's camera server protocol.
+- [notifications.md](notifications.md) - Linux app notifications as Android ones: per-distro session bus, the Kotlin notification server, taps raising the app's window.
 - [firefox.md](firefox.md) - Firefox setup, libhybris fixes, browser-specific issues.
 
 ## Rootfs Methods And Distros

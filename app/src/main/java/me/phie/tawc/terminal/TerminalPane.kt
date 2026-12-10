@@ -207,6 +207,7 @@ internal class TerminalPane(
         // connecting; its sockets must be listening first.
         CompositorService.ensureActivation(activity)
         val exec = try {
+            me.phie.tawc.zerotier.ZtGate.requireReady(distroId)
             method.ptyShellExec(
                 store.rootfsDir(distroId).absolutePath,
                 graphics = command?.graphics,

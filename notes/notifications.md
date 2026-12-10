@@ -1,0 +1,43 @@
+# Linux notifications
+
+Linux apps' desktop notifications (Firefox, Chromium, Electron apps, Thunderbird, `notify-send`) show as Android notifications, and a tap or button press goes back to the app as on a Linux desktop. Code: `app/src/main/java/me/phie/tawc/notify/`, compositor side `compositor/src/notify.rs`. Settings: "Notifications" section (on by default; "Keep notifications after the distro stops", off by default; a button to Android's per-app channel settings).
+
+## Session bus
+
+Apps send notifications over the D-Bus session bus to `org.freedesktop.Notifications` (Desktop Notifications spec 1.2). Before this, TAWC ran no session bus (apps either had none or Debian's `dbus-x11` autolaunched one through X11).
+
+`SessionBus` runs one `dbus-daemon` per distro with TAWC's config (`assets/dbus/session.conf`, copied with `tawc-dbus.sh` to the share dir, guest `/usr/share/tawc/dbus/`). It listens on guest `/tmp/bus`, and `RootfsEnv` sets `DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/bus` while the setting is on (unset when off, so apps behave as before). The config has no service directories: nothing is started on demand, so calls to services that aren't there (portals, the accessibility bus, dconf) fail at once instead of hanging until a D-Bus timeout.
+
+Lifetime:
+- `UserRootfsSession.startInside` (launcher, Run command, shortcuts) calls `SessionBus.ensure` before the program starts and, off the main thread, waits until the server owns its name (up to about 4 s), because Chromium decides at startup whether a notification server exists. Terminal tabs start it asynchronously.
+- The bus and the audio stack are `GuestServices`: their processes don't count as programs. The session service's stray count, ZeroTier's "last distro stopped" check and the bus's own idle check all filter them out.
+- Every 10 s, a bus whose distro has had no other process for two checks in a row (and is at least 20 s old) stops. When no program is left in any distro, the session service stops all buses before it stops itself. Exit, turning the setting off, and uninstalling also stop it.
+- `tawc-dbus.sh` exits 3 without `dbus-daemon`; the app logs `dbus: no notifications for <distro> until it has dbus-daemon` and retries at most every 30 s.
+
+Packages: new Debian installs get `libnotify4` (`dbus-x11` already brings `dbus-daemon`); Arch-family installs get `dbus` and `libnotify`. Firefox loads libnotify at run time and without it falls back to its own popup window. Chromium and Electron talk D-Bus directly. Existing installs need them by hand: `apt install libnotify4` (Debian), `pacman -S dbus libnotify` (Arch).
+
+## Notification server
+
+The app connects to the bus socket from the host side (`<rootfs>/tmp/bus`) with a small Kotlin D-Bus client (`DBus.kt`: EXTERNAL auth, marshalling, calls, signals; no fd passing). Auth claims uid 0 first, since tawcroot shows same-uid peers to guests as root (`SO_PEERCRED` in `syscalls_socket.c`), then the real uid. `NotificationServer` owns the name and serves `Notify`, `CloseNotification`, `GetCapabilities` (`actions`, `body`, `icon-static`, `persistence`; no `body-markup`, so bodies are plain text), `GetServerInformation` (`TAWC`), plus `Peer.Ping`, `Introspect` and an empty `Properties.GetAll`. Unknown calls get `UnknownMethod`, so no client ever waits for a timeout. Firefox needs `actions` for clickable notifications, Chromium needs `body` and `actions`.
+
+`LinuxNotifications` posts each one:
+- Channel per app: key `desktop-entry` hint, else app name; named after the app; group "Linux apps"; `IMPORTANCE_HIGH` (pops up). Users adjust or mute each app in Android's settings.
+- Title = summary, text = body, sub-text = app name (plus the distro's when more than one is installed), small icon Tux, large icon from `image-data`, else `image-path`/`image_path`/an absolute `app_icon` (a guest path, confined to the rootfs or `/usr/share/tawc`), else the app's launcher icon.
+- Up to 3 buttons from the app's non-`default` actions. `suppress-sound` or low urgency posts silently; a replacement (`replaces_id`) updates in place without alerting again. `expire_timeout` is ignored: Android keeps notifications until dismissed.
+- Tag `linux:<distro>:<bus run>`, id = the D-Bus id. Swiping one away sends `NotificationClosed` (reason 2).
+
+## Taps
+
+Every tap and button goes to `NotificationTapActivity`, an invisible trampoline (Android 12+ forbids starting activities from a notification's broadcast). It stays visible while `handleTap` works, because Android lets only an app with a visible window move tasks to the front.
+
+- The sender still connected: the compositor mints an xdg-activation token (`nativeNotificationToken`), the server sends `ActivationToken` then `ActionInvoked` (to the sender only) and `NotificationClosed`. Firefox (through libnotify 0.8+) and Chromium present their window with that token; `request_activation` sees a notification token and moves the window's task to the front. After 1 s, `nativeNotificationFallback` fronts the newest root window of the sender's pid (libnotify's `sender-pid` hint, else `GetConnectionUnixProcessID`), or of its session, unless the token was used. Notifications without a `default` action only get the fallback.
+- The sender gone (it exited, or its distro stopped and "keep" is on): the app is started again through the launcher (`desktop-entry`, else the lowercased app name; the ZeroTier start gate applies), or TAWC opens if no entry matches.
+
+When a bus goes away its notifications are removed unless "keep" is on. At app start, with "keep" off, every leftover Linux notification is removed (no bus survives the app process). Turning "keep" off removes those whose bus is gone.
+
+## Testing
+
+- Unit tests (`app/src/test/.../notify/`): marshalling round trips and a hand-built big-endian message, the server against a fake bus over a loopback socket, image conversion, guest path confinement, the service filter.
+- `scripts/test-notifications.sh`: TAWC's bus config in a host `dbus-daemon`, the server in the Docker build container (`NotificationBusIT`, skipped without its env vars), and real clients on the host: `notify-send` (taps, buttons, replace, icon), `gdbus` (capabilities, introspection, `image-data`, `CloseNotification`). Needs `dbus-daemon`, `notify-send` (libnotify 0.8+) and `gdbus` on the host.
+
+Verified on the phone (2026-12-10, 1.5.0) with Firefox: notifications, a tap from the background raising the window on the right tab, kept notifications surviving a distro stop and restarting the app on tap. Chromium not tried yet.

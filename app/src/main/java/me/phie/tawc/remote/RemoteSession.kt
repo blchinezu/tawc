@@ -205,6 +205,9 @@ object RemoteSession {
             .put("transport", t)
             .put("login", l)
             .put("idle_timeout", idleSeconds)
+            // Forwards dial from the app process, which bypasses ZeroTier:
+            // off for a distro that routes all traffic through it.
+            .put("forwarding", me.phie.tawc.zerotier.ZeroTier.routeAllNetworkFor(installId) == null)
             // One host key per device, kept across Starts (and uninstalls
             // with the app), so ssh's known_hosts can check it.
             .put("host_key", hostKeyFile(context).absolutePath)

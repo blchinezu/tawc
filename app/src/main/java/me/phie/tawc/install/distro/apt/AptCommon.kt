@@ -50,10 +50,14 @@ internal object AptCommon {
     // pipewire*, wireplumber, libpulse0: TAWC's audio stack
     // (notes/audio.md). Recommends are off, so each is listed; libpulse0
     // is the client library apps like Firefox load at run time for sound.
+    // libnotify4: Firefox loads it at run time to post notifications to
+    // TAWC's notification service; dbus-x11 brings dbus-daemon for the
+    // session bus that carries them (notes/notifications.md).
     val DEFAULT_BASE_PACKAGES: List<String> = listOf(
         "ca-certificates",
         "dbus-x11",
         "fonts-dejavu-core",
+        "libnotify4",
         "libpulse0",
         "libwayland-client0",
         "libwayland-server0",

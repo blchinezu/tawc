@@ -445,6 +445,18 @@ val setupSmithayTask = tasks.register<Exec>("setupSmithay") {
 // dep resolves at cargo metadata time, so this has to run before
 // `buildRustLibrary<Abi>`. Sentinel-gated inside the script, so
 // gradle just re-invokes it cheaply when patches change.
+// ZeroTierOne sources for the zerotier crate's build.rs (C++ core, not a
+// cargo dep). Pin lives in deps/deps.list.
+val zeroTierObjects = "$tawcRootForSmithay/deps/ZeroTierOne/objects.mk"
+val setupZeroTierTask = tasks.register<Exec>("setupZeroTier") {
+    workingDir = tawcRootForSmithay
+    commandLine("scripts/ensure-deps.sh", "zerotier")
+    inputs.file("$tawcRootForSmithay/scripts/ensure-deps.sh")
+    inputs.file("$tawcRootForSmithay/deps/deps.list")
+    inputs.file("$tawcRootForSmithay/scripts/lib/deps.sh")
+    outputs.file(zeroTierObjects)
+}
+
 val rutabagaPatchSentinel = "$tawcRootForSmithay/compositor/deps/rutabaga_gfx/kumquat/server/src/lib.rs"
 val setupRutabagaTask = tasks.register<Exec>("setupRutabaga") {
     workingDir = tawcRootForSmithay
@@ -490,7 +502,7 @@ tawcAbis.forEach { abi ->
         // not the feature that uses it is enabled, so a clone missing
         // compositor/deps/rutabaga_gfx fails before any code is compiled. Only a fresh
         // checkout hits this — a dev tree already has the dir.
-        dependsOn(buildLibxkbcommonTask, setupSmithayTask, setupRutabagaTask)
+        dependsOn(buildLibxkbcommonTask, setupSmithayTask, setupRutabagaTask, setupZeroTierTask)
         workingDir = file("${rootProject.projectDir}/compositor")
         environment("ANDROID_NDK_HOME", "${android.ndkDirectory}")
         val cargoArgs = mutableListOf(
@@ -511,11 +523,17 @@ tawcAbis.forEach { abi ->
             "${rootProject.projectDir}/compositor/Cargo.lock",
             "${rootProject.projectDir}/compositor/build.rs",
             "${rootProject.projectDir}/remote/Cargo.toml",
+            "${rootProject.projectDir}/zerotier/Cargo.toml",
+            "${rootProject.projectDir}/zerotier/build.rs",
             "$tawcRoot/deps/deps.list",
             xkbStaticLib,
         )
         inputs.dir("${rootProject.projectDir}/compositor/src")
         inputs.dir("${rootProject.projectDir}/remote/src")
+        inputs.dir("${rootProject.projectDir}/zerotier/src")
+        inputs.files(fileTree("$tawcRoot/deps/ZeroTierOne") {
+            include("node/**", "include/**", "osdep/OSUtils.*", "objects.mk", "ext/prometheus-cpp-lite-1.0/**")
+        })
         inputs.dir("${rootProject.projectDir}/compositor/protocols")
         inputs.dir("${rootProject.projectDir}/compositor/native")
         inputs.files(fileTree("$tawcRoot/compositor/deps/smithay") {

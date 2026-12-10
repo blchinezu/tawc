@@ -477,6 +477,7 @@ dependencies = [
  "serde_json",
  "smithay",
  "tawc_remote",
+ "tawc_zerotier",
  "wayland-protocols",
  "wayland-scanner",
  "wayland-server",
@@ -2773,6 +2774,17 @@ dependencies = [
  "tokio-util",
  "webpki-roots 1.0.9",
  "yamux",
+]
+
+[[package]]
+name = "tawc_zerotier"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

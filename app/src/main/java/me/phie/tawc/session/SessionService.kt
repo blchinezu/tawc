@@ -31,6 +31,7 @@ import me.phie.tawc.MainActivity
 import me.phie.tawc.R
 import me.phie.tawc.audio.AudioStack
 import me.phie.tawc.install.InstallationStore
+import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.terminal.TerminalSessions
 import java.util.concurrent.atomic.AtomicBoolean
@@ -145,7 +146,9 @@ class SessionService : Service() {
                     // The audio stack serves holds and takes none: with
                     // none left it goes, before it could count as strays.
                     AudioStack.stopIfIdle()
-                    countGuests()
+                    // Session buses serve programs; with none left in any
+                    // distro they go too, before the service does.
+                    countGuests().also { if (it == 0) me.phie.tawc.notify.SessionBus.stopAllIfIdle() }
                 }
                 // An acquire may have landed during the scan.
                 if (SessionHolds.reasons.value.isNotEmpty()) return@launch
@@ -168,7 +171,7 @@ class SessionService : Service() {
     }
 
     private fun countGuests(): Int = try {
-        ProcessScanner.scan(this, InstallationStore(this).list()).processes.size
+        GuestServices.withoutServices(ProcessScanner.scan(this, InstallationStore(this).list()).processes).size
     } catch (t: Throwable) {
         Log.w(TAG, "stray scan failed", t)
         0
@@ -214,10 +217,18 @@ class SessionService : Service() {
             ?.notify(NOTIFICATION_ID, buildNotification())
     }
 
-    private fun buildNotification(): Notification =
-        Notification.Builder(this, CHANNEL_ID)
+    private fun buildNotification(): Notification {
+        val summary = SessionSummary.of(currentReasons())
+        val text = describe(summary)
+        return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.session_notification_title))
-            .setContentText(describe(SessionSummary.of(currentReasons())))
+            .setContentText(text)
+            .apply {
+                // ZeroTier networks each get a line in the expanded view.
+                if (summary.zerotier.isNotEmpty()) {
+                    style = Notification.BigTextStyle().bigText((listOf(text) + summary.zerotier).joinToString("\n"))
+                }
+            }
             .setSmallIcon(R.drawable.ic_terminal)
             .setContentIntent(homePendingIntent())
             .setOngoing(true)
@@ -241,6 +252,7 @@ class SessionService : Service() {
                 ).build(),
             )
             .build()
+    }
 
     private fun describe(s: SessionSummary): String {
         val parts = ArrayList<String>()
@@ -265,6 +277,9 @@ class SessionService : Service() {
             if (s.remoteClients > 0) {
                 parts += resources.getQuantityString(R.plurals.session_remote_clients, s.remoteClients, s.remoteClients)
             }
+        }
+        if (parts.isEmpty() && s.zerotier.isNotEmpty()) {
+            parts += resources.getQuantityString(R.plurals.session_zerotier, s.zerotier.size, s.zerotier.size)
         }
         // Only a windowless compositor (e.g. serving a clipboard client).
         if (parts.isEmpty()) parts += getString(R.string.session_display_server)

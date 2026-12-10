@@ -27,6 +27,7 @@ mod host;
 mod pointer_emulation;
 mod protocol;
 mod remote_jni;
+mod zerotier_jni;
 mod wlegl;
 mod clipboard;
 mod compositor;
@@ -41,6 +42,7 @@ mod input;
 mod keymap;
 mod launch;
 mod launch_match;
+mod notify;
 mod icon_cache;
 mod launcher;
 mod text_input;
@@ -594,6 +596,43 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeReleaseLa
 ) {
     let launch_id = jstring_to_id(&mut env, launch_id);
     host::send_surface_event(SurfaceEvent::ReleaseLaunch { launch_id });
+}
+
+// ---------------------------------------------------------------------------
+// JNI: Linux notification taps (notify.rs)
+// ---------------------------------------------------------------------------
+
+/// An activation token for a tap on a notification from process `pid`,
+/// or null if no compositor answered.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeNotificationToken(
+    env: JNIEnv,
+    _class: JClass,
+    pid: jint,
+) -> jobject {
+    let (tx, rx) = mpsc::channel();
+    if !host::send_surface_event(SurfaceEvent::NotificationToken { pid, response: tx }) {
+        return std::ptr::null_mut();
+    }
+    let Ok(token) = rx.recv_timeout(Duration::from_secs(1)) else {
+        return std::ptr::null_mut();
+    };
+    match env.new_string(token) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// The tap's grace period is over: front the sender's window unless
+/// the app used `token`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeNotificationFallback(
+    mut env: JNIEnv,
+    _class: JClass,
+    token: JString,
+) {
+    let token: String = env.get_string(&token).map(|s| s.into()).unwrap_or_default();
+    host::send_surface_event(SurfaceEvent::NotificationFallback { token });
 }
 
 // ---------------------------------------------------------------------------

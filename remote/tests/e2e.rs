@@ -40,6 +40,7 @@ impl Harness {
         let events = Arc::new(Mutex::new(Vec::new()));
         let ev = events.clone();
         let agent = Agent::start(Config {
+        forwarding: true,
             transport,
             login,
             host_key: host_key.map(Into::into),
@@ -531,6 +532,7 @@ fn envelope_launcher_and_sftp() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let ev = events.clone();
     let agent = Agent::start(Config {
+        forwarding: true,
         transport: Transport::Relay(relay.url.clone()),
         login: Login::Secret,
         host_key: None,

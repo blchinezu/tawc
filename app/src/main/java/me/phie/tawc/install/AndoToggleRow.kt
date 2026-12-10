@@ -61,7 +61,8 @@ internal fun buildAndoCommitRow(
     executor: Executor,
 ): LinearLayout {
     var reverting = false
-    return buildAndoToggleRow(activity, installation.andoEnabled) { checkbox, checked ->
+    val blockedBy = me.phie.tawc.zerotier.ZeroTier.andoBlockedBy(installation.id)
+    val row = buildAndoToggleRow(activity, installation.andoEnabled && blockedBy == null) { checkbox, checked ->
         if (reverting) return@buildAndoToggleRow
         executor.execute {
             // Gate + write atomically under the store's per-id lock.
@@ -90,4 +91,14 @@ internal fun buildAndoCommitRow(
             }
         }
     }
+    if (blockedBy != null) {
+        row.getChildAt(0).isEnabled = false
+        row.addView(
+            android.widget.TextView(activity).apply {
+                text = activity.getString(R.string.zt_ando_blocked, blockedBy.label)
+                textSize = 12f
+            },
+        )
+    }
+    return row
 }

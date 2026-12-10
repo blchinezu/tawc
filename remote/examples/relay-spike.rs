@@ -12,6 +12,7 @@ fn main() {
     let relay = args.next().unwrap_or_else(|| "https://sshyeet.com".into());
     let secs: u64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(600);
     let mut agent = tawc_remote::Agent::start(tawc_remote::Config {
+        forwarding: true,
         transport: tawc_remote::agent::Transport::Relay(relay),
         login: tawc_remote::agent::Login::Secret,
         host_key: None,

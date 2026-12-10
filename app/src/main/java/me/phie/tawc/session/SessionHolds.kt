@@ -11,6 +11,8 @@ sealed interface Reason {
     data class Compositor(val windowCount: Int) : Reason
     /** Remote access running for [distroId] with [clients] logged in. */
     data class Remote(val distroId: String, val clients: Int) : Reason
+    /** ZeroTier networks connected; one notification line each. */
+    data class ZeroTier(val lines: List<String>) : Reason
     /** Guest processes that outlived every explicit hold. Only
      *  [SessionService] produces this; it is never acquired. */
     data class Stray(val count: Int) : Reason
@@ -120,6 +122,8 @@ data class SessionSummary(
     /** Remote access on (at most one agent), and its logged-in clients. */
     val remote: Boolean = false,
     val remoteClients: Int = 0,
+    /** One line per connected ZeroTier network. */
+    val zerotier: List<String> = emptyList(),
 ) {
     companion object {
         fun of(reasons: List<Reason>): SessionSummary {
@@ -129,6 +133,7 @@ data class SessionSummary(
             var strays = 0
             var remote = false
             var remoteClients = 0
+            val zerotier = ArrayList<String>()
             for (r in reasons) {
                 when (r) {
                     is Reason.Terminal -> terminals++
@@ -139,9 +144,10 @@ data class SessionSummary(
                         remote = true
                         remoteClients += r.clients
                     }
+                    is Reason.ZeroTier -> zerotier += r.lines
                 }
             }
-            return SessionSummary(terminals, windows, commands, strays, remote, remoteClients)
+            return SessionSummary(terminals, windows, commands, strays, remote, remoteClients, zerotier)
         }
     }
 }

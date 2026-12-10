@@ -53,6 +53,7 @@
 
 #include "errno_neg.h"
 #include "io.h"
+#include "net_policy.h"
 #include "raw_sys.h"
 #include "rtnl_emu.h"
 #include "sysnr.h"
@@ -139,6 +140,8 @@ struct ctx {
 	char          *out;
 	size_t         out_len;
 	long           err;     /* first queueing failure */
+	int            hiding;  /* net policy: hide interfaces */
+	struct tawc_np_hide hide;
 };
 
 int tawcroot_stub_name_is(const char *tag, const void *addr, long len)
@@ -385,6 +388,7 @@ static int probe_link(int s, int32_t index, struct link *l)
 static void put_link(struct ctx *c, const struct nlmsghdr *req,
 		     uint16_t flags, const struct link *l)
 {
+	if (c->hiding && !tawcroot_netpol_keep_link(&c->hide, l->index)) return;
 	size_t name_len = strlen(l->name) + 1;
 	size_t len = NLMSG_LENGTH(sizeof(struct ifinfomsg)) +
 		     RTA_SPACE(name_len) + RTA_SPACE(sizeof(uint32_t)) +
@@ -562,6 +566,55 @@ static void do_getlink(struct ctx *c, const struct nlmsghdr *req)
 		put_error(c, req, 0);
 }
 
+/* The net policy's interface hiding (net_policy.h): drop links,
+ * addresses and routes of interfaces other than loopback and the
+ * tunnel, and tunnel addresses not meant for this distro. */
+static int keep_msg(const struct ctx *c, const struct nlmsghdr *h)
+{
+	const char *data = (const char *)NLMSG_DATA(h);
+	int left;
+	const struct rtattr *a;
+	switch (h->nlmsg_type) {
+	case RTM_NEWLINK:
+		if (h->nlmsg_len < NLMSG_LENGTH(sizeof(struct ifinfomsg))) return 1;
+		return tawcroot_netpol_keep_link(
+			&c->hide, ((const struct ifinfomsg *)data)->ifi_index);
+	case RTM_NEWADDR: {
+		if (h->nlmsg_len < NLMSG_LENGTH(sizeof(struct ifaddrmsg))) return 1;
+		const struct ifaddrmsg *ifa = (const struct ifaddrmsg *)data;
+		int32_t index = (int32_t)ifa->ifa_index;
+		if (ifa->ifa_family != AF_INET_FAM) return index == 1;
+		uint32_t addr = 0;
+		int have = 0;
+		left = (int)h->nlmsg_len - (int)NLMSG_LENGTH(sizeof *ifa);
+		for (a = (const struct rtattr *)(data + NLMSG_ALIGN(sizeof *ifa));
+		     RTA_OK(a, left); a = RTA_NEXT(a, left)) {
+			if ((a->rta_type == IFA_LOCAL || (a->rta_type == IFA_ADDRESS && !have)) &&
+			    RTA_PAYLOAD(a) >= 4) {
+				const uint8_t *b = (const uint8_t *)RTA_DATA(a);
+				addr = (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 |
+				       (uint32_t)b[2] << 8 | b[3];
+				have = 1;
+			}
+		}
+		return tawcroot_netpol_keep_addr4(&c->hide, index, addr);
+	}
+	case RTM_NEWROUTE: {
+		if (h->nlmsg_len < NLMSG_LENGTH(sizeof(struct rtmsg))) return 1;
+		left = (int)h->nlmsg_len - (int)NLMSG_LENGTH(sizeof(struct rtmsg));
+		for (a = (const struct rtattr *)(data + NLMSG_ALIGN(sizeof(struct rtmsg)));
+		     RTA_OK(a, left); a = RTA_NEXT(a, left)) {
+			if (a->rta_type == RTA_OIF && RTA_PAYLOAD(a) >= 4)
+				return tawcroot_netpol_keep_link(
+					&c->hide, *(const int32_t *)RTA_DATA(a));
+		}
+		return 1;
+	}
+	default:
+		return 1;
+	}
+}
+
 /* Pass one request to the kernel and queue its replies. Non-dump
  * requests get NLM_F_ACK forced on so we know when the kernel is done;
  * the forced success ack is dropped again. */
@@ -600,6 +653,7 @@ static long relay(struct ctx *c, const struct nlmsghdr *req)
 			    h->nlmsg_len >= NLMSG_LENGTH(sizeof(int32_t)) &&
 			    *(const int32_t *)NLMSG_DATA(h) == 0)
 				continue;
+			if (c->hiding && !keep_msg(c, h)) continue;
 			h->nlmsg_pid = c->port;
 			if (NLMSG_ALIGN(h->nlmsg_len) > OUT_CAP) {
 				flush(c);
@@ -623,6 +677,7 @@ long tawcroot_rtnl_send(int fd, const struct tawc_rtnl_iov *iov,
 	c.dst_len = sock_name(fd, &c.dst);
 	if (c.dst_len < 0) return c.dst_len;
 	c.port = tawcroot_rtnl_port_id();
+	c.hiding = tawcroot_netpol_hiding(&c.hide);
 
 	long map = TAWC_RAW(TAWC_SYS_mmap, 0, SCRATCH_SIZE,
 			    PROT_READ | PROT_WRITE,

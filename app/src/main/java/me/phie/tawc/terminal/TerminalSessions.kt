@@ -44,6 +44,7 @@ internal object TerminalSessions {
         entries.getOrPut(id) { ArrayList() }.add(session)
         holds[session] = SessionHolds.acquire(Reason.Terminal(id))
         AudioStack.ensureForInstall(id)
+        me.phie.tawc.notify.SessionBus.ensureForInstall(id)
     }
 
     /** Every live session, all installs. */

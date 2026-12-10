@@ -263,6 +263,7 @@ Delete `deps/.offline` if one ever ends up in a dev checkout.
 | `./deps/gfxstream/`                        | `scripts/build-gfxstream-backend.sh`      |
 | `./deps/rutabaga_gfx/`                     | `scripts/ensure-deps.sh --patches rutabaga_gfx deps/rutabaga-patches/rutabaga_gfx`; Rust compositor kumquat server dep |
 | `./deps/openssh-portable/`                 | `remote/sftp-server/build.sh` (remote access sftp-server) |
+| `./deps/ZeroTierOne/`                      | `zerotier/build.rs` (C++ core compiled into the compositor .so; `setupZeroTier` Gradle task runs `scripts/ensure-deps.sh zerotier`) |
 
 Two tarball deps (`talloc`, `libmd`) are *not* in `deps.list` — they
 ship as release tarballs, not git repos, so their pin is a
@@ -531,6 +532,8 @@ extra). TLS is rustls with the `ring` backend only: `aws-lc-rs` would
 need cmake under cargo-ndk. `remote/` keeps its own `Cargo.lock` for
 host tests (`cd remote && cargo test`); unlike the compositor it builds
 and tests on the host.
+
+It also links `zerotier/` (`tawc_zerotier`, the embedded ZeroTier node; see [zerotier.md](zerotier.md)). Its `build.rs` compiles the ZeroTierOne core from `deps/ZeroTierOne` with the `cc` crate (C++17, the `CORE_OBJS` list from upstream's `objects.mk`) plus `zerotier/src/shim.cpp`, and on Android links libc++ statically (`c++_static`, `c++abi`) because release APKs don't ship `libc++_shared.so`. Like `remote/`, it builds and tests on the host with its own `Cargo.lock` (`cd zerotier && cargo test`; one test starts a real node, offline).
 
 ### sftp-server (OpenSSH → ships in APK as jniLib)
 
@@ -983,3 +986,5 @@ Host-side JUnit tests for the Kotlin app live in `app/src/test/`
 Deps: `junit:junit` plus the real `org.json:json` artifact, which
 shadows the throw-on-use stubs in the mockable android.jar so
 `JSONObject`-based code runs off-device.
+
+`scripts/test-notifications.sh` checks the Linux notification server against real D-Bus software (see [notifications.md](notifications.md)): it runs `NotificationBusIT` in the Docker build image while a host `dbus-daemon`, `notify-send` and `gdbus` act as bus and clients. Host packages for it, beyond Docker: `dbus` (Arch) or `dbus-daemon` (Debian/Ubuntu), `libnotify` / `libnotify-bin` (0.8+), and `glib2` / `libglib2.0-bin` (`gdbus`).

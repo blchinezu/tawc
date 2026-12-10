@@ -83,6 +83,11 @@ object EntryLauncher {
             )
             return
         }
+        // ZeroTier networks first (plans/zerotier.md); runs again once connected.
+        if (!me.phie.tawc.zerotier.ZeroTier.isReady(inst.id)) {
+            me.phie.tawc.zerotier.ZtGate.runWhenConnected(appContext, inst.id) { launch(appContext, inst, entry) }
+            return
+        }
         val builtin = entry.builtin
         if (builtin != null) {
             launchBuiltin(appContext, inst, entry, builtin, method)

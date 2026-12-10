@@ -39,6 +39,7 @@ pub struct Server {
     /// Authenticated connections; watched for the idle close.
     clients: tokio::sync::watch::Sender<usize>,
     throttle_note: std::sync::Mutex<Option<std::time::Instant>>,
+    forwarding: bool,
 }
 
 fn ssh_config(key: &HostKey, version: &str) -> russh::server::Config {
@@ -63,6 +64,12 @@ fn ssh_config(key: &HostKey, version: &str) -> russh::server::Config {
 }
 
 impl Server {
+    /// Allow or refuse `-L`/`-W`/`-R` (on by default).
+    pub fn with_forwarding(mut self, on: bool) -> Self {
+        self.forwarding = on;
+        self
+    }
+
     pub fn new(
         key: &HostKey,
         version: &str,
@@ -77,6 +84,7 @@ impl Server {
             launcher,
             events,
             active: AtomicUsize::new(0),
+            forwarding: true,
             clients: tokio::sync::watch::Sender::new(0),
             throttle_note: Default::default(),
         }
@@ -341,6 +349,11 @@ impl russh::server::Handler for Conn {
         reply: ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if !self.srv.forwarding {
+            self.srv.events.emit("denied", &self.from, "forwarding is off for this distro".to_string());
+            reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        }
         if port == 0 || port > 65535 || host.is_empty() {
             reply.reject(ChannelOpenFailure::ConnectFailed).await;
             return Ok(());
@@ -457,6 +470,10 @@ impl russh::server::Handler for Conn {
     /// interface outright, so the client sees it). The listener lives until
     /// cancelled or the connection (or the agent) ends.
     async fn tcpip_forward(&mut self, address: &str, port: &mut u32, session: &mut Session) -> Result<bool, Self::Error> {
+        if !self.srv.forwarding {
+            self.srv.events.emit("denied", &self.from, "forwarding is off for this distro".to_string());
+            return Ok(false);
+        }
         let Some(ip) = loopback_bind(address) else {
             self.srv.events.emit("denied", &self.from, format!("-R on {address} refused (loopback only)"));
             return Ok(false);

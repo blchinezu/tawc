@@ -136,6 +136,7 @@
 #define TAWC_SYS_sched_yield         __NR_sched_yield
 #define TAWC_SYS_seccomp             __NR_seccomp
 #define TAWC_SYS_select              __NR_select
+#define TAWC_SYS_sendmmsg            __NR_sendmmsg
 #define TAWC_SYS_sendmsg             __NR_sendmsg
 #define TAWC_SYS_sendto              __NR_sendto
 #define TAWC_SYS_setfsgid            __NR_setfsgid

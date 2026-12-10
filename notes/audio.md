@@ -23,7 +23,7 @@ Code: `app/src/main/java/me/phie/tawc/audio/` (`AudioStack` runs the guest side,
 
 `tawc-audio.sh` exits 3 if `pipewire`, `wireplumber` or `pipewire-pulse` is missing; otherwise it starts all three, and stops all of them on SIGTERM or as soon as one exits. New Debian installs get `pipewire pipewire-alsa pipewire-pulse wireplumber libpulse0` (`AptCommon.DEFAULT_BASE_PACKAGES`), Arch-family installs `pipewire pipewire-alsa pipewire-pulse wireplumber`. Older installs need them installed by hand; until then the app logs `audio: no sound for this distro ...` and retries at most every 30 s.
 
-The WirePlumber drop-in disables the hardware monitors (ALSA, BlueZ, V4L2, libcamera) and the logind/portal/reserve-device features: Android owns the hardware and there is no session D-Bus. The bridge nodes (`tawc-output`, `tawc-input`) have `priority.session = 2000` and `node.virtual = false`, so they are the defaults. Graph timing comes from PipeWire's default `Dummy-Driver` (system clock).
+The WirePlumber drop-in disables the hardware monitors (ALSA, BlueZ, V4L2, libcamera) and the logind/portal/reserve-device features: Android owns the hardware, and the session bus TAWC runs for notifications (notes/notifications.md) has none of those services. The bridge nodes (`tawc-output`, `tawc-input`) have `priority.session = 2000` and `node.virtual = false`, so they are the defaults. Graph timing comes from PipeWire's default `Dummy-Driver` (system clock).
 
 `RootfsEnv` sets `PULSE_SERVER=unix:/tmp/pulse/native` (what libpulse would derive from `XDG_RUNTIME_DIR=/tmp` anyway). PipeWire's socket is `/tmp/pipewire-0`.
 
