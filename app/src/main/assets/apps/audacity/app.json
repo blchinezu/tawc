@@ -1,0 +1,7 @@
+{
+  "name": "Audacity",
+  "description": "Record and edit audio",
+  "category": "media",
+  "installed": {"debian": ["/usr/local/bin/audacity"], "arch": ["/usr/local/bin/audacity"]},
+  "size": {"debian": 560, "arch": 630}
+}

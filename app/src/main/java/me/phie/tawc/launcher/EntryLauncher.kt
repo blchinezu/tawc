@@ -83,6 +83,11 @@ object EntryLauncher {
             )
             return
         }
+        // The task manager starts nothing in the distro.
+        if (entry.builtin == LauncherEntry.Builtin.TASKS) {
+            launchBuiltin(appContext, inst, entry, LauncherEntry.Builtin.TASKS, method)
+            return
+        }
         // ZeroTier networks first (plans/zerotier.md); runs again once connected.
         if (!me.phie.tawc.zerotier.ZeroTier.isReady(inst.id)) {
             me.phie.tawc.zerotier.ZtGate.runWhenConnected(appContext, inst.id) { launch(appContext, inst, entry) }
@@ -279,8 +284,9 @@ object EntryLauncher {
     fun startFullscreenFor(entry: LauncherEntry): StartFullscreen? =
         StartFullscreen.fromKeyOrNull(entry.fullscreen)
 
-    /** A terminal built-in: a new tab (a plain shell for TAWC Term). Add
-     *  entry is the apps pane's own (it wants the editor's result). */
+    /** A tile: a new terminal tab (a plain shell for Terminal, the
+     *  upgrade for an old Update packages pin), or this distro's task
+     *  manager. */
     private fun launchBuiltin(
         appContext: Context,
         inst: Installation,
@@ -291,7 +297,13 @@ object EntryLauncher {
         val exec = when (builtin) {
             LauncherEntry.Builtin.TERM -> null
             LauncherEntry.Builtin.UPDATE -> DistroRegistry.forInstallation(inst)?.upgradeCommand
-            LauncherEntry.Builtin.ADD_ENTRY -> return
+            LauncherEntry.Builtin.TASKS -> {
+                appContext.startActivity(
+                    me.phie.tawc.tasks.TaskManagerActivity.intent(appContext, inst.id)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                return
+            }
         }
         if (method !is TawcrootMethod || (builtin == LauncherEntry.Builtin.UPDATE && exec == null)) {
             LaunchErrorActivity.start(

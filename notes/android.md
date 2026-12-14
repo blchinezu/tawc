@@ -123,17 +123,13 @@ the compositor or install packages.
 
 ## Home screen
 
-Opening the app lands in the open distro's app list. `MainActivity`
-(`singleTask`, `configChanges` for rotation, `adjustResize`) hosts
-exactly one pane for the one open distro, plus a FAB. Panes are plain
-view controllers, no Fragments; each supplies its own 48dp top row
-(`paneTopRowHeightPx`), so there is no toolbar.
+Opening the app lands in the open distro's app list. `MainActivity` (`singleTask`, `configChanges` for rotation, `adjustResize`) hosts exactly one pane for the one open distro, plus a `+` FAB. Panes are plain view controllers, no Fragments; each supplies its own 48dp top row (`paneTopRowHeightPx`), so there is no toolbar.
 
 | Pane | When | Top row |
 |---|---|---|
-| Intro | no installs | `[≡] TAWC [⋮]`, logo, blurb, accent Install |
-| Info (`DistroInfoView`) | open distro not READY | `[≡] <label> [⋮]`; state row links to the live op log |
-| Home (`DistroHome`) | READY | `[≡] <label> [⋮]`, or `[≡][⊞][tabs…][+][⋮]` with terminals (`TerminalTabBar`) over the apps tab (`launcher/AppsPane`) or a terminal (`terminal/TerminalPane`) |
+| Intro | no installs | `[≡] TAWC [settings]`, logo, blurb, accent Install |
+| Info (`DistroInfoView`) | open distro not READY | `[≡] <label> [settings][info]`; state row links to the live op log |
+| Home (`DistroHome`) | READY | `[≡] <label> [settings][remote][info]`, or `[≡][⊞][tabs…][+][settings][remote][info]` with terminals (`TerminalTabBar`) over the apps tab (`launcher/AppsPane`) or a terminal (`terminal/TerminalPane`) |
 
 - **Open distro:** `Settings.openDistroId` (pref `open_distro`; the test
   store starts null). Always read through `OpenDistro.resolve` (stored
@@ -145,25 +141,18 @@ view controllers, no Fragments; each supplies its own 48dp top row
   (kept across recreation, apps on a cold start, a distro switch or a
   finished install). Non-tawcroot installs show only the label. Tab lifecycle
   and keyboard rules: [terminal.md](terminal.md).
-- **FAB:** apps tab of a tawcroot install only; always opens a new
-  terminal tab (switching is the bar's job). Hides while the grid
-  scrolls down, returns on scroll up.
-- **⋮:** one `PopupMenu` per screen, top to bottom: tab items (apps:
-  Show hidden (N) when N > 0, Add entry…; terminal: Close all, Keep
-  awake), Settings (opened on that distro's card,
-  `SettingsActivity.EXTRA_ID`), Run… (READY), Task manager, Distro info.
-- **Drawer:** a checkable row per install (` · state` for non-READY,
-  ` · N terminals` for live shells, re-read as the drawer opens), each
-  with a trailing ⋮ (Settings, Run…, Distro info for *that* install, no
-  switch); then Install new distro (no divider). The open distro's row has a
+- **`+` FAB:** apps tab of any READY home. A tap unfolds labelled mini FABs above it over a scrim (the FAB turns into ×; a scrim tap or Back folds it): Install apps (tawcroot, a distro with `Distro.appFamily`; brings an install already running there to the front instead, notes/app-installer.md), Upgrade packages (tawcroot; a terminal tab running `Distro.upgradeCommand`), Add entry (the editor), Show hidden (N) / Stop showing hidden (with hidden entries). Hides while the grid scrolls down, returns on scroll up.
+- **Top row icons:** settings (on that distro's card, `SettingsActivity.EXTRA_ID`), remote access (READY tawcroot only; accent while Remote access runs for this distro), distro info (holds Delete). The intro has settings only. Terminal tab actions are gone: each tab has its ×, Keep awake is in the session notification. The Terminal and Task manager tiles live in the app grid (notes/launcher.md).
+- **First-run picker:** `Installer` adds a new install's id to `Settings.appPickerPending`; its first home opens `InstallAppsActivity` with Skip, once (not after an import).
+- **Drawer:** a checkable row per install (` · state` for non-READY, ` · N terminals` for live shells, re-read as the drawer opens), each with a trailing ⋮ (Settings, Remote access, Distro info for *that* install, no switch); then Install new distro (no divider). The open distro's row has a
   neutral fill and a left accent strip (`drawable/nav_item_bg`).
   Opening the drawer drops the IME. Drawer and popups use
   `ThemeOverlay.Tawc.Surfaces`.
+- **Appearance:** Settings > Appearance (Follow Android / Light / Dark) drives `AppCompatDelegate` night mode for TAWC's screens and the same choice for Linux apps (notes/appearance.md).
 - **IME / bands:** the drawer root pads system bars + IME. On a home
   the status band continues the dark tab bar; the nav band is
   black under a terminal, else the window colour (`SystemBands`).
-- **Back:** closes the drawer, else clears a non-empty apps search,
-  else `moveTaskToBack` (intro: default).
+- **Back:** closes the drawer, else folds the `+` menu, else clears a non-empty apps search, else `moveTaskToBack` (intro: default).
 - **Intents:** `EntryLauncher` sends the `.CommandLaunch` alias with
   `EXTRA_DISTRO` (+ `EXTRA_COMMAND`, `EXTRA_LABEL`) to open a terminal
   tab, for `Terminal=true` entries and the terminal built-ins (also via
@@ -174,7 +163,7 @@ view controllers, no Fragments; each supplies its own 48dp top row
   its per-install settings (ando toggle, Manage binds; READY/FAILED only,
   else a one-line note), rebuilt in `onResume`. Omitted with no install.
   Every other card is global. `DistroInfoActivity` (same
-  `DistroInfoView`) stays reachable from ⋮ for any install and holds
+  `DistroInfoView`) stays reachable from the info icon and the drawer for any install and holds
   Delete.
 - Open ideas: a permanent drawer on wide screens.
 

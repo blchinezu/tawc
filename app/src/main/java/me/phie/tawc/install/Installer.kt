@@ -223,6 +223,8 @@ class Installer(
         // All stages succeeded — flip to READY. From this point the
         // gate refuses install and only allows uninstall.
         store.setState(id, Installation.State.READY)
+        // Its first home opens the app picker (notes/app-installer.md).
+        me.phie.tawc.Settings.appPickerPending = me.phie.tawc.Settings.appPickerPending + id
         progress(InstallProgress(InstallStage.DONE, context.getString(R.string.install_progress_installed)))
     }
 

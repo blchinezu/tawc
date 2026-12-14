@@ -360,3 +360,41 @@ test(hosted_shm_open_fails_when_reserved_table_full)
 	test_int_eq(internal_fd("full-seg"), -1);
 	th_teardown(&v);
 }
+
+/* glibc sem_open: create a temp name, fill it, link it into place,
+ * unlink the temp name. */
+test(hosted_shm_link_like_sem_open)
+{
+	th_view v;
+	th_setup(&v, "shm-link");
+
+	long t = th_sys(TAWC_SYS_openat, AT_FDCWD, "/dev/shm/sem.tmp1",
+			O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600, 0, 0);
+	test_true(t >= 0);
+	test_int_eq(write((int)t, "sem!", 4), 4);
+
+	test_int_eq(th_sys(TAWC_SYS_linkat, AT_FDCWD, "/dev/shm/sem.tmp1",
+			   AT_FDCWD, "/dev/shm/sem.name", 0, 0), 0);
+	test_int_eq(th_sys(TAWC_SYS_linkat, AT_FDCWD, "/dev/shm/sem.tmp1",
+			   AT_FDCWD, "/dev/shm/sem.name", 0, 0), TAWC_EEXIST);
+	test_int_eq(th_sys(TAWC_SYS_linkat, AT_FDCWD, "/dev/shm/missing",
+			   AT_FDCWD, "/dev/shm/other", 0, 0), TAWC_ENOENT);
+	test_int_eq(th_sys(TAWC_SYS_linkat, AT_FDCWD, "/dev/shm/sem.tmp1",
+			   AT_FDCWD, "/elsewhere", 0, 0), TAWC_EXDEV);
+	test_int_eq(th_sys(TAWC_SYS_unlinkat, AT_FDCWD, "/dev/shm/sem.tmp1",
+			   0, 0, 0, 0), 0);
+	test_int_eq(close((int)t), 0);
+
+	/* The linked name still reaches the same contents. */
+	long s = th_sys(TAWC_SYS_openat, AT_FDCWD, "/dev/shm/sem.name",
+			O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0, 0, 0);
+	test_true(s >= 0);
+	char buf[8] = { 0 };
+	test_int_eq(pread((int)s, buf, 4, 0), 4);
+	test_str_eq(buf, "sem!");
+
+	test_int_eq(th_sys(TAWC_SYS_unlinkat, AT_FDCWD, "/dev/shm/sem.name",
+			   0, 0, 0, 0), 0);
+	test_int_eq(close((int)s), 0);
+	th_teardown(&v);
+}

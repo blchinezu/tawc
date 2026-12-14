@@ -59,8 +59,8 @@ import me.phie.tawc.ui.buildChildScreen
  * caller, and mutating the op still requires [Operation.cancel], which
  * the on-screen Cancel button calls but no intent extra triggers. Note
  * the log itself is not guaranteed low-sensitivity: install logs stick
- * to filenames/versions/errors, but [me.phie.tawc.install.RunCommandOp]
- * ops carry the full stdout/stderr of a user-run rootfs command.
+ * to filenames/versions/errors, but a future op could carry a command's
+ * full output.
  */
 class LogScreenActivity : AppCompatActivity() {
 

@@ -189,9 +189,16 @@ interface Distro {
      */
     fun installBasePackages(method: InstallationMethod, rootfs: String, log: (String) -> Unit)
 
-    /** Interactive full upgrade for the launcher's Update packages
-     *  entry; prompts are answered in its terminal tab. */
+    /** Interactive full upgrade for the home `+` menu's Upgrade
+     *  packages; prompts are answered in its terminal tab. */
     val upgradeCommand: String
+
+    /**
+     * Which Install apps scripts fit this distro (`debian` or `arch`,
+     * the `<family>.sh` files under `assets/apps/`), or null for none:
+     * no Install apps (notes/app-installer.md).
+     */
+    val appFamily: String? get() = null
 }
 
 /**

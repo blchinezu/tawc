@@ -283,6 +283,9 @@ class TawcrootMethod(context: Context) : InstallationMethod {
     ): String {
         store.idForRootfs(rootfs)?.let { DistroBusy.check(it) }
         LinkerConfig.install(rootfs)
+        // Before the guest reads it; a no-op unless Android's zone moved.
+        runCatching { LinuxTimezone.apply(File(rootfs), java.util.TimeZone.getDefault().id) }
+            .onFailure { android.util.Log.w("tawc", "timezone: $rootfs failed", it) }
         File(rootfs, GUEST_TAWC_SHARE_DIR.removePrefix("/")).mkdirs()
         for (dir in LIBHYBRIS_BIND_DIRS) {
             File(rootfs, dir.removePrefix("/")).mkdirs()
@@ -347,7 +350,7 @@ class TawcrootMethod(context: Context) : InstallationMethod {
      * The install's configured external binds, validated for spawn.
      * Resolves the install id from [rootfs]'s on-disk location
      * (`<distros>/<id>/rootfs`) so every spawn surface — broker
-     * RUNINSIDE, RunCommandOp, the in-app terminal, install pipeline
+     * RUNINSIDE, the in-app terminal, install pipeline
      * steps — picks the binds up without threading [Installation]
      * through their call chains. A rootfs outside the store (shouldn't
      * happen in practice) has no metadata and gets no external binds.

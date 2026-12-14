@@ -1,0 +1,7 @@
+{
+  "name": "Files",
+  "description": "Browse and manage files",
+  "category": "utilities",
+  "installed": {"debian": ["/etc/tawc/allow-root/nautilus"], "arch": ["/etc/tawc/allow-root/nautilus"]},
+  "size": {"debian": 510, "arch": 880}
+}

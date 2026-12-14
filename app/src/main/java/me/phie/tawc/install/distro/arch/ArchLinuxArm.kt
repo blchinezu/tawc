@@ -121,4 +121,6 @@ internal object ArchLinuxArm : Distro {
         ArchPacmanCommon.installBasePackages(method, rootfs, basePackages, log)
 
     override val upgradeCommand: String = ArchPacmanCommon.UPGRADE_COMMAND
+
+    override val appFamily: String = "arch"
 }

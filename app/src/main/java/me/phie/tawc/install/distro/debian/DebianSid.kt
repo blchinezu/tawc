@@ -98,6 +98,8 @@ internal sealed class DebianSid(
 
     final override val upgradeCommand: String = AptCommon.UPGRADE_COMMAND
 
+    final override val appFamily: String = "debian"
+
     companion object {
         private const val SUITE = "sid"
         private const val REPO_URL = "http://deb.debian.org/debian"

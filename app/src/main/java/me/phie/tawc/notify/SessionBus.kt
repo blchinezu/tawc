@@ -29,7 +29,10 @@ import kotlin.concurrent.thread
  * One D-Bus session bus per running distro (notes/notifications.md):
  * `dbus-daemon` with TAWC's config at guest `/tmp/bus`, where
  * [me.phie.tawc.install.RootfsEnv] points `DBUS_SESSION_BUS_ADDRESS`,
- * and TAWC's [NotificationServer] connected to it from the app side.
+ * and TAWC's [NotificationServer] (when Linux notifications are on) and
+ * [SettingsPortal] (notes/appearance.md) connected to it from the app
+ * side. It runs whatever the notification setting, except in test mode
+ * ([Settings.sessionBus]).
  *
  * [ensure] starts it before a program starts (waiting for it off the
  * main thread, so the program finds the notification service at once);
@@ -65,6 +68,7 @@ internal object SessionBus {
         val generation: Long,
     ) {
         @Volatile var server: NotificationServer? = null
+        @Volatile var portal: SettingsPortal? = null
         /** Last start or [ensure]: a program may be starting right after. */
         var lastUse = SystemClock.uptimeMillis()
         var idleRounds = 0
@@ -90,7 +94,7 @@ internal object SessionBus {
      * seconds at most) unless called on the main thread.
      */
     fun ensure(method: InstallationMethod, rootfs: String) {
-        if (!::app.isInitialized || !Settings.linuxNotifications) return
+        if (!::app.isInitialized || !Settings.sessionBus) return
         val distroId = distroOfRootfs(rootfs) ?: return
         val f = executor.submit { start(distroId, method, rootfs) }
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -100,7 +104,7 @@ internal object SessionBus {
 
     /** [ensure] for an install id (terminal tabs know only that). Async. */
     fun ensureForInstall(id: String) {
-        if (!::app.isInitialized || !Settings.linuxNotifications) return
+        if (!::app.isInitialized || !Settings.sessionBus) return
         executor.execute {
             val store = InstallationStore(app)
             val inst = store.load(id) ?: return@execute
@@ -115,7 +119,23 @@ internal object SessionBus {
 
     fun isRunning(distroId: String, generation: Long): Boolean = buses[distroId]?.generation == generation
 
-    /** Stop every bus (Exit, notifications turned off). Async. */
+    /** Linux notifications were turned on or off: take or drop the name. Async. */
+    fun notificationsChanged(on: Boolean) {
+        if (!::app.isInitialized) return
+        executor.execute {
+            for (b in buses.values) runCatching { b.server?.setOwnName(on) }
+        }
+    }
+
+    /** Light / dark or the accent changed: running apps hear it from the portal. Async. */
+    fun appearanceChanged() {
+        if (!::app.isInitialized) return
+        executor.execute {
+            for (b in buses.values) runCatching { b.portal?.update() }
+        }
+    }
+
+    /** Stop every bus (Exit). Async. */
     fun stopAll() {
         if (!::app.isInitialized) return
         executor.execute { for (b in buses.values.toList()) stop(b) }
@@ -142,7 +162,7 @@ internal object SessionBus {
     }
 
     private fun start(distroId: String, method: InstallationMethod, rootfs: String) {
-        if (!Settings.linuxNotifications) return
+        if (!Settings.sessionBus) return
         buses[distroId]?.let { b ->
             if (b.proc.isAlive && b.server?.isOpen == true) {
                 b.lastUse = SystemClock.uptimeMillis()
@@ -160,6 +180,7 @@ internal object SessionBus {
             Log.w(TAG, "dbus: writing guest files failed", t)
             return
         }
+        LinuxAppearance.writeGtk3(File(rootfs), me.phie.tawc.ui.ThemeMode.isDark(app))
         stopOrphans(distroId)
         val proc = try {
             method.startInside(rootfs, "exec /bin/sh $GUEST_DIR/$SCRIPT")
@@ -203,12 +224,18 @@ internal object SessionBus {
                 try {
                     conn = open(socket.path)
                     conn.onError = { Log.w(TAG, "dbus: ${bus.distroId}: ${it.message}") }
+                    val portal = SettingsPortal(conn) { LinuxAppearance.portalValues(app) }
                     val server = NotificationServer(
                         conn, LinuxNotifications.sinkFor(bus.distroId, bus.generation), BuildConfig.VERSION_NAME,
+                        portal::handle,
                     )
-                    if (!server.register()) Log.w(TAG, "dbus: another notification service runs in ${bus.distroId}")
+                    if (!server.register(ownName = Settings.linuxNotifications)) {
+                        Log.w(TAG, "dbus: another notification service runs in ${bus.distroId}")
+                    }
+                    if (!portal.register()) Log.w(TAG, "dbus: another portal runs in ${bus.distroId}")
                     conn.onClosed = { executor.execute { onServerClosed(bus) } }
                     bus.server = server
+                    bus.portal = portal
                     return true
                 } catch (t: Throwable) {
                     conn?.close()
@@ -248,6 +275,7 @@ internal object SessionBus {
 
     private fun onServerClosed(bus: Bus) {
         bus.server = null
+        bus.portal = null
         LinuxNotifications.busGone(bus.distroId, bus.generation)
         // A daemon we can't talk to is no use to anyone.
         if (buses[bus.distroId] === bus && bus.proc.isAlive) stop(bus)
@@ -334,6 +362,11 @@ internal object SessionBus {
     private fun writeGuestFiles(dir: File) {
         copyAsset("dbus/$SCRIPT", File(dir, SCRIPT))
         copyAsset("dbus/session.conf", File(dir, "session.conf"))
+        // Services that must not start on demand (session.conf).
+        val services = File(dir, "services")
+        val names = app.assets.list("dbus/services").orEmpty().toSet()
+        services.listFiles()?.filter { it.name !in names }?.forEach { it.delete() }
+        for (name in names) copyAsset("dbus/services/$name", File(services, name))
     }
 
     private fun copyAsset(name: String, dest: File) {

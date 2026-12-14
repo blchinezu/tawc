@@ -715,6 +715,10 @@ design constraints — why age-based rather than a full clear, why at
 app start, the mtime-only residual risk for long-lived sockets, what
 is never touched — live in its class kdoc.
 
+## Timezone
+
+Distros follow Android's timezone (user decision 2026-12-12: follow Android unless the user set their own). Before, they ran on UTC: Debian's base links `/etc/localtime` to `Etc/UTC`, Arch's has none, and guests start under `env -i` without `TZ`. `LinuxTimezone.apply` points `/etc/localtime` at `/usr/share/zoneinfo/<Android zone id>` (an absolute symlink, which tawcroot re-roots; checked with a static glibc program under host tawcroot), rewrites Debian's `/etc/timezone` when it exists, and records the target in `/etc/tawc/localtime`. It replaces the link only when it is missing, names UTC (any tzdata spelling), is the target TAWC recorded, or already names Android's zone (adopted); another zone or a regular file there is the user's and stays. A zone without a file in the rootfs (tzdata removed, or an alias Debian moved to `tzdata-legacy`) falls back to `Etc/GMT±N` for a whole-hour current offset (no DST), else nothing changes. Runs on every tawcroot spawn (`TawcrootMethod.prepareSpawn`, a few lstats when nothing changed) and, for distros already running, on `ACTION_TIMEZONE_CHANGED` (`TawcApplication`, every READY distro); glibc's `localtime()` rereads a changed `/etc/localtime`, apps that cache their zone pick it up on restart. `TZ` is deliberately not set: services TAWC didn't start (D-Bus activation) would miss it and it can't change under a running app. Unit tests: `LinuxTimezoneTest`.
+
 ## Mount lifecycle
 
 Mount-namespace handling is chroot-only (tawcroot and proot don't

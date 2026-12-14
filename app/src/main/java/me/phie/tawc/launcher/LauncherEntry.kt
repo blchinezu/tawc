@@ -78,16 +78,20 @@ data class LauncherEntry(
      * allowed to share (the scanner drops them), so hide state and
      * pinned shortcut ids work unchanged.
      */
-    enum class Builtin(val id: String, val nameRes: Int, val iconRes: Int) {
+    enum class Builtin(val id: String, val nameRes: Int, val iconRes: Int, val listed: Boolean = true) {
         /** New shell tab. */
         TERM("tawc:term", R.string.builtin_term, R.drawable.ic_terminal),
-        /** New command tab running the distro's upgrade command. */
-        UPDATE("tawc:update", R.string.builtin_update, R.drawable.ic_update),
-        /** The entry editor, for a new shortcut; always sorts last. */
-        ADD_ENTRY("tawc:add-entry", R.string.builtin_add_entry, R.drawable.ic_add_entry);
+        /** This distro's processes ([me.phie.tawc.tasks.TaskManagerActivity]). */
+        TASKS("tawc:tasks", R.string.builtin_tasks, R.drawable.ic_task_manager),
+        /**
+         * New command tab running the distro's upgrade command. No
+         * longer a tile (the home `+` menu has it); kept so earlier
+         * pinned shortcuts still work.
+         */
+        UPDATE("tawc:update", R.string.builtin_update, R.drawable.ic_update, listed = false);
 
         /** Opens a terminal tab, so tawcroot-only and pinnable. */
-        val opensTerminal: Boolean get() = this != ADD_ENTRY
+        val opensTerminal: Boolean get() = this != TASKS
 
         companion object {
             fun fromId(id: String): Builtin? = entries.firstOrNull { it.id == id }
@@ -108,11 +112,11 @@ data class LauncherEntry(
                 builtin = kind,
             )
 
-        /** The built-ins [inst] offers (terminal ones on tawcroot only),
+        /** The tiles [inst] offers (terminal ones on tawcroot only),
          *  with their hide state from [store]. */
         fun builtinsFor(context: Context, inst: Installation, store: LauncherEntries?): List<LauncherEntry> =
             Builtin.entries
-                .filter { !it.opensTerminal || inst.method == TawcrootMethod.KEY }
+                .filter { it.listed && (!it.opensTerminal || inst.method == TawcrootMethod.KEY) }
                 .map { builtin(context, it, store?.isHidden(it.id) == true) }
 
         /**
@@ -156,8 +160,7 @@ data class LauncherEntry(
          * still finds it). [query] is a case-insensitive substring match
          * against name + id + comment; name-prefix matches sort first (so
          * typing "fire" surfaces Firefox above "WireFire"), everything
-         * else keeps the scanner's name order. Add entry always goes
-         * last.
+         * else keeps the scanner's name order.
          */
         fun filter(
             entries: List<LauncherEntry>,
@@ -167,13 +170,11 @@ data class LauncherEntry(
             val q = query.trim().lowercase()
             val all = if (q.isEmpty()) entries else match(entries, q)
             val unhidden = all.filter { !it.hidden }
-            val matches = when {
+            return when {
                 showHidden -> all
-                q.isNotEmpty() && unhidden.all { it.builtin == Builtin.ADD_ENTRY } -> all
+                q.isNotEmpty() && unhidden.isEmpty() -> all
                 else -> unhidden
             }
-            val (add, rest) = matches.partition { it.builtin == Builtin.ADD_ENTRY }
-            return rest + add
         }
 
         private fun match(visible: List<LauncherEntry>, q: String): List<LauncherEntry> {

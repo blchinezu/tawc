@@ -1,0 +1,7 @@
+{
+  "name": "World fonts",
+  "description": "Chinese, Japanese, Korean and more",
+  "category": "fonts",
+  "installed": {"debian": ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"], "arch": ["/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"]},
+  "size": {"debian": 140, "arch": 410}
+}

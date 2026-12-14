@@ -1,0 +1,7 @@
+{
+  "name": "Extra fonts",
+  "description": "Emoji and Office-compatible fonts",
+  "category": "fonts",
+  "installed": {"debian": ["/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"], "arch": ["/usr/share/fonts/noto/NotoColorEmoji.ttf"]},
+  "size": {"debian": 20, "arch": 20}
+}

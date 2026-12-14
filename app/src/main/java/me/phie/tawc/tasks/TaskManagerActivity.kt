@@ -42,6 +42,8 @@ import me.phie.tawc.ui.verticalLp
  * Lists every guest process running across every installed rootfs (plus
  * orphan processes from rootfs slots that have since been uninstalled
  * but didn't get fully cleaned up). One Stop button per process.
+ * Opened from a distro's Task manager tile ([EXTRA_DISTRO]) it shows
+ * that distro alone until "All distros" is switched on.
  *
  * MVP scope: scan + render + kill. The screen polls every
  * [REFRESH_INTERVAL_MS] while visible — discovery is one `/proc` walk
@@ -69,11 +71,30 @@ class TaskManagerActivity : AppCompatActivity() {
     private val collapsedPids = mutableSetOf<Int>()
     private val openDetailButtons = mutableMapOf<Int, View>()
     private var lastInstalls: List<Installation> = emptyList()
+    /** The distro whose tile opened this, or null for all. */
+    private var onlyDistro: String? = null
+    private var showAll = false
     private var lastResult = ProcessScanner.ScanResult(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val scaffold = buildChildScreen(getString(R.string.title_task_manager))
+        onlyDistro = intent.getStringExtra(EXTRA_DISTRO)
+        showAll = savedInstanceState?.getBoolean(STATE_SHOW_ALL) ?: false
+        if (onlyDistro != null) {
+            scaffold.content.addView(
+                com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+                    text = getString(R.string.task_manager_all_distros)
+                    textSize = 15f
+                    isChecked = showAll
+                    setOnCheckedChangeListener { _, checked ->
+                        showAll = checked
+                        render(lastInstalls, lastResult)
+                    }
+                },
+                verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2),
+            )
+        }
 
         val scroll = ScrollView(this).apply { isFillViewport = true }
         listContainer = LinearLayout(this).apply {
@@ -95,6 +116,11 @@ class TaskManagerActivity : AppCompatActivity() {
         listContainer.addView(emptyView, verticalLp(MATCH_PARENT, WRAP_CONTENT))
 
         setContentView(scaffold.root)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_SHOW_ALL, showAll)
     }
 
     override fun onResume() {
@@ -145,8 +171,9 @@ class TaskManagerActivity : AppCompatActivity() {
         collapsedPids.retainAll(result.processes.mapTo(HashSet()) { it.pid })
         listContainer.removeAllViews()
 
-        val byInstall = result.groupedByInstall()
-        val orphans = result.orphans()
+        val only = onlyDistro.takeUnless { showAll }
+        val byInstall = result.groupedByInstall().let { all -> if (only == null) all else all.filterKeys { it == only } }
+        val orphans = if (only == null) result.orphans() else emptyList()
 
         if (byInstall.isEmpty() && orphans.isEmpty()) {
             listContainer.addView(emptyView, verticalLp(MATCH_PARENT, WRAP_CONTENT))
@@ -569,6 +596,12 @@ class TaskManagerActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "tawc"
         private const val REFRESH_INTERVAL_MS = 2000L
+        private const val EXTRA_DISTRO = "distro"
+        private const val STATE_SHOW_ALL = "show_all"
+
+        /** The task manager on [distroId]'s processes (its tile). */
+        fun intent(context: android.content.Context, distroId: String): android.content.Intent =
+            android.content.Intent(context, TaskManagerActivity::class.java).putExtra(EXTRA_DISTRO, distroId)
     }
 
     private data class ProcessTreeRow(

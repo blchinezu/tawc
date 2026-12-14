@@ -1,0 +1,7 @@
+{
+  "name": "Remmina",
+  "description": "Remote desktop over RDP and VNC",
+  "category": "internet",
+  "installed": {"debian": ["/usr/bin/remmina"], "arch": ["/usr/bin/remmina"]},
+  "size": {"debian": 590, "arch": 610}
+}

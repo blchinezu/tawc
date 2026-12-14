@@ -28,12 +28,34 @@ import kotlin.concurrent.thread
  * persistent to refresh here.
  */
 class TawcApplication : Application() {
+    /** Night mode and wallpaper colours as last seen, to spot changes. */
+    private var lastUiConfig = ""
+
+    private fun uiConfigKey(c: android.content.res.Configuration): String {
+        val accent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            getColor(android.R.color.system_accent1_500)
+        } else {
+            0
+        }
+        return "${c.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK}/$accent"
+    }
+
+    /** Android's dark mode or accent changed: Linux apps follow (notes/appearance.md). */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val key = uiConfigKey(newConfig)
+        if (key == lastUiConfig) return
+        lastUiConfig = key
+        me.phie.tawc.notify.LinuxAppearance.changed(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
         // Bind the SharedPreferences instance early so non-Activity
         // code (RootfsEnv on the broker thread, etc.) can read settings
         // without a Context handle. Cheap (memory-mapped pref file).
         Settings.init(this)
+        me.phie.tawc.ui.ThemeMode.apply()
         // Start the per-op notification center before any service can
         // register an Operation. The center is the single owner of the
         // `tawc-operations` notification channel and the
@@ -46,7 +68,23 @@ class TawcApplication : Application() {
         AudioStack.init(this)
         me.phie.tawc.notify.SessionBus.init(this)
         me.phie.tawc.notify.LinuxNotifications.init(this)
+        lastUiConfig = uiConfigKey(resources.configuration)
+        // Linux apps follow Android's timezone (notes/installation.md "Timezone").
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                    val zone = intent.getStringExtra(android.content.Intent.EXTRA_TIMEZONE)
+                        ?: java.util.TimeZone.getDefault().id
+                    me.phie.tawc.install.LinuxTimezone.applyAll(context, zone)
+                }
+            },
+            android.content.IntentFilter(android.content.Intent.ACTION_TIMEZONE_CHANGED),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         thread(name = "tawc-startup", isDaemon = true) {
+            runCatching { me.phie.tawc.launcher.EntryShortcuts.refreshBuiltinPins(this) }
+                .onFailure { Log.w(TAG, "refreshing pinned tiles failed", it) }
             // Production ando broker (run Android commands from rootfs
             // guests; notes/ando.md). Per-distro: one listener per
             // ando-enabled install. All build types; alive whenever the

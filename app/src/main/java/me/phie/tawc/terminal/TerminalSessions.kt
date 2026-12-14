@@ -34,18 +34,26 @@ internal object TerminalSessions {
 
     private val entries = HashMap<String, ArrayList<TerminalSession>>()
 
+    /** Sessions whose tab returns to the apps tab ([add]'s `backToApps`). */
+    private val backToApps = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<TerminalSession, Boolean>())
+
     /** Live sessions for [id] in tab order (snapshot copy). */
     @Synchronized
     fun list(id: String): List<TerminalSession> = entries[id]?.toList() ?: emptyList()
 
-    /** Append [session] as the last tab for [id]. */
+    /** Append [session] as the last tab for [id]; [backToApps]: see [returnsToApps]. */
     @Synchronized
-    fun add(id: String, session: TerminalSession) {
+    fun add(id: String, session: TerminalSession, backToApps: Boolean = false) {
         entries.getOrPut(id) { ArrayList() }.add(session)
+        if (backToApps) this.backToApps.add(session)
         holds[session] = SessionHolds.acquire(Reason.Terminal(id))
         AudioStack.ensureForInstall(id)
         me.phie.tawc.notify.SessionBus.ensureForInstall(id)
     }
+
+    /** [session] was started from the apps tab, which it returns to when it goes away. */
+    @Synchronized
+    fun returnsToApps(session: TerminalSession): Boolean = session in backToApps
 
     /** Every live session, all installs. */
     @Synchronized
@@ -54,6 +62,7 @@ internal object TerminalSessions {
     /** Drop [session] from [id]'s list if present. */
     @Synchronized
     fun remove(id: String, session: TerminalSession) {
+        backToApps.remove(session)
         val sessions = entries[id] ?: return
         if (!sessions.removeIf { it === session }) return
         holds.remove(session)?.release()
@@ -64,7 +73,10 @@ internal object TerminalSessions {
     @Synchronized
     fun removeAll(id: String): List<TerminalSession> {
         val sessions = entries.remove(id) ?: return emptyList()
-        for (s in sessions) holds.remove(s)?.release()
+        for (s in sessions) {
+            holds.remove(s)?.release()
+            backToApps.remove(s)
+        }
         return sessions
     }
 

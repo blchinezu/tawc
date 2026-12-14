@@ -42,7 +42,7 @@ import java.lang.ref.WeakReference
  * settings.gradle.kts). The termux JNI forks the pty pair and execs
  * tawcroot as the pty child ([TawcrootMethod.ptyShellExec]), so the
  * in-rootfs shell gets a real controlling tty — readline, job control
- * and curses apps work, unlike the pipe-fed RunCommandOp path. No
+ * and curses apps work, unlike a pipe-fed spawn. No
  * compositor involvement: the Wayland env vars are set but nothing
  * waits for the socket, so the terminal works with the graphics stack
  * cold.
@@ -415,7 +415,16 @@ internal class TerminalPane(
     /** What a new tab runs: [exec] (a launcher entry's Exec line), or
      *  a plain shell when null; [label] names it; [graphics] is the
      *  entry's override (null = the global setting). */
-    data class CommandTab(val exec: String?, val label: String?, val graphics: GraphicsBackend? = null)
+    data class CommandTab(
+        val exec: String?,
+        val label: String?,
+        val graphics: GraphicsBackend? = null,
+        /** An Install apps run ([me.phie.tawc.apps.AppInstallRuns]). */
+        val appsRun: Boolean = false,
+        /** Started from the apps tab (Install apps, Uninstall, Upgrade
+         *  packages): going away selects the apps tab, never closes the app. */
+        val backToApps: Boolean = false,
+    )
 
     /** [Companion.focusedTty] for this pane. */
     private fun focusedTty(): Int {

@@ -19,13 +19,13 @@
 #include "tawc_uapi.h"
 
 /* Could a /proc-relative leaf name a shadow? First chars of bus/, cwd,
- * self/, stat, sys/, task/, maps, exe, loadavg, uptime, version and
- * <tid>/; everything else skips the dirfd readlink. */
+ * self/, stat, sys/, task/, maps, exe, loadavg, uptime, version, vmstat,
+ * diskstats and <tid>/; everything else skips the dirfd readlink. */
 int tawcroot_could_be_proc_relative(const char *p)
 {
 	char c = p[0];
 	return c == 'b' || c == 'c' || c == 's' || c == 't' || c == 'm' ||
-	       c == 'e' || c == 'l' || c == 'u' || c == 'v' ||
+	       c == 'e' || c == 'l' || c == 'u' || c == 'v' || c == 'd' ||
 	       (c >= '0' && c <= '9');
 }
 
@@ -279,6 +279,8 @@ static int shadow_classify_rel(const char *p)
 		{ "version",                TAWCROOT_PROC_SHADOW_VERSION },
 		{ "uptime",                 TAWCROOT_PROC_SHADOW_UPTIME },
 		{ "loadavg",                TAWCROOT_PROC_SHADOW_LOADAVG },
+		{ "vmstat",                 TAWCROOT_PROC_SHADOW_VMSTAT },
+		{ "diskstats",              TAWCROOT_PROC_SHADOW_DISKSTATS },
 	};
 	for (size_t i = 0; i < sizeof files / sizeof files[0]; i++)
 		if (tawc_streq(p, files[i].name)) return files[i].kind;
@@ -720,6 +722,29 @@ static long open_proc_loadavg_shadow(void)
 	return memfd_from_bytes("tawcroot-loadavg", buf, pos);
 }
 
+/* /proc/vmstat shadow fd. Denied to untrusted_app since Android O.
+ * libgtop's swap reader (gnome-system-monitor) treats a failed open as
+ * fatal and aborts; it then looks for "\npswpin", so that line must not
+ * come first. Only event counters, all zero (nothing observed): a zero
+ * gauge such as nr_free_pages would be a lie a reader could act on. */
+static long open_proc_vmstat_shadow(void)
+{
+	static const char content[] =
+		"pgpgin 0\npgpgout 0\npswpin 0\npswpout 0\n"
+		"pgfault 0\npgmajfault 0\n";
+	return memfd_from_bytes("tawcroot-vmstat", content,
+				sizeof content - 1);
+}
+
+/* /proc/diskstats: empty, i.e. no block devices, which libgtop's disk
+ * reader (gnome-system-monitor's disk graph) handles; the denied real
+ * file makes it abort. */
+static long open_proc_diskstats_shadow(void)
+{
+	return tawc_memfd_create("tawcroot-diskstats",
+				 1U /*MFD_CLOEXEC*/);
+}
+
 long tawcroot_proc_shadow_open(int kind)
 {
 	switch (kind) {
@@ -739,6 +764,10 @@ long tawcroot_proc_shadow_open(int kind)
 		return open_proc_uptime_shadow();
 	case TAWCROOT_PROC_SHADOW_LOADAVG:
 		return open_proc_loadavg_shadow();
+	case TAWCROOT_PROC_SHADOW_VMSTAT:
+		return open_proc_vmstat_shadow();
+	case TAWCROOT_PROC_SHADOW_DISKSTATS:
+		return open_proc_diskstats_shadow();
 	default:
 		return TAWC_EINVAL;
 	}

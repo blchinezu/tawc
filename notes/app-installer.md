@@ -1,0 +1,177 @@
+# App installer
+
+The "Install apps" screen installs curated desktop apps into a distro by running guest-side shell scripts in a terminal tab. This file covers the guest side (scripts, metadata, icons), the Android side (picker, run) and the test harness.
+
+## Guest side
+
+### Layout
+
+```
+app/src/main/assets/apps/
+  run.sh            runner
+  uninstall.sh      uninstaller (a home tile's long-press Uninstall)
+  _lib/common.sh    shared helpers, sourced by run.sh
+  <id>/app.json     metadata
+  <id>/icon.png     256x256 PNG, transparent background
+  <id>/debian.sh    install script for the apt family (Debian sid)
+  <id>/arch.sh      install script for the pacman family (Arch Linux ARM, Arch x86_64, Manjaro ARM)
+  <id>/remove.sh    removes what the scripts installed outside the package manager (with `desktop` in app.json)
+  <id>/cleanup.sh   run after every uninstall: drops TAWC's additions once the app is gone
+  <id>/*.sh         optional part both scripts source
+```
+
+The app copies the tree to `/usr/share/tawc/apps/` in the guest and runs `bash /usr/share/tawc/apps/run.sh <debian|arch> <id>...` as (fake) root in a terminal tab, with the ids in install order (needs first).
+
+### app.json
+
+One key per line, because run.sh reads `name` with sed (no jq in the guest) and the harness edits `size` with sed:
+
+```json
+{
+  "name": "Firefox",
+  "description": "Web browser by Mozilla",
+  "category": "browsers",
+  "needs": ["extra-fonts"],
+  "installed": {"debian": ["/usr/bin/firefox"], "arch": ["/usr/bin/firefox"]},
+  "size": {"debian": 390, "arch": 920}
+}
+```
+
+- `name`: what users call the app. `description`: one short plain line, under about 45 characters.
+- `category`: one of `browsers`, `office`, `media`, `internet`, `utilities`, `fonts`.
+- `tag` (optional): short label next to the name (`Alpha`, `Proprietary`).
+- `needs` (optional): ids installed first.
+- `installed`: per family, guest paths; the app counts as installed if any exists (lstat, so a symlink is fine). Pick paths the install surely creates and that are specific to it.
+- `desktop` (optional): guest paths of desktop files the scripts write themselves (not a package's), whose Uninstall runs `remove.sh` (Zen).
+- `size`: per family, MB on disk added by installing the app plus its needs on a fresh base install, rounded up to the next 10. Measured by the harness, never guessed.
+- A family is supported only if `<family>.sh` exists and `installed` names that family.
+
+### run.sh flow
+
+1. Prints `Installing: A, B`.
+2. Family prelude, once. Debian: waits while an apt/dpkg process runs, `dpkg --configure -a` (repairs an interrupted run), `apt update`. Arch: waits while pacman runs, removes a stale `/var/lib/pacman/db.lck`, `pacman -Syu --noconfirm`. A failed prelude prints why and exits 1 with nothing installed.
+3. Per id: `==> [i/n] <name>`, then `<id>/<family>.sh` sourced in a subshell (cwd = the app dir) with `set -eE -o pipefail` and an ERR trap that names the failing script line (`zen/debian.sh line 3 failed (exit 1)`). A failure is recorded and the next app still runs.
+4. Summary `Installed: A, B` and, if any failed, `Failed: C (see the output above)`. Exit 0 if all succeeded, else 1.
+
+apt commands carry `-o DPkg::Lock::Timeout=600`, so they wait for the dpkg lock rather than fail.
+
+### Prompt policy
+
+Only questions that need a decision reach the user; tapping Install already confirmed the rest.
+
+- Debian `tawc_apt_install` first simulates (`apt-get -s install`). If the simulation removes anything (`Remv` lines), it runs `apt install` without `-y` so the user reads the list and answers; otherwise `apt install -y`. `apt`, not apt-get, for the progress bars. `DEBIAN_FRONTEND` is left alone, so debconf questions and dpkg conffile prompts still reach the terminal (Teletype frontend: the base has no whiptail).
+- Arch `tawc_pacman_install` is `pacman -S --needed --noconfirm`. pacman cannot skip only its Proceed question, so a conflict aborts that app with pacman's own message.
+
+### Helpers (`_lib/common.sh`)
+
+- `tawc_install PKG...`: family install with the prompt policy above. `tawc_need PKG...`: install only the missing ones (tools a script needs, such as `curl xz-utils` on Debian).
+- `tawc_pkg_installed`, `tawc_pkg_version` (upstream version without epoch or revision).
+- `tawc_arch` (`aarch64`/`x86_64`, for downloads and pacman repos), `tawc_debarch` (`arm64`/`amd64`).
+- `tawc_download URL DEST`, `tawc_install_tarball URL DIR` (one top-level dir, replaces DIR), `tawc_write_file PATH [MODE] <<EOF`.
+- `tawc_allow_root NAME BINARY FROM TO`: for apps that exit when a libc call says the user is root (TAWC's Linux user always is). Renames the import FROM to the same-length TO in BINARY's dynamic string table, in place, matching `\0FROM\0` so only the exact symbol changes; every call in that binary to FROM then calls TO, so check its other call sites first. Records `BINARY FROM TO` in `/etc/tawc/allow-root/NAME` (the app's `installed` path) and installs `/usr/local/sbin/tawc-allow-root`, which re-applies all records and runs after every dpkg run (`/etc/apt/apt.conf.d/99tawc-allow-root`, `DPkg::Post-Invoke`) or pacman transaction (`/etc/pacman.d/hooks/90-tawc-allow-root.hook`), since an upgrade restores the binary. Patching the real binary also covers D-Bus activation (`org.gnome.Nautilus.service`, `org.freedesktop.FileManager1.service`), which a wrapper on PATH would miss. Fails the app if FROM is still imported afterwards. The test harness's Debian rootfs clears `DPkg::Post-Invoke` (`zz-tawc-test-keep-debs`), so the apt hook only runs there with that file moved away.
+- `tawc_apt_repo NAME KEY_URL SOURCES`: key to `/etc/apt/keyrings/NAME.asc`, deb822 file with a matching `Signed-By`, `apt update`.
+- `tawc_pacman_repo NAME KEY_URL CONF`: `pacman-key --add` and `--lsign-key` (fingerprint read with `gpg --show-keys`), append the `[NAME]` section once, `pacman -Syu`.
+- `tawc_err`, `tawc_note`, `tawc_die`.
+
+All are safe to re-run, so an app whose install failed can be installed again.
+
+### Per-app notes
+
+- Debian GTK apps list `dconf-gsettings-backend` and Arch ones `dconf`, so settings are saved through the session bus. Both bases already have them today (Debian through pipewire-pulse); the scripts list them so a slimmer base cannot break that.
+- Debian GTK 4 apps pull Mesa with LLVM through `libegl1`/`libgl1` (about 220 MB with libz3), although TAWC renders through libhybris. That is most of the size of each GNOME app on Debian.
+- Qt 6 apps on Debian (KeePassXC, VLC, Audacity 4) get `qt6-gtk-platformtheme`, since TAWC sets `QT_QPA_PLATFORMTHEME=gtk3`; all but Audacity (which forces xcb) also get `qt6-wayland`, whose platform plugin Debian still splits out. On Arch, `qt6-base` (Qt 6.10+) already ships the Wayland platform plugin and `platformthemes/libqgtk3.so`, so nothing is added. VLC is Qt 6 on both distros now, and so is KeePassXC 2.8.
+- Arch splits VLC into plugin packages: `vlc` brings the Qt UI and the base plugins; the script adds `vlc-plugin-ffmpeg` (most codecs), `vlc-plugin-freetype` and `vlc-plugin-ass` (subtitles).
+- Zen: the official tarball in `/opt/zen` (self-updating, so it stays writable), `/usr/local/bin/zen` symlink, `/usr/local/share/applications/zen.desktop` named after its Wayland app id (`RemotingName=zen`) so windows get its icon. System libs it needs beyond the base (found with ldd): GTK 3 and libXcomposite, libXcursor, libXdamage, libXfixes, libXi, libXrandr.
+- Nautilus and VLC refuse root: `nautilus-main.c` exits on `getuid () == 0` (renamed to `getpid`; its other `getuid` calls only name `.Trash-<uid>` folders on mounts and add "(You)" to the owner, `geteuid` calls are untouched), VLC's `bin/vlc.c` on `geteuid () == 0` (renamed to `getppid`, its only call). Nemo would have been the alternative for Files (`org.nemo.preferences treat-root-as-normal`); Thunar shows a permanent root warning bar.
+- Sublime Text links `libGL.so.1` directly but neither package depends on a provider, so the scripts add `libgl1` / `libglvnd`. Its launcher forks a `--detached` child and exits 0 at once, so a child that dies prints nothing; run `/opt/sublime_text/sublime_text --detached` from a subshell (it calls `setsid`, which fails in a process group leader) to see its errors.
+- Audacity: `/usr/local/bin/audacity` (before `/usr/bin` on PATH) writes `~/.local/share/Audacity/Audacity4/required_graphicsapi.dat` as `<version>|software|3` when the installed Audacity is 4 or newer, then execs `/usr/bin/audacity` (see [../issues/qt-quick-no-eglconfig-libhybris.md](../issues/qt-quick-no-eglconfig-libhybris.md)). Audacity rereads the version from that file and ignores it after an upgrade, so the wrapper rewrites it for the current version. Arch still ships Audacity 3 (wxWidgets), where the wrapper does nothing. `installed` names the wrapper, so an Audacity installed by hand without it shows as not installed.
+- Loupe: glycin sandboxes image loaders with bubblewrap. When bwrap fails with a namespace error or SIGSYS, glycin falls back to unsandboxed loaders by itself (`glycin-core/src/util.rs`, `RunEnvironment::HostBwrapSyscallsBlocked`). bwrap must stay installed: if it is missing glycin does not fall back and loading fails. `GLYCIN_DISABLE_SANDBOX=i-know-the-risks` forces the fallback.
+
+## Android side
+
+- **Entry points.** The home `+` menu's Install apps (tawcroot installs whose `Distro.appFamily` is set: `debian` for Debian sid, `arch` for Arch Linux ARM, Arch x86_64 and Manjaro; Void has none), and once after a new install: `Installer` adds the id to `Settings.appPickerPending` and `MainActivity.offerAppPicker` opens the picker with Skip on that distro's first home. Imports don't. If an install already runs in that distro, `+` brings its tab forward instead (`AppInstallRuns.running`).
+- **Catalog.** `AppCatalog.load` reads `assets/apps/*/app.json` (ids starting with `_` and files are skipped) and sorts by category (browsers, office, media, internet, utilities, fonts), then name. An app is offered when it supports the family (a `<family>.sh` and an `installed` entry) and none of its `installed` paths exists in the rootfs, checked from Android with `NOFOLLOW_LINKS` so absolute guest symlinks count.
+- **Picker.** `InstallAppsActivity`: category headers, rows with icon, name, tag (Alpha, Proprietary), description and size, a checkbox; nothing ticked by default. `needs` (Extra fonts for the browsers and LibreOffice) are ticked and locked with "Needed by ..." while something selected needs them (`AppCatalog.pulledIn`). The button shows the count and "up to" the summed sizes (shared libraries make the real total smaller).
+- **Run.** Install copies the tree (without icons) to `<appData>/share/apps`, the guest's `/usr/share/tawc/apps` (`AppCatalog.syncGuestFiles`, which also drops files of apps a newer APK removed), deletes the done marker and opens a terminal tab through `MainActivity.commandIntent` with `EXTRA_APPS_RUN`. The command (`AppCatalog.command`) is `bash /usr/share/tawc/apps/run.sh <family> <ids...>` in install order (needs first, `AppCatalog.installOrder`), then `: > /tmp/tawc-install-apps.done`, keeping run.sh's exit status for the usual hold-open trailer. `AppInstallRuns` holds `SessionWake` (the phone stays awake) until the marker appears or the tab goes away, polling every 3 s.
+
+- **Uninstall.** A home tile's long-press menu offers Uninstall (user decisions 2026-12-12: any app a package owns or a catalog app made; the app plus dependencies nothing else needs; confirmed in a terminal tab). `AppsPane.uninstallFor` maps a scanned entry's desktop file to a guest path (`AppUninstall.guestPath`: the scan reports paths under the canonical rootfs, `/data/data/<pkg>/...`, while the app's rootfs path starts at `/data/user/0/<pkg>/...`, so both prefixes count; 1.7.0 checked only the latter and never showed the item on a phone); `AppUninstall.targetFor` picks the catalog app whose `desktop` lists it and has `remove.sh`, else the owning package from the rootfs's database (`var/lib/dpkg/info/*.list`; `var/lib/pacman/local/*/files` with `desc`'s `%NAME%`), read whole once and cached until `var/lib/dpkg/status` or `var/lib/pacman/local` changes; a file tawcroot turned into a hardlink (a host symlink to `tawcroot:link:<token>`) is read from `distros/<id>/tawcroot/link/<token>`. No item for built-ins, shortcuts, unowned files (`~/.local/share/applications`), base packages, or distros without `appFamily`. The item syncs the scripts and opens a terminal tab running `bash /usr/share/tawc/apps/uninstall.sh <family> package <pkg> <base packages...>` or `... app <id>`; when the tab closes the app returns to the apps tab and rescans it (notes/terminal.md "Lifecycle"; Install apps runs do the same).
+- **uninstall.sh.** Waits for other package managers, then: Debian simulates `apt remove --autoremove`, prints the `Remv` list and asks y/N itself (apt asks only when it removes more than it was given), then runs it with `-y`; Arch runs `pacman -Rsc` (cascade, since plugin packages such as `vlc-plugin-*` depend on the app) with pacman's own question. Refused, nothing removed, when the planned removal holds a base package (`Distro.basePackages`, plus `base` on Arch). An app target asks y/N and sources `remove.sh`. Afterwards it drops `/etc/tawc/allow-root/*` records whose binary is gone and sources every `<id>/cleanup.sh` (Audacity's removes the `/usr/local/bin/audacity` wrapper once `/usr/bin/audacity` is gone). Packages a script installed explicitly next to the app (`qt6-wayland`, Zen's GTK libraries) stay, since nothing marks them as the app's.
+
+Unit tests: `AppCatalogTest` (parsing, ordering, needs, the command, the symlink-safe installed check), `AppUninstallTest` (dpkg and pacman database reading, target choice, cache invalidation, the command).
+
+## Adding an app
+
+1. Create `app/src/main/assets/apps/<id>/`; the id is lowercase with dashes.
+2. Write `app.json` (one key per line, fields above) with `"size": {"debian": 0, "arch": 0}`.
+3. Write `debian.sh` and/or `arch.sh`: a comment line saying what and why, then helper calls. They are sourced with `set -e`, so plain commands are enough. Use `$(tawc_arch)` for architecture-specific URLs; both aarch64 (phones) and x86_64 (emulator) must work. Install what the script itself needs (`tawc_need curl` on Debian).
+4. Add `icon.png`: the official icon, 256x256 with a transparent background (render SVGs with `rsvg-convert -w 256 -h 256 -a -b none`, pad with ImageMagick `-background none -gravity center -extent 256x256`). Add a row to "Icon sources".
+5. Measure: `scripts/test-app-scripts.sh size --write <id>` fills `size` (and checks `installed`); then `scripts/test-app-scripts.sh functional <id>` on arm64.
+
+Not offered:
+
+- Ladybird (removed in 1.6.3): its garbage collector reserves 4 TiB + 32 GiB of address space per tab process (`Libraries/LibGC/PrimitiveStorage.h`, `default_cage_size`), more than Android kernels' 39-bit (512 GiB) user address space, so every tab dies with `mmap: Cannot allocate memory` at `LibGC/CAPI.cpp` and restarts in a loop. No TAWC-side fix; it works only on 48-bit kernels.
+
+## Icon sources
+
+| App | Source | License |
+|-----|--------|---------|
+| firefox | https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/branding/official/default256.png | Firefox logo, Mozilla trademark (source tree MPL-2.0) |
+| chromium | https://raw.githubusercontent.com/chromium/chromium/main/chrome/app/theme/chromium/product_logo_256.png | BSD-3-Clause |
+| zen | https://raw.githubusercontent.com/zen-browser/desktop/dev/configs/branding/release/logo256.png | MPL-2.0 |
+| libreoffice | https://raw.githubusercontent.com/LibreOffice/core/master/sysui/desktop/icons/hicolor/scalable/apps/startcenter.svg | MPL-2.0; LibreOffice is a trademark of The Document Foundation |
+| sublime-text | `/opt/sublime_text/Icon/256x256/sublime-text.png` from https://download.sublimetext.com/files/sublime-text_build-4215_amd64.deb | Proprietary, Sublime HQ |
+| papers | https://gitlab.gnome.org/GNOME/papers/-/raw/main/data/icons/scalable/apps/org.gnome.Papers.svg | GPL-2.0-or-later |
+| gnome-text-editor | https://gitlab.gnome.org/GNOME/gnome-text-editor/-/raw/main/data/icons/org.gnome.TextEditor.svg | GPL-3.0-or-later |
+| vlc | https://raw.githubusercontent.com/videolan/vlc/master/share/icons/256x256/vlc.png (mirror of code.videolan.org) | GPL-2.0-or-later; the cone is a VideoLAN trademark |
+| audacity | https://raw.githubusercontent.com/audacity/audacity/master/share/icons/AppIcon/AU4_AppIcon_256x256.png | GPL-3.0; Audacity is a trademark of Muse Group |
+| loupe | https://gitlab.gnome.org/GNOME/loupe/-/raw/main/data/icons/hicolor/scalable/apps/org.gnome.Loupe.svg | GPL-3.0-or-later |
+| remmina | https://gitlab.com/Remmina/Remmina/-/raw/master/data/desktop/scalable/apps/org.remmina.Remmina.svg | GPL-2.0-or-later |
+| nautilus | https://gitlab.gnome.org/GNOME/nautilus/-/raw/main/data/icons/hicolor/scalable/apps/org.gnome.Nautilus.svg | GPL-3.0-or-later |
+| gnome-calculator | https://gitlab.gnome.org/GNOME/gnome-calculator/-/raw/main/data/icons/hicolor/scalable/apps/org.gnome.Calculator.svg | GPL-3.0-or-later |
+| file-roller | https://gitlab.gnome.org/GNOME/file-roller/-/raw/master/data/icons/hicolor/scalable/apps/org.gnome.FileRoller.svg | GPL-2.0-or-later |
+| baobab | https://gitlab.gnome.org/GNOME/baobab/-/raw/main/data/icons/hicolor/scalable/apps/org.gnome.baobab.svg | GPL-2.0-or-later |
+| gnome-system-monitor | https://gitlab.gnome.org/GNOME/gnome-system-monitor/-/raw/main/data/icons/public/hicolor/scalable/apps/org.gnome.SystemMonitor.svg | GPL-2.0-or-later |
+| keepassxc | https://raw.githubusercontent.com/keepassxreboot/keepassxc/develop/share/icons/application/scalable/apps/keepassxc.svg | LGPL-2 (Lorenzo Stella, per KeePassXC's COPYING) |
+| extra-fonts | Made for TAWC, SVG below | Same as TAWC |
+| world-fonts | Made for TAWC, SVG below | Same as TAWC |
+
+The two font icons, rendered with DejaVu Serif Bold and Noto Sans CJK SC Bold installed (`fonts-dejavu-core fonts-noto-cjk`):
+
+```svg
+<!-- extra-fonts -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#62a0ea"/><stop offset="1" stop-color="#1c71d8"/></linearGradient></defs>
+  <rect x="16" y="24" width="224" height="216" rx="40" fill="#1a5fb4"/>
+  <rect x="16" y="16" width="224" height="216" rx="40" fill="url(#bg)"/>
+  <text x="128" y="172" text-anchor="middle" font-family="DejaVu Serif" font-weight="bold" font-size="136" fill="#ffffff">Aa</text>
+</svg>
+<!-- world-fonts -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffa348"/><stop offset="1" stop-color="#e66100"/></linearGradient></defs>
+  <rect x="16" y="24" width="224" height="216" rx="40" fill="#c64600"/>
+  <rect x="16" y="16" width="224" height="216" rx="40" fill="url(#bg)"/>
+  <text x="128" y="180" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="bold" font-size="150" fill="#ffffff">文</text>
+</svg>
+```
+
+## Testing
+
+`scripts/test-app-scripts.sh` runs run.sh in throwaway copies of rootfs dirs built like a fresh TAWC install. Each run is a privileged Docker container (image `tawc-appscripts-helper:1`, built on first use) that chroots into a copy under `tmp/app-scripts/runs/`; arm64 runs go through the host's qemu-user binfmt. Rootfs dirs live in the work dir rather than Docker's image store, which keeps gigabytes off the root filesystem.
+
+```bash
+scripts/test-app-scripts.sh base [--rebuild] [--refresh] [FLAVOR...]   # build base rootfs dirs
+scripts/test-app-scripts.sh size [--write] [-j N] [--family F] [ID...] # x86_64: one fresh copy per app
+scripts/test-app-scripts.sh functional [--keep] [--family F] [ID...]   # arm64: all ids in one copy per family
+scripts/test-app-scripts.sh run [--keep] FLAVOR ID...                  # one run.sh, output on the terminal
+scripts/test-app-scripts.sh shell FLAVOR                               # bash in a fresh copy
+scripts/test-app-scripts.sh clean [--all]                              # delete runs (and bases and caches)
+```
+
+- Flavors: `debian-amd64`, `debian-arm64`, `arch-x86_64`, `arch-aarch64`. Bases come from the same sources and checks as the app: the debuerreotype sid rootfs verified against its OCI manifest digest, the Arch x86_64 bootstrap and the ALARM tarball verified with the keys in `app/src/main/res/raw/`. The harness reads base package lists, dpkg path-excludes and pacman NoExtract, purge and cruft lists from `AptCommon.kt` and `ArchPacmanCommon.kt`, and replays the configure, init and base-package steps. `base --rebuild` before a size sweep keeps `pacman -Syu` and apt upgrades out of the deltas.
+- Test-only differences: downloaded packages are kept (`zz-tawc-test-keep-debs` apt config, no `tawc-clear-cache.hook`) and hardlinked to and from `tmp/app-scripts/cache/<flavor>/`, so reruns do not download again and parallel runs share no apt lock; `DEBIAN_FRONTEND=noninteractive` (override with `TEST_ENV`); stdin is `/dev/null`, so an unexpected prompt fails the app instead of hanging.
+- `size` installs each app (plus needs) into its own fresh copy, checks every `installed` path, and prints a table of the added MB rounded up to the next 10; `--write` stores them in app.json. Disk use is counted as a 4 KiB-block filesystem would (each file rounded up to 4 KiB, directories 4 KiB, hardlinks once), independent of the host filesystem, after the package cache is moved out.
+- `functional` proves the arm64 repos and downloads: debian-arm64 and arch-aarch64 run every supported id in one run.sh call. Allow an hour or more under emulation.
+- `POST_CMD` (a shell snippet) runs in the chroot after run.sh, for ad hoc checks such as `ldd`, and for uninstall tests: pipe `yes` or `echo n` into `bash /usr/share/tawc/apps/uninstall.sh ...` (the chroot can't see `/w`, so put the snippet itself in `POST_CMD`).
+- Logs: `tmp/app-scripts/logs/`; results: `tmp/app-scripts/results/`. Override the work dir with `TAWC_APPSCRIPTS_WORK`, the per-run timeout with `TAWC_APPSCRIPTS_TIMEOUT` (default 4h). Run and base dirs are root-owned; remove them with `clean`.
+- Not covered: tawcroot itself (fake root, Android kernel, no user namespaces), GPU and Wayland, so apps are installed but not started. Docker's kernel allows namespaces, so bwrap works there unlike on a phone.
+- Needs Docker with `--privileged`, and for arm64 the qemu-aarch64 binfmt handler (`docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3 --install arm64`; gone after a host reboot).

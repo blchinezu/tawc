@@ -26,13 +26,7 @@ The compositor clears every frame to a flat color matching the rest of the app U
 
 ## Window Management
 
-Root toplevels are configured as maximized at their host's logical size
-(`round(physical_size / output_scale)`), with `bounds` set to the same size.
-Child toplevels (`xdg_toplevel.set_parent`) get no size, no `Maximized`, and
-`bounds` = host size, so they pick their natural size; X11 transients keep
-their requested size clamped to the host. The xdg-decoration and legacy KDE
-server-decoration protocols are implemented to suppress desktop titlebars; TAWC
-presents each Linux toplevel as an Android app surface.
+Root toplevels are configured as maximized at their host's logical size (`round(physical_size / output_scale)`), with `bounds` set to the same size. Child toplevels (`xdg_toplevel.set_parent`) get no size, no `Maximized`, and `bounds` = host size, so they pick their natural size; X11 transients keep their requested size clamped to the host. GTK3 ignores `bounds`, so a Wayland dialog whose committed size still overflows the host is configured clamped to it per side on that commit (`window_fit::dialog_size`; the host's shape grown if its minimum size can't fit): GTK3's file chooser opens at about 800x600 and was otherwise scaled to half size on a portrait phone. The xdg-decoration and legacy KDE server-decoration protocols are implemented to suppress desktop titlebars; TAWC presents each Linux toplevel as an Android app surface.
 
 smithay reports a new xdg toplevel before its `set_parent`, so
 `XdgShellHandler::parent_changed` moves a toplevel onto its parent's host and

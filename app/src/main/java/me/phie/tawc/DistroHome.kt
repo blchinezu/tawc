@@ -29,7 +29,10 @@ import me.phie.tawc.ui.paneTopRowHeightPx
  * - a terminal going away (exit or ×) while selected selects its right
  *   neighbour, else its left; the last one closes the app
  *   ([Host.onLastSelectedTerminalClosed]); while apps or another tab is
- *   selected the selection stays.
+ *   selected the selection stays ([afterSelectedTabClosed]);
+ * - except a run started from the apps tab (Install apps, Uninstall,
+ *   Upgrade packages; [TerminalPane.CommandTab.backToApps]), which
+ *   returns to the apps tab, rescanned since packages changed.
  */
 internal class DistroHome(
     private val activity: AppCompatActivity,
@@ -40,7 +43,6 @@ internal class DistroHome(
 
     interface Host {
         fun openDrawer()
-        fun showMenu(anchor: View)
         /** Start the `.desktop` editor for result. */
         fun openEditor(intent: Intent)
         /** Grid scrolled; hide the FAB going down, show it going up. */
@@ -79,7 +81,6 @@ internal class DistroHome(
             onTabCloseClicked = { closeTab(it) }
             onNewTabClicked = { openTerminal() }
             onDrawerClicked = { host.openDrawer() }
-            onMenuClicked = { host.showMenu(it) }
         }
         view.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, activity.paneTopRowHeightPx()))
 
@@ -87,6 +88,8 @@ internal class DistroHome(
         apps = AppsPane(activity, inst, object : AppsPane.Host {
             override fun openEditor(intent: Intent) = host.openEditor(intent)
             override fun onGridScrolled(down: Boolean) = host.onGridScrolled(down)
+            override fun openCommand(exec: String, label: String) =
+                openTerminal(TerminalPane.CommandTab(exec, label, backToApps = true))
         })
         body.addView(apps.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         terminal = method?.let { TerminalPane(activity, inst.id, it, this) }
@@ -102,6 +105,12 @@ internal class DistroHome(
     }
 
     private fun sessions(): List<TerminalSession> = TerminalSessions.list(installId)
+
+    /** An icon at the end of the top row (settings, remote access, info). */
+    fun addAction(icon: Int, description: CharSequence, onClick: () -> Unit): android.widget.ImageButton =
+        bar.addAction(icon, description, onClick)
+
+    fun setHighlighted(button: android.widget.ImageButton, on: Boolean) = bar.setHighlighted(button, on)
 
     fun onResume() {
         apps.onResume()
@@ -155,19 +164,17 @@ internal class DistroHome(
             return
         }
         val session = pane.spawn(command) ?: return // toast shown
-        TerminalSessions.add(installId, session)
+        TerminalSessions.add(installId, session, backToApps = command?.backToApps == true)
+        if (command?.appsRun == true) me.phie.tawc.apps.AppInstallRuns.started(activity, installId, session)
         val index = sessions().size - 1
         bar.addTab(pane.labelFor(session, index))
         selectTerminal(index)
     }
 
-    /** Hang up every terminal tab and select apps. */
-    fun closeAll() {
-        val closed = TerminalSessions.removeAll(installId)
-        // Dropped from the registry first, so their exits find no tab.
-        for (i in closed.indices.reversed()) bar.removeTab(i)
-        TerminalSessions.hangUp(closed)
-        selectApps()
+    /** Show [session]'s tab; false if it has none here. */
+    fun selectSession(session: TerminalSession): Boolean {
+        val index = sessions().indexOfFirst { it === session }
+        return index >= 0 && selectTerminal(index)
     }
 
     private fun closeTab(index: Int) {
@@ -188,6 +195,7 @@ internal class DistroHome(
     override fun onSessionExited(session: TerminalSession) {
         val index = sessions().indexOfFirst { it === session }
         if (index < 0) return
+        val backToApps = TerminalSessions.returnsToApps(session)
         TerminalSessions.remove(installId, session)
         bar.removeTab(index)
         onTitlesChanged()
@@ -196,15 +204,22 @@ internal class DistroHome(
             // (the last tab going drops the bar's dark palette).
             bar.setSelected(selectedIndex)
             host.onSelectionChanged()
+            // An install or uninstall finished behind the apps tab.
+            if (backToApps && selected == null) apps.rescan()
             return
         }
-        selected = null
-        val left = sessions()
-        if (left.isEmpty()) {
-            // Like closing the last desktop terminal window.
-            host.onLastSelectedTerminalClosed()
-        } else {
-            selectTerminal(minOf(index, left.size - 1))
+        when (val next = afterSelectedTabClosed(index, sessions().size, backToApps)) {
+            // selectApps rescans while [selected] still names the closed tab.
+            AfterClose.Apps -> selectApps()
+            AfterClose.CloseApp -> {
+                selected = null
+                // Like closing the last desktop terminal window.
+                host.onLastSelectedTerminalClosed()
+            }
+            is AfterClose.Tab -> {
+                selected = null
+                selectTerminal(next.index)
+            }
         }
     }
 
@@ -213,4 +228,23 @@ internal class DistroHome(
         val pane = terminal ?: return
         sessions().forEachIndexed { i, s -> bar.setLabel(i, pane.labelFor(s, i)) }
     }
+}
+
+/** What follows the selected terminal tab going away ([DistroHome.onSessionExited]). */
+internal sealed interface AfterClose {
+    object Apps : AfterClose
+    object CloseApp : AfterClose
+    data class Tab(val index: Int) : AfterClose
+}
+
+/**
+ * The tab policy for the selected tab at [index] going away, [left]
+ * terminal tabs remaining: a run started from the apps tab
+ * ([backToApps]) returns there; otherwise the right neighbour, else the
+ * left, and closing the last one closes the app.
+ */
+internal fun afterSelectedTabClosed(index: Int, left: Int, backToApps: Boolean): AfterClose = when {
+    backToApps -> AfterClose.Apps
+    left == 0 -> AfterClose.CloseApp
+    else -> AfterClose.Tab(minOf(index, left - 1))
 }

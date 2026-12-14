@@ -297,6 +297,53 @@ long tawcroot_shm_unlink(const char *name)
 	return 0;
 }
 
+long tawcroot_shm_link(const char *oldname, const char *newname)
+{
+	if (!oldname || !oldname[0] || !newname || !newname[0])
+		return TAWC_ENOENT;
+	size_t nlen = 0;
+	while (newname[nlen]) nlen++;
+	if (nlen > TAWCROOT_SHM_NAME_MAX) return TAWC_ENAMETOOLONG;
+
+	shm_lock();
+	struct tawcroot_shm_entry *src = find_entry_locked(oldname);
+	if (!src) {
+		shm_unlock();
+		return TAWC_ENOENT;
+	}
+	if (find_entry_locked(newname)) {
+		shm_unlock();
+		return TAWC_EEXIST;
+	}
+	struct tawcroot_shm_entry *slot = find_free_locked();
+	if (!slot) {
+		shm_unlock();
+		return TAWC_ENOSPC;
+	}
+	/* The new name holds its own reference, so unlinking the old one
+	 * (sem_open's temp name) leaves the segment reachable. */
+	long internal = tawc_fcntl(src->fd, F_DUPFD,
+				   TAWCROOT_RESERVED_FD_BASE);
+	if (internal < 0) {
+		shm_unlock();
+		return internal;
+	}
+	long rr = add_to_reserved_list((int)internal);
+	if (rr < 0) {
+		tawc_close((int)internal);
+		shm_unlock();
+		return rr;
+	}
+	for (size_t i = 0; i < nlen; i++) slot->name[i] = newname[i];
+	slot->name[nlen] = 0;
+	slot->fd = (int)internal;
+	slot->guest_fd = -1;
+	slot->pid = (int)tawc_getpid();
+	slot->in_use = 1;
+	shm_unlock();
+	return 0;
+}
+
 /* ---------- migration to file backing ---------- */
 
 /* A migrated segment is an unnamed O_TMPFILE with mode

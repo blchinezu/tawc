@@ -1,0 +1,8 @@
+{
+  "name": "Firefox",
+  "description": "Web browser by Mozilla",
+  "category": "browsers",
+  "needs": ["extra-fonts"],
+  "installed": {"debian": ["/usr/bin/firefox"], "arch": ["/usr/bin/firefox"]},
+  "size": {"debian": 390, "arch": 920}
+}

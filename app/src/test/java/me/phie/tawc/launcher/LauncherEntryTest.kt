@@ -106,11 +106,11 @@ class LauncherEntryTest {
             listOf("firefox"),
             LauncherEntry.filter(hide(entries, hidden), showHidden = false, query = "firefox").map { it.id },
         )
-        // Add entry matching doesn't count as a visible match.
-        val adder = LauncherEntry.withBuiltins(listOf(entry("adder", "Adder")), builtins)
+        // A hidden tile matching alone is found too.
+        val tasks = LauncherEntry.withBuiltins(listOf(entry("adder", "Adder")), builtins)
         assertEquals(
-            listOf("adder", "tawc:add-entry"),
-            LauncherEntry.filter(hide(adder, setOf("adder")), showHidden = false, query = "add").map { it.id },
+            listOf("tawc:tasks"),
+            LauncherEntry.filter(hide(tasks, setOf("tawc:tasks")), showHidden = false, query = "task").map { it.id },
         )
     }
 
@@ -152,35 +152,29 @@ class LauncherEntryTest {
         LauncherEntry(kind.id, name, "", "", terminal = kind.opensTerminal, iconPath = "", builtin = kind)
 
     private val builtins = listOf(
-        builtin(LauncherEntry.Builtin.TERM, "TAWC Term"),
-        builtin(LauncherEntry.Builtin.UPDATE, "Update packages"),
-        builtin(LauncherEntry.Builtin.ADD_ENTRY, "Add entry"),
+        builtin(LauncherEntry.Builtin.TERM, "Terminal"),
+        builtin(LauncherEntry.Builtin.TASKS, "Task manager"),
     )
 
     @Test
     fun builtinsSortByName() {
         val scanned = listOf(entry("firefox", "Firefox"), entry("xterm", "XTerm"))
         assertEquals(
-            listOf("tawc:add-entry", "firefox", "tawc:term", "tawc:update", "xterm"),
+            listOf("firefox", "tawc:tasks", "tawc:term", "xterm"),
             LauncherEntry.withBuiltins(scanned, builtins).map { it.id },
         )
     }
 
     @Test
-    fun addEntryStaysLastWhateverTheQuery() {
-        val all = LauncherEntry.withBuiltins(listOf(entry("firefox", "Firefox"), entry("adder", "Adder")), builtins)
+    fun builtinsFilterLikeAnyEntry() {
+        val all = LauncherEntry.withBuiltins(listOf(entry("firefox", "Firefox"), entry("tetris", "Tetris")), builtins)
         assertEquals(
-            listOf("adder", "firefox", "tawc:term", "tawc:update", "tawc:add-entry"),
-            LauncherEntry.filter(all, showHidden = false, query = "").map { it.id },
-        )
-        // "add" prefixes both Adder and Add entry: Add entry still last.
-        assertEquals(
-            listOf("adder", "tawc:add-entry"),
-            LauncherEntry.filter(all, showHidden = false, query = "add").map { it.id },
+            listOf("tawc:tasks", "tawc:term", "tetris"),
+            LauncherEntry.filter(all, showHidden = false, query = "t").map { it.id },
         )
         assertEquals(
             listOf("tawc:term"),
-            LauncherEntry.filter(all, showHidden = false, query = "tawc t").map { it.id },
+            LauncherEntry.filter(all, showHidden = false, query = "term").map { it.id },
         )
     }
 
@@ -188,9 +182,16 @@ class LauncherEntryTest {
     fun builtinsHideLikeAnyEntry() {
         val all = LauncherEntry.withBuiltins(listOf(entry("firefox", "Firefox")), builtins)
         assertEquals(
-            listOf("firefox", "tawc:update", "tawc:add-entry"),
+            listOf("firefox", "tawc:tasks"),
             LauncherEntry.filter(hide(all, setOf("tawc:term")), showHidden = false, query = "").map { it.id },
         )
+    }
+
+    @Test
+    fun formerUpdateTileIsNotListed() {
+        assertEquals(false, LauncherEntry.Builtin.UPDATE.listed)
+        assertEquals(true, LauncherEntry.Builtin.TERM.listed)
+        assertEquals(true, LauncherEntry.Builtin.TASKS.listed)
     }
 
     @Test

@@ -1,0 +1,7 @@
+{
+  "name": "Archive Manager",
+  "description": "Open and create zip and other archives",
+  "category": "utilities",
+  "installed": {"debian": ["/usr/bin/file-roller"], "arch": ["/usr/bin/file-roller"]},
+  "size": {"debian": 410, "arch": 400}
+}

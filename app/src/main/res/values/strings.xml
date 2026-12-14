@@ -21,12 +21,9 @@
     <string name="action_install">Install</string>
     <string name="action_install_new_distro">Install new distro</string>
     <string name="action_manage">Manage</string>
-    <string name="action_new_terminal">New terminal</string>
     <string name="action_apps">Apps</string>
-    <string name="action_close_all_terminals">Close all</string>
     <string name="action_clear_search">Clear search</string>
     <string name="action_run">Run</string>
-    <string name="action_run_command">Run&#8230;</string>
     <string name="action_open_drawer">Open distro list</string>
     <string name="action_stop">Stop</string>
     <string name="action_stop_all">Stop all</string>
@@ -35,11 +32,11 @@
     <string name="action_expand">Expand</string>
 
     <string name="hint_search">Search</string>
-    <string name="hint_run_command">e.g. firefox</string>
 
     <string name="home_drawer_item_state">%1$s · %2$s</string>
     <string name="home_intro_blurb">Install a Linux distro to get started</string>
     <string name="home_menu_description">More options</string>
+    <string name="home_more_actions">More actions</string>
     <string name="home_state_view_log">%1$s (view log)</string>
     <string name="install_state_installing">installing&#8230;</string>
     <string name="install_state_uninstalling">uninstalling&#8230;</string>
@@ -54,7 +51,7 @@
     <string name="graphics_backend_cpu_detail">Slower, better compatibility</string>
     <string name="settings_notifications">Notifications</string>
     <string name="settings_notifications_enabled">Show Linux app notifications</string>
-    <string name="settings_notifications_detail">Firefox, Chromium and other apps post their notifications to Android. The distro needs dbus, and Firefox also needs libnotify. Applies to apps started after the change.</string>
+    <string name="settings_notifications_detail">Firefox, Chromium and other apps post their notifications to Android. The distro needs dbus, and Firefox also needs libnotify.</string>
     <string name="settings_notifications_keep">Keep notifications after the distro stops</string>
     <string name="settings_notifications_keep_detail">Tapping one then starts its app again.</string>
     <string name="settings_notifications_per_app">Per-app settings</string>
@@ -177,7 +174,6 @@
     <string name="distro_info_unknown">unknown</string>
     <string name="distro_info_size_unavailable">not available</string>
     <string name="distro_info_computing">computing&#8230;</string>
-    <string name="distro_info_run_command_title">Run command in %1$s</string>
     <string name="action_copy_rootfs_path">Copy rootfs path</string>
     <string name="copied_to_clipboard">Copied to clipboard</string>
     <string name="tawc_refresh_failed">%1$s: failed to update TAWC files: %2$s</string>
@@ -191,10 +187,14 @@
     <string name="launcher_no_matches">No matches.</string>
     <string name="launcher_hidden_count_hint">(%1$d hidden)</string>
     <string name="launcher_menu_show_hidden">Show hidden (%1$d)</string>
+    <string name="launcher_menu_hide_hidden">Stop showing hidden</string>
     <string name="launcher_action_hide">Hide</string>
     <string name="launcher_action_unhide">Unhide</string>
     <string name="launcher_action_edit">Edit</string>
     <string name="launcher_action_add_home">Add to home screen</string>
+    <string name="launcher_action_uninstall">Uninstall</string>
+    <string name="uninstall_tab_label">Uninstall %1$s</string>
+    <string name="uninstall_failed_prepare">Could not prepare the uninstall script.</string>
     <string name="shortcut_pin_unsupported">This launcher does not support pinned shortcuts.</string>
     <string name="shortcut_pin_updated">Updated the existing home-screen shortcut.</string>
     <string name="shortcut_install_not_ready">Installation is %1$s.</string>
@@ -203,9 +203,9 @@
     <string name="shortcut_entry_deleted">The entry was deleted.</string>
     <string name="launcher_builtin_unavailable">Not available for this install.</string>
     <string name="launcher_method_unavailable">Install method \'%1$s\' is not included in this build.</string>
-    <string name="launcher_menu_add_entry">Add entry&#8230;</string>
-    <string name="builtin_term">TAWC Term</string>
-    <string name="builtin_update">Update packages</string>
+    <string name="builtin_term">Terminal</string>
+    <string name="builtin_tasks">Task manager</string>
+    <string name="builtin_update">Upgrade packages</string>
     <string name="builtin_add_entry">Add entry</string>
     <string name="editor_title_new">Add entry</string>
     <string name="editor_title_edit">Edit program</string>
@@ -266,7 +266,6 @@
     <string name="operation_starting">Starting&#8230;</string>
     <string name="operation_title_install">Install %1$s</string>
     <string name="operation_title_uninstall">Uninstall %1$s</string>
-    <string name="operation_title_run_command">%1$s: %2$s</string>
     <string name="operation_status_running">Running&#8230;</string>
     <string name="operation_status_done">Done</string>
     <string name="operation_status_cancelled">Cancelled</string>
@@ -386,6 +385,7 @@
     <string name="terminal_close_tab">Close tab</string>
 
     <string name="task_manager_empty">No Linux processes running.</string>
+    <string name="task_manager_all_distros">All distros</string>
     <string name="task_manager_uninstalled_group">(uninstalled: %1$s)</string>
     <string name="task_manager_unknown_command">unknown command</string>
     <string name="task_manager_process_title">Process %1$d</string>
@@ -427,7 +427,6 @@
     <string name="session_awake">awake</string>
     <string name="session_notification_keep_awake">Keep awake</string>
     <string name="session_notification_release_wake">Release wakelock</string>
-    <string name="action_keep_awake">Keep awake</string>
     <string name="battery_prompt_title">Battery optimization</string>
     <string name="battery_prompt_message">Keep awake stops the phone sleeping. Some devices still stop background apps unless TAWC is set to \"Not optimized\" (or \"Unrestricted\") in battery settings.</string>
     <string name="battery_prompt_open">Open settings</string>
@@ -573,4 +572,31 @@
     <string name="zt_err_not_authorized">%1$s: TAWC isn\'t authorized yet. Authorize node %2$s in ZeroTier Central.</string>
     <string name="zt_err_not_found">%1$s: no such network.</string>
     <string name="zt_err_status">%1$s: %2$s</string>
+    <!-- Appearance (notes/appearance.md) -->
+    <string name="settings_appearance">Appearance</string>
+    <string name="appearance_follow">Follow Android</string>
+    <string name="appearance_follow_detail">Light or dark like the rest of the phone</string>
+    <string name="appearance_light">Light</string>
+    <string name="appearance_light_detail">TAWC and its Linux apps stay light</string>
+    <string name="appearance_dark">Dark</string>
+    <string name="appearance_dark_detail">TAWC and its Linux apps stay dark</string>
+
+    <!-- Install apps (notes/app-installer.md) -->
+    <string name="install_apps_title">Install apps</string>
+    <string name="install_apps_loading">Looking for installed apps&#8230;</string>
+    <string name="install_apps_all_installed">Everything in this list is already installed.</string>
+    <string name="install_apps_skip">Skip</string>
+    <string name="install_apps_install">Install</string>
+    <string name="install_apps_install_count">Install %1$d</string>
+    <string name="install_apps_install_count_size">Install %1$d (up to %2$s)</string>
+    <string name="install_apps_needed_by">Needed by %1$s</string>
+    <string name="install_apps_failed_prepare">Could not prepare the install scripts.</string>
+    <string name="install_apps_size_mb">%1$d MB</string>
+    <string name="install_apps_size_gb">%1$.1f GB</string>
+    <string name="install_apps_cat_browsers">Browsers</string>
+    <string name="install_apps_cat_office">Office</string>
+    <string name="install_apps_cat_media">Media</string>
+    <string name="install_apps_cat_internet">Internet</string>
+    <string name="install_apps_cat_utilities">Utilities</string>
+    <string name="install_apps_cat_fonts">Fonts</string>
 </resources>

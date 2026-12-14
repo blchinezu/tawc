@@ -92,7 +92,7 @@ file in the rootfs and read it back after replugging. Compare
 
 Manual, off by default, Termux-style. Holding the CPU for an idle shell
 costs battery, and only the user knows whether the job matters.
-`SessionWake` holds the state (main thread only). While on,
+`SessionWake` holds the state (main thread only). Work can also hold the locks for its own length (`SessionWake.hold`/`release`; an Install apps run, notes/app-installer.md); the service follows `SessionWake.locked` (toggle or any hold), the notification action follows the toggle alone. While on,
 `SessionService` holds a non-reference-counted `PARTIAL_WAKE_LOCK`
 `tawc:session` and a `WIFI_MODE_FULL_LOW_LATENCY` Wi-Fi lock. Android
 applies low-latency mode only in the foreground with the screen on, and
@@ -101,9 +101,7 @@ The CPU lock is what keeps the network up. The lock never outlives the
 service. It is dropped on toggle-off, on Exit, and when the service stops,
 and each new service lifetime starts released. Nothing is persisted.
 
-Toggles: a second notification action ("Keep awake" / "Release
-wakelock"; the text gains "· awake") and a checkable "Keep awake" in the
-in-use terminal's ⋮ menu (shown only while the service is up). The first
+Toggle: a second notification action ("Keep awake" / "Release wakelock"; the text gains "· awake"). The terminal's ⋮ menu that also had it is gone (1.6.0). The first
 enable while TAWC is battery-optimized offers, once
 (`Settings.batteryPromptShown`), the system's battery-optimization list
 (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`). The direct

@@ -1,0 +1,7 @@
+{
+  "name": "Text Editor",
+  "description": "Simple text editor from GNOME",
+  "category": "office",
+  "installed": {"debian": ["/usr/bin/gnome-text-editor"], "arch": ["/usr/bin/gnome-text-editor"]},
+  "size": {"debian": 360, "arch": 400}
+}

@@ -125,6 +125,8 @@ class NotificationServerTest {
     private lateinit var bus: FakeBus
     private lateinit var sink: RecordingSink
     private lateinit var server: NotificationServer
+    private lateinit var portal: SettingsPortal
+    @Volatile private var dark = true
 
     private fun connect(uids: List<Long> = listOf(0L), acceptUid: String = "0") {
         bus = FakeBus(acceptUid)
@@ -132,8 +134,12 @@ class NotificationServerTest {
         val s = bus.connectClient()
         val conn = DBusConnection.open(s.getInputStream(), s.getOutputStream(), { s.close() }, uids, "test")
         sink = RecordingSink()
-        server = NotificationServer(conn, sink, "9")
+        portal = SettingsPortal(conn) {
+            LinuxAppearance.portalValues(dark, null)
+        }
+        server = NotificationServer(conn, sink, "9", portal::handle)
         assertTrue(server.register())
+        assertTrue(portal.register())
     }
 
     @Before
@@ -162,7 +168,58 @@ class NotificationServerTest {
     @Test
     fun registersAndWatchesSenders() {
         val calls = generateSequence { bus.busCalls.poll() }.map { it.member }.toList()
-        assertEquals(listOf("Hello", "AddMatch", "RequestName"), calls)
+        assertEquals(listOf("Hello", "AddMatch", "RequestName", "RequestName"), calls)
+    }
+
+    private fun portalCall(member: String, sig: String = "", body: List<Any?> = emptyList(), iface: String? = SettingsPortal.IFACE) =
+        bus.call(member, sig, body, path = SettingsPortal.PATH, iface = iface)
+
+    @Test
+    fun portalAnswersSettings() {
+        assertEquals(Variant("u", 1L), portalCall("ReadOne", "ss", listOf(SettingsPortal.APPEARANCE, "color-scheme")).body[0])
+        // Version 1's Read wraps the value once more.
+        assertEquals(Variant("v", Variant("u", 1L)), portalCall("Read", "ss", listOf(SettingsPortal.APPEARANCE, "color-scheme")).body[0])
+        val all = portalCall("ReadAll", "as", listOf(listOf("org.freedesktop.*"))).body[0] as Map<*, *>
+        assertEquals(setOf(SettingsPortal.APPEARANCE), all.keys)
+        // GTK 4 would otherwise fall back to its nonexistent "gnome" icon theme.
+        assertEquals(
+            mapOf(SettingsPortal.GNOME_INTERFACE to mapOf("icon-theme" to Variant("s", "Adwaita"))),
+            portalCall("ReadAll", "as", listOf(listOf("org.gnome.*"))).body[0],
+        )
+        val missing = portalCall("ReadOne", "ss", listOf(SettingsPortal.APPEARANCE, "nope"))
+        assertEquals("org.freedesktop.portal.Error.NotFound", missing.errorName)
+        val version = portalCall("Get", "ss", listOf(SettingsPortal.IFACE, "version"), iface = "org.freedesktop.DBus.Properties")
+        assertEquals(Variant("u", 2L), version.body[0])
+        // Other portals are absent, so toolkits fall back (Chromium's file chooser asks this).
+        val chooser = portalCall("Get", "ss", listOf("org.freedesktop.portal.FileChooser", "version"), iface = "org.freedesktop.DBus.Properties")
+        assertEquals("org.freedesktop.DBus.Error.UnknownInterface", chooser.errorName)
+        val open = portalCall("OpenFile", "ssa{sv}", listOf("", "t", emptyMap<String, Variant>()), iface = "org.freedesktop.portal.FileChooser")
+        assertEquals("org.freedesktop.DBus.Error.UnknownInterface", open.errorName)
+    }
+
+    @Test
+    fun portalSignalsChanges() {
+        dark = false
+        portal.update()
+        val sig = bus.nextSignal()
+        assertEquals("SettingChanged", sig.member)
+        assertEquals(SettingsPortal.PATH, sig.path)
+        assertEquals(listOf(SettingsPortal.APPEARANCE, "color-scheme", Variant("u", 2L)), sig.body)
+        // Nothing changed: nothing sent; the next signal is the next change.
+        portal.update()
+        dark = true
+        portal.update()
+        assertEquals(Variant("u", 1L), bus.nextSignal().body[2])
+    }
+
+    @Test
+    fun portalGlobsAndDiffs() {
+        assertTrue(SettingsPortal.matches(emptyList(), "a.b"))
+        assertTrue(SettingsPortal.matches(listOf("org.freedesktop.*"), "org.freedesktop.appearance"))
+        assertFalse(SettingsPortal.matches(listOf("org.freedesktop.appearance"), "org.freedesktop.other"))
+        val a = mapOf("ns" to mapOf("k" to Variant("u", 1L), "same" to Variant("s", "x")))
+        val b = mapOf("ns" to mapOf("k" to Variant("u", 2L), "same" to Variant("s", "x")))
+        assertEquals(listOf(Triple("ns", "k", Variant("u", 2L))), SettingsPortal.changes(a, b))
     }
 
     @Test

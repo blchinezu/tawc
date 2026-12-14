@@ -90,6 +90,31 @@ object EntryShortcuts {
     }
 
     /**
+     * Pins of tiles keep the label they were pinned with: bring them up
+     * to date (TAWC Term became Terminal, Update packages Upgrade
+     * packages). Cheap when nothing changed; call off the main thread.
+     */
+    fun refreshBuiltinPins(context: Context) {
+        val infos = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED).mapNotNull { info ->
+            val (installId, desktopId) = splitShortcutId(info.id) ?: return@mapNotNull null
+            val kind = LauncherEntry.Builtin.fromId(desktopId) ?: return@mapNotNull null
+            val label = context.getString(kind.nameRes)
+            if (info.shortLabel.toString() == label) return@mapNotNull null
+            val intent = Intent(context, ShortcutLaunchActivity::class.java)
+                .setAction(Intent.ACTION_VIEW)
+                .putExtra(ShortcutLaunchActivity.EXTRA_INSTALL_ID, installId)
+                .putExtra(ShortcutLaunchActivity.EXTRA_DESKTOP_ID, desktopId)
+                .putExtra(ShortcutLaunchActivity.EXTRA_LABEL, label)
+            ShortcutInfoCompat.Builder(context, info.id)
+                .setShortLabel(label)
+                .setIcon(pinIcon(context, LauncherEntry.builtin(context, kind)))
+                .setIntent(intent)
+                .build()
+        }
+        if (infos.isNotEmpty()) ShortcutManagerCompat.updateShortcuts(context, infos)
+    }
+
+    /**
      * Disable every pinned shortcut belonging to [installId]; launchers
      * grey the pin out and show [message] on tap. Called after a
      * successful uninstall — a stale pin would otherwise survive

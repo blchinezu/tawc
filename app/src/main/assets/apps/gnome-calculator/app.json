@@ -1,0 +1,7 @@
+{
+  "name": "Calculator",
+  "description": "Basic and scientific calculator",
+  "category": "utilities",
+  "installed": {"debian": ["/usr/bin/gnome-calculator"], "arch": ["/usr/bin/gnome-calculator"]},
+  "size": {"debian": 320, "arch": 400}
+}

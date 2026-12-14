@@ -666,7 +666,9 @@ impl TawcState {
         let (w, h) = self.host_logical_size(host_id)?;
         if toplevel.parent().is_some() {
             // Dialogs pick their natural size, capped by bounds, and are
-            // centered over their dimmed parent (placement.rs).
+            // centered over their dimmed parent (placement.rs). One that
+            // overflows anyway is clamped on its next commit
+            // (refit_committed_toplevel).
             toplevel.with_pending_state(|state| {
                 state.size = None;
                 state.bounds = Some((w, h).into());
@@ -689,12 +691,16 @@ impl TawcState {
 
     /// A toplevel's minimum size comes with its commits (Firefox sets
     /// 450 px wide after mapping). Reconfigure it when that changes the
-    /// size it should get.
+    /// size it should get. A dialog is only resized once its committed
+    /// size overflows the host (`window_fit::dialog_size`).
     fn refit_committed_toplevel(&self, surface: &WlSurface) {
-        let Some(toplevel) = self.desktop.window(surface).and_then(|w| w.toplevel()) else {
+        let Some(window) = self.desktop.window(surface) else {
             return;
         };
-        if toplevel.parent().is_some() || !toplevel.is_initial_configure_sent() {
+        let Some(toplevel) = window.toplevel() else {
+            return;
+        };
+        if !toplevel.is_initial_configure_sent() {
             return;
         }
         let Some(host_id) = self.desktop.assigned_host(surface) else {
@@ -703,6 +709,23 @@ impl TawcState {
         let Some(host) = self.host_logical_size(host_id) else {
             return;
         };
+        if toplevel.parent().is_some() {
+            let natural = window.geometry().size;
+            let Some(want) = crate::window_fit::dialog_size(
+                host,
+                (natural.w, natural.h),
+                toplevel_min_size(toplevel),
+            ) else {
+                return;
+            };
+            // A client that ignores the size keeps overflowing: ask once.
+            if toplevel.with_pending_state(|state| state.size) == Some(want.into()) {
+                return;
+            }
+            toplevel.with_pending_state(|state| state.size = Some(want.into()));
+            toplevel.send_pending_configure();
+            return;
+        }
         let want = crate::window_fit::fill_size(host, toplevel_min_size(toplevel));
         if toplevel.with_pending_state(|state| state.size) == Some(want.into()) {
             return;

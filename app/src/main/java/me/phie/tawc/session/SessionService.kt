@@ -60,11 +60,15 @@ class SessionService : Service() {
         ensureChannel()
         goForeground()
         scope.launch {
-            SessionWake.held.collect { on ->
+            SessionWake.locked.collect { on ->
                 if (stopped) return@collect
                 if (on) acquireLocks() else releaseLocks()
                 notifyNow()
             }
+        }
+        // The toggle's label, when a hold keeps the locks either way.
+        scope.launch {
+            SessionWake.held.collect { if (!stopped) notifyNow() }
         }
         scope.launch {
             SessionHolds.reasons.collect { reasons ->

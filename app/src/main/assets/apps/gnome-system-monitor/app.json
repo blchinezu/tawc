@@ -1,0 +1,7 @@
+{
+  "name": "System Monitor",
+  "description": "See running programs and resource use",
+  "category": "utilities",
+  "installed": {"debian": ["/usr/bin/gnome-system-monitor"], "arch": ["/usr/bin/gnome-system-monitor"]},
+  "size": {"debian": 330, "arch": 490}
+}

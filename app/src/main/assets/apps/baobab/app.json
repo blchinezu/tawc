@@ -1,0 +1,7 @@
+{
+  "name": "Disk Usage Analyzer",
+  "description": "See what takes up disk space",
+  "category": "utilities",
+  "installed": {"debian": ["/usr/bin/baobab"], "arch": ["/usr/bin/baobab"]},
+  "size": {"debian": 320, "arch": 390}
+}

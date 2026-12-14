@@ -86,6 +86,8 @@ class NotificationServer(
     private val conn: DBusConnection,
     private val sink: Sink,
     private val version: String,
+    /** Other services on the same connection: true if it handled the call. */
+    private val other: ((DBusMessage) -> Boolean)? = null,
 ) {
     interface Sink {
         /** Show [n], replacing an earlier one with the same id. */
@@ -105,13 +107,27 @@ class NotificationServer(
 
     val isOpen: Boolean get() = conn.isOpen
 
-    /** Own the name. False if another server holds it and won't let go. */
-    fun register(): Boolean {
+    /**
+     * Start handling calls; own the name too if [ownName]. False if
+     * another server holds the name and won't let go.
+     */
+    fun register(ownName: Boolean = true): Boolean {
         conn.handler = ::onMessage
         conn.call(
             DBusConnection.BUS, DBusConnection.BUS_PATH, DBusConnection.BUS, "AddMatch", "s",
             listOf("type='signal',sender='${DBusConnection.BUS}',member='NameOwnerChanged'"),
         )
+        return !ownName || setOwnName(true)
+    }
+
+    /** Take or give up the notification service name (the setting changed). */
+    fun setOwnName(own: Boolean): Boolean {
+        if (!own) {
+            runCatching {
+                conn.call(DBusConnection.BUS, DBusConnection.BUS_PATH, DBusConnection.BUS, "ReleaseName", "s", listOf(NAME))
+            }
+            return true
+        }
         val r = conn.call(
             DBusConnection.BUS, DBusConnection.BUS_PATH, DBusConnection.BUS, "RequestName", "su",
             listOf(NAME, NAME_FLAGS),
@@ -172,6 +188,7 @@ class NotificationServer(
                 }
             }
             DBusMessage.METHOD_CALL -> try {
+                if (other?.invoke(msg) == true) return
                 handleCall(msg)
             } catch (e: DBusException) {
                 conn.error(msg, ERR_INVALID_ARGS, e.message ?: "invalid arguments")

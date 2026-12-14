@@ -28,6 +28,22 @@ pub fn fill_size(host: (i32, i32), min: (i32, i32)) -> (i32, i32) {
     (gw as i32, gh as i32)
 }
 
+/// The size to configure for a dialog whose natural size is `natural`,
+/// or `None` while it fits `host` and keeps it. A dialog that overflows
+/// would be scaled down whole (GTK3's file chooser opens at about 800x600,
+/// half size on a portrait phone), so each overflowing side is clamped to
+/// the host. A `min` that can't fit gets the host's shape grown, like
+/// [`fill_size`].
+pub fn dialog_size(host: (i32, i32), natural: (i32, i32), min: (i32, i32)) -> Option<(i32, i32)> {
+    if host.0 <= 0 || host.1 <= 0 || (natural.0 <= host.0 && natural.1 <= host.1) {
+        return None;
+    }
+    if min.0 > host.0 || min.1 > host.1 {
+        return Some(fill_size(host, min));
+    }
+    Some((natural.0.min(host.0), natural.1.min(host.1)))
+}
+
 /// Scale that fits a window of size `g` into `host`, never up, keeping
 /// its shape. A window within a pixel of the host's shape, as
 /// [`fill_size`] makes them, covers the host instead: cropping under a
@@ -90,6 +106,25 @@ mod tests {
             assert!(g.0 * s >= hs.0 - 1e-9 && g.0 * s - hs.0 < 1.0, "{host:?} {min:?}");
             assert!(g.1 * s >= hs.1 - 1e-9 && g.1 * s - hs.1 < 1.0, "{host:?} {min:?}");
         }
+    }
+
+    #[test]
+    fn fitting_dialog_keeps_natural_size() {
+        assert_eq!(dialog_size((412, 891), (300, 200), (0, 0)), None);
+        assert_eq!(dialog_size((412, 891), (412, 891), (0, 0)), None);
+        assert_eq!(dialog_size((0, 0), (800, 600), (0, 0)), None);
+    }
+
+    #[test]
+    fn overflowing_dialog_is_clamped_per_side() {
+        assert_eq!(dialog_size((412, 891), (800, 600), (0, 0)), Some((412, 600)));
+        assert_eq!(dialog_size((891, 412), (800, 600), (300, 200)), Some((800, 412)));
+        assert_eq!(dialog_size((412, 891), (900, 1000), (400, 0)), Some((412, 891)));
+    }
+
+    #[test]
+    fn dialog_minimum_too_big_grows_in_host_shape() {
+        assert_eq!(dialog_size((365, 800), (800, 600), (450, 120)), Some((450, 987)));
     }
 
     #[test]

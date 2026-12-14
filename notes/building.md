@@ -988,3 +988,5 @@ shadows the throw-on-use stubs in the mockable android.jar so
 `JSONObject`-based code runs off-device.
 
 `scripts/test-notifications.sh` checks the Linux notification server against real D-Bus software (see [notifications.md](notifications.md)): it runs `NotificationBusIT` in the Docker build image while a host `dbus-daemon`, `notify-send` and `gdbus` act as bus and clients. Host packages for it, beyond Docker: `dbus` (Arch) or `dbus-daemon` (Debian/Ubuntu), `libnotify` / `libnotify-bin` (0.8+), and `glib2` / `libglib2.0-bin` (`gdbus`).
+
+`scripts/test-app-scripts.sh` tests the guest-side "Install apps" scripts and measures their sizes (see [app-installer.md](app-installer.md) "Testing"). Host requirements: Docker that allows `--privileged` containers (they chroot into rootfs dirs under `tmp/app-scripts/`, several GB), and for the arm64 runs the qemu-aarch64 binfmt handler, registered with `docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3 --install arm64` (it does not survive a host reboot). Everything else runs in its own helper image.

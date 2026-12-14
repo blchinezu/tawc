@@ -21,11 +21,12 @@ import me.phie.tawc.R
 
 /**
  * Top row of the home screen's [DistroHome]:
- * `[≡][⊞][ tabs… ][+] …… [⋮]`, or `[≡] Title …… [⋮]` while there are
- * no terminal tabs. ⊞ is the apps tab: first, an icon instead of a
- * label, no `×`, shown only alongside terminal tabs. ⊞, the terminal
- * tabs and `+` scroll horizontally together; `≡` and `⋮` are pinned at
- * the edges. Each terminal tab is
+ * `[≡][⊞][ tabs… ][+] …… [actions]`, or `[≡] Title …… [actions]` while
+ * there are no terminal tabs. ⊞ is the apps tab: first, an icon instead
+ * of a label, no `×`, shown only alongside terminal tabs. ⊞, the
+ * terminal tabs and `+` scroll horizontally together; `≡` and the
+ * action icons ([addAction]: settings, remote access, distro info) are
+ * pinned at the edges. Each terminal tab is
  * an ellipsized label plus a small `×` close button.
  *
  * Imperative custom view, no XML layout (app style). Terminal tab
@@ -44,7 +45,6 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
     var onTabCloseClicked: (Int) -> Unit = {}
     var onNewTabClicked: () -> Unit = {}
     var onDrawerClicked: () -> Unit = {}
-    var onMenuClicked: (View) -> Unit = {}
 
     private val scroller: HorizontalScrollView
     private val strip: LinearLayout
@@ -52,6 +52,8 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
     private val titleView: TextView
     private val newTab: View
     private val buttons = mutableListOf<ImageButton>()
+    /** Action icons drawn in the accent colour (a running service). */
+    private val highlighted = HashSet<ImageButton>()
 
     private val palette = Palette(
         bg = context.getColor(R.color.tawc_window_bg),
@@ -105,11 +107,26 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
         }
         scroller.visibility = GONE
         addView(scroller, LayoutParams(0, MATCH_PARENT, 1f))
-
-        lateinit var menu: View
-        menu = barButton(R.drawable.ic_more_vert, R.string.home_menu_description) { onMenuClicked(menu) }
-        addView(menu, LayoutParams(dp(NEW_TAB_WIDTH_DP), MATCH_PARENT))
         setSelected(APPS)
+    }
+
+    /** Append an action icon at the end of the row. */
+    fun addAction(icon: Int, description: CharSequence, onClick: () -> Unit): ImageButton {
+        val button = barButton(icon, 0, onClick).apply { contentDescription = description }
+        addView(button, LayoutParams(dp(NEW_TAB_WIDTH_DP), MATCH_PARENT))
+        tint(button)
+        return button
+    }
+
+    /** Draw [button] in the accent colour while [on]. */
+    fun setHighlighted(button: ImageButton, on: Boolean) {
+        if (on) highlighted += button else highlighted -= button
+        tint(button)
+    }
+
+    private fun tint(b: ImageButton) {
+        val color = if (b in highlighted) context.getColor(R.color.tawc_accent) else palette.fgUnselected
+        b.imageTintList = ColorStateList.valueOf(color)
     }
 
     private fun themeColor(attr: Int): Int {
@@ -125,7 +142,7 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
             // ImageView's FIT_CENTER upscales the icon to the button
             // bounds; pad it back down to a small glyph.
             setPadding(dp(ICON_PAD_DP), dp(ICON_PAD_DP), dp(ICON_PAD_DP), dp(ICON_PAD_DP))
-            contentDescription = context.getString(description)
+            if (description != 0) contentDescription = context.getString(description)
             setOnClickListener { onClick() }
             buttons += this
         }
@@ -158,7 +175,7 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
         val apps = index == APPS
         setBackgroundColor(palette.bg)
         titleView.setTextColor(palette.fgSelected)
-        for (b in buttons) b.imageTintList = ColorStateList.valueOf(palette.fgUnselected)
+        for (b in buttons) tint(b)
         appsTab.background = if (apps) selectedBackground() else null
         appsTab.imageTintList = ColorStateList.valueOf(if (apps) palette.fgSelected else palette.fgUnselected)
         for (i in 0 until tabCount()) styleTab(i)

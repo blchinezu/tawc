@@ -1,0 +1,17 @@
+# Appearance (light / dark)
+
+One choice for TAWC's own screens and its Linux apps: Settings > Appearance, `Settings.appearance` = Follow Android (default) / Light / Dark. Linux apps also get Android's wallpaper accent colour.
+
+## TAWC's screens
+
+`ThemeMode.apply()` maps the choice to `AppCompatDelegate.setDefaultNightMode` (follow system / no / yes) at startup and on change, which recreates AppCompat activities. `ThemeMode.isDark(context)` is the effective value: the forced choice, or the application context's `uiMode` (the system's; AppCompat overrides only its activities). The plain-`Activity` `CompositorActivity` doesn't get AppCompat's override, so its launch splash asks `ThemeMode.isDark` directly.
+
+## Linux apps
+
+- **Settings portal.** `SettingsPortal` serves `org.freedesktop.portal.Settings` version 2 (`ReadAll`, `ReadOne`, the deprecated `Read` that wraps the value in one more variant, the `version` property, `SettingChanged`) at `/org/freedesktop/portal/desktop` on each distro's session bus, owning `org.freedesktop.portal.Desktop`. It shares the bus connection with `NotificationServer`, which hands it calls for its path. Keys, all under `org.freedesktop.appearance`: `color-scheme` (u: 1 prefer dark, 2 prefer light), `accent-color` ((ddd), `system_accent1_500`, API 31+ only), `contrast` (u 0); also `org.gnome.desktop.interface` `icon-theme` (s "Adwaita"), because GTK 4 fills every `org.gnome.*` key a portal leaves out from its own table, whose icon theme is the nonexistent "gnome" (1.6.0 shipped without it and GTK 4 apps lost Adwaita's icons; `GDK_DEBUG=default-settings` ignores the portal). Read by libadwaita (GNOME apps; it rounds the accent to its nearest named colour), GTK 4's `gtk-interface-color-scheme`, Firefox and Zen (also websites' `prefers-color-scheme`) and Chromium. Live: `LinuxAppearance.changed` (Settings, and `TawcApplication.onConfigurationChanged` when Android's night mode or accent changes) makes every bus's portal signal what differs since its last update.
+- **Only Settings.** Every other portal interface on that object answers `UnknownInterface` at once (Chromium checks `FileChooser`'s `version` property before using it), so toolkits fall back to their own file dialogs. `session.conf`'s service blocklist keeps a real `xdg-desktop-portal` from being started in its place.
+- **GTK 3.** GTK 3 apps outside a sandbox don't read the portal. `LinuxAppearance.writeGtk3` sets `gtk-application-prefer-dark-theme` in the guest's `/root/.config/gtk-3.0/settings.ini` (keeping other keys) when a bus starts and on every change, for every READY install. GTK 3 reads it at start, so running GTK 3 apps (LibreOffice, Remmina) switch on their next start.
+- **Qt.** Qt 6's generic platform theme ignores the portal (Qt 6.9 reads it only in its GNOME and KDE themes, which need `XDG_CURRENT_DESKTOP`). `RootfsEnv` sets `QT_QPA_PLATFORMTHEME=gtk3` instead: Qt's GTK 3 theme plugin (Debian `qt6-gtk-platformtheme`, which the Qt 6 apps' install scripts add) reads `gtk-application-prefer-dark-theme`, so Qt 6 apps follow on their next start, like GTK 3 apps. Without the plugin Qt warns once and keeps its default theme.
+- **Not covered:** Qt 5 apps (VLC 3) stay light. Apps with their own theme setting (Sublime Text, Audacity) may need it set to follow the system once.
+
+Unit tests: `NotificationServerTest` (portal calls and signals over the fake bus), `LinuxAppearanceTest` (settings.ini edits).

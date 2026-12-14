@@ -1,0 +1,7 @@
+{
+  "name": "VLC",
+  "description": "Plays almost any video or audio file",
+  "category": "media",
+  "installed": {"debian": ["/etc/tawc/allow-root/vlc"], "arch": ["/etc/tawc/allow-root/vlc"]},
+  "size": {"debian": 520, "arch": 660}
+}

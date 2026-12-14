@@ -5,6 +5,7 @@ import com.termux.terminal.TerminalSessionClient
 import me.phie.tawc.session.Reason
 import me.phie.tawc.session.SessionHolds
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -64,6 +65,23 @@ class TerminalSessionsTest {
         assertEquals(listOf(s[0], s[2]), TerminalSessions.list(id))
         assertEquals(2, terminalHolds(id))
         TerminalSessions.removeAll(id)
+    }
+
+    @Test
+    fun backToAppsFlagLivesUntilRemoval() {
+        val id = "back-to-apps"
+        val plain = session()
+        val run = session()
+        TerminalSessions.add(id, plain)
+        TerminalSessions.add(id, run, backToApps = true)
+        assertFalse(TerminalSessions.returnsToApps(plain))
+        assertTrue(TerminalSessions.returnsToApps(run))
+        TerminalSessions.remove(id, run)
+        assertFalse(TerminalSessions.returnsToApps(run))
+        val again = session()
+        TerminalSessions.add(id, again, backToApps = true)
+        TerminalSessions.removeAll(id)
+        assertFalse(TerminalSessions.returnsToApps(again))
     }
 
     @Test

@@ -232,12 +232,7 @@ clear of the FAB, which also hides while scrolling down. The search
 field never takes focus on its own (the pane's column soaks up the
 window's initial focus): only a tap or a printable hardware key with
 nothing focused puts it there. Enter launches the top match; ✕ (shown
-with a query), Back or a launch clears it and drops the IME. The ⋮ is
-the home screen's one menu; on the apps tab it adds a
-checkable **"Show hidden (N)"** item (N counts hidden ids that match
-actual entries; omitted when N is 0) and **"Add entry…"** (the editor,
-for a new shortcut). Show-hidden is transient
-per-pane state, not persisted.
+with a query), Back or a launch clears it and drops the IME. The home `+` menu (notes/android.md) has **"Show hidden (N)"** (N counts hidden ids that match actual entries; omitted when N is 0; "Stop showing hidden" while on) and **"Add entry"** (the editor, for a new shortcut), through `AppsPane.showingHidden` and `addEntry`. Show-hidden is transient per-pane state, not persisted.
 With it on, hidden entries render dimmed (alpha 0.5) in their normal
 sort position and launch normally on tap. With it off, a search whose
 only app matches are hidden shows those (dimmed) instead of nothing.
@@ -263,19 +258,11 @@ like any entry. Edit is never offered.
 
 | Entry | Id | Action | Offered | Pin |
 |---|---|---|---|---|
-| TAWC Term | `tawc:term` | new shell tab | tawcroot | yes |
-| Update packages | `tawc:update` | new command tab running `Distro.upgradeCommand` | tawcroot | yes |
-| Add entry | `tawc:add-entry` | `EntryEditorActivity` (new shortcut), for result | always | no |
+| Terminal | `tawc:term` | new shell tab | tawcroot | yes |
+| Task manager | `tawc:tasks` | `TaskManagerActivity` on this distro (an "All distros" switch shows the rest and leftovers) | always | no |
+| (Upgrade packages) | `tawc:update` | new command tab running `Distro.upgradeCommand` | not listed (`listed = false`) | old pins only |
 
-TAWC Term and Update packages sort by name with everything else; Add
-entry sorts last whatever the query (`LauncherEntry.filter`). The
-terminal ones draw their glyph (`ic_terminal`, `ic_update`) white on a
-round black `builtin_icon_bg` tile — the same circle as
-`ic_terminal_fallback` — in grid and pins alike, so TAWC Term looks
-like any icon-less terminal entry; Add entry is a bare themed
-`ic_add_entry` plus.
-`launcher-list` includes them with `builtin: true`
-(`launcher::test_builtin_entries_listed_and_hideable`).
+Both tiles sort by name with everything else. Upgrade packages is in the home `+` menu now; the enum entry stays so pins made when it was the Update packages tile still run it. Add entry (`tawc:add-entry`) is gone from the grid (`+` menu). `EntryShortcuts.refreshBuiltinPins` relabels old pins at startup (TAWC Term became Terminal). Terminal draws `ic_terminal` white on a round black `builtin_icon_bg` tile, the same circle as `ic_terminal_fallback`, in grid and pins alike; Task manager is a bare themed `ic_task_manager`. `launcher-list` includes them with `builtin: true` (`launcher::test_builtin_entries_listed_and_hideable`).
 
 ## Entry store
 
@@ -380,7 +367,7 @@ with `"migrated": 1`; idempotent.
 ## Entry editor
 
 `EntryEditorActivity`, launched for result (RESULT_OK → rescan) from
-the per-entry Edit action and from "Add entry…" (a new shortcut). It
+the per-entry Edit action and from the `+` menu's "Add entry" (a new shortcut). It
 writes only to the store; no method gate. Rotation is a handled config
 change (manifest, like the other activities), so the form survives it.
 

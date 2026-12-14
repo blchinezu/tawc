@@ -37,6 +37,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.drawerlayout.widget.DrawerLayout
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import me.phie.tawc.install.DistroInfoActivity
 import me.phie.tawc.install.DistroInfoView
@@ -46,11 +49,10 @@ import me.phie.tawc.install.InstallationMethod
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.install.distro.DistroRegistry
-import me.phie.tawc.install.showRunCommandDialog
+import me.phie.tawc.apps.AppInstallRuns
+import me.phie.tawc.apps.InstallAppsActivity
 import me.phie.tawc.remote.RemoteAccessActivity
-import me.phie.tawc.session.SessionWake
-import me.phie.tawc.session.toggleKeepAwake
-import me.phie.tawc.tasks.TaskManagerActivity
+import me.phie.tawc.remote.RemoteSession
 import me.phie.tawc.terminal.TerminalPane
 import me.phie.tawc.terminal.TerminalSessions
 import me.phie.tawc.terminal.TerminalTabBar
@@ -60,6 +62,7 @@ import me.phie.tawc.ui.fabLp
 import me.phie.tawc.ui.paneTopRowHeightPx
 import me.phie.tawc.ui.plainIconButton
 import me.phie.tawc.ui.tawcButtonSizePx
+import me.phie.tawc.ui.tawcCard
 import me.phie.tawc.ui.tawcFab
 import me.phie.tawc.ui.tonalButton
 import me.phie.tawc.ui.verticalLp
@@ -70,11 +73,12 @@ import me.phie.tawc.ui.verticalLp
  * - intro with nothing installed,
  * - distro info ([DistroInfoView]) while it isn't READY,
  * - once it is, its [DistroHome]: a tab bar with the apps tab first,
- *   then terminal tabs, and a FAB on the apps tab opening a new one.
+ *   then terminal tabs, and a `+` FAB on the apps tab that unfolds
+ *   Install apps, Upgrade packages, Add entry and Show hidden.
  *
- * Each pane supplies its own top row (≡, title or tabs, ⋮);
- * the drawer switches the open distro and starts a new install. The ⋮
- * popup is assembled here from per-distro, tab and app items. The
+ * Each pane supplies its own top row (≡, title or tabs, then settings,
+ * remote access and distro info icons); the drawer switches the open
+ * distro and starts a new install. The
  * compositor starts lazily when a user launches a rootfs command, so a
  * broken graphics backend doesn't keep the home screen from opening.
  * See notes/android.md "Home screen".
@@ -137,6 +141,10 @@ class MainActivity : AppCompatActivity() {
         // (added later, so consulted first) still closes on Back.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (dial != null) {
+                    closeSpeedDial()
+                    return
+                }
                 val home = (pane as? Pane.Home)?.home
                 if (home != null && home.selectedIndex == TerminalTabBar.APPS && home.apps.clearSearch()) {
                     return
@@ -168,9 +176,7 @@ class MainActivity : AppCompatActivity() {
         })
         defaultLightBars = WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars
 
-        fab = tawcFab(R.drawable.ic_terminal, getString(R.string.action_new_terminal)) {
-            (pane as? Pane.Home)?.home?.openTerminal()
-        }
+        fab = tawcFab(R.drawable.ic_add, getString(R.string.home_more_actions)) { toggleSpeedDial() }
         fab.visibility = View.GONE
         screen.body.addView(fab, fabLp())
 
@@ -226,6 +232,20 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+    }
+
+    /** Follows Remote access for the top row's icon while visible. */
+    private var remoteWatch: Job? = null
+
+    override fun onStart() {
+        super.onStart()
+        remoteWatch = lifecycleScope.launch { RemoteSession.state.collect { updateRemoteIcon() } }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        remoteWatch?.cancel()
+        remoteWatch = null
     }
 
     override fun onPause() {
@@ -290,6 +310,16 @@ class MainActivity : AppCompatActivity() {
         (pane as? Pane.Home)?.home?.let { home -> command?.let { home.openTerminal(it.second) } }
         onSelectionChanged()
         rebuildDrawerMenu(installations, inst)
+        if (kind == Kind.HOME) offerAppPicker(inst!!)
+    }
+
+    /** A new install's first home: the app picker, once (notes/app-installer.md). */
+    private fun offerAppPicker(inst: Installation) {
+        val pending = Settings.appPickerPending
+        if (inst.id !in pending) return
+        Settings.appPickerPending = pending - inst.id
+        if (DistroRegistry.forInstallation(inst)?.appFamily == null || terminalMethod(inst) == null) return
+        startActivity(InstallAppsActivity.intent(this, inst.id, firstRun = true))
     }
 
     private fun kindOf(p: Pane): Kind = when (p) {
@@ -305,7 +335,6 @@ class MainActivity : AppCompatActivity() {
             Kind.HOME -> Pane.Home(
                 DistroHome(this, inst!!, terminalMethod(inst), object : DistroHome.Host {
                     override fun openDrawer() = screen.openDrawer()
-                    override fun showMenu(anchor: View) = showOverflowMenu(anchor)
                     override fun openEditor(intent: Intent) = editEntry.launch(intent)
                     override fun onGridScrolled(down: Boolean) {
                         if (!fabWanted) return
@@ -317,11 +346,18 @@ class MainActivity : AppCompatActivity() {
                         TerminalSessions.selfRemoving = true
                         finishAndRemoveTask()
                     }
-                }),
+                }).also { home ->
+                    addTopActions(inst) { icon, description, onClick ->
+                        val button = home.addAction(icon, description, onClick)
+                        val highlight: (Boolean) -> Unit = { on -> home.setHighlighted(button, on) }
+                        highlight
+                    }
+                },
             )
         }
 
     private fun tearDown() {
+        closeSpeedDial()
         val current = pane ?: return
         pane = null
         when (current) {
@@ -363,71 +399,183 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---- FAB -----------------------------------------------------------------
+    // ---- FAB and its + menu --------------------------------------------------
 
-    /** On the apps tab of a home that can open terminals. */
+    /** On the apps tab of a home. */
     private var fabWanted = false
 
     private fun updateFab() {
         val home = (pane as? Pane.Home)?.home
-        fabWanted = home != null && home.canOpenTerminal && home.selectedIndex == TerminalTabBar.APPS
+        fabWanted = home != null && home.selectedIndex == TerminalTabBar.APPS
         if (fabWanted) fab.show() else fab.visibility = View.GONE
+        if (!fabWanted) closeSpeedDial()
     }
 
-    // ---- ⋮ menu --------------------------------------------------------------
+    /** The unfolded + menu (scrim and its rows), or null. */
+    private var dial: View? = null
 
-    /** The home ⋮: tab, per-distro, then app items. */
-    private fun showOverflowMenu(anchor: View) {
-        val popup = PopupMenu(ContextThemeWrapper(this, R.style.ThemeOverlay_Tawc_Surfaces), anchor)
-        val menu = popup.menu
-        val home = (pane as? Pane.Home)?.home
-        if (home != null) {
-            if (home.selectedIndex == TerminalTabBar.APPS) {
-                home.apps.addMenuItems(menu, ORDER_PANE)
-            } else {
-                menu.item(ORDER_PANE, R.string.action_close_all_terminals) { home.closeAll() }
-                if (SessionWake.available.value) {
-                    menu.item(ORDER_PANE, R.string.action_keep_awake) { toggleKeepAwake() }
-                        .setCheckable(true).isChecked = SessionWake.held.value
-                }
-            }
-        }
-        val inst = open
-        if (inst != null) {
-            addDistroItems(menu, inst)
-        } else {
-            menu.item(ORDER_SETTINGS, R.string.title_settings) {
-                startActivity(Intent(this, SettingsActivity::class.java))
-            }
-        }
-        menu.item(ORDER_APP, R.string.title_task_manager) {
-            startActivity(Intent(this, TaskManagerActivity::class.java))
-        }
-        popup.show()
+    private class DialItem(val icon: Int, val label: CharSequence, val action: () -> Unit)
+
+    private fun toggleSpeedDial() {
+        if (dial != null) closeSpeedDial() else openSpeedDial()
     }
 
-    /** Settings (with [inst]'s card), Run…, Remote access and Distro info for [inst]
-     *  (home ⋮ and drawer row ⋮). */
+    /** Rows above the FAB over a scrim; a tap on the scrim folds it. */
+    private fun openSpeedDial() {
+        val home = (pane as? Pane.Home)?.home ?: return
+        val inst = open ?: return
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(SCRIM)
+            isClickable = true
+            setOnClickListener { closeSpeedDial() }
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+        }
+        for (item in speedDialItems(home, inst)) {
+            column.addView(dialRow(item), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).also {
+                it.gravity = Gravity.END
+                it.bottomMargin = dp(12)
+            })
+        }
+        // Mini FABs (40dp) centred over the 56dp FAB, rows above it.
+        overlay.addView(column, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).also {
+            it.gravity = Gravity.BOTTOM or Gravity.END
+            it.marginEnd = dp(16 + 8)
+            it.bottomMargin = dp(16 + 56 + 12)
+        })
+        screen.body.addView(overlay, screen.body.indexOfChild(fab), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        fab.setImageResource(R.drawable.ic_close)
+        dial = overlay
+    }
+
+    private fun closeSpeedDial() {
+        val d = dial ?: return
+        dial = null
+        screen.body.removeView(d)
+        fab.setImageResource(R.drawable.ic_add)
+    }
+
+    private fun dialRow(item: DialItem): View {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+        val run = {
+            closeSpeedDial()
+            item.action()
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val label = tawcCard().apply {
+            radius = dp(8).toFloat()
+            cardElevation = dp(2).toFloat()
+            isClickable = true
+            setOnClickListener { run() }
+            addView(TextView(this@MainActivity).apply {
+                text = item.label
+                textSize = 15f
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+            })
+        }
+        row.addView(label, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).also { it.marginEnd = dp(16) })
+        row.addView(FloatingActionButton(this).apply {
+            size = FloatingActionButton.SIZE_MINI
+            setImageResource(item.icon)
+            contentDescription = item.label
+            backgroundTintList = ColorStateList.valueOf(getColor(R.color.tawc_card_bg))
+            imageTintList = ColorStateList.valueOf(TextView(this@MainActivity).currentTextColor)
+            setOnClickListener { run() }
+        })
+        return row
+    }
+
+    /** Install apps and Upgrade packages need a terminal; Show hidden only with hidden entries. */
+    private fun speedDialItems(home: DistroHome, inst: Installation): List<DialItem> = buildList {
+        val distro = DistroRegistry.forInstallation(inst)
+        val terminal = home.canOpenTerminal
+        if (terminal && distro?.appFamily != null) {
+            add(DialItem(R.drawable.ic_install_apps, getString(R.string.install_apps_title)) { openInstallApps(home, inst) })
+        }
+        if (terminal && distro != null) {
+            add(DialItem(R.drawable.ic_update, getString(R.string.builtin_update)) {
+                home.openTerminal(TerminalPane.CommandTab(distro.upgradeCommand, getString(R.string.builtin_update), backToApps = true))
+            })
+        }
+        add(DialItem(R.drawable.ic_add_entry, getString(R.string.builtin_add_entry)) { home.apps.addEntry() })
+        if (home.apps.showingHidden) {
+            add(DialItem(R.drawable.ic_visibility_off, getString(R.string.launcher_menu_hide_hidden)) {
+                home.apps.showingHidden = false
+            })
+        } else if (home.apps.hiddenEntries > 0) {
+            add(DialItem(R.drawable.ic_visibility, getString(R.string.launcher_menu_show_hidden, home.apps.hiddenEntries)) {
+                home.apps.showingHidden = true
+            })
+        }
+    }
+
+    /** The picker, or the install already running in this distro. */
+    private fun openInstallApps(home: DistroHome, inst: Installation) {
+        val running = AppInstallRuns.running(inst.id)
+        if (running != null && home.selectSession(running)) return
+        startActivity(InstallAppsActivity.intent(this, inst.id))
+    }
+
+    // ---- top row icons -------------------------------------------------------
+
+    /** The shown pane's remote access icon: (distro, highlight). */
+    private var remoteIcon: Pair<String, (Boolean) -> Unit>? = null
+
+    /** Accent while Remote access runs for that distro. */
+    private fun updateRemoteIcon() {
+        val (id, highlight) = remoteIcon ?: return
+        val state = RemoteSession.state.value
+        highlight(state.running && state.distroId == id)
+    }
+
+    /**
+     * Settings, then (for [inst]) remote access when it can run there
+     * and distro info, through [add], which returns the icon's
+     * highlight switch.
+     */
+    private fun addTopActions(
+        inst: Installation?,
+        add: (icon: Int, description: CharSequence, onClick: () -> Unit) -> (Boolean) -> Unit,
+    ) {
+        add(R.drawable.ic_settings_gear, getString(R.string.title_settings)) { openSettings(inst) }
+        remoteIcon = null
+        if (inst != null && terminalMethod(inst) != null) {
+            remoteIcon = inst.id to add(R.drawable.ic_remote, getString(R.string.action_remote_access)) { openRemote(inst) }
+        }
+        if (inst != null) add(R.drawable.ic_info, getString(R.string.title_distro_info)) { openDistroInfo(inst) }
+        updateRemoteIcon()
+    }
+
+    private fun openSettings(inst: Installation?) {
+        val intent = Intent(this, SettingsActivity::class.java)
+        if (inst != null) intent.putExtra(SettingsActivity.EXTRA_ID, inst.id)
+        startActivity(intent)
+    }
+
+    private fun openRemote(inst: Installation) {
+        startActivity(Intent(this, RemoteAccessActivity::class.java).putExtra(RemoteAccessActivity.EXTRA_ID, inst.id))
+    }
+
+    private fun openDistroInfo(inst: Installation) {
+        startActivity(Intent(this, DistroInfoActivity::class.java).putExtra(DistroInfoActivity.EXTRA_ID, inst.id))
+    }
+
+    /** A drawer row's ⋮: Settings, Remote access and Distro info for [inst]. */
     private fun addDistroItems(menu: Menu, inst: Installation) {
-        menu.item(ORDER_SETTINGS, R.string.title_settings) {
-            startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_ID, inst.id))
-        }
-        if (inst.state == Installation.State.READY) {
-            menu.item(ORDER_DISTRO, R.string.action_run_command) { showRunCommandDialog(inst) }
-        }
+        menu.item(ORDER_SETTINGS, R.string.title_settings) { openSettings(inst) }
         // Same gate as the terminal: the agent spawns through tawcroot.
         if (terminalMethod(inst) != null) {
-            menu.item(ORDER_DISTRO, R.string.action_remote_access) {
-                startActivity(
-                    Intent(this, RemoteAccessActivity::class.java).putExtra(RemoteAccessActivity.EXTRA_ID, inst.id)
-                )
-            }
+            menu.item(ORDER_DISTRO, R.string.action_remote_access) { openRemote(inst) }
         }
-        menu.item(ORDER_INFO, R.string.title_distro_info) {
-            startActivity(
-                Intent(this, DistroInfoActivity::class.java).putExtra(DistroInfoActivity.EXTRA_ID, inst.id)
-            )
-        }
+        menu.item(ORDER_INFO, R.string.title_distro_info) { openDistroInfo(inst) }
     }
 
     private fun Menu.item(order: Int, title: Int, onClick: () -> Unit): MenuItem =
@@ -435,8 +583,8 @@ class MainActivity : AppCompatActivity() {
 
     // ---- intro / info panes ------------------------------------------------
 
-    /** `[≡] <title> [⋮]`, the same height as the terminal's tab row. */
-    private fun plainTopRow(title: CharSequence): View {
+    /** `[≡] <title> [icons]`, the same height as the terminal's tab row. */
+    private fun plainTopRow(title: CharSequence, inst: Installation?): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -453,17 +601,21 @@ class MainActivity : AppCompatActivity() {
             isSingleLine = true
             setPadding(pad / 2, 0, pad / 2, 0)
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        lateinit var menu: View
-        menu = plainIconButton(R.drawable.ic_more_vert, getString(R.string.home_menu_description), iconSizeDp = 21) {
-            showOverflowMenu(menu)
+        addTopActions(inst) { icon, description, onClick ->
+            val b = plainIconButton(icon, description) { onClick() }
+            row.addView(b, LinearLayout.LayoutParams(button, button))
+            val normal = b.iconTint
+            val highlight: (Boolean) -> Unit = { on ->
+                b.iconTint = if (on) ColorStateList.valueOf(getColor(R.color.tawc_accent)) else normal
+            }
+            highlight
         }
-        row.addView(menu, LinearLayout.LayoutParams(button, button))
         return row
     }
 
-    private fun paneColumn(title: CharSequence): Pair<LinearLayout, LinearLayout> {
+    private fun paneColumn(title: CharSequence, inst: Installation?): Pair<LinearLayout, LinearLayout> {
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(plainTopRow(title), LinearLayout.LayoutParams(MATCH_PARENT, paneTopRowHeightPx()))
+        column.addView(plainTopRow(title, inst), LinearLayout.LayoutParams(MATCH_PARENT, paneTopRowHeightPx()))
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
@@ -473,7 +625,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildIntro(): View {
-        val (column, content) = paneColumn(getString(R.string.app_name))
+        val (column, content) = paneColumn(getString(R.string.app_name), null)
         content.gravity = Gravity.CENTER
         val logo = (96 * resources.displayMetrics.density).toInt()
         content.addView(ImageView(this).apply { setImageResource(R.drawable.ic_tawc_logo) },
@@ -491,7 +643,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildInfo(inst: Installation): Pane.Info {
-        val (column, content) = paneColumn(DistroRegistry.displayLabel(inst))
+        val (column, content) = paneColumn(DistroRegistry.displayLabel(inst), inst)
         val info = DistroInfoView(this)
         content.addView(info.view, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         info.render(inst)
@@ -602,13 +754,16 @@ class MainActivity : AppCompatActivity() {
         val exec = intent.getStringExtra(EXTRA_COMMAND)
         val label = intent.getStringExtra(EXTRA_LABEL)
         val graphics = GraphicsBackend.fromKeyOrNull(intent.getStringExtra(EXTRA_GRAPHICS))
+        val appsRun = intent.getBooleanExtra(EXTRA_APPS_RUN, false)
+        intent.removeExtra(EXTRA_APPS_RUN)
         intent.removeExtra(EXTRA_COMMAND)
         intent.removeExtra(EXTRA_LABEL)
         intent.removeExtra(EXTRA_GRAPHICS)
         intent.removeExtra(EXTRA_DISTRO)
         if (!Installation.isValidId(id)) return false
         OpenDistro.set(id)
-        queuedCommand = id to TerminalPane.CommandTab(exec, label, graphics)
+        // An Install apps run comes from the picker, so from the apps tab.
+        queuedCommand = id to TerminalPane.CommandTab(exec, label, graphics, appsRun, backToApps = appsRun)
         return true
     }
 
@@ -670,6 +825,9 @@ class MainActivity : AppCompatActivity() {
          *  launcher entry's override); absent = the global setting. */
         const val EXTRA_GRAPHICS = "graphics"
 
+        /** The [EXTRA_COMMAND] session is an Install apps run ([AppInstallRuns]). */
+        const val EXTRA_APPS_RUN = "apps_run"
+
         /** [showTabForDev]: open a new terminal tab. */
         internal const val DEV_NEW_TAB = -2
 
@@ -677,12 +835,13 @@ class MainActivity : AppCompatActivity() {
 
         private const val REQUEST_NOTIFICATIONS = 1
 
-        // ⋮ order: pane items, Settings, Run…, Task manager, Distro info.
-        private const val ORDER_PANE = 0
+        // Drawer row ⋮ order: Settings, Remote access, Distro info.
         private const val ORDER_SETTINGS = 1
         private const val ORDER_DISTRO = 2
-        private const val ORDER_APP = 3
         private const val ORDER_INFO = 4
+
+        /** Behind the unfolded + menu. */
+        private const val SCRIM = 0x66000000
 
         private const val DRAWER_GROUP_DISTROS = 1
         private const val DRAWER_INSTALL = 1

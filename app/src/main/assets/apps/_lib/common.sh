@@ -1,0 +1,280 @@
+# Shared helpers for TAWC's app install scripts, sourced by run.sh.
+# App scripts run in a subshell with `set -eE -o pipefail`; a helper that
+# fails makes the app fail. TAWC_FAMILY is debian or arch.
+# See notes/app-installer.md.
+
+tawc_err() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; }
+tawc_note() { printf '\033[1m%s\033[0m\n' "$*"; }
+tawc_die() { tawc_err "$*"; exit 1; }
+
+# Machine names for downloads and repos.
+tawc_arch() { uname -m; }    # aarch64 or x86_64
+tawc_debarch() {             # arm64 or amd64
+    case $(uname -m) in aarch64) echo arm64 ;; x86_64) echo amd64 ;; *) uname -m ;; esac
+}
+
+# The name field of an app's app.json (one key per line; no jq in the guest).
+tawc_app_name() {
+    local name
+    name=$(sed -n 's/^[[:space:]]*"name":[[:space:]]*"\([^"]*\)".*/\1/p' "$TAWC_APPS_DIR/$1/app.json" 2>/dev/null | head -n 1)
+    echo "${name:-$1}"
+}
+
+# --- package manager locks ---------------------------------------------------
+# PIDs of running processes named NAME... (other than this shell).
+tawc_pids_named() {
+    local f c pid n
+    for f in /proc/[0-9]*/comm; do
+        pid=${f#/proc/}; pid=${pid%/comm}
+        [ "$pid" != "$$" ] || continue
+        { read -r c <"$f"; } 2>/dev/null || continue
+        for n; do [ "$c" != "$n" ] || echo "$pid"; done
+    done
+}
+
+# Wait (up to 10 minutes) while a process named NAME... runs.
+tawc_wait_for() {
+    local waited=0 pids
+    while pids=$(tawc_pids_named "$@"); [ -n "$pids" ]; do
+        if [ "$waited" -eq 0 ]; then
+            tawc_note "Waiting for another package manager to finish (pid $(echo $pids))..."
+        fi
+        [ "$waited" -lt 600 ] || return 1
+        sleep 5
+        waited=$((waited + 5))
+    done
+}
+
+# --- installing packages -----------------------------------------------------
+TAWC_APT_OPTS=(-o DPkg::Lock::Timeout=600)
+
+# Debian: install packages. Answers apt's question itself unless the install
+# would remove packages; then the user sees the list and decides.
+tawc_apt_install() {
+    local sim
+    if ! sim=$(apt-get -s "${TAWC_APT_OPTS[@]}" install "$@" 2>&1); then
+        printf '%s\n' "$sim" >&2
+        return 1
+    fi
+    if printf '%s\n' "$sim" | grep -q '^Remv '; then
+        tawc_note "Installing this removes other packages. Check apt's list below before answering."
+        apt "${TAWC_APT_OPTS[@]}" install "$@"
+    else
+        apt "${TAWC_APT_OPTS[@]}" install -y "$@"
+    fi
+}
+
+# Arch: install packages. Conflicts make pacman stop with its own message.
+tawc_pacman_install() {
+    pacman -S --needed --noconfirm "$@"
+}
+
+tawc_install() {
+    case $TAWC_FAMILY in
+    debian) tawc_apt_install "$@" ;;
+    arch) tawc_pacman_install "$@" ;;
+    esac
+}
+
+tawc_pkg_installed() {
+    case $TAWC_FAMILY in
+    debian) [ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" = installed ] ;;
+    arch) pacman -Q "$1" >/dev/null 2>&1 ;;
+    esac
+}
+
+# Install those of the given packages that are missing (tools a script needs).
+tawc_need() {
+    local p missing=()
+    for p; do tawc_pkg_installed "$p" || missing+=("$p"); done
+    [ ${#missing[@]} -eq 0 ] || tawc_install "${missing[@]}"
+}
+
+# Installed version of a package, without epoch or distro revision.
+tawc_pkg_version() {
+    local v
+    case $TAWC_FAMILY in
+    debian) v=$(dpkg-query -W -f='${Version}' "$1" 2>/dev/null) ;;
+    arch) v=$(pacman -Q "$1" 2>/dev/null) && v=${v#* } ;;
+    esac
+    v=${v#*:}
+    echo "${v%%[-+~]*}"
+}
+
+# --- downloads and files -----------------------------------------------------
+# tawc_download URL DEST
+tawc_download() {
+    command -v curl >/dev/null || tawc_need curl || return 1
+    mkdir -p "$(dirname "$2")" || return 1
+    curl -fL --retry 3 --retry-delay 2 --connect-timeout 30 --progress-bar -o "$2.part" "$1" || return 1
+    mv -f "$2.part" "$2"
+}
+
+# tawc_install_tarball URL DIR: unpack a release tarball (one top-level
+# directory) into DIR, replacing what was there.
+tawc_install_tarball() {
+    local url=$1 dir=$2 tmp top rc
+    tmp=$(mktemp -d /var/tmp/tawc-app.XXXXXX) || return 1
+    if ! tawc_download "$url" "$tmp/download" || ! mkdir "$tmp/x"; then
+        rm -rf "$tmp"
+        return 1
+    fi
+    echo "Unpacking..."
+    if ! tar -xf "$tmp/download" -C "$tmp/x"; then
+        rm -rf "$tmp"
+        return 1
+    fi
+    top=$(find "$tmp/x" -mindepth 1 -maxdepth 1)
+    if [ "$(printf '%s\n' "$top" | wc -l)" -ne 1 ] || [ ! -d "$top" ]; then
+        rm -rf "$tmp"
+        tawc_err "unexpected tarball layout: $url"
+        return 1
+    fi
+    mkdir -p "$(dirname "$dir")" && rm -rf "$dir" && mv "$top" "$dir"
+    rc=$?
+    rm -rf "$tmp"
+    return $rc
+}
+
+# tawc_write_file PATH [MODE] <<EOF: write stdin to PATH.
+tawc_write_file() {
+    mkdir -p "$(dirname "$1")" || return 1
+    cat >"$1" && chmod "${2:-644}" "$1"
+}
+
+# --- apps that refuse to run as root -------------------------------------------
+# TAWC's Linux user is root, and some apps exit when a libc call says so
+# (Nautilus: getuid, VLC: geteuid). Renaming that import in the app's binary
+# to a same-length call that never returns 0 (getpid, getppid) lets it start;
+# every other call in the binary to the renamed function changes too, so check
+# what they do first. The renames live in /etc/tawc/allow-root/ and apt or
+# pacman re-apply them after every run, since an upgrade restores the binary.
+
+# tawc_allow_root NAME BINARY FROM TO
+tawc_allow_root() {
+    local name=$1 bin=$2 from=$3 to=$4
+    if [ ${#from} -ne ${#to} ]; then
+        tawc_err "tawc_allow_root: $from and $to differ in length"
+        return 1
+    fi
+    tawc_write_file /usr/local/sbin/tawc-allow-root 755 <<'SCRIPT' || return 1
+#!/bin/sh
+# Installed by TAWC's Install apps. Renames, in place, the libc import an app
+# uses to refuse root (lines of /etc/tawc/allow-root/*: BINARY FROM TO).
+# apt and pacman run this after installing packages.
+for f in /etc/tawc/allow-root/*; do
+    [ -f "$f" ] || continue
+    read -r bin from to <"$f" || continue
+    [ -f "$bin" ] || continue
+    tmp=$bin.tawc-tmp
+    if ! sed "s/\x00$from\x00/\x00$to\x00/g" "$bin" >"$tmp"; then
+        rm -f "$tmp"
+        echo "tawc-allow-root: could not read $bin" >&2
+        continue
+    fi
+    if cmp -s "$bin" "$tmp"; then
+        rm -f "$tmp"
+    elif ! chmod --reference="$bin" "$tmp" || ! mv -f "$tmp" "$bin"; then
+        rm -f "$tmp"
+        echo "tawc-allow-root: could not patch $bin" >&2
+    fi
+done
+exit 0
+SCRIPT
+    case $TAWC_FAMILY in
+    debian)
+        tawc_write_file /etc/apt/apt.conf.d/99tawc-allow-root <<'CONF' || return 1
+// Installed by TAWC: keep apps that refuse root runnable after upgrades.
+DPkg::Post-Invoke { "if [ -x /usr/local/sbin/tawc-allow-root ]; then /usr/local/sbin/tawc-allow-root; fi"; };
+CONF
+        ;;
+    arch)
+        tawc_write_file /etc/pacman.d/hooks/90-tawc-allow-root.hook <<'HOOK' || return 1
+# Installed by TAWC: keep apps that refuse root runnable after upgrades.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = *
+
+[Action]
+Description = Letting apps that refuse root run under TAWC...
+When = PostTransaction
+Exec = /usr/local/sbin/tawc-allow-root
+HOOK
+        ;;
+    esac
+    printf '%s %s %s\n' "$bin" "$from" "$to" | tawc_write_file "/etc/tawc/allow-root/$name" || return 1
+    /usr/local/sbin/tawc-allow-root
+    if [ -n "$(sed -n "/\x00$from\x00/{=;q}" "$bin")" ]; then
+        tawc_err "could not make $bin run as root ($from is still imported)"
+        return 1
+    fi
+}
+
+# --- third-party repositories --------------------------------------------------
+# tawc_apt_repo NAME KEY_URL SOURCES: add a deb822 source; the key goes to
+# /etc/apt/keyrings/NAME.asc and a matching Signed-By line is appended.
+tawc_apt_repo() {
+    local name=$1 key_url=$2 sources=$3
+    tawc_download "$key_url" "/etc/apt/keyrings/$name.asc" || return 1
+    chmod 644 "/etc/apt/keyrings/$name.asc"
+    printf '%s\nSigned-By: /etc/apt/keyrings/%s.asc\n' "$sources" "$name" |
+        tawc_write_file "/etc/apt/sources.list.d/$name.sources" || return 1
+    apt "${TAWC_APT_OPTS[@]}" update
+}
+
+# tawc_pacman_repo NAME KEY_URL CONF: trust the repo key (local signature)
+# and append CONF (a [NAME] section) to /etc/pacman.conf once.
+tawc_pacman_repo() {
+    local name=$1 key_url=$2 conf=$3 tmp fpr
+    tmp=$(mktemp -d) || return 1
+    if ! tawc_download "$key_url" "$tmp/key"; then rm -rf "$tmp"; return 1; fi
+    fpr=$(gpg --homedir "$tmp" --batch --with-colons --show-keys "$tmp/key" 2>/dev/null |
+        awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; exit }')
+    if [ -z "$fpr" ]; then
+        rm -rf "$tmp"
+        tawc_err "could not read the $name signing key"
+        return 1
+    fi
+    if ! pacman-key --add "$tmp/key" || ! pacman-key --lsign-key "$fpr"; then
+        rm -rf "$tmp"
+        return 1
+    fi
+    rm -rf "$tmp"
+    grep -q "^\[$name\]" /etc/pacman.conf || printf '\n%s\n' "$conf" >>/etc/pacman.conf
+    pacman -Syu --noconfirm
+}
+
+# --- run.sh preludes ---------------------------------------------------------
+tawc_prelude_debian() {
+    if ! tawc_wait_for apt apt-get dpkg aptitude synaptic unattended-upgr packagekitd; then
+        tawc_err "another package manager is still running. Try again when it has finished."
+        return 1
+    fi
+    if ! dpkg --configure -a; then
+        tawc_err "dpkg --configure -a failed, so an earlier install is still broken. Fix it in a terminal (the messages above say what failed), then try again."
+        return 1
+    fi
+    tawc_note "Updating package lists..."
+    if ! apt "${TAWC_APT_OPTS[@]}" update; then
+        tawc_err "apt update failed. Check the network connection and the sources in /etc/apt/sources.list.d/."
+        return 1
+    fi
+}
+
+tawc_prelude_arch() {
+    if ! tawc_wait_for pacman; then
+        tawc_err "pacman is still running. Try again when it has finished."
+        return 1
+    fi
+    if [ -e /var/lib/pacman/db.lck ]; then
+        tawc_note "Removing a stale pacman lock (no pacman is running)."
+        rm -f /var/lib/pacman/db.lck
+    fi
+    tawc_note "Updating the system..."
+    if ! pacman -Syu --noconfirm; then
+        tawc_err "pacman -Syu failed. Check the network connection and the messages above."
+        return 1
+    fi
+}

@@ -25,6 +25,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [rootfs-sessions.md](rootfs-sessions.md) - session invariant for rootfs entry paths.
 - [log-screen.md](log-screen.md) - shared operation/log-screen UI abstraction.
 - [launcher.md](launcher.md) - distro launcher and `.desktop` scanner.
+- [app-installer.md](app-installer.md) - Install apps: the picker, per-app install scripts (`assets/apps/`), how to add an app, the container test harness.
 - [terminal.md](terminal.md) - in-app per-distro terminal (vendored termux terminal modules, tawcroot pty spawn path).
 - [remote-access.md](remote-access.md) - ssh into a distro from anywhere via the sshyeet.com relay: Rust client (`remote/`), trust model, protocol, tests.
 - [zerotier.md](zerotier.md) - TAWC's own ZeroTier node and per-distro networks through a TAWC-only VPN: core build, bridge, start gate.
@@ -47,6 +48,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [audio.md](audio.md) - PipeWire in the rootfs bridged to AudioTrack/AudioRecord over FIFOs: lifetime, microphone gating, device picks.
 - [camera.md](camera.md) - virtual `/dev/video*` webcams: tawcroot's V4L2 emulation and the app's camera server protocol.
 - [notifications.md](notifications.md) - Linux app notifications as Android ones: per-distro session bus, the Kotlin notification server, taps raising the app's window.
+- [appearance.md](appearance.md) - light / dark for TAWC and its Linux apps: the Settings portal on the session bus, GTK 3 fallback, accent colour.
 - [firefox.md](firefox.md) - Firefox setup, libhybris fixes, browser-specific issues.
 
 ## Rootfs Methods And Distros

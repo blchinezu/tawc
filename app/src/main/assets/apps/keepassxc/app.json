@@ -1,0 +1,7 @@
+{
+  "name": "KeePassXC",
+  "description": "Passwords in an encrypted database",
+  "category": "utilities",
+  "installed": {"debian": ["/usr/bin/keepassxc"], "arch": ["/usr/bin/keepassxc"]},
+  "size": {"debian": 430, "arch": 410}
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Sublime Text",
+  "description": "Fast text and code editor",
+  "category": "office",
+  "tag": "Proprietary",
+  "installed": {"debian": ["/opt/sublime_text/sublime_text"], "arch": ["/opt/sublime_text/sublime_text"]},
+  "size": {"debian": 130, "arch": 380}
+}

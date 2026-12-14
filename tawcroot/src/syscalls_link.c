@@ -195,10 +195,26 @@ static long handle_linkat(const tawcroot_syscall_args *args, ucontext_t *uc)
 						 flags);
 	}
 
+	/* /dev/shm is a name table, not a directory: links stay inside
+	 * it (sem_open) and any crossing is EXDEV, as across mounts. The
+	 * translations below re-fetch both paths. */
+	long e = tawcroot_fs_fetch_path(scratch, 0, oldpath);
+	if (!e) e = tawcroot_fs_fetch_path(scratch, 2,
+					   (const char *)(uintptr_t)args->d);
+	if (e) return e;
+	const char *shm_old, *shm_new;
+	int kold = tawcroot_fs_classify_shm(scratch->buf[0], &shm_old);
+	int knew = tawcroot_fs_classify_shm(scratch->buf[2], &shm_new);
+	if (kold == SHM_PEEK_NAME && knew == SHM_PEEK_NAME)
+		return tawcroot_shm_link(shm_old, shm_new);
+	if (kold == SHM_PEEK_DIR) return TAWC_EPERM;
+	if (knew == SHM_PEEK_DIR) return TAWC_EEXIST;
+	if (kold != SHM_PEEK_NONE || knew != SHM_PEEK_NONE) return TAWC_EXDEV;
+
 	/* The source translates as a read so told.ro is learnt; refusing
 	 * it is the EXDEV below. */
 	struct fs_path told, tnew;
-	long e = tawcroot_fs_translate_at(scratch, 0, (int)args->a, oldpath,
+	e = tawcroot_fs_translate_at(scratch, 0, (int)args->a, oldpath,
 					  follow ? TAWCROOT_PATH_FOLLOW
 						 : TAWCROOT_PATH_NOFOLLOW,
 					  TAWCROOT_PATH_INTENT_READ, &told);

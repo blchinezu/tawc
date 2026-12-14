@@ -6,10 +6,10 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.SystemClock
 import android.text.TextUtils
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -33,6 +33,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.apps.AppCatalog
+import me.phie.tawc.apps.AppUninstall
+import me.phie.tawc.apps.CatalogApp
+import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.ui.plainIconButton
@@ -51,9 +55,9 @@ import me.phie.tawc.ui.verticalLp
  * descriptions). The bar filters the grid; Enter launches the top
  * match, ✕ or Back clears it, and typing on a hardware keyboard with
  * nothing focused types into it. Tap launches; long-press opens a
- * per-entry action menu (Hide/Unhide, Add to home screen, Edit —
- * assembled in [entryActionsFor]). The home ⋮ gets this pane's items
- * from [addMenuItems] (Show hidden, Add entry…). Frecency and
+ * per-entry action menu (Hide/Unhide, Add to home screen, Edit,
+ * Uninstall; assembled in [entryActionsFor]). The home `+` menu drives Show
+ * hidden ([showingHidden]) and Add entry ([addEntry]). Frecency and
  * window-list integration are deferred (see notes/launcher.md
  * "Future UX").
  *
@@ -77,6 +81,8 @@ internal class AppsPane(
         fun openEditor(intent: Intent)
         /** Grid scrolled; hide the FAB going down, show it going up. */
         fun onGridScrolled(down: Boolean)
+        /** New terminal tab running [exec], labelled [label]. */
+        fun openCommand(exec: String, label: String)
     }
 
     private val store = InstallationStore(activity)
@@ -107,7 +113,7 @@ internal class AppsPane(
 
     private val iconSizePx = (ICON_SIZE_DP * density).toInt()
 
-    /** `?attr/colorControlNormal`, for the bare Add entry glyph. */
+    /** `?attr/colorControlNormal`, for a bare tile glyph (Task manager). */
     private val controlTint: ColorStateList? = TypedValue().let {
         activity.theme.resolveAttribute(androidx.appcompat.R.attr.colorControlNormal, it, true)
         if (it.resourceId != 0) activity.getColorStateList(it.resourceId) else ColorStateList.valueOf(it.data)
@@ -240,26 +246,20 @@ internal class AppsPane(
         return true
     }
 
-    /** This pane's group of the home ⋮ menu. */
-    fun addMenuItems(menu: Menu, order: Int) {
-        val hidden = hiddenCount()
-        if (hidden > 0) {
-            menu.add(Menu.NONE, Menu.NONE, order, activity.getString(R.string.launcher_menu_show_hidden, hidden))
-                .apply {
-                isCheckable = true
-                isChecked = showHidden
-                setOnMenuItemClickListener {
-                    showHidden = !showHidden
-                    applyFilter()
-                    true
-                }
-            }
+    /** Hidden entries that exist (for the home `+` menu's Show hidden). */
+    val hiddenEntries: Int get() = hiddenCount()
+
+    /** Hidden entries shown, dimmed, in their sort position. */
+    var showingHidden: Boolean
+        get() = showHidden
+        set(value) {
+            if (showHidden == value) return
+            showHidden = value
+            applyFilter()
         }
-        menu.add(Menu.NONE, Menu.NONE, order, R.string.launcher_menu_add_entry).setOnMenuItemClickListener {
-            openEditor(null)
-            true
-        }
-    }
+
+    /** The entry editor for a new shortcut (the home `+` menu's Add entry). */
+    fun addEntry() = openEditor(null)
 
     fun rescan() {
         val inst = installation
@@ -319,7 +319,7 @@ internal class AppsPane(
         val run: () -> Unit,
     )
 
-    private fun entryActionsFor(entry: LauncherEntry): List<EntryAction> {
+    private fun entryActionsFor(entry: LauncherEntry, uninstall: Uninstall?): List<EntryAction> {
         val hidden = entry.hidden
         val builtin = entry.builtin
         return listOfNotNull(
@@ -334,18 +334,63 @@ internal class AppsPane(
             // whole; both live in the LauncherStore.
             EntryAction(activity.getString(R.string.launcher_action_edit)) { openEditor(entry) }
                 .takeIf { builtin == null },
+            uninstall?.let { u -> EntryAction(activity.getString(R.string.launcher_action_uninstall)) { uninstall(entry, u) } },
         )
     }
 
     private fun showEntryMenu(entry: LauncherEntry) {
-        val actions = entryActionsFor(entry)
-        if (actions.isEmpty()) return
-        AlertDialog.Builder(activity)
-            .setTitle(entry.name.ifEmpty { entry.id })
-            .setItems(actions.map { it.label }.toTypedArray()) { _, which ->
-                actions[which].run()
+        uiScope.launch {
+            // Reads the package database the first time; later menus hit the cache.
+            val uninstall = withContext(Dispatchers.IO) {
+                runCatching { uninstallFor(entry) }
+                    .onFailure { Log.w("tawc", "launcher: uninstall lookup for ${entry.id} failed", it) }
+                    .getOrNull()
             }
-            .show()
+            val actions = entryActionsFor(entry, uninstall)
+            if (actions.isEmpty()) return@launch
+            AlertDialog.Builder(activity)
+                .setTitle(entry.name.ifEmpty { entry.id })
+                .setItems(actions.map { it.label }.toTypedArray()) { _, which ->
+                    actions[which].run()
+                }
+                .show()
+        }
+    }
+
+    /** An entry's uninstall: the `uninstall.sh` command line. */
+    private class Uninstall(val command: String)
+
+    /** Catalog apps, for the ones installed outside the package manager. */
+    private var catalog: List<CatalogApp>? = null
+
+    /**
+     * How to uninstall a scanned [entry] (notes/app-installer.md), or
+     * null: its desktop file isn't in the rootfs, no package owns it
+     * and no catalog app made it, or it's a base package. Blocking.
+     */
+    private fun uninstallFor(entry: LauncherEntry): Uninstall? {
+        if (entry.source != LauncherEntry.Source.DESKTOP || entry.path.isEmpty()) return null
+        val distro = DistroRegistry.forInstallation(installation) ?: return null
+        val family = distro.appFamily ?: return null
+        val rootfs = launcherStore.rootfs(installation.id)
+        val guestPath = AppUninstall.guestPath(rootfs, entry.path) ?: return null
+        // pacman's `base` meta package holds the whole system on Arch.
+        val protected = (distro.basePackages + if (family == "arch") listOf("base") else emptyList()).distinct()
+        val apps = catalog ?: AppCatalog.load(activity).also { catalog = it }
+        val target = AppUninstall.targetFor(rootfs, family, guestPath, apps, protected) ?: return null
+        return Uninstall(AppUninstall.command(family, target, protected))
+    }
+
+    /** Open a terminal tab running [u]: the scripts go into the guest first. */
+    private fun uninstall(entry: LauncherEntry, u: Uninstall) {
+        uiScope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { AppCatalog.syncGuestFiles(activity) }.isSuccess }
+            if (!ok) {
+                Toast.makeText(activity, R.string.uninstall_failed_prepare, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            host.openCommand(u.command, activity.getString(R.string.uninstall_tab_label, entry.name.ifEmpty { entry.id }))
+        }
     }
 
     /**
@@ -482,8 +527,7 @@ internal class AppsPane(
 
     /**
      * Fire-and-forget launch via [EntryLauncher]; failures surface from
-     * there ([LaunchErrorActivity]). Add entry opens the editor here
-     * instead, for its result. Search is cleared and the IME dropped:
+     * there ([LaunchErrorActivity]). Search is cleared and the IME dropped:
      * the app's window (or the terminal) comes forward, and this pane
      * is what the user returns to.
      */
@@ -492,11 +536,7 @@ internal class AppsPane(
         if (now - lastLaunchMs < LAUNCH_DEBOUNCE_MS) return
         lastLaunchMs = now
         clearSearch()
-        if (entry.builtin == LauncherEntry.Builtin.ADD_ENTRY) {
-            openEditor(null)
-        } else {
-            EntryLauncher.launch(activity.applicationContext, installation, entry)
-        }
+        EntryLauncher.launch(activity.applicationContext, installation, entry)
     }
 
     internal companion object {

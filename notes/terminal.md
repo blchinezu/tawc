@@ -109,9 +109,7 @@ distro (`chsh` itself PAM-prompts once root's current shell isn't in
 `/etc/shells`, so it can't undo a `chsh` to a bogus path).
 
 tawcroot-only: chroot spawns via `su` (no pty fd to hand over) and
-proot is dev-only, so terminals (FAB, `+`, the TAWC Term and Update
-packages entries) are gated on `Installation.method == tawcroot` +
-state READY; other installs get just the apps tab.
+proot is dev-only, so terminals (the tab bar's `+`, the Terminal tile, the home `+` menu's Install apps and Upgrade packages) are gated on `Installation.method == tawcroot` + state READY; other installs get just the apps tab.
 
 ## Command sessions (launcher `Terminal=true` entries)
 
@@ -119,10 +117,7 @@ state READY; other installs get just the apps tab.
 installs here: the `.CommandLaunch` alias of `MainActivity` with
 `EXTRA_DISTRO`, `EXTRA_COMMAND` (the entry's Exec line) and
 `EXTRA_LABEL` (the entry name). The home screen opens that distro and
-a new, selected tab. The built-ins use the same intent: TAWC Term
-without `EXTRA_COMMAND` (a plain shell), Update packages with
-`Distro.upgradeCommand` (interactive `pacman -Syu`, `apt update && apt
-full-upgrade`, `xbps-install -Su`).
+a new, selected tab. The Terminal tile uses the same intent without `EXTRA_COMMAND` (a plain shell); old Update packages pins send `Distro.upgradeCommand`. The home `+` menu's Upgrade packages opens that command (interactive `pacman -Syu`, `apt update && apt full-upgrade`, `xbps-install -Su`) directly through `DistroHome.openTerminal`; Install apps comes back through the intent with `EXTRA_APPS_RUN` (notes/app-installer.md).
 `ptyShellExec(command=…)` swaps `-l` for `-lc <command>` — still a
 login shell so profile env fires, matching `startInside`. The command
 gets a hold-open trailer (`; __c=$?; printf '\n[exited %d — press any
@@ -154,9 +149,7 @@ start, a distro switch or a finished install. One `TerminalView`
 `updateSize()`s, so background tabs keep a stale pty size until
 selected).
 
-A terminal exists only once something opened it — the FAB or `+` (a
-shell), TAWC Term, Update packages, a `Terminal=true` entry or a pinned
-shortcut — and stays a tab until it exits or is closed. Opening a tab selects it; selecting a terminal
+A terminal exists only once something opened it (the tab bar's `+` or the Terminal tile for a shell, Upgrade packages, Install apps, a `Terminal=true` entry or a pinned shortcut) and stays a tab until it exits or is closed. Opening a tab selects it; selecting a terminal
 tab (including the neighbour picked below) pops the IME via
 `TerminalPane.show`, deferring to window focus on a cold start or
 `onNewIntent`. Selecting the apps tab drops the IME unless the search
@@ -171,6 +164,8 @@ When a terminal goes away — its shell exits or its × is tapped:
 | This terminal | none | close the app (`finishAndRemoveTask`) |
 | This terminal | some | select the right neighbour, else the left |
 | Apps tab or another terminal | any | drop the tab; the selection stays |
+
+A run started from the apps tab (Install apps, Uninstall, Upgrade packages from the `+` menu) returns to the apps tab instead, whatever other tabs are left, and the grid rescans (an app may have come or gone); one that goes away while the apps tab is selected rescans it too. The tab carries `CommandTab.backToApps`, kept per session in `TerminalSessions` so it survives activity recreation; the choice is `afterSelectedTabClosed` (`DistroHomeTabPolicyTest`). Pinned shortcuts (an old Update packages pin included), `Terminal=true` tiles and shells keep the table. Until 1.7.2 install and uninstall runs closed the app.
 
 Command tabs keep the hold-open trailer, so they "exit" on the trailing
 keypress and then follow the table. ⋮ **Close all** (terminal tabs

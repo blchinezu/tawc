@@ -1,0 +1,8 @@
+{
+  "name": "Chromium",
+  "description": "Open-source web browser from Google",
+  "category": "browsers",
+  "needs": ["extra-fonts"],
+  "installed": {"debian": ["/usr/bin/chromium"], "arch": ["/usr/bin/chromium"]},
+  "size": {"debian": 690, "arch": 790}
+}

@@ -47,6 +47,7 @@ to a small (name → memfd) table in `src/shm.c`:
   Android, where that is denied for memfds.
 - `unlinkat` drops the name; the segment lives on as long as any
   fd is open (POSIX shm semantics, kernel refcount).
+- `linkat` between two `/dev/shm` names adds a table entry holding its own dup of the same memfd; a link into or out of `/dev/shm` is `EXDEV`. glibc's `sem_open` needs it (temp name, `link`, `unlink`); without it Sublime Text exits with "Unable to init shm: Failed to create semaphore".
 - `fstatat`/`statx`/`faccessat` synthesize sensible answers for both
   `/dev/shm` (synthetic dir) and `/dev/shm/<name>` (regular file
   with `fstat`-derived size, owner uid 0).

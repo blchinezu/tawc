@@ -1,0 +1,7 @@
+{
+  "name": "Image Viewer",
+  "description": "View photos and other images",
+  "category": "media",
+  "installed": {"debian": ["/usr/bin/loupe"], "arch": ["/usr/bin/loupe"]},
+  "size": {"debian": 330, "arch": 400}
+}

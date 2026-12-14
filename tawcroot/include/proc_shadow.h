@@ -5,7 +5,8 @@
  * the guest's world view doesn't contain (/proc/self/maps), or because
  * Android's sandbox makes the real file unreadable in a way guests
  * mishandle (/proc/sys/kernel/overflow{uid,gid}, /proc/bus/pci/devices,
- * /proc/stat, /proc/version, /proc/uptime, /proc/loadavg). See the
+ * /proc/stat, /proc/version, /proc/uptime, /proc/loadavg, /proc/vmstat,
+ * /proc/diskstats). See the
  * comments on each synthesizer for the per-file story. Shadows cover
  * metadata too — stat/statx/access are synthesized from the same
  * classifier, not passed to the (denied) real inode.
@@ -36,7 +37,9 @@ struct statx;
 #define TAWCROOT_PROC_SHADOW_VERSION     6  /* /proc/version */
 #define TAWCROOT_PROC_SHADOW_UPTIME      7  /* /proc/uptime */
 #define TAWCROOT_PROC_SHADOW_LOADAVG     8  /* /proc/loadavg */
-#define TAWCROOT_PROC_SHADOW_KIND_MAX    8
+#define TAWCROOT_PROC_SHADOW_VMSTAT      9  /* /proc/vmstat */
+#define TAWCROOT_PROC_SHADOW_DISKSTATS  10  /* /proc/diskstats */
+#define TAWCROOT_PROC_SHADOW_KIND_MAX   10
 int tawcroot_proc_shadow_classify(const char *path);
 
 /* Synthesize the shadow fd for a classified kind. Returns the new fd or

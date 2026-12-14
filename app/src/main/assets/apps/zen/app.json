@@ -1,0 +1,9 @@
+{
+  "name": "Zen Browser",
+  "description": "Firefox-based browser with vertical tabs",
+  "category": "browsers",
+  "needs": ["extra-fonts"],
+  "installed": {"debian": ["/usr/local/bin/zen"], "arch": ["/usr/local/bin/zen"]},
+  "desktop": ["/usr/local/share/applications/zen.desktop"],
+  "size": {"debian": 490, "arch": 740}
+}

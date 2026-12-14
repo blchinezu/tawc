@@ -234,10 +234,12 @@ fn test_builtin_entries_listed_and_hideable() {
         "set-entry-hidden reset",
     );
     let list = adb::launcher_list(false).expect("launcher-list");
-    for id in ["tawc:term", "tawc:update", "tawc:add-entry"] {
+    for id in ["tawc:term", "tawc:tasks"] {
         let obj = entry_object(&list, id).unwrap_or_else(|| panic!("{id} missing from launcher-list: {list}"));
         assert!(obj.contains("\"builtin\":true"), "{id} not flagged builtin: {obj}");
     }
+    // Upgrade packages moved to the home + menu; only old pins reach it.
+    assert!(entry_object(&list, "tawc:update").is_none(), "tawc:update still a tile: {list}");
 
     assert_broker_ok(
         adb::set_entry_hidden("tawc:term", true).expect("set-entry-hidden"),

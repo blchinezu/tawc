@@ -81,10 +81,14 @@ internal object RootfsEnv {
         // the same path libpulse derives from XDG_RUNTIME_DIR, spelled
         // out so client.conf or a stray autospawn can't pick another.
         put("PULSE_SERVER", "unix:/tmp/pulse/native")
-        // TAWC's per-distro session bus, which serves notifications
-        // (notes/notifications.md). Unset when that's off, so apps
-        // behave as before.
-        if (Settings.linuxNotifications) put("DBUS_SESSION_BUS_ADDRESS", me.phie.tawc.notify.SessionBus.ADDRESS)
+        // TAWC's per-distro session bus: notifications, the appearance
+        // portal, GNOME apps' settings (notes/notifications.md). Unset
+        // in test mode, where no bus runs.
+        if (Settings.sessionBus) put("DBUS_SESSION_BUS_ADDRESS", me.phie.tawc.notify.SessionBus.ADDRESS)
+        // Qt apps follow GTK's light / dark (the settings.ini TAWC
+        // writes, notes/appearance.md) through Qt's GTK 3 theme plugin.
+        // Without the plugin Qt warns once and uses its default theme.
+        put("QT_QPA_PLATFORMTHEME", "gtk3")
         when (backend) {
             GraphicsBackend.LIBHYBRIS -> {
                 // libhybris is laid down by [TawcInstaller] /

@@ -5,7 +5,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * "Keep awake": whether [SessionService] holds its CPU/Wi-Fi locks.
+ * "Keep awake": whether [SessionService] holds its CPU/Wi-Fi locks,
+ * by the user's toggle or for the length of some work ([hold]).
  * Manual, off by default, and never outlives the service — a new
  * service lifetime starts released. See notes/session-service.md.
  *
@@ -14,22 +15,45 @@ import kotlinx.coroutines.flow.asStateFlow
 object SessionWake {
     private val state = MutableStateFlow(false)
     private val up = MutableStateFlow(false)
+    private val lockState = MutableStateFlow(false)
     private var service: Any? = null
+    /** Work that keeps the phone awake for its own duration (an app install). */
+    private val holders = HashSet<Any>()
 
-    /** Keep-awake requested (the service holds the locks while this is true). */
+    /** Keep-awake requested by the user (the toggle). */
     val held: StateFlow<Boolean> = state.asStateFlow()
+
+    /** The service should hold its locks: the toggle, or any [hold]. */
+    val locked: StateFlow<Boolean> = lockState.asStateFlow()
 
     /** A service is up, so the toggle means something. */
     val available: StateFlow<Boolean> = up.asStateFlow()
 
     fun set(on: Boolean) {
         state.value = on && up.value
+        update()
+    }
+
+    /** Keep the phone awake until [release] with the same [token]. */
+    fun hold(token: Any) {
+        holders += token
+        update()
+    }
+
+    fun release(token: Any) {
+        holders -= token
+        update()
+    }
+
+    private fun update() {
+        lockState.value = up.value && (state.value || holders.isNotEmpty())
     }
 
     internal fun serviceStarted(token: Any) {
         service = token
         state.value = false
         up.value = true
+        update()
     }
 
     /** Only [token]'s own stop counts — a successor may already be up. */
@@ -38,5 +62,6 @@ object SessionWake {
         service = null
         up.value = false
         state.value = false
+        update()
     }
 }

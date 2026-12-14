@@ -42,6 +42,8 @@ object Settings {
     private const val KEY_CAMERA_ENABLED = "camera_enabled"
     private const val KEY_LINUX_NOTIFICATIONS = "linux_notifications"
     private const val KEY_KEEP_LINUX_NOTIFICATIONS = "keep_linux_notifications"
+    private const val KEY_APPEARANCE = "appearance"
+    private const val KEY_APP_PICKER_PENDING = "app_picker_pending"
 
     const val MIN_OUTPUT_SCALE = 0.5f
     const val MAX_OUTPUT_SCALE = 4.0f
@@ -82,6 +84,9 @@ object Settings {
         var cameraEnabled: Boolean
         var linuxNotifications: Boolean
         var keepLinuxNotifications: Boolean
+        var appearance: Appearance
+        var appPickerPending: Set<String>
+        val sessionBus: Boolean
     }
 
     private class SharedPreferencesStore(private val prefs: SharedPreferences) : Store {
@@ -218,6 +223,20 @@ object Settings {
             set(value) {
                 prefs.edit { putBoolean(KEY_KEEP_LINUX_NOTIFICATIONS, value) }
             }
+
+        override var appearance: Appearance
+            get() = Appearance.fromKey(prefs.getString(KEY_APPEARANCE, null))
+            set(value) {
+                prefs.edit { putString(KEY_APPEARANCE, value.key) }
+            }
+
+        override var appPickerPending: Set<String>
+            get() = prefs.getStringSet(KEY_APP_PICKER_PENDING, null)?.toSet() ?: emptySet()
+            set(value) {
+                prefs.edit { putStringSet(KEY_APP_PICKER_PENDING, value) }
+            }
+
+        override val sessionBus: Boolean get() = true
     }
 
     private class TestStore : Store {
@@ -245,9 +264,16 @@ object Settings {
         @Volatile override var micEnabled: Boolean = false
         @Volatile override var audioInputDevice: String = ""
         @Volatile override var cameraEnabled: Boolean = false
-        // Off in tests, like audio: the session bus is an extra guest process.
+        // Off in tests, like audio.
         @Volatile override var linuxNotifications: Boolean = false
         @Volatile override var keepLinuxNotifications: Boolean = false
+        @Volatile override var appearance: Appearance = Appearance.FOLLOW
+        // Never set in tests: the picker would open over test screens.
+        override var appPickerPending: Set<String>
+            get() = emptySet()
+            set(@Suppress("UNUSED_PARAMETER") value) {}
+        // Off in tests: an extra guest process process-count tests would trip over.
+        override val sessionBus: Boolean get() = false
     }
 
     @Volatile private var store: Store? = null
@@ -397,10 +423,7 @@ object Settings {
         get() = requireStore().cameraEnabled
         set(value) { requireStore().cameraEnabled = value }
 
-    /**
-     * Run a session bus per distro and show its apps' notifications in
-     * Android (notes/notifications.md).
-     */
+    /** Show the distros' notifications in Android (notes/notifications.md). */
     var linuxNotifications: Boolean
         get() = requireStore().linuxNotifications
         set(value) { requireStore().linuxNotifications = value }
@@ -409,6 +432,34 @@ object Settings {
     var keepLinuxNotifications: Boolean
         get() = requireStore().keepLinuxNotifications
         set(value) { requireStore().keepLinuxNotifications = value }
+
+    /** Light or dark for TAWC's screens and its Linux apps (notes/appearance.md). */
+    var appearance: Appearance
+        get() = requireStore().appearance
+        set(value) { requireStore().appearance = value }
+
+    /** Fresh installs whose app picker hasn't opened yet (notes/app-installer.md). */
+    var appPickerPending: Set<String>
+        get() = requireStore().appPickerPending
+        set(value) { requireStore().appPickerPending = value }
+
+    /**
+     * Run a session bus per distro (notifications, the appearance
+     * portal, GNOME apps' settings). Always, except in test mode.
+     */
+    val sessionBus: Boolean
+        get() = store?.sessionBus == true
+
+    /** Light / dark choice: follow Android, or force one. */
+    enum class Appearance(val key: String) {
+        FOLLOW("follow"),
+        LIGHT("light"),
+        DARK("dark");
+
+        companion object {
+            fun fromKey(key: String?): Appearance = entries.firstOrNull { it.key == key } ?: FOLLOW
+        }
+    }
 
     fun snapOutputScale(value: Float): Float {
         if (!value.isFinite()) return DEFAULT_OUTPUT_SCALE

@@ -144,6 +144,8 @@ static const struct { const char *path; int kind; } shadow_paths[] = {
 	{ "/proc/version",                   TAWCROOT_PROC_SHADOW_VERSION },
 	{ "/proc/uptime",                    TAWCROOT_PROC_SHADOW_UPTIME },
 	{ "/proc/loadavg",                   TAWCROOT_PROC_SHADOW_LOADAVG },
+	{ "/proc/vmstat",                    TAWCROOT_PROC_SHADOW_VMSTAT },
+	{ "/proc/diskstats",                 TAWCROOT_PROC_SHADOW_DISKSTATS },
 };
 #define N_SHADOW_PATHS ((int)(sizeof shadow_paths / sizeof shadow_paths[0]))
 
@@ -366,6 +368,34 @@ test(hosted_proc_loadavg_shadow_content)
 	char want[64];
 	snprintf(want, sizeof want, "0.00 0.00 0.00 1/1 %d\n", getpid());
 	test_str_eq(buf, want);
+
+	th_teardown(&v);
+}
+
+/* libgtop finds the swap counters with strstr("\npswpin"). */
+test(hosted_proc_vmstat_shadow_content)
+{
+	th_view v;
+	th_setup(&v, "proc-vmstat");
+
+	char buf[256];
+	read_shadow(test_ctx, "/proc/vmstat", buf, sizeof buf);
+	test_true(strstr(buf, "\npswpin 0\npswpout 0\n") != NULL);
+
+	th_teardown(&v);
+}
+
+test(hosted_proc_diskstats_shadow_empty)
+{
+	th_view v;
+	th_setup(&v, "proc-diskstats");
+
+	long fd = th_sys(TAWC_SYS_openat, AT_FDCWD, "/proc/diskstats",
+			 O_RDONLY, 0, 0, 0);
+	test_true(fd >= 0);
+	char buf[8];
+	test_int_eq(read((int)fd, buf, sizeof buf), 0);  /* empty file */
+	test_int_eq(close((int)fd), 0);
 
 	th_teardown(&v);
 }

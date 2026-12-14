@@ -1,7 +1,6 @@
 package me.phie.tawc.compositor
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.util.TypedValue
@@ -63,8 +62,8 @@ internal class LaunchSplash(
     var active = true
         private set
 
-    private val light = (activity.resources.configuration.uiMode and
-        Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
+    /** Settings > Appearance, which a plain Activity's own config doesn't reflect. */
+    private val light = !me.phie.tawc.ui.ThemeMode.isDark(activity)
     private val bgColor = if (light) Color.WHITE else Color.BLACK
 
     init {

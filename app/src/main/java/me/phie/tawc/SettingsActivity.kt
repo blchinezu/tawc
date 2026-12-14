@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.text.inSpans
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
@@ -94,6 +95,10 @@ class SettingsActivity : AppCompatActivity() {
 
         distroSlot = FrameLayout(this)
         column.addView(distroSlot, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad))
+        column.addView(
+            buildSectionCard(getString(R.string.settings_appearance), buildAppearanceSettings()),
+            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
+        )
         column.addView(buildScaleCard(), verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad))
         // The magenta SHM tint ships in release on purpose: it's a
         // supported diagnostic for GPU-fallback issues on user devices,
@@ -213,6 +218,45 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         return buildSectionCard(title, body)
+    }
+
+    /**
+     * Light / dark for TAWC's screens and its Linux apps, by default
+     * following Android (notes/appearance.md).
+     */
+    private fun buildAppearanceSettings(): android.view.View {
+        val rowPad = (6 * resources.displayMetrics.density).toInt()
+        val group = android.widget.RadioGroup(this).apply { orientation = android.widget.RadioGroup.VERTICAL }
+        for (mode in Settings.Appearance.entries) {
+            val (name, detail) = when (mode) {
+                Settings.Appearance.FOLLOW -> R.string.appearance_follow to R.string.appearance_follow_detail
+                Settings.Appearance.LIGHT -> R.string.appearance_light to R.string.appearance_light_detail
+                Settings.Appearance.DARK -> R.string.appearance_dark to R.string.appearance_dark_detail
+            }
+            group.addView(
+                android.widget.RadioButton(this).apply {
+                    id = mode.ordinal + 1
+                    text = androidx.core.text.buildSpannedString {
+                        append(getString(name))
+                        append('\n')
+                        inSpans(android.text.style.RelativeSizeSpan(0.85f)) { append(getString(detail)) }
+                    }
+                    textSize = 15f
+                    isChecked = mode == Settings.appearance
+                    setPadding(0, rowPad, 0, rowPad)
+                },
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+            )
+        }
+        group.setOnCheckedChangeListener { _, checkedId ->
+            val mode = Settings.Appearance.entries.firstOrNull { it.ordinal + 1 == checkedId } ?: return@setOnCheckedChangeListener
+            if (mode == Settings.appearance) return@setOnCheckedChangeListener
+            Settings.appearance = mode
+            me.phie.tawc.notify.LinuxAppearance.changed(this)
+            // Recreates the AppCompat screens, this one included.
+            me.phie.tawc.ui.ThemeMode.apply()
+        }
+        return group
     }
 
     private fun buildSectionCard(title: String, body: android.view.View): android.view.View {
@@ -365,10 +409,8 @@ class SettingsActivity : AppCompatActivity() {
         }
         check(R.string.settings_notifications_enabled, R.string.settings_notifications_detail, Settings.linuxNotifications) {
             Settings.linuxNotifications = it
-            if (!it) {
-                me.phie.tawc.notify.SessionBus.stopAll()
-                me.phie.tawc.notify.LinuxNotifications.cancelAll()
-            }
+            me.phie.tawc.notify.SessionBus.notificationsChanged(it)
+            if (!it) me.phie.tawc.notify.LinuxNotifications.cancelAll()
         }
         check(R.string.settings_notifications_keep, R.string.settings_notifications_keep_detail, Settings.keepLinuxNotifications) {
             Settings.keepLinuxNotifications = it

@@ -81,6 +81,11 @@ int tawcroot_shm_seal_fcntl(int fd, int op, long arg, long *ret);
  * its dup. */
 long tawcroot_shm_unlink(const char *name);
 
+/* link(2) between two names: the new name shares the segment.
+ * Returns 0 / -ENOENT / -EEXIST / -ENOSPC. glibc's sem_open creates
+ * a temp name and links it into place. */
+long tawcroot_shm_link(const char *oldname, const char *newname);
+
 /* Synthesize a stat for /dev/shm itself or for /dev/shm/<name>
  * (struct stat: the kernel newfstatat layout). */
 struct stat;
