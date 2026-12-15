@@ -588,3 +588,27 @@ Postponed, kept as issues: issues/keyboard-up-window-fractional-stretch.md, issu
 
 Upstream check (origin/main fetched 2026-12-15, at 30462e69 from 2026-12-07, 25 commits ahead of the base of `phone`): upstream has fixed two of the three tawcroot gaps listed in our `issues/` (signals against blocking calls, and `/dev/shm` names, now held by a new IPC broker that also adds SysV IPC); the exec-through-a-`/proc/self/exe`-symlink issue is still open there. Taking it means merging upstream main into `phone`; the user approved that the same day.
 
+
+## Upstream merge: before and after (2026-12-15)
+
+Upstream main (30462e69: blocking calls wait in guest context, IPC broker with SysV IPC and shared `/dev/shm` names) is merged on branch `phone-upstream-merge` (79e1bffd), built as 1.20.0 `upstream-merge`. `phone` stays at 1.19.9 (ad77204e) until the user decides. Merge choices are in the commit message; the one that differs from upstream is that `accept` and `accept4` stay trapped on every arch for the ZeroTier net policy (handed off, the post phase drops refused sockets).
+
+Tests: tawcroot host suite 1,180 of 1,180 (in the Docker image, with `--ulimit nofile=65536:524288`), device suite on the tablet 1,072 of 1,072. On the tablet with 1.20.0: a signal interrupts a blocking `accept` and a blocking pipe read, loopback and unix accept, a `/dev/shm` name seen by another process, SysV shm, outbound TCP, the webcam (QUERYCAP from perl, 3 s of 640x480 capture in Firefox), audio (an AudioTrack of the app active during a tone), a notification over the session bus (gdbus; this distro has no libnotify, so Firefox's own go to its popup), Files with the keyboard up and down (two screenshots PASS). Not exercised on the tablet: the ZeroTier policy with a real tunnel.
+
+Same tablet, same evening, plugged in; tools `tmp/cmp/mergecmp.sh`, `tcost.sh`, logs `tmp/cmp/mergecmp-before.log`, `mergecmp-after.log`, `tcost-before.log`:
+
+| Measure | 1.19.9 | 1.20.0 merged |
+|---|---|---|
+| Firefox cold launch, tap to first paint (ms) | 1609, 1709, 1782, 1716, 1691 (median 1709) | 1624, 1837, 1760, 1784, 1705, 1712, 1751 (median 1751) |
+| Firefox warm launch (ms) | 1624, 1653, 1538 | 1697, 1716 |
+| Firefox fling replay (fps) | 112.8, 114.2 | 113.4, 114.5 |
+| Files 20 s replay, new frames | 800, 841 | 821, 847 |
+| 720p video 45 s from the same position, Linux side (% of a core) | 266, 260, 274, 278 | 286, 280, 277 |
+| Same, TAWC process (% of a core) | 57.0, 53.9, 55.7, 56.6 | 58.9, 58.4, 59.0 |
+| `stat` of a file (µs) | 6.2 to 7.5 | 6.1 to 7.3 |
+| open + read + close (µs) | 19.8 to 20.4 | 17.4 to 17.7 |
+| 200 x `/bin/true` (ms) | 590 to 697 | 551 to 661 |
+| 50 x `perl -e 1` (ms) | 240 to 294 | 278 to 293 |
+| 300 x `echo x \| cat` (s) | 1.80 to 1.98 | 1.76 to 1.79 |
+
+Reading: flings, Files, file calls, process starts and pipes are equal or better (open + read + close about 12% faster, from upstream's narrower `fcntl` trap). Launch (about 40 ms cold, perhaps 100 ms warm) and video CPU (about 4%) look a little worse but sit at the edge of the spread: the same build gives 260 to 278 on video, and the runs were not interleaved (TAWC's own process, which tawcroot does not touch, also reads 3 points higher, which points at the tablet's state rather than the merge). The handler sets differ only by fork-like `clone`, SysV IPC, the masked waits with a non-NULL mask and fewer `fcntl` traps; blocking socket sends and accepts take the longer handoff path (two traps). Open: an interleaved run (`tmp/cmp/ab.sh ROUNDS`: per leg install, two warm launches, socket costs with `sockbench.sh`, one video sample, battery temperature) to settle launch and video.
