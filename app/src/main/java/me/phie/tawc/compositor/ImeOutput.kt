@@ -22,6 +22,10 @@ import android.view.inputmethod.InputMethodManager
  * mode this interface guards against.
  */
 interface ImeOutput {
+    /** Whether a show request waits for the user's tap ([KeyboardGate]).
+     *  Off for recording impls, so tests see every request at once. */
+    val waitsForTap: Boolean get() = false
+
     /** Notify the IME of new selection / composing region. */
     fun updateSelection(view: View, selStart: Int, selEnd: Int, composingStart: Int, composingEnd: Int)
 
@@ -43,6 +47,8 @@ interface ImeOutput {
  * inline calls.
  */
 object RealImeOutput : ImeOutput {
+    override val waitsForTap: Boolean get() = true
+
     override fun updateSelection(view: View, selStart: Int, selEnd: Int, composingStart: Int, composingEnd: Int) {
         view.context.getSystemService(InputMethodManager::class.java)
             ?.updateSelection(view, selStart, selEnd, composingStart, composingEnd)

@@ -68,8 +68,12 @@ object EntryLauncher {
      */
     private val LAUNCH_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** Fire-and-forget launch of [entry] in [inst]'s rootfs. */
-    fun launch(appContext: Context, inst: Installation, entry: LauncherEntry) {
+    /**
+     * Fire-and-forget launch of [entry] in [inst]'s rootfs. A GUI entry
+     * with an open window brings that window forward instead, unless
+     * [newWindow] (the tile's long-press "New window").
+     */
+    fun launch(appContext: Context, inst: Installation, entry: LauncherEntry, newWindow: Boolean = false) {
         val method = InstallationMethod.forKey(appContext, inst.method)
         if (method == null) {
             // E.g. a proot install opened by a release build (which
@@ -88,9 +92,13 @@ object EntryLauncher {
             launchBuiltin(appContext, inst, entry, LauncherEntry.Builtin.TASKS, method)
             return
         }
+        val opensTab = entry.builtin != null || (entry.terminal && method is TawcrootMethod)
+        if (!newWindow && !opensTab && bringForward(appContext, inst.id, entry.id)) return
         // ZeroTier networks first (plans/zerotier.md); runs again once connected.
         if (!me.phie.tawc.zerotier.ZeroTier.isReady(inst.id)) {
-            me.phie.tawc.zerotier.ZtGate.runWhenConnected(appContext, inst.id) { launch(appContext, inst, entry) }
+            me.phie.tawc.zerotier.ZtGate.runWhenConnected(appContext, inst.id) {
+                launch(appContext, inst, entry, newWindow)
+            }
             return
         }
         val builtin = entry.builtin
@@ -123,6 +131,18 @@ object EntryLauncher {
     }
 
     /**
+     * Bring the most recently used window of a running [desktopId] to the
+     * front. False if it has none (or its task is gone): launch it.
+     */
+    private fun bringForward(appContext: Context, installId: String, desktopId: String): Boolean {
+        val launches = LaunchRegistry.all().map {
+            RunningApp.LaunchRef(it.id, it.installId, it.desktopId, RunningApp.isLive(it.state.value))
+        }
+        return RunningApp.hosts(launches, NativeBridge.openWindows(), installId, desktopId)
+            .any { NativeBridge.moveActivityToFront(appContext, it) }
+    }
+
+    /**
      * Relaunch a failed [launch]'s entry from its splash, first storing
      * [graphics] as the entry's override (null clears it). Errors open
      * [LaunchErrorActivity], like a stale pin.
@@ -139,7 +159,7 @@ object EntryLauncher {
                 }
                 val entry = LauncherEntry.find(appContext, inst, launch.desktopId)
                     ?: return@runCatching appContext.getString(R.string.shortcut_entry_gone)
-                withContext(Dispatchers.Main) { EntryLauncher.launch(appContext, inst, entry) }
+                withContext(Dispatchers.Main) { EntryLauncher.launch(appContext, inst, entry, newWindow = true) }
                 null
             }.getOrElse { it.message ?: it.javaClass.simpleName }
             if (error != null) {

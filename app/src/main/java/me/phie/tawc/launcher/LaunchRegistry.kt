@@ -209,6 +209,9 @@ object LaunchRegistry {
 
     fun get(id: String): Launch? = launches[id]
 
+    /** Every launch whose splash task is still open. */
+    fun all(): List<Launch> = launches.values.toList()
+
     fun create(
         installId: String,
         desktopId: String,

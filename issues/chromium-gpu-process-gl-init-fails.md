@@ -55,6 +55,8 @@ no dmabuf. Untested; Chromium may still insist on its NativePixmap
 crash kills the app, and it's a less-tested upstream mode. Try after
 option 1; ship in the launcher only if it really gets GPU compositing.
 
+Tried 2026-12-15 (Lenovo Tab P11 Pro Gen 2, Mali-G77, Debian sid, Chromium 156.0.8078.149, TAWC trial build 1.19.6): with `--in-process-gpu` on the desktop entry's Exec, the window maps and the browser process starts Mali driver threads, but the window stays black and the compositor draws no frame at all during a 103 s touch replay. Not usable as is; why nothing is committed was not traced. Without the flag the same build scrolls the Wikipedia "Linux" article at about 32 frames per second in software, identical on the 1.8.0 pipeline.
+
 `zwp_linux_dmabuf_v1` is not an option: stock drivers can't import
 dmabufs (notes/gpu-strategy.md).
 

@@ -162,9 +162,7 @@ With `fullEditor=true`, `mFallbackMode=false`, so `sendCurrentText()` is a no-op
 
 ### Showing/hiding the keyboard
 
-- When the focused text input instance is enabled and has a host Activity:
-  `onShowKeyboard(activityId)` → matching Activity's
-  `InputMethodManager.showSoftInput()`.
+- When the focused text input instance is enabled and has a host Activity: `onShowKeyboard(activityId)` → the matching Activity's `showKeyboardFromCompositor()`. That is a request, not a show: see "The keyboard waits for a tap".
 - When that target disappears or disables text input:
   `onHideKeyboard(activityId)` → matching Activity's
   `InputMethodManager.hideSoftInputFromWindow()`.
@@ -188,6 +186,18 @@ With `fullEditor=true`, `mFallbackMode=false`, so `sendCurrentText()` is a no-op
   text-input faster than Android brings the Activity up (lxterminal/VTE
   was the canonical case) would otherwise see the show request no-op and
   the IMM would never call `onCreateInputConnection`.
+
+### The keyboard waits for a tap
+
+Programs enable text input by themselves: Firefox focuses its address bar at start, a page focuses its search box, a terminal enables it as soon as it has focus. Raising the keyboard for each of those took half the screen unasked and resized the window in the middle of a launch. So the compositor's show request only raises the keyboard when the user is behind it (`KeyboardGate`, one per `CompositorActivity`, pure and covered by `KeyboardGateTest`):
+
+- the request comes within 600 ms of a touch or click on the window (the tap focused the field);
+- or within 500 ms of the keyboard going down on this Activity (the program moved between fields while the user types);
+- or the user taps while the request stands, and it still stands 250 ms after the finger lifts. The wait is there because a tap elsewhere moves focus away only after the lift (Firefox synthesizes the click then), and the hide must win. This path also brings back a keyboard the user closed by hand, which Android does not report.
+
+A tap is one finger (or the primary mouse button) down and up within the touch slop; a drag or a pinch never raises the keyboard. The compositor side is unchanged: `keyboard_target` still follows the focused enabled instance, and the hide path is not gated. Known cost: with a field focused, a tap on a toolbar button that leaves focus in the field raises the keyboard too (before this, it was simply always up).
+
+Tests are not gated: `ImeOutput.waitsForTap` is true only for `RealImeOutput`, so `RecordingImeOutput` still sees every request at once.
 
 ### Cursor change notification
 

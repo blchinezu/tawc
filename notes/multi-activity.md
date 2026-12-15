@@ -248,6 +248,10 @@ surface. Buffer imports still happen (those are GL-global), so when the
 Activity finally registers its `Surface`, the first frame can render
 without re-importing.
 
+### Race: Surface ready before the compositor thread exists
+
+The opposite order happens on a cold start: the compositor idled out ("No clients for 1s; stopping compositor"), its service was destroyed, and a new `CompositorActivity` gets `surfaceCreated` before `CompositorService.onCreate` has called `nativeStartCompositor`. `host::send_surface_event` has no live sender then and drops the Register event, so the host never registers: the window stays black at its unconfigured size and the output reads 0x0 with no vsync ticks. `CompositorActivity.registerSurface` therefore holds the surface back while `nativeIsCompositorRunning()` is false and registers it from `onServiceConnected` (the service starts the compositor in `onCreate`, before any bind completes); `surfaceChanged` is ignored until then, since Register carries the size.
+
 The *initial configure* is deferred the same way: `new_toplevel` sends
 it only if the assigned host already has a size, else
 `reconfigure_all_toplevels` sends it on "Host registered" (~50–500 ms

@@ -27,6 +27,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -52,6 +53,7 @@ import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.LaunchState
 import me.phie.tawc.launcher.StartFullscreen
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Hosts the Rust Wayland compositor on a SurfaceView. All interaction
@@ -74,6 +76,17 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      *  reports a bitmask rather than per-button actions, so press/release
      *  events come from diffing this. */
     private var mouseButtonState = 0
+    private val keyboardGate = KeyboardGate()
+    /** Where the gesture in progress went down, while it can still be a tap. */
+    private var tapDownX = 0f
+    private var tapDownY = 0f
+    private var tapCandidate = false
+    private val tapSettledRunnable = Runnable {
+        val out = NativeBridge.imeOutput
+        if (initialized && keyboardGate.tapSettled() && out.waitsForTap && hasWindowFocus()) {
+            out.showSoftInput(surfaceView)
+        }
+    }
 
     /** Ends a touchpad scroll gesture with an `axis_stop` frame. */
     private val scrollStopRunnable = Runnable {
@@ -99,12 +112,18 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private var taskMetadataVersion = 0
 
     private var compositorService: CompositorService? = null
+    /** The surface was created while no compositor ran; [registerSurface] is owed. */
+    private var surfaceAwaitsCompositor = false
     private var backCallback: Any? = null
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             compositorService = (binder as CompositorService.LocalBinder).getService()
             compositorService?.registerActivity(activityId, this@CompositorActivity)
+            // The service's onCreate has started the compositor by now.
+            if (surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) {
+                registerSurface(surfaceView.holder)
+            }
         }
         override fun onServiceDisconnected(name: ComponentName) {
             compositorService = null
@@ -215,6 +234,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         if (initialized) {
             getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
             surfaceView.removeCallbacks(scrollStopRunnable)
+            surfaceView.removeCallbacks(tapSettledRunnable)
             unregisterBackCallback()
             metadataScope.cancel()
             if (NativeBridge.activeInputConnection?.targetsView(surfaceView) == true) {
@@ -255,6 +275,18 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         if (!initialized) return
+        registerSurface(holder)
+    }
+
+    private fun registerSurface(holder: SurfaceHolder) {
+        // On a cold start the surface can exist before the service (and
+        // with it the compositor) does. A registration sent then is lost
+        // and the window stays black, so it waits for the service.
+        if (!NativeBridge.nativeIsCompositorRunning()) {
+            surfaceAwaitsCompositor = true
+            return
+        }
+        surfaceAwaitsCompositor = false
         // Use the SurfaceFrame for the registration size — the holder
         // already knows the buffer geometry. The compositor falls back
         // to ANativeWindow_get{Width,Height} if these come in as 0.
@@ -327,12 +359,14 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (!initialized) return
+        // Not registered yet: the registration carries the size.
+        if (!initialized || surfaceAwaitsCompositor) return
         NativeBridge.nativeOnActivitySurfaceChanged(activityId, width, height)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         if (!initialized) return
+        surfaceAwaitsCompositor = false
         NativeBridge.nativeOnActivitySurfaceDestroyed(activityId)
     }
 
@@ -385,13 +419,42 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     internal fun showKeyboardFromCompositor() {
         if (!initialized) return
         surfaceView.requestFocus()
-        if (!hasWindowFocus()) return
+        // A program focusing a text field by itself does not raise the
+        // keyboard; a tap does (KeyboardGate).
+        val show = keyboardGate.requested(SystemClock.uptimeMillis()) || !NativeBridge.imeOutput.waitsForTap
+        if (!show || !hasWindowFocus()) return
         NativeBridge.imeOutput.showSoftInput(surfaceView)
     }
 
     internal fun hideKeyboardFromCompositor() {
         if (!initialized) return
+        keyboardGate.withdrawn(SystemClock.uptimeMillis())
         NativeBridge.imeOutput.hideSoftInput(surfaceView)
+    }
+
+    /** A finger or the primary mouse button went down at ([x], [y]). */
+    private fun keyboardTapDown(x: Float, y: Float) {
+        keyboardGate.touched(SystemClock.uptimeMillis())
+        tapDownX = x
+        tapDownY = y
+        tapCandidate = true
+    }
+
+    /** It moved: past the touch slop this is a drag, not a tap. */
+    private fun keyboardTapMoved(x: Float, y: Float) {
+        if (!tapCandidate) return
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        if (abs(x - tapDownX) > slop || abs(y - tapDownY) > slop) tapCandidate = false
+    }
+
+    /** It went up. After a tap, raise the keyboard if a text field still
+     *  wants it once the program had time to move focus elsewhere. */
+    private fun keyboardTapUp() {
+        keyboardGate.touched(SystemClock.uptimeMillis())
+        if (!tapCandidate) return
+        tapCandidate = false
+        surfaceView.removeCallbacks(tapSettledRunnable)
+        surfaceView.postDelayed(tapSettledRunnable, KeyboardGate.SETTLE_MS)
     }
 
     internal fun restartInputFromCompositor() {
@@ -627,12 +690,15 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         when (actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = event.actionIndex
+                // Only one finger taps.
+                if (actionMasked == MotionEvent.ACTION_DOWN) keyboardTapDown(event.x, event.y) else tapCandidate = false
                 NativeBridge.nativeOnTouchEvent(
                     activityId, actionMasked, event.getPointerId(idx),
                     event.getX(idx), event.getY(idx), event.eventTime
                 )
             }
             MotionEvent.ACTION_MOVE -> {
+                keyboardTapMoved(event.x, event.y)
                 for (i in 0 until event.pointerCount) {
                     NativeBridge.nativeOnTouchEvent(
                         activityId, actionMasked, event.getPointerId(i),
@@ -642,12 +708,14 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val idx = event.actionIndex
+                if (actionMasked == MotionEvent.ACTION_UP) keyboardTapUp()
                 NativeBridge.nativeOnTouchEvent(
                     activityId, actionMasked, event.getPointerId(idx),
                     event.getX(idx), event.getY(idx), event.eventTime
                 )
             }
             MotionEvent.ACTION_CANCEL -> {
+                tapCandidate = false
                 for (i in 0 until event.pointerCount) {
                     NativeBridge.nativeOnTouchEvent(
                         activityId, MotionEvent.ACTION_UP, event.getPointerId(i),
@@ -686,6 +754,10 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private fun dispatchPointerToCompositor(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                // A primary click is a tap (0: producers that leave the mask empty).
+                if (event.buttonState == 0 || event.buttonState and MotionEvent.BUTTON_PRIMARY != 0) {
+                    keyboardTapDown(event.x, event.y)
+                }
                 sendPointerMotion(event)
                 // A mouse ACTION_DOWN unambiguously means a button went
                 // down, but not every producer fills in the mask: Android's
@@ -702,11 +774,18 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_HOVER_ENTER,
             MotionEvent.ACTION_HOVER_MOVE -> {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> keyboardTapMoved(event.x, event.y)
+                    MotionEvent.ACTION_UP -> keyboardTapUp()
+                }
                 sendPointerMotion(event)
                 syncMouseButtons(event, event.buttonState)
             }
             MotionEvent.ACTION_HOVER_EXIT -> Unit
-            MotionEvent.ACTION_CANCEL -> syncMouseButtons(event, 0)
+            MotionEvent.ACTION_CANCEL -> {
+                tapCandidate = false
+                syncMouseButtons(event, 0)
+            }
             MotionEvent.ACTION_SCROLL -> {
                 sendPointerMotion(event)
                 sendPointerScroll(event)

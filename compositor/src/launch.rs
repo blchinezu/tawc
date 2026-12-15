@@ -71,6 +71,9 @@ impl TawcState {
             return;
         };
         if sid.is_some() {
+            if let (None, Some(sid)) = (launch.sid, sid) {
+                crate::launch_boost::start(sid);
+            }
             launch.sid = sid;
         }
         launch.exited |= exited;

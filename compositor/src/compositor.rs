@@ -320,6 +320,12 @@ pub struct TawcState {
     /// Skips GPU work when the screen hasn't changed.
     pub needs_render: bool,
     pub frame_clock: crate::vsync::FrameClock,
+    /// Opt-in frame counters (frame_stats.rs).
+    pub frame_stats: crate::frame_stats::FrameStats,
+    /// App frames waiting for their turn on screen (frame_queue.rs).
+    pub frame_queue: crate::frame_queue::FrameQueue,
+    /// Trial switch: don't redraw a frame identical to the one on screen.
+    pub skip_unchanged_frames: bool,
     /// Refresh rate in the output's single mode, in mHz, as the Activity
     /// reads it from its `Display` (`nativeSetOutputRefreshRate`). Not
     /// from `AChoreographer_registerRefreshRateCallback`: that reports the
@@ -408,7 +414,7 @@ impl TawcState {
         // lifetime of the Display.
         CursorShapeManagerState::new::<Self>(&dh);
 
-        dh.create_global::<Self, AndroidWlegl, ()>(2, ());
+        dh.create_global::<Self, AndroidWlegl, ()>(3, ());
         dh.create_global::<Self, ZwpTextInputManagerV3, ()>(1, ());
         // gfxstream-bridge custom Vulkan WSI. Disabled builds do not
         // advertise the protocol or link the gfxstream backend.
@@ -488,6 +494,9 @@ impl TawcState {
             frame_count: 0,
             needs_render: true,
             frame_clock: Default::default(),
+            frame_stats: Default::default(),
+            frame_queue: Default::default(),
+            skip_unchanged_frames: true,
             output_refresh_mhz: DEFAULT_OUTPUT_REFRESH_MHZ,
             last_rendered_toplevels: 0,
         };
@@ -1164,6 +1173,10 @@ impl CompositorHandler for TawcState {
         smithay::wayland::compositor::add_destruction_hook(surface, |state: &mut TawcState, _| {
             state.surface_count = state.surface_count.saturating_sub(1);
         });
+        smithay::wayland::compositor::add_pre_commit_hook::<TawcState, _>(
+            surface,
+            |state, _dh, surface| crate::wlegl::block_until_drawn(state, surface),
+        );
     }
 
     fn commit(&mut self, surface: &WlSurface) {

@@ -202,15 +202,19 @@ task with one host. No Qt app was checked: the emulator rootfs has no
 Qt libraries (qv4l2 landed in the log view with the loader error). Not
 done: a "Stop app" button on the timeout screen (killing the session).
 
+## Tap on a running app
+
+A tap on a GUI entry whose app has an open window brings that window's task to the front instead of starting the program again (measured on the tablet: a second Firefox launch cost 0.64 s and left a second window in a second task). `EntryLauncher.launch(..., newWindow = false)` asks `RunningApp.hosts` (pure, `RunningAppTest`) for candidate hosts, best first, and moves the first one whose task still exists (`NativeBridge.moveActivityToFront`, `AppTask.moveToFront`); with none it launches as before. Terminal entries and built-ins are unchanged: they open a tab.
+
+- Certain: a live `LaunchRegistry` record of the same distro and entry id (Waiting, Handoff, TimedOut, Matched, Shown). Its id is the host, so a launch still on its splash comes forward too, and a quick second tap no longer starts a second copy.
+- Likely: a `WindowRegistry` window whose `desktopId` is the entry id (a second window, a program started from a terminal). The compositor does not know which distro a window came from, so such a window counts unless its host belongs to another distro's launch.
+- Order: most recently focused window first (the registry's order).
+
+The long-press menu's **New window** calls `launch(..., newWindow = true)`, which skips this; so does Relaunch on a failed splash. Pinned shortcuts and notification taps take the default and bring the window forward. The debug broker's `launcher-launch` calls `launchGui` directly and always starts the program.
+
 ## Hide / unhide + per-entry menu
 
-Long-press on a row opens an action-list dialog (plain
-`AlertDialog.setItems`, no Menu resources) built from a per-entry
-`List<EntryAction>` (label + enabled + handler) in
-`AppsPane.entryActionsFor` — append there to grow the menu.
-Today's items: **Hide** on visible entries, **Unhide** on hidden ones,
-**Add to home screen** (see "Home-screen shortcuts"), **Edit** on
-every scanned entry and shortcut (see "Entry editor").
+Long-press on a row opens an action-list dialog (plain `AlertDialog.setItems`, no Menu resources) built from a per-entry `List<EntryAction>` (label + enabled + handler) in `AppsPane.entryActionsFor`: append there to grow the menu. Today's items: **New window** first, on GUI entries (see "Tap on a running app"), **Hide** on visible entries, **Unhide** on hidden ones, **Add to home screen** (see "Home-screen shortcuts"), **Edit** on every scanned entry and shortcut (see "Entry editor"), **Uninstall** where the app can be removed.
 
 Hidden state is the store's `hidden` field (an override of a scanned
 entry or built-in, or the shortcut's own field), written through

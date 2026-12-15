@@ -678,7 +678,7 @@ fn draw_elements(
 pub fn render_frame(
     state: &mut TawcState,
     host: &mut OutputHost,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<bool, Box<dyn std::error::Error>> {
     let egl_surface = host
         .egl_surface
         .as_mut()
@@ -729,6 +729,22 @@ pub fn render_frame(
         }
     }
 
+    // Clients commit without a new picture all the time (Firefox asks for
+    // its next frame callback that way, every refresh): when nothing
+    // drawn would differ from the frame on screen, keep that frame.
+    let last_frame = host.last_frame.get_or_insert_with(|| {
+        smithay::backend::renderer::damage::OutputDamageTracker::new(
+            output_size,
+            scale.fractional(),
+            Transform::Normal,
+        )
+    });
+    let changed = last_frame.damage_output(1, &elements).map_or(true, |(damage, _)| damage.is_some());
+    if !changed && state.skip_unchanged_frames {
+        state.frame_stats.skipped();
+        return Ok(false);
+    }
+
     let mut target = render.renderer.bind(egl_surface)?;
     let mut frame = render
         .renderer
@@ -741,9 +757,26 @@ pub fn render_frame(
     draw_elements(&elements, &mut frame, scale, screen_w, screen_h)?;
 
     let _ = frame.finish()?;
+    let drawn_ns = crate::frame_stats::monotonic_ns();
+    for element in &elements {
+        if let TawcRenderElement::Wayland(surface) = element {
+            if wlegl_buffer_data(surface.inner.buffer()).is_some() {
+                let (id, commit) = (surface.inner.id(), surface.inner.current_commit());
+                state.frame_stats.app_surface(id, commit);
+                state.frame_queue.drawn(id, commit, drawn_ns);
+            }
+        }
+    }
     drop(target);
+    let display_raw = **render.egl_display.get_display_handle() as *const c_void;
+    let surface_raw = egl_surface.get_surface_handle() as *const c_void;
+    let frame_id = state.frame_stats.before_swap(display_raw, surface_raw);
+    let swap_start = crate::frame_stats::monotonic_ns();
     egl_surface.swap_buffers(None)?;
-    Ok(())
+    state.frame_stats.swapped(crate::frame_stats::monotonic_ns() - swap_start);
+    state.frame_stats.after_swap(surface_raw, frame_id);
+    state.frame_stats.poll_presents(display_raw);
+    Ok(true)
 }
 
 // ---------------------------------------------------------------------------

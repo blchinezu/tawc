@@ -326,6 +326,12 @@ toplevels with the new logical sizes. The Android Settings slider and
 `set-output-scale` broker action both use the same 0.5x..4.0x range,
 snapped to 0.25x.
 
+### GTK 4 renderer (Vulkan by default)
+
+GTK 4.16+ draws with Vulkan when it finds it, which under the libhybris backend is libhybris's Vulkan WSI (`vulkanplatform_wayland.so`); we leave that default alone. GTK 4 apps used to crash there on a Mali-G77 tablet (Lenovo Tab P11 Pro Gen 2): Files after about 48 s of fling-scrolling, other apps on a popover. The cause was ours, not Mali's or GTK's: every `vkCreateWaylandSurfaceKHR` (one per toplevel and per popup) makes its own registry and waited for `android_wlegl` with `while (ret == 0 && !wlegl) dispatch`. A dispatch returns the number of events it handled, so when the globals arrived over more than one read (a busy client) the loop ended before the bind, the window got a NULL `android_wlegl`, and its first present died in `wl_proxy_create_wrapper(NULL)`. The loops (Vulkan and EGL platforms) now wait for the bind itself. `GSK_RENDERER=gl` also avoids the crash but is slower: GTK's GL renderer costs about 7 ms more main-thread time per frame than its Vulkan one in a Files list (about 33 against 40 new frames per second in the same fling replay), so it is not set. Handing the GPU fence to the compositor from the Vulkan platform (as the EGL one does) was tried and measured no gain in Files, whose frames are limited by GTK's own list layout; the Vulkan platform still binds `android_wlegl` v2 and waits for the fence in the client. Measurements: plans/performance.md, round four.
+
+A second fault on the same path: any resize after the first frame (the keyboard opening, once GTK 4 apps could raise it) froze the app for good. Android's `vkCreateSwapchainKHR` on a surface that already had a swapchain calls `native_window_api_disconnect` + `connect`, expects the queue to forget its buffers, and then dequeues a full set; libhybris ignored the disconnect, so the buffer the compositor still showed stayed in the list and the last dequeue waited for a release that could not come (main thread in `ppoll` on one fd, no commit after `ack_configure`). `BaseNativeWindow::apiDisconnect()` now exists and the Vulkan `WaylandNativeWindow` drops every buffer in it; one the compositor holds keeps its `wl_buffer` until `releaseBuffer`. The EGL platform keeps the no-op.
+
 ### GTK4 minimum version
 
 **GTK4 must be ≥ 4.22 on libhybris/Adreno.** Even with the proper scale

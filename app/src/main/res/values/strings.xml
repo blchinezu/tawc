@@ -188,6 +188,7 @@
     <string name="launcher_hidden_count_hint">(%1$d hidden)</string>
     <string name="launcher_menu_show_hidden">Show hidden (%1$d)</string>
     <string name="launcher_menu_hide_hidden">Stop showing hidden</string>
+    <string name="launcher_action_new_window">New window</string>
     <string name="launcher_action_hide">Hide</string>
     <string name="launcher_action_unhide">Unhide</string>
     <string name="launcher_action_edit">Edit</string>

@@ -4,15 +4,9 @@ Firefox renders via the libhybris Wayland EGL platform against the Adreno
 660 vendor driver. Window chrome goes through AHB; fragments of content can
 fall back to SHM (no `zwp_linux_dmabuf_v1` support yet in this compositor).
 
-**Status (2026-05-19):** Works under tawcroot with **no Firefox-specific
-configuration** — no env vars, no autoconfig `firefox.cfg`, no GPU-process
-prefs. Tested on Arch Linux ARM (Firefox 150.0.1), Void Linux (150.0.2),
-and Manjaro ARM (141.0.3). The
-`libhybris::test_firefox_renders_via_ahb` integration test
-passes on the OnePlus 9 against all three distros. The earlier "Firefox closed unexpectedly while
-starting" recovery-dialog symptom and the tawcroot-side parent-process
-SEGV (Mozilla's `shm_open(3)` against an unbacked `/dev/shm`) are both
-fixed by the in-handler `/dev/shm` memfd emulation in `tawcroot/src/shm.c`.
+**Status (2026-05-19):** Works under tawcroot with **no Firefox-specific configuration needed to run**: no env vars, no autoconfig `firefox.cfg`, no GPU-process prefs. Tested on Arch Linux ARM (Firefox 150.0.1), Void Linux (150.0.2), and Manjaro ARM (141.0.3). The `libhybris::test_firefox_renders_via_ahb` integration test passes on the OnePlus 9 against all three distros. The earlier "Firefox closed unexpectedly while starting" recovery-dialog symptom and the tawcroot-side parent-process SEGV (Mozilla's `shm_open(3)` against an unbacked `/dev/shm`) are both fixed by the in-handler `/dev/shm` memfd emulation in `tawcroot/src/shm.c`.
+
+**One default TAWC adds (2026-12-15):** the app installer's Firefox scripts write `/usr/lib/firefox/browser/defaults/preferences/tawc.js` with `pref("gfx.webrender.program-binary-disk", true);` (`apps/firefox/prefs.sh`; `cleanup.sh` removes it once Firefox is gone). Firefox keeps compiled shaders on disk by default only on Windows and Android; turning it on here brought a warm start's first paint about 0.3 s sooner on the Lenovo Tab P11 Pro Gen 2. It is a default, so about:config still overrides it. A Firefox installed by hand (pacman, apt) does not get it.
 
 ## Launching
 

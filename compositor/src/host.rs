@@ -61,6 +61,11 @@ pub struct OutputHost {
     /// mirrored into xdg_toplevel state: false means Maximized, true means
     /// Fullscreen.
     pub fullscreen: bool,
+
+    /// What the last drawn frame showed, to skip a tick that would draw
+    /// the same picture again (`render::render_frame`). `None` forces the
+    /// next draw: the Android surface is new or resized and holds nothing.
+    pub last_frame: Option<smithay::backend::renderer::damage::OutputDamageTracker>,
 }
 
 // SAFETY: `native_window` is a raw `ANativeWindow*` (refcount is
@@ -83,6 +88,7 @@ impl OutputHost {
             logical_size: scale.logical_size(w, h),
             foreground: false,
             fullscreen: false,
+            last_frame: None,
         }
     }
 
@@ -95,6 +101,7 @@ impl OutputHost {
     /// releases the old ANativeWindow before taking the new one.
     pub fn replace_native_window(&mut self, native_window: *mut c_void, w: i32, h: i32, scale: OutputScale) {
         self.egl_surface = None;
+        self.last_frame = None;
         if !self.native_window.is_null() {
             unsafe { ndk_sys::ANativeWindow_release(self.native_window as *mut _) };
         }
@@ -108,6 +115,7 @@ impl OutputHost {
     /// rebind without losing its assigned toplevels.
     pub fn drop_surface(&mut self) {
         self.egl_surface = None;
+        self.last_frame = None;
         if !self.native_window.is_null() {
             unsafe { ndk_sys::ANativeWindow_release(self.native_window as *mut _) };
             self.native_window = std::ptr::null_mut();
@@ -115,6 +123,7 @@ impl OutputHost {
     }
 
     pub fn update_size(&mut self, w: i32, h: i32, scale: OutputScale) {
+        self.last_frame = None;
         self.physical_size = Size::from((w, h));
         self.logical_size = scale.logical_size(w, h);
     }
@@ -129,6 +138,7 @@ impl Drop for OutputHost {
         // Drop EGLSurface first (eglDestroySurface) so the underlying
         // ANativeWindow refcount is back to 1 before we release.
         self.egl_surface = None;
+        self.last_frame = None;
         if !self.native_window.is_null() {
             unsafe { ndk_sys::ANativeWindow_release(self.native_window as *mut _) };
             self.native_window = std::ptr::null_mut();

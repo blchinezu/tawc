@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::{ExternalBuffer, ExternalBufferData, ExternalBufferImportError};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
@@ -143,6 +144,9 @@ pub struct WleglBufferData {
     importer: AhbTextureImporter,
     /// Imported on first render; reused thereafter.
     pub texture: Mutex<Option<GlesTexture>>,
+    /// GPU-completion fence of the content last attached
+    /// (`android_wlegl.set_acquire_fence`), until the commit takes it.
+    pub acquire_fence: Mutex<Option<OwnedFd>>,
 }
 
 fn android_format_has_alpha(format: u32) -> bool {
@@ -182,6 +186,7 @@ impl WleglBufferData {
             origin: BufferOrigin::Gfxstream,
             importer,
             texture: Mutex::new(None),
+            acquire_fence: Mutex::new(None),
         }
     }
 }
@@ -255,6 +260,56 @@ impl Drop for WleglBufferData {
 // (which is the GL thread).
 unsafe impl Send for WleglBufferData {}
 unsafe impl Sync for WleglBufferData {}
+
+/// Pre-commit hook (`TawcState::new_surface`): a commit whose android_wlegl
+/// buffer the client's GPU is still drawing doesn't apply until its acquire
+/// fence signals, like Android's SurfaceFlinger latching only finished
+/// buffers. The renderer keeps showing the previous buffer meanwhile, never
+/// samples a half-drawn one and never stalls its own GPU work on a client.
+pub fn block_until_drawn(state: &mut TawcState, surface: &WlSurface) {
+    use smithay::reexports::calloop::generic::Generic;
+    use smithay::reexports::calloop::{Interest, Mode, PostAction};
+    use smithay::wayland::compositor::{
+        add_blocker, with_states, Barrier, BufferAssignment, CompositorHandler, SurfaceAttributes,
+    };
+
+    let pending = with_states(surface, |states| {
+        match &states.cached_state.get::<SurfaceAttributes>().pending().buffer {
+            Some(BufferAssignment::NewBuffer(buffer)) => Some(buffer.clone()),
+            _ => None,
+        }
+    });
+    let Some(data) = pending.as_ref().and_then(wlegl_buffer_data) else { return };
+    state.frame_stats.app_commit(
+        smithay::backend::renderer::element::Id::from_wayland_resource(surface),
+        crate::frame_stats::monotonic_ns(),
+    );
+    crate::frame_queue::arrived(state, surface);
+    let Some(fence) = data.acquire_fence.lock().unwrap().take() else { return };
+    // Already done (a sync_file polls readable once signaled).
+    let mut pfd = libc::pollfd { fd: fence.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    if unsafe { libc::poll(&mut pfd, 1, 0) } == 1 {
+        state.frame_stats.fence_ready();
+        return;
+    }
+    let held_since = crate::frame_stats::monotonic_ns();
+    let Some(client) = surface.client() else { return };
+    let barrier = Barrier::new(false);
+    let signal = barrier.clone();
+    let source = Generic::new(fence, Interest::READ, Mode::OneShot);
+    let inserted = state.loop_handle().insert_source(source, move |_, _, state: &mut TawcState| {
+        signal.signal();
+        state.frame_stats.fence_signaled(held_since, crate::frame_stats::monotonic_ns());
+        let dh = state.display_handle.clone();
+        state.client_compositor_state(&client).blocker_cleared(state, &dh);
+        Ok(PostAction::Remove)
+    });
+    match inserted {
+        Ok(_) => add_blocker(surface, barrier),
+        // The fence is gone with the source; the commit applies now.
+        Err(err) => log::error!("acquire fence: cannot watch it: {}", err.error),
+    }
+}
 
 /// Look up the WleglBufferData user-data attached to a wl_buffer, if any.
 pub fn wlegl_buffer_data(buffer: &WlBuffer) -> Option<&WleglBufferData> {
@@ -398,8 +453,30 @@ impl Dispatch<AndroidWlegl, ()> for TawcState {
                     origin: BufferOrigin::Hybris,
                     importer,
                     texture: Mutex::new(None),
+                    acquire_fence: Mutex::new(None),
                 };
                 data_init.init(id, ExternalBufferData::new(data));
+            }
+            android_wlegl::Request::SetAcquireFence { surface, fence } => {
+                // The client attached this buffer while its GPU may still
+                // be drawing it; the commit waits for the fence instead of
+                // the client's render thread (libhybris queueBuffer).
+                let pending = smithay::wayland::compositor::with_states(&surface, |states| {
+                    match &states
+                        .cached_state
+                        .get::<smithay::wayland::compositor::SurfaceAttributes>()
+                        .pending()
+                        .buffer
+                    {
+                        Some(smithay::wayland::compositor::BufferAssignment::NewBuffer(buffer)) => {
+                            Some(buffer.clone())
+                        }
+                        _ => None,
+                    }
+                });
+                if let Some(data) = pending.as_ref().and_then(wlegl_buffer_data) {
+                    *data.acquire_fence.lock().unwrap() = Some(fence);
+                }
             }
             android_wlegl::Request::GetServerBufferHandle { .. } => {
                 resource.post_error(

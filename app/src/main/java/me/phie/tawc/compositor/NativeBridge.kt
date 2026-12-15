@@ -475,12 +475,21 @@ object NativeBridge {
     fun activateActivity(activityId: String) {
         mainHandler.post {
             val ctx = appContext ?: return@post
-            val uri = "tawc://activity/$activityId".toUri()
-            ctx.getSystemService(ActivityManager::class.java)?.appTasks
-                ?.firstOrNull { runCatching { it.taskInfo.baseIntent.data == uri }.getOrDefault(false) }
-                ?.moveToFront()
+            moveActivityToFront(ctx, activityId)
         }
     }
+
+    /** Bring [activityId]'s task to the front. False if it has none. */
+    fun moveActivityToFront(context: Context, activityId: String): Boolean {
+        val uri = "tawc://activity/$activityId".toUri()
+        val task = context.getSystemService(ActivityManager::class.java)?.appTasks
+            ?.firstOrNull { runCatching { it.taskInfo.baseIntent.data == uri }.getOrDefault(false) }
+            ?: return false
+        return runCatching { task.moveToFront() }.isSuccess
+    }
+
+    /** Open windows, most recently focused first; empty with no compositor. */
+    fun openWindows(): List<OpenWindow> = serviceRef?.get()?.openWindows?.value ?: emptyList()
 
     /**
      * Called from native to finish (and remove from recents) the

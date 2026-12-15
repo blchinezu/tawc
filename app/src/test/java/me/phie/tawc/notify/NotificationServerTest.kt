@@ -181,9 +181,15 @@ class NotificationServerTest {
         assertEquals(Variant("v", Variant("u", 1L)), portalCall("Read", "ss", listOf(SettingsPortal.APPEARANCE, "color-scheme")).body[0])
         val all = portalCall("ReadAll", "as", listOf(listOf("org.freedesktop.*"))).body[0] as Map<*, *>
         assertEquals(setOf(SettingsPortal.APPEARANCE), all.keys)
-        // GTK 4 would otherwise fall back to its nonexistent "gnome" icon theme.
+        // GTK 4 would otherwise fall back to its nonexistent "gnome" icon theme
+        // and to the "simple" input method, which never asks for a keyboard.
         assertEquals(
-            mapOf(SettingsPortal.GNOME_INTERFACE to mapOf("icon-theme" to Variant("s", "Adwaita"))),
+            mapOf(
+                SettingsPortal.GNOME_INTERFACE to mapOf(
+                    "icon-theme" to Variant("s", "Adwaita"),
+                    "gtk-im-module" to Variant("s", ""),
+                ),
+            ),
             portalCall("ReadAll", "as", listOf(listOf("org.gnome.*"))).body[0],
         )
         val missing = portalCall("ReadOne", "ss", listOf(SettingsPortal.APPEARANCE, "nope"))

@@ -29,9 +29,15 @@ internal object LinuxAppearance {
         accent?.let { keys["accent-color"] = Variant("(ddd)", it) }
         keys["contrast"] = Variant("u", 0L)
         // GTK 4 takes every org.gnome.* key a portal leaves out from its
-        // own table, whose icon theme is "gnome" (not a real theme), so
-        // Adwaita's icons went missing. Adwaita is GTK's default without a portal.
-        val gnome = mapOf("icon-theme" to Variant("s", "Adwaita"))
+        // own table, which is not what it uses without a portal: the icon
+        // theme is "gnome" (not a real theme, so Adwaita's icons went
+        // missing) and the input method is "simple" (no text-input
+        // protocol, so no soft keyboard). Empty means GTK's own choice,
+        // which is the Wayland input method.
+        val gnome = mapOf(
+            "icon-theme" to Variant("s", "Adwaita"),
+            "gtk-im-module" to Variant("s", ""),
+        )
         return mapOf(SettingsPortal.APPEARANCE to keys, SettingsPortal.GNOME_INTERFACE to gnome)
     }
 

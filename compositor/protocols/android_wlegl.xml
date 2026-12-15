@@ -26,7 +26,7 @@
     THIS SOFTWARE.
   </copyright>
 
-  <interface name="android_wlegl" version="2">
+  <interface name="android_wlegl" version="3">
     <description summary="Android EGL graphics buffer support">
       Interface used in the Android wrapper libEGL to share
       graphics buffers between the server and the client.
@@ -74,6 +74,18 @@
         <arg name="height" type="int"/>
         <arg name="format" type="int"/>
         <arg name="usage" type="int"/>
+    </request>
+    <request name="set_acquire_fence" since="3">
+      <description summary="the pending buffer may still be rendering">
+        The buffer most recently attached to the surface (and not yet
+        committed) may still be being written by the GPU. The compositor
+        must wait for this Android sync_file fence before reading it,
+        instead of the client waiting before it attaches. Sent after
+        wl_surface.attach and before wl_surface.commit; ignored if no
+        android_wlegl buffer is pending.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="fence" type="fd"/>
     </request>
 
   </interface>

@@ -54,9 +54,10 @@ import me.phie.tawc.ui.verticalLp
  * ("Search <distro>"), then a grid of icons with single-line names (no
  * descriptions). The bar filters the grid; Enter launches the top
  * match, ✕ or Back clears it, and typing on a hardware keyboard with
- * nothing focused types into it. Tap launches; long-press opens a
- * per-entry action menu (Hide/Unhide, Add to home screen, Edit,
- * Uninstall; assembled in [entryActionsFor]). The home `+` menu drives Show
+ * nothing focused types into it. Tap launches, or brings a running
+ * app's window forward; long-press opens a per-entry action menu (New
+ * window, Hide/Unhide, Add to home screen, Edit, Uninstall; assembled in
+ * [entryActionsFor]). The home `+` menu drives Show
  * hidden ([showingHidden]) and Add entry ([addEntry]). Frecency and
  * window-list integration are deferred (see notes/launcher.md
  * "Future UX").
@@ -323,6 +324,9 @@ internal class AppsPane(
         val hidden = entry.hidden
         val builtin = entry.builtin
         return listOfNotNull(
+            // A tap brings a running app's window forward; this starts it again.
+            EntryAction(activity.getString(R.string.launcher_action_new_window)) { launchEntry(entry, newWindow = true) }
+                .takeIf { builtin == null && !entry.terminal },
             if (hidden) {
                 EntryAction(activity.getString(R.string.launcher_action_unhide)) { setEntryHidden(entry, false) }
             } else {
@@ -531,12 +535,12 @@ internal class AppsPane(
      * the app's window (or the terminal) comes forward, and this pane
      * is what the user returns to.
      */
-    private fun launchEntry(entry: LauncherEntry) {
+    private fun launchEntry(entry: LauncherEntry, newWindow: Boolean = false) {
         val now = SystemClock.uptimeMillis()
         if (now - lastLaunchMs < LAUNCH_DEBOUNCE_MS) return
         lastLaunchMs = now
         clearSearch()
-        EntryLauncher.launch(activity.applicationContext, installation, entry)
+        EntryLauncher.launch(activity.applicationContext, installation, entry, newWindow)
     }
 
     internal companion object {

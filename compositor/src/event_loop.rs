@@ -1115,6 +1115,8 @@ pub fn run(
         Timer::from_duration(HOUSEKEEPING_PERIOD),
         |_, _, data: &mut TawcState| {
             check_idle(data);
+            crate::frame_stats::poll_control(data);
+            crate::frame_queue::expire(data);
             TimeoutAction::ToDuration(HOUSEKEEPING_PERIOD)
         },
     )?;
@@ -1272,6 +1274,7 @@ fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
 /// time.
 fn frame_tick(data: &mut TawcState, time_ns: i64) {
     data.frame_clock.tick(time_ns, data.output_refresh_period());
+    data.frame_stats.tick(time_ns, crate::frame_stats::monotonic_ns());
     let time = Duration::from_nanos(time_ns.max(0) as u64);
 
     // Frame callbacks first, flushed before rendering, so clients get the
@@ -1289,13 +1292,19 @@ fn frame_tick(data: &mut TawcState, time_ns: i64) {
     // Only the foreground bound host renders. Background hosts neither
     // render nor get frame callbacks; hidden commits can mark the
     // compositor dirty without triggering hidden texture imports.
-    if data.needs_render && render_visible_host(data) {
+    let render_start = crate::frame_stats::monotonic_ns();
+    if let Some(drew) = data.needs_render.then(|| render_visible_host(data)).flatten() {
+        if drew {
+            data.frame_stats.rendered(time_ns, render_start, crate::frame_stats::monotonic_ns());
+        }
         data.needs_render = false;
         // Presentation feedback and wl_buffer.release from the render.
         if let Err(e) = data.display_handle.flush_clients() {
             error!("flush_clients error in frame tick: {}", e);
         }
     }
+    // Frames queued behind the ones just drawn apply now, for the next tick.
+    crate::frame_queue::release(data);
     data.frame_clock.tick_done(monotonic_now().as_nanos() as i64);
 }
 
@@ -1349,33 +1358,31 @@ fn check_idle(data: &mut TawcState) {
     }
 }
 
-fn render_visible_host(data: &mut TawcState) -> bool {
-    let Some(id) = data.desktop_visible_host_id() else {
-        return false;
-    };
-    let Some(host) = data.hosts.get(&id) else {
-        return false;
-    };
-    if host.egl_surface.is_none() {
-        return false;
+/// `Some(true)` when a frame was drawn, `Some(false)` when the frame on
+/// screen already shows everything, `None` when the host can't render.
+fn render_visible_host(data: &mut TawcState) -> Option<bool> {
+    let id = data.desktop_visible_host_id()?;
+    if data.hosts.get(&id)?.egl_surface.is_none() {
+        return None;
     }
 
     // Take the host out of the map so render_frame can hold a
     // `&mut OutputHost` while still passing `&mut TawcState`.
-    let Some(mut host) = data.hosts.remove(&id) else {
-        return false;
-    };
+    let mut host = data.hosts.remove(&id)?;
     let rendered = match render::render_frame(data, &mut host) {
-        Ok(()) => true,
+        Ok(drew) => Some(drew),
         Err(e) => {
             error!("Render error on host {}: {}", id, e);
-            false
+            None
         }
     };
+    data.frame_stats.set_size(host.physical_size.w, host.physical_size.h);
     data.hosts.insert(id.clone(), host);
 
-    if rendered {
+    if rendered == Some(true) {
         data.frame_count += 1;
+    }
+    if rendered.is_some() {
         data.last_rendered_toplevels = toplevel_count(data);
         // Stamped with the last vsync: direct renders (host register and
         // resize) happen between ticks, and their feedback must not wait
@@ -1400,8 +1407,11 @@ fn render_visible_host(data: &mut TawcState) -> bool {
 /// visible one still gets one frame of its windows' current buffers.
 fn render_changed_host(data: &mut TawcState, id: &ActivityId) {
     data.needs_render = true;
+    if let Some(host) = data.hosts.get_mut(id) {
+        host.last_frame = None;
+    }
     if data.desktop_visible_host_id().as_ref() == Some(id) {
-        if render_visible_host(data) {
+        if render_visible_host(data).is_some() {
             data.needs_render = false;
         }
         return;

@@ -1,0 +1,393 @@
+//! Opt-in frame counters: how many refreshes TAWC draws, how many of
+//! them carry a new app frame, and how many app frames are replaced
+//! before any refresh shows them. A guest starts a measurement with
+//! `touch /usr/share/tawc/frame-stats.start` and ends it with
+//! `touch /usr/share/tawc/frame-stats.stop`, which writes
+//! `/usr/share/tawc/frame-stats.txt` (the share dir; the housekeeping
+//! timer polls for the files). Off, nothing is measured.
+
+use std::collections::{HashMap, VecDeque};
+use std::ffi::{c_void, CString};
+use std::fmt::Write as _;
+
+use smithay::backend::egl::ffi as egl_ffi;
+use smithay::backend::renderer::element::Id;
+use smithay::backend::renderer::utils::CommitCounter;
+
+const START_FILE: &str = "frame-stats.start";
+const STOP_FILE: &str = "frame-stats.stop";
+const REPORT_FILE: &str = "frame-stats.txt";
+/// Trial switch: `frame-skip.off` redraws every tick again.
+const SKIP_OFF_FILE: &str = "frame-skip.off";
+const MAX_SAMPLES: usize = 50_000;
+
+// EGL_ANDROID_get_frame_timestamps.
+const EGL_TIMESTAMPS_ANDROID: i32 = 0x3430;
+const EGL_DISPLAY_PRESENT_TIME_ANDROID: i32 = 0x343A;
+const EGL_TIMESTAMP_PENDING_ANDROID: i64 = -2;
+
+type FnGetNextFrameId = unsafe extern "C" fn(*const c_void, *const c_void, *mut u64) -> u32;
+type FnGetFrameTimestamps =
+    unsafe extern "C" fn(*const c_void, *const c_void, u64, i32, *const i32, *mut i64) -> u32;
+
+#[derive(Clone, Copy)]
+struct Timestamps {
+    next_frame_id: FnGetNextFrameId,
+    frame_timestamps: FnGetFrameTimestamps,
+}
+
+impl Timestamps {
+    /// Smithay opens libEGL privately, so its own entry points are used
+    /// rather than `dlsym(RTLD_DEFAULT)`, which can't see it.
+    fn load(display: *const c_void) -> Result<Self, &'static str> {
+        unsafe {
+            let ext = egl_ffi::egl::QueryString(display as _, egl_ffi::egl::EXTENSIONS as i32);
+            let listed = !ext.is_null()
+                && std::ffi::CStr::from_ptr(ext)
+                    .to_string_lossy()
+                    .split(' ')
+                    .any(|e| e == "EGL_ANDROID_get_frame_timestamps");
+            if !listed {
+                return Err("Android's EGL doesn't offer EGL_ANDROID_get_frame_timestamps");
+            }
+            let proc = |name: &str| {
+                let c = CString::new(name).unwrap();
+                egl_ffi::egl::GetProcAddress(c.as_ptr()) as *const c_void
+            };
+            let next = proc("eglGetNextFrameIdANDROID");
+            let stamps = proc("eglGetFrameTimestampsANDROID");
+            if next.is_null() || stamps.is_null() {
+                return Err("its functions are missing");
+            }
+            Ok(Self {
+                next_frame_id: std::mem::transmute::<*const c_void, FnGetNextFrameId>(next),
+                frame_timestamps: std::mem::transmute::<*const c_void, FnGetFrameTimestamps>(stamps),
+            })
+        }
+    }
+}
+
+/// Millisecond samples; percentiles at report time.
+#[derive(Default)]
+struct Samples(Vec<f32>);
+
+impl Samples {
+    fn add(&mut self, ns: i64) {
+        if self.0.len() < MAX_SAMPLES {
+            self.0.push(ns as f32 / 1e6);
+        }
+    }
+
+    fn summary(&self) -> String {
+        if self.0.is_empty() {
+            return "none".into();
+        }
+        let mut v = self.0.clone();
+        v.sort_by(|a, b| a.total_cmp(b));
+        let at = |p: f32| v[((v.len() - 1) as f32 * p) as usize];
+        format!("p50 {:.1} ms, p95 {:.1}, p99 {:.1}, max {:.1} ({} samples)", at(0.5), at(0.95), at(0.99), v[v.len() - 1], v.len())
+    }
+}
+
+#[derive(Default)]
+pub struct FrameStats {
+    enabled: bool,
+    started_ns: i64,
+    period_ns: i64,
+    size: (i32, i32),
+    ticks: u64,
+    renders: u64,
+    /// Ticks that kept the frame on screen: nothing to draw differed.
+    skipped: u64,
+    /// Drawn refreshes that showed at least one new app frame.
+    renders_new: u64,
+    tick_new: bool,
+    tick_vsync_ns: i64,
+    tick_start_ns: i64,
+    tick_start: Samples,
+    render: Samples,
+    tick_done: Samples,
+    /// Display intervals between consecutive TAWC frames, in refreshes:
+    /// [1, 2, 3+].
+    present: [u64; 3],
+    present_lost: u64,
+    last_present_ns: i64,
+    /// Swapped frames waiting for their display time: EGL surface, frame
+    /// id, the tick's vsync, and when the app frame it first showed arrived.
+    pending: VecDeque<(usize, u64, i64, Option<i64>)>,
+    timestamps_enabled: Vec<usize>,
+    timestamps: Option<Result<Timestamps, &'static str>>,
+    /// Refreshes between an app surface's consecutive new frames on
+    /// screen: [1, 2, 3+]. 1 is smooth; a pause longer than
+    /// [`MAX_GAP`] refreshes is the app idling, not counted.
+    app_cadence: [u64; 3],
+    /// App frames replaced by a newer one before a TAWC frame showed them.
+    app_unseen: u64,
+    last_commit: HashMap<Id, (CommitCounter, i64)>,
+    /// How long commits waited for their GPU fence, and how many didn't.
+    held: Samples,
+    not_held: u64,
+    /// Held frames still on the GPU when a tick started: how long after
+    /// the tick they were ready.
+    late: Samples,
+    /// App frames held for the refresh after their predecessor's.
+    queued: u64,
+    /// Arrival times of each surface's frames not drawn yet, oldest first.
+    arrivals: HashMap<Id, VecDeque<i64>>,
+    tick_arrival: Option<i64>,
+    /// App frame arrival (its commit) to the display showing it.
+    app_latency: Samples,
+    /// A TAWC frame's vsync to the display showing it.
+    present_after_vsync: Samples,
+    /// android_wlegl commits, time after the tick started.
+    arrival: Samples,
+    swap: Samples,
+}
+
+/// Longest gap, in refreshes, that still counts as one animation.
+const MAX_GAP: i64 = 6;
+
+impl FrameStats {
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn start(&mut self, now_ns: i64, period_ns: i64) {
+        let timestamps = self.timestamps.take();
+        *self = Self { enabled: true, started_ns: now_ns, period_ns, timestamps, ..Default::default() };
+    }
+
+    pub fn tick(&mut self, vsync_ns: i64, start_ns: i64) {
+        if !self.enabled {
+            return;
+        }
+        self.ticks += 1;
+        self.tick_vsync_ns = vsync_ns;
+        self.tick_start_ns = start_ns;
+        self.tick_start.add(start_ns - vsync_ns);
+    }
+
+    pub fn rendered(&mut self, vsync_ns: i64, start_ns: i64, done_ns: i64) {
+        if !self.enabled {
+            return;
+        }
+        self.renders += 1;
+        self.renders_new += std::mem::take(&mut self.tick_new) as u64;
+        self.render.add(done_ns - start_ns);
+        self.tick_done.add(done_ns - vsync_ns);
+    }
+
+    pub fn set_size(&mut self, w: i32, h: i32) {
+        self.size = (w, h);
+    }
+
+    /// One drawn app surface: how many commits it had since the last draw.
+    pub fn app_surface(&mut self, id: &Id, commit: CommitCounter) {
+        if !self.enabled {
+            return;
+        }
+        let vsync = self.tick_vsync_ns;
+        let Some(&(last, last_vsync)) = self.last_commit.get(id) else {
+            self.last_commit.insert(id.clone(), (commit, vsync));
+            // The frame this first draw shows.
+            if let Some(arrivals) = self.arrivals.get_mut(id) {
+                arrivals.pop_front();
+            }
+            return;
+        };
+        let new = commit.distance(Some(last)).unwrap_or(1);
+        if new == 0 {
+            return;
+        }
+        self.tick_new = true;
+        if let Some(arrivals) = self.arrivals.get_mut(id) {
+            for _ in 0..new {
+                self.tick_arrival = arrivals.pop_front().or(self.tick_arrival);
+            }
+        }
+        self.app_unseen += new as u64 - 1;
+        if self.period_ns > 0 && last_vsync > 0 {
+            let gap = ((vsync - last_vsync) as f64 / self.period_ns as f64).round() as i64;
+            if (1..=MAX_GAP).contains(&gap) {
+                self.app_cadence[(gap - 1).min(2) as usize] += 1;
+            }
+        }
+        self.last_commit.insert(id.clone(), (commit, vsync));
+    }
+
+    /// A held frame's fence signaled.
+    pub fn fence_signaled(&mut self, held_since_ns: i64, now_ns: i64) {
+        if !self.enabled {
+            return;
+        }
+        self.held.add(now_ns - held_since_ns);
+        if held_since_ns < self.tick_start_ns {
+            self.late.add(now_ns - self.tick_start_ns);
+        }
+    }
+
+    pub fn skipped(&mut self) {
+        if self.enabled {
+            self.skipped += 1;
+        }
+    }
+
+    pub fn queued(&mut self) {
+        if self.enabled {
+            self.queued += 1;
+        }
+    }
+
+    pub fn fence_ready(&mut self) {
+        if self.enabled {
+            self.not_held += 1;
+        }
+    }
+
+    pub fn app_commit(&mut self, id: Id, now_ns: i64) {
+        if self.enabled {
+            let arrivals = self.arrivals.entry(id).or_default();
+            if arrivals.len() >= 16 {
+                arrivals.pop_front();
+            }
+            arrivals.push_back(now_ns);
+        }
+        if self.enabled && self.tick_start_ns > 0 && now_ns - self.tick_start_ns < 4 * self.period_ns {
+            self.arrival.add(now_ns - self.tick_start_ns);
+        }
+    }
+
+    pub fn swapped(&mut self, ns: i64) {
+        if self.enabled {
+            self.swap.add(ns);
+        }
+    }
+
+    /// Before `eglSwapBuffers`: the id of the frame about to be queued.
+    pub fn before_swap(&mut self, display: *const c_void, surface: *const c_void) -> Option<u64> {
+        if !self.enabled {
+            return None;
+        }
+        let t = *self.timestamps.get_or_insert_with(|| Timestamps::load(display)).as_ref().ok()?;
+        let key = surface as usize;
+        if !self.timestamps_enabled.contains(&key) {
+            let on = unsafe { egl_ffi::egl::SurfaceAttrib(display as _, surface as _, EGL_TIMESTAMPS_ANDROID, 1) };
+            if on == 0 {
+                self.timestamps = Some(Err("turning them on for TAWC's window failed"));
+                return None;
+            }
+            self.timestamps_enabled.push(key);
+        }
+        let mut id = 0u64;
+        (unsafe { (t.next_frame_id)(display, surface, &mut id) } != 0).then_some(id)
+    }
+
+    pub fn after_swap(&mut self, surface: *const c_void, frame: Option<u64>) {
+        if let Some(id) = frame {
+            self.pending.push_back((surface as usize, id, self.tick_vsync_ns, self.tick_arrival.take()));
+        }
+    }
+
+    /// Collect display times that have arrived (a few frames later).
+    pub fn poll_presents(&mut self, display: *const c_void) {
+        if !self.enabled {
+            return;
+        }
+        let Some(Ok(t)) = self.timestamps.as_ref() else { return };
+        while let Some(&(surface, id, vsync, arrival)) = self.pending.front() {
+            let what = [EGL_DISPLAY_PRESENT_TIME_ANDROID];
+            let mut value = [0i64];
+            let ok = unsafe {
+                (t.frame_timestamps)(display, surface as *const c_void, id, 1, what.as_ptr(), value.as_mut_ptr())
+            } != 0;
+            if ok && value[0] == EGL_TIMESTAMP_PENDING_ANDROID {
+                break;
+            }
+            self.pending.pop_front();
+            if !ok || value[0] <= 0 {
+                self.present_lost += 1;
+                continue;
+            }
+            if self.last_present_ns > 0 && self.period_ns > 0 {
+                let refreshes = ((value[0] - self.last_present_ns) as f64 / self.period_ns as f64).round() as i64;
+                self.present[(refreshes.max(1) - 1).min(2) as usize] += 1;
+            }
+            self.present_after_vsync.add(value[0] - vsync);
+            if let Some(arrival) = arrival {
+                self.app_latency.add(value[0] - arrival);
+            }
+            self.last_present_ns = value[0];
+        }
+        // Frames whose timestamps never come (surface gone) don't pile up.
+        while self.pending.len() > 64 {
+            self.pending.pop_front();
+            self.present_lost += 1;
+        }
+    }
+
+    fn report(&self, now_ns: i64) -> String {
+        let mut s = String::new();
+        let secs = (now_ns - self.started_ns) as f64 / 1e9;
+        let hz = if self.period_ns > 0 { 1e9 / self.period_ns as f64 } else { 0.0 };
+        let (w, h) = self.size;
+        let _ = writeln!(s, "TAWC frame stats: {secs:.1} s, {hz:.0} Hz, {w}x{h}");
+        let _ = writeln!(s, "vsync ticks {}, TAWC frames drawn {}, with a new app frame {}, skipped as unchanged {}", self.ticks, self.renders, self.renders_new, self.skipped);
+        let _ = writeln!(s, "tick start after vsync: {}", self.tick_start.summary());
+        let _ = writeln!(s, "draw + swap: {}", self.render.summary());
+        let _ = writeln!(s, "  of which eglSwapBuffers: {}", self.swap.summary());
+        let _ = writeln!(s, "vsync to swap done: {}", self.tick_done.summary());
+        match self.timestamps {
+            Some(Ok(_)) => {
+                let [one, two, more] = self.present;
+                let _ = writeln!(s, "TAWC frames on screen after 1 refresh: {one}, 2: {two}, 3+: {more} (no time: {})", self.present_lost);
+            }
+            Some(Err(why)) => {
+                let _ = writeln!(s, "TAWC frames on screen: n/a ({why})");
+            }
+            None => {
+                let _ = writeln!(s, "TAWC frames on screen: n/a (nothing drawn)");
+            }
+        }
+        let [one, two, more] = self.app_cadence;
+        let _ = writeln!(s, "new app frame on screen after 1 refresh: {one}, 2: {two}, 3+: {more}; replaced unseen: {}", self.app_unseen);
+        let _ = writeln!(s, "app frames arrive after the refresh started by: {}", self.arrival.summary());
+        let _ = writeln!(s, "app frames held for their GPU: {}; ready at commit: {}", self.held.summary(), self.not_held);
+        let _ = writeln!(s, "still on the GPU when a refresh started, ready after it by: {}", self.late.summary());
+        let _ = writeln!(s, "app frames queued behind an undrawn one: {}", self.queued);
+        let _ = writeln!(s, "TAWC frame on screen after its vsync by: {}", self.present_after_vsync.summary());
+        let _ = writeln!(s, "app frame on screen after it arrived by: {}", self.app_latency.summary());
+        s
+    }
+}
+
+/// Housekeeping: act on the control files a guest touched.
+pub fn poll_control(state: &mut crate::compositor::TawcState) {
+    let dir = std::path::Path::new(&crate::app_paths::get().share_dir);
+    let now_ns = monotonic_ns();
+    if std::fs::remove_file(dir.join(START_FILE)).is_ok() {
+        let _ = std::fs::remove_file(dir.join(REPORT_FILE));
+        let period = state.output_refresh_period().as_nanos() as i64;
+        state.frame_stats.start(now_ns, period);
+        log::info!("frame stats: started");
+    }
+    let skip = !dir.join(SKIP_OFF_FILE).exists();
+    if skip != state.skip_unchanged_frames {
+        log::info!("skip unchanged frames: {}", if skip { "on" } else { "off" });
+        state.skip_unchanged_frames = skip;
+        state.needs_render = true;
+    }
+    if std::fs::remove_file(dir.join(STOP_FILE)).is_ok() && state.frame_stats.enabled {
+        let report = state.frame_stats.report(now_ns);
+        state.frame_stats.enabled = false;
+        if let Err(e) = std::fs::write(dir.join(REPORT_FILE), report) {
+            log::error!("frame stats: writing the report failed: {e}");
+        }
+    }
+}
+
+pub fn monotonic_ns() -> i64 {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime only writes the timespec.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    ts.tv_sec * 1_000_000_000 + ts.tv_nsec
+}
