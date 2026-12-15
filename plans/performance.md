@@ -568,7 +568,9 @@ What they say:
 
 ## Queue after the battery readings (user decisions, 2026-12-15)
 
-Nothing here is started. The power readings are in (section above); it begins once the user judges the current state stable.
+The user judged 1.19.9 stable on 2026-12-15: the working tree is committed on `phone` (ad77204e) and the queue is started.
+
+First, before the numbered items: merge upstream main, with a before/after comparison of performance (user: "do a before and after comparison to see how/if it affects performance. so we know where we're at."). The merge is on branch `phone-upstream-merge`; `phone` stays at 1.19.9 until the numbers are in. See "Upstream merge" below.
 
 Fix attempts, in this order:
 
@@ -580,7 +582,9 @@ Further investigation, after those:
 
 4. Files scrolls slowly: look for a lever on the GTK or Android side through TAWC (issues/files-gtk4-list-scrolling-slow.md).
 
+5. A still Firefox page in front costs 310 to 400 mW more than Android's home at the same refresh rate ("Power readings" above); find what draws it.
+
 Postponed, kept as issues: issues/keyboard-up-window-fractional-stretch.md, issues/zen-first-window-not-full-width.md.
 
-Upstream check (origin/main fetched 2026-12-15, at 30462e69 from 2026-12-07, 25 commits ahead of the base of `phone`): upstream has fixed two of the three tawcroot gaps listed in our `issues/` (signals against blocking calls, and `/dev/shm` names, now held by a new IPC broker that also adds SysV IPC); the exec-through-a-`/proc/self/exe`-symlink issue is still open there. Our branch has none of this; taking it means merging upstream main into `phone`, which is not in the queue yet.
+Upstream check (origin/main fetched 2026-12-15, at 30462e69 from 2026-12-07, 25 commits ahead of the base of `phone`): upstream has fixed two of the three tawcroot gaps listed in our `issues/` (signals against blocking calls, and `/dev/shm` names, now held by a new IPC broker that also adds SysV IPC); the exec-through-a-`/proc/self/exe`-symlink issue is still open there. Taking it means merging upstream main into `phone`; the user approved that the same day.
 

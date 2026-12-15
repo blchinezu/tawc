@@ -145,19 +145,27 @@ static void *accept_main(void *p)
 	return NULL;
 }
 
-/* Listen on <host_dir>/camera.sock. */
-static void server_start(TestCtx *test_ctx, struct server *s,
-			 const char *host_dir)
+/* Listen on <host_dir>/camera.sock. 0 when bind is denied (the shell
+ * domain on a device may not bind in its scratch dir): the caller
+ * skips. */
+static int server_start(TestCtx *test_ctx, struct server *s,
+			const char *host_dir)
 {
 	memset(s, 0, sizeof *s);
 	s->lfd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	test_true(s->lfd >= 0);
 	struct sockaddr_un un = { .sun_family = AF_UNIX };
 	snprintf(un.sun_path, sizeof un.sun_path, "%s/camera.sock", host_dir);
-	test_int_eq(bind(s->lfd, (struct sockaddr *)&un, sizeof un), 0);
+	if (bind(s->lfd, (struct sockaddr *)&un, sizeof un) != 0 &&
+	    (errno == EACCES || errno == EPERM)) {
+		printf("    skipping (AF_UNIX bind denied)\n");
+		close(s->lfd);
+		return 0;
+	}
 	test_int_eq(listen(s->lfd, 16), 0);
 	test_int_eq(pthread_create(&s->accept_thread, NULL, accept_main, s),
 		    0);
+	return 1;
 }
 
 /* Every client fd must be closed first: connection threads end on EOF. */
@@ -210,7 +218,10 @@ test(hosted_v4l2_query_and_formats)
 	th_view v;
 	th_setup(&v, "v4l2-fmt");
 	struct server s;
-	server_start(test_ctx, &s, th_add_bind(&v, "/usr/share/tawc"));
+	if (!server_start(test_ctx, &s, th_add_bind(&v, "/usr/share/tawc"))) {
+		th_teardown(&v);
+		return;
+	}
 
 	/* The server has no camera 1. */
 	test_int_eq(vopen("/dev/video1", O_RDONLY), -ENOENT);
@@ -331,7 +342,10 @@ test(hosted_v4l2_capture)
 	th_view v;
 	th_setup(&v, "v4l2-cap");
 	struct server s;
-	server_start(test_ctx, &s, th_add_bind(&v, "/usr/share/tawc"));
+	if (!server_start(test_ctx, &s, th_add_bind(&v, "/usr/share/tawc"))) {
+		th_teardown(&v);
+		return;
+	}
 
 	long fd = vopen("/dev/video0", O_RDWR | O_NONBLOCK | O_CLOEXEC);
 	test_true(fd >= TAWCROOT_RESERVED_FD_BASE);
