@@ -223,6 +223,7 @@ Rendering follows Android's display vsync, on demand (`vsync.rs`,
 - Every commit sets both `needs_render` and `frame_callbacks_pending`.
   They are separate because Register/SurfaceChanged render directly and
   clear `needs_render` without sending callbacks.
+- A window that is behind gets its callback early (`late_callback.rs`): when a shown window's commit asks for a frame callback more than one refresh (and less than six) after its last one went out, the callback is sent at once instead of at the next tick. A client whose frame takes longer than a refresh otherwise idles from its commit to the next tick and settles on every second refresh. Only root surfaces of windows are tracked; a client that keeps up, or that was idle, never triggers it. Measured on the Lenovo tablet (120 Hz): Files' fling replay 846 to 1,075 frames in 20 s at the same CPU, Firefox 0 early callbacks and unchanged, Chromium (software) unchanged. Trial switch: `touch /usr/share/tawc/late-callback.off`; the frame stats report counts the early callbacks.
 - Idle (nothing committed, nothing dirty, or no visible bound host) means
   no ticks and no wakeups. A 250 ms timer covers the time-based work:
   `check_idle` and Xwayland start retries. `nativeStopCompositor` wakes

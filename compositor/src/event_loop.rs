@@ -1122,6 +1122,7 @@ pub fn run(
             check_idle(data);
             crate::frame_stats::poll_control(data);
             crate::frame_queue::expire(data);
+            crate::late_callback::expire(data);
             TimeoutAction::ToDuration(HOUSEKEEPING_PERIOD)
         },
     )?;
@@ -1289,6 +1290,7 @@ fn frame_tick(data: &mut TawcState, time_ns: i64) {
     // even when nothing renders, so visible clients that committed without
     // new content keep animating.
     data.frame_callbacks_pending = false;
+    crate::late_callback::before_tick(data, time_ns);
     render::send_frame_callbacks(data, time);
     if let Err(e) = data.display_handle.flush_clients() {
         error!("flush_clients error in frame tick: {}", e);

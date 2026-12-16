@@ -8,4 +8,10 @@ Ideas not tried yet, for the later investigation the user queued on 2026-12-15:
 
 - Android side: whether TAWC's own process can get the boost for its children (ADPF `PerformanceHintManager` sessions with the guest thread ids, `setFrameRate`/game mode hints, a sustained-performance or `THREAD_PRIORITY` route), and whether the touch boost can be extended while a fling's frames keep coming.
 - GTK side through TAWC: settings or environment that cut per-row cost (the GTK CSS theme TAWC ships or selects, `GTK_DEBUG`/`GSK` flags, font and icon settings served by the settings portal, list view against grid view defaults).
-- Frame pacing: a frame that misses a refresh waits for the next frame callback; whether sending the callback earlier for a late client recovers the lost refresh.
+- Frame pacing: a frame that misses a refresh waits for the next frame callback; whether sending the callback earlier for a late client recovers the lost refresh. Tried on 2026-12-16 and it does: see below.
+
+## 2026-12-16: early frame callback (trial build 1.21.0, uncommitted)
+
+`compositor/src/late_callback.rs` sends a window's frame callback at once when its commit asks for one more than a refresh after the last one went out. Files on the tablet, 20 s fling replay, switch flipped between runs: 806 / 862 / 869 frames without, 1,048 / 1,122 / 1,054 with (+27%), same CPU. The wait between a commit and the next callback went from 5.8 ms to under 1 ms (median), frame spacing from 16.2 ms to about 10.5 ms. Firefox and Chromium are unaffected. Numbers: plans/performance.md, "Queue item 4".
+
+What is left is Files' own work per frame: about 10 ms for a typical frame and over 16.7 ms for a quarter of them (GTK measuring and restyling recycled rows), on cores Android holds at 1.1 GHz. `GTK_A11Y=none` made no difference. Still untried on the GTK side: the theme and settings-portal keys, GSK flags. No further lever is known on TAWC's side, so this issue can be closed once the early callback is committed, unless the remaining gap is worth a GTK-side round.

@@ -224,6 +224,11 @@ impl DesktopRegistry {
         self.windows.values()
     }
 
+    /// Root surfaces of the windows assigned to `host_id`.
+    pub fn roots_for_host<'a>(&'a self, host_id: &'a ActivityId) -> impl Iterator<Item = &'a WlSurface> + 'a {
+        self.windows.keys().filter(move |root| self.surface_to_host.get(*root) == Some(host_id))
+    }
+
     pub fn host_space(&self, host_id: &ActivityId) -> Option<&Space<Window>> {
         self.host_spaces.get(host_id)
     }

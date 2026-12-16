@@ -132,6 +132,7 @@ pub struct FrameStats {
     late: Samples,
     /// App frames held for the refresh after their predecessor's.
     queued: u64,
+    late_callbacks: u64,
     /// Arrival times of each surface's frames not drawn yet, oldest first.
     arrivals: HashMap<Id, VecDeque<i64>>,
     tick_arrival: Option<i64>,
@@ -235,6 +236,12 @@ impl FrameStats {
     pub fn queued(&mut self) {
         if self.enabled {
             self.queued += 1;
+        }
+    }
+
+    pub fn late_callback(&mut self) {
+        if self.enabled {
+            self.late_callbacks += 1;
         }
     }
 
@@ -354,6 +361,7 @@ impl FrameStats {
         let _ = writeln!(s, "app frames held for their GPU: {}; ready at commit: {}", self.held.summary(), self.not_held);
         let _ = writeln!(s, "still on the GPU when a refresh started, ready after it by: {}", self.late.summary());
         let _ = writeln!(s, "app frames queued behind an undrawn one: {}", self.queued);
+        let _ = writeln!(s, "frame callbacks sent early to a client that was behind: {}", self.late_callbacks);
         let _ = writeln!(s, "TAWC frame on screen after its vsync by: {}", self.present_after_vsync.summary());
         let _ = writeln!(s, "app frame on screen after it arrived by: {}", self.app_latency.summary());
         s

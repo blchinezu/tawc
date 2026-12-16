@@ -41,6 +41,7 @@ mod event_loop;
 mod frame_queue;
 mod frame_stats;
 mod input;
+mod late_callback;
 mod keymap;
 mod launch;
 mod launch_boost;

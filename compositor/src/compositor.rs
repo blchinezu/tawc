@@ -324,6 +324,8 @@ pub struct TawcState {
     pub frame_stats: crate::frame_stats::FrameStats,
     /// App frames waiting for their turn on screen (frame_queue.rs).
     pub frame_queue: crate::frame_queue::FrameQueue,
+    /// Early frame callbacks for clients that are behind (late_callback.rs).
+    pub late_callbacks: crate::late_callback::LateCallbacks,
     /// Trial switch: don't redraw a frame identical to the one on screen.
     pub skip_unchanged_frames: bool,
     /// Refresh rate in the output's single mode, in mHz, as the Activity
@@ -496,6 +498,7 @@ impl TawcState {
             frame_clock: Default::default(),
             frame_stats: Default::default(),
             frame_queue: Default::default(),
+            late_callbacks: Default::default(),
             skip_unchanged_frames: true,
             output_refresh_mhz: DEFAULT_OUTPUT_REFRESH_MHZ,
             last_rendered_toplevels: 0,
@@ -1194,6 +1197,7 @@ impl CompositorHandler for TawcState {
         // changes, same-buffer reattaches, or bare frame-callback commits.
         self.needs_render = true;
         self.frame_callbacks_pending = true;
+        crate::late_callback::committed(self, surface);
 
         crate::cursor::after_commit(self, surface);
     }
