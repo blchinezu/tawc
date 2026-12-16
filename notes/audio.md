@@ -48,6 +48,8 @@ Both sides open both FIFOs `O_RDWR|O_NONBLOCK`: opens never block and nobody see
 
 Output: the thread drains the FIFO into a 1 s ring and writes 10 ms chunks to the `AudioTrack` (60 ms buffer) with blocking writes. Nothing adjusts for drift between PipeWire's timer and the DAC clock; instead, queued data beyond 120 ms is dropped down to 20 ms, so latency stays bounded at the cost of a rare tiny skip. The track is paused after 3 s without data, and stale FIFO contents are discarded when the bridge starts.
 
+Idle costs nothing: with no sound to play (track paused) and nothing recording, both threads sleep in an untimed `poll` on their FIFO plus a wake pipe that `AudioBridge.stop` writes to. (They used to wake every 200 ms to look at the stop flag.)
+
 Input: nothing tells Android when a Linux app starts recording, but the pipe-tunnel source only reads its FIFO while its node runs, i.e. while something records. So the idle input thread keeps the FIFO full of silence; when PipeWire drains it, a recording started, and the thread opens an `AudioRecord` and streams 10 ms chunks. When the FIFO then stays full for 1 s (the node stopped), recording ended and the microphone closes, about 1.7 s after the app stops. Android's privacy indicator therefore shows exactly while Linux records. With the microphone off in Settings, or `RECORD_AUDIO` not granted, the thread feeds real-time-paced silence instead. The pipe-tunnel source holds a fixed 8192-frame (170 ms) buffer (`target_buffer` in `module-pipe-tunnel.c`, not configurable), which is most of the input latency.
 
 ## Settings and routing

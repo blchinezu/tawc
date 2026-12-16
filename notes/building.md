@@ -535,7 +535,7 @@ need cmake under cargo-ndk. `remote/` keeps its own `Cargo.lock` for
 host tests (`cd remote && cargo test`); unlike the compositor it builds
 and tests on the host.
 
-It also links `zerotier/` (`tawc_zerotier`, the embedded ZeroTier node; see [zerotier.md](zerotier.md)). Its `build.rs` compiles the ZeroTierOne core from `deps/ZeroTierOne` with the `cc` crate (C++17, the `CORE_OBJS` list from upstream's `objects.mk`) plus `zerotier/src/shim.cpp`, and on Android links libc++ statically (`c++_static`, `c++abi`) because release APKs don't ship `libc++_shared.so`. Like `remote/`, it builds and tests on the host with its own `Cargo.lock` (`cd zerotier && cargo test`; one test starts a real node, offline).
+It also links `zerotier/` (`tawc_zerotier`, the embedded ZeroTier node; see [zerotier.md](zerotier.md)). Its `build.rs` compiles the ZeroTierOne core from `deps/ZeroTierOne` with the `cc` crate (C++17, the `CORE_OBJS` list from upstream's `objects.mk`) plus `zerotier/src/shim.cpp`, and on Android links libc++ statically (`c++_static`, `c++abi`) because release APKs don't ship `libc++_shared.so`. `zerotier/src/stubs/` comes first on the include path: its `prometheus/save_to_file.h` replaces the core's metrics-file writer, whose global instance otherwise starts a thread at library load that wakes every 10 ms for the life of the app. Like `remote/`, it builds and tests on the host with its own `Cargo.lock` (`cd zerotier && cargo test`; one test starts a real node, offline).
 
 ### sftp-server (OpenSSH → ships in APK as jniLib)
 

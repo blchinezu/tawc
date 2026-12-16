@@ -65,6 +65,12 @@ internal object AudioBridge {
     private const val IN_STOP_AFTER_FULL_MS = 1000L
 
     @Volatile private var running = false
+    /**
+     * [stop] writes here so idle threads leave their untimed poll. One
+     * pipe for the life of the process: a thread that outlived [stop]
+     * never polls a closed descriptor.
+     */
+    private val wakePipe: Array<FileDescriptor> by lazy { Os.pipe() }
     private var threads: List<Thread> = emptyList()
     private var appContext: Context? = null
     private var deviceCallback: AudioDeviceCallback? = null
@@ -88,6 +94,7 @@ internal object AudioBridge {
             Log.w(TAG, "audio: can't create FIFOs in $dir", e)
             return
         }
+        drainWake()
         running = true
         threads = listOf(
             thread(name = "tawc-audio-out", isDaemon = true) { runOutput(app, out) },
@@ -106,6 +113,7 @@ internal object AudioBridge {
     fun stop() {
         if (!running) return
         running = false
+        runCatching { Os.write(wakePipe[1], byteArrayOf(0), 0, 1) }
         for (t in threads) t.join(2000)
         threads = emptyList()
         deviceCallback?.let { cb ->
@@ -144,15 +152,33 @@ internal object AudioBridge {
     private fun openFifo(f: File): FileDescriptor =
         Os.open(f.path, OsConstants.O_RDWR or OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0)
 
+    /** Waits for [events] on [fd]. A [timeoutMs] of -1 waits until then or until [stop]. */
     private fun poll(fd: FileDescriptor, events: Int, timeoutMs: Int): Boolean {
         val pfd = StructPollfd().apply {
             this.fd = fd
             this.events = events.toShort()
         }
+        val wake = StructPollfd().apply {
+            this.fd = wakePipe[0]
+            this.events = OsConstants.POLLIN.toShort()
+        }
         return try {
-            Os.poll(arrayOf(pfd), timeoutMs) > 0 && (pfd.revents.toInt() and events) != 0
+            Os.poll(arrayOf(pfd, wake), timeoutMs) > 0 && (pfd.revents.toInt() and events) != 0
         } catch (_: ErrnoException) {
             false
+        }
+    }
+
+    /** Forget the wake-up of an earlier [stop]. */
+    private fun drainWake() {
+        val pfd = StructPollfd().apply {
+            this.fd = wakePipe[0]
+            this.events = OsConstants.POLLIN.toShort()
+        }
+        val one = ByteArray(1)
+        try {
+            while (Os.poll(arrayOf(pfd), 0) > 0) Os.read(wakePipe[0], one, 0, 1)
+        } catch (_: ErrnoException) {
         }
     }
 
@@ -217,7 +243,8 @@ internal object AudioBridge {
                         tr?.flush()
                         playing = false
                     }
-                    poll(fd, OsConstants.POLLIN, 200)
+                    // Paused: nothing to time, sleep until sound or stop.
+                    poll(fd, OsConstants.POLLIN, if (playing) 200 else -1)
                     continue
                 }
                 lastData = now
@@ -304,7 +331,7 @@ internal object AudioBridge {
                 // full until something records from the source.
                 @Suppress("ControlFlowWithEmptyBody")
                 while (writeAll(fd, ZEROS, ZEROS.size)) {}
-                if (!poll(fd, OsConstants.POLLOUT, 200)) continue
+                if (!poll(fd, OsConstants.POLLOUT, -1)) continue
                 capture(context, fd, chunk)
             }
         } catch (t: Throwable) {

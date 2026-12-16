@@ -9,6 +9,7 @@ Status, 2026-12-10: release 3 (sharing with all apps) built, not yet checked on 
 | Where | What |
 |---|---|
 | `deps/ZeroTierOne` | ZeroTierOne 1.16.2, pinned in `deps/deps.list`. Only the core (`node/`, `osdep/OSUtils`) is compiled. |
+| `zerotier/src/stubs/prometheus/save_to_file.h` | Stand-in for the core's metrics-file writer, first on the include path. The original's global instance (`node/Metrics.cpp`) starts a thread when the library loads that wakes every 10 ms for the life of the app, ZeroTier in use or not. |
 | `zerotier/src/shim.cpp` | Flat C API over the core: plain structs instead of `sockaddr_storage` and `ZT_VirtualNetworkConfig`, so Rust never depends on their layout (`shim_layout` test checks the one struct it mirrors). |
 | `zerotier/src/node.rs` | The driver thread: the node, two UDP sockets (IPv4/IPv6 on a random saved port; the ZeroTier app owns 9993), the tunnel fd, state files, a JSON status snapshot, and the phone's own addresses told to the core every minute (`ZT_Node_addLocalInterfaceAddress`) so peers on the same Wi-Fi connect directly. Commands arrive over a channel woken by an eventfd; every core call and callback happens on this thread. |
 | `zerotier/src/bridge.rs` | Tunnel IP packets to and from ZeroTier Ethernet frames: network picked by source address (else longest route), next hop by managed route, MACs learned with ARP (requests answered for TAWC's addresses, packets queued while asking). IPv4 only; IPv6 is dropped. Pure logic, host-tested. |

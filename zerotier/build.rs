@@ -48,6 +48,8 @@ fn main() {
         .flag_if_supported("-Wno-deprecated")
         .include(zt.join("include"))
         .include(zt.join("node"))
+        // First, so its save_to_file.h (no polling thread) wins.
+        .include(manifest.join("src/stubs"))
         .include(prom.join("core/include"))
         .include(prom.join("simpleapi/include"))
         .flag(format!("-isystem{}", zt.join("ext").display()))
@@ -62,6 +64,7 @@ fn main() {
     build.compile("ztcore");
 
     println!("cargo:rerun-if-changed=src/shim.cpp");
+    println!("cargo:rerun-if-changed=src/stubs/prometheus/save_to_file.h");
     println!("cargo:rerun-if-changed=../deps/ZeroTierOne/objects.mk");
     println!("cargo:rerun-if-changed=../deps/ZeroTierOne/node");
     println!("cargo:rerun-if-changed=../deps/ZeroTierOne/include");

@@ -55,7 +55,8 @@ internal object SessionBus {
     private const val WAIT_MS = 4_000L
     /** How long the bus gets to come up at all. */
     private const val CONNECT_TIMEOUT_MS = 10_000L
-    private const val IDLE_CHECK_MS = 10_000L
+    /** Each check walks /proc (about 0.1 s of CPU), so not often. */
+    private const val IDLE_CHECK_MS = 60_000L
     /** A program may still be starting right after [ensure]. */
     private const val MIN_AGE_MS = 20_000L
 
