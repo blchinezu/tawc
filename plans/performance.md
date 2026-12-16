@@ -570,19 +570,19 @@ What they say:
 
 The user judged 1.19.9 stable on 2026-12-15: the working tree is committed on `phone` (ad77204e) and the queue is started.
 
-First, before the numbered items: merge upstream main, with a before/after comparison of performance (user: "do a before and after comparison to see how/if it affects performance. so we know where we're at."). The merge is on branch `phone-upstream-merge`; `phone` stays at 1.19.9 until the numbers are in. See "Upstream merge" below.
+First, before the numbered items: merge upstream main, with a before/after comparison of performance (user: "do a before and after comparison to see how/if it affects performance. so we know where we're at."). The merge is on branch `phone-upstream-merge`, and since the interleaved rerun of 2026-12-16 `phone` points at it too (old tip ad77204e). See "Upstream merge" below.
 
 Fix attempts, in this order:
 
-1. Firefox stalls at the splash when ZeroTier has to connect first (issues/firefox-splash-stall-with-zerotier.md).
-2. Split-screen and pop-up windows freeze when not focused (issues/multi-window-unfocused-host-not-live.md).
-3. Chromium draws in software (issues/chromium-gpu-process-gl-init-fails.md, plans/libhybris-surfaceless.md).
+1. Firefox stalls at the splash when ZeroTier has to connect first (issues/firefox-splash-stall-with-zerotier.md). Parked on 2026-12-16 (user: "later"): it needs a ZeroTier network linked on the tablet's distro, or three facts from the phone (the splash log after 20 s, whether Remote access answers during the stall, whether "Start fullscreen" is on).
+2. Split-screen and pop-up windows freeze when not focused (issues/multi-window-unfocused-host-not-live.md). Fixed in build 1.20.3 on 2026-12-16 (commit c4d04a5f): on the tablet the unfocused half went from 0 to 603 frames in 10 s, the first tap on it is no longer lost, and a single fullscreen window measures the same as before. Waiting for the user to confirm on the phone, pop-up view included.
+3. Chromium draws in software (issues/chromium-gpu-process-gl-init-fails.md, plans/libhybris-surfaceless.md). Tried on 2026-12-16 with `--in-process-gpu`: it scrolls at 98% on-time instead of 34%, but Chromium then burns CPU at idle and when hidden, so it is not kept; see "Queue item 3" at the end.
 
 Further investigation, after those:
 
-4. Files scrolls slowly: look for a lever on the GTK or Android side through TAWC (issues/files-gtk4-list-scrolling-slow.md).
+4. Files scrolls slowly: look for a lever on the GTK or Android side through TAWC (issues/files-gtk4-list-scrolling-slow.md). Done on 2026-12-16: a frame callback sent early to a client that is behind gives Files 27% more frames at the same CPU (build 1.21.0, commit 2c66f9e8); nothing else found on TAWC's side. See "Queue item 4" at the end.
 
-5. A still Firefox page in front costs 310 to 400 mW more than Android's home at the same refresh rate ("Power readings" above); find what draws it.
+5. A still Firefox page in front costs 310 to 400 mW more than Android's home at the same refresh rate ("Power readings" above); find what draws it. Done 2026-12-16: not a TAWC cost. A still page causes no drawing and no CPU load, and on battery the same engine as a native Android app (Klar) costs the same within the spread (+26 mW static, +47 mW YouTube results); Android's home is just the cheapest screen. Three idle wakeup sources in the app were found and removed on the way (1.21.2, commit f9b6b574). See "Queue item 5" at the end.
 
 Postponed, kept as issues: issues/keyboard-up-window-fractional-stretch.md, issues/zen-first-window-not-full-width.md.
 
@@ -612,3 +612,78 @@ Same tablet, same evening, plugged in; tools `tmp/cmp/mergecmp.sh`, `tcost.sh`, 
 | 300 x `echo x \| cat` (s) | 1.80 to 1.98 | 1.76 to 1.79 |
 
 Reading: flings, Files, file calls, process starts and pipes are equal or better (open + read + close about 12% faster, from upstream's narrower `fcntl` trap). Launch (about 40 ms cold, perhaps 100 ms warm) and video CPU (about 4%) look a little worse but sit at the edge of the spread: the same build gives 260 to 278 on video, and the runs were not interleaved (TAWC's own process, which tawcroot does not touch, also reads 3 points higher, which points at the tablet's state rather than the merge). The handler sets differ only by fork-like `clone`, SysV IPC, the masked waits with a non-NULL mask and fewer `fcntl` traps; blocking socket sends and accepts take the longer handoff path (two traps). Open: an interleaved run (`tmp/cmp/ab.sh ROUNDS`: per leg install, two warm launches, socket costs with `sockbench.sh`, one video sample, battery temperature) to settle launch and video.
+
+### Interleaved rerun (2026-12-16)
+
+`tmp/cmp/ab.sh 3` (log `tmp/cmp/ab.log`): 1.19.9 and 1.20.0 installed in turn, three rounds, each leg two warm launches, the socket benchmark and one 45 s video sample. Battery temperature rose from 24.3 to 26.9 °C across the run, the same for both builds. A first attempt was spoiled by the screen timeout (`tmp/cmp/ab-spoiled.log`); unattended runs need `screen_off_timeout` raised first.
+
+| Measure | 1.19.9 | 1.20.0 merged |
+|---|---|---|
+| Firefox warm launch to first paint (ms, 6 each) | 1583 to 1772, median 1679 | 1597 to 1805, median 1675 |
+| 720p video, Linux side (% of a core) | 279, 291, 274 | 277, 277, 279 |
+| Same, TAWC process (% of a core) | 56.8, 62.1, 57.6 | 57.9, 56.9, 58.2 |
+| Blocking `send` on a socket pair (µs, 9 each) | 13.5 to 17.8, median 16.2 | 19.3 to 30.3, median 24.9 |
+| `MSG_DONTWAIT` `send` (µs) | 15.6 to 23.1, median 16.8 | 16.9 to 23.9, median 18.3 |
+| TCP loopback connect + accept + close pair (µs) | 241 to 283, median 256 | 245 to 280, median 258 |
+
+Reading: the launch and video differences of the first comparison were noise; interleaved, the two builds are equal. The one real cost is a blocking socket send, about 8 µs (50%) slower per call: it now takes upstream's two-trap handoff so that a signal can interrupt it. Non-blocking sends and accepts are unchanged, and the video run, which is socket-heavy, shows no difference, so nothing a user would notice. The merge is settled as performance-neutral.
+
+## Queue item 3: Chromium on the GPU (2026-12-16). Works, not kept.
+
+Full write-up and the parked libhybris patch: issues/chromium-gpu-process-gl-init-fails.md ("Option 2"), issues/chromium-in-process-gpu-libhybris.patch.
+
+- Assumption: Chromium can draw through the GPU if GL runs in the browser process (`--in-process-gpu`). Confirmed, after four libhybris changes (platform extension strings, three functions missing from the `eglGetProcAddress` table, the GBM platform name Chromium always uses, frame timing from `wp_presentation`).
+- Gain on the 42 flings: 3,569 frames with 34% on the next refresh in software; 6,336 to 6,525 frames with 98% on the next refresh on the GPU, at the same CPU (92 to 95% of a core against 89%).
+- Cost that sinks it: Chromium's compositor redraws every hidden helper window 60 times a second on this path (21% of a core on a static page against 4 to 5%, 52% after a scrolling session), and a hidden window with an animation runs flat out (171% of a core against 7%). Both are in Chromium's code for this path, with no switch. Not kept; nothing of it is in the launcher or the fork.
+- Kept: a libhybris crash fix found on the way (a window destroyed right after its first use of a new buffer could abort the app: `Assertion 'it != fronted.end()' failed`). Committed in the fork (tag `tawc-16-Dec-2026-0`, pin bumped in 22d7143f).
+
+## Queue item 4: Files scrolling (2026-12-16). Early frame callback for a late client: kept as trial 1.21.0.
+
+Issue: issues/files-gtk4-list-scrolling-slow.md. Code: `compositor/src/late_callback.rs` (notes/rendering.md, "Frame clock"). Build `tmp/apk/tawc-v1.21.0-late-callback-v8.apk` (1.20.4 plus this), commit 2c66f9e8. Switch for comparisons: `touch /usr/share/tawc/late-callback.off` in the guest.
+
+- Assumption (left open in round four): Files' frame takes about 10 ms, misses the refresh by 1 to 2 ms, and then waits for the next tick's frame callback before it may start the next frame, so it settles on every second refresh. Sending the callback at once when a window's commit asks for one more than a refresh after its last callback removes that wait. Confirmed.
+- Napkin math: 10 ms of work plus 6 ms of waiting is 16 ms per frame; without the wait about 10 ms, so up to 60% more frames while a fling runs, less over a replay with pauses and heavy frames.
+- Files, 20 s fling replay over `/usr/bin`, same build, switch flipped between runs, three pairs: 806 / 862 / 869 frames off, 1,048 / 1,122 / 1,054 on (+27%). Frames on screen the refresh after the previous one: 308 / 362 / 338 off, 585 / 668 / 608 on. Files' main thread: 44.2 / 45.3 / 41.9% of a core off, 47.5 / 43.3 / 45.7% on. TAWC's render thread 8.4% against 10.2%. CPU clocks unchanged (1.10 / 1.03 / 1.07 GHz means).
+- Per frame, from a `WAYLAND_DEBUG` trace of Files (two runs each): commit to next callback p50 5.8 ms off, 0.6 to 0.8 ms on (mean 6.0 against 2.4); commit to commit p50 16.2 ms off, 10.3 to 11.0 ms on. Callback to commit (Files' own work) is the same in both: p50 about 10 ms, p90 24 to 28 ms, with about a quarter of the frames over 16.7 ms.
+- Firefox, 42 flings on the Wikipedia article, two pairs: 11,347 / 11,126 frames off, 10,979 / 11,209 on; the early callback fired 0 times. Unaffected.
+- Chromium (software), same flings, two pairs: 3,567 / 3,867 off, 3,680 / 3,715 on; fired about 2,700 times per run, same CPU. Neutral: its limit is its own software drawing.
+- GTK side, one cheap check: `GTK_A11Y=none` for Files, three pairs: 978 / 1,019 / 999 plain, 1,060 / 996 / 1,033 without. Inside the spread; the guest has no AT-SPI installed and already sets `NO_AT_BRIDGE=1`. Not kept.
+- Not retried: the CPU clock (round four: no unprivileged lever on this tablet). It still sits at the touch-boost floor with the early callback on.
+
+Reading: the part of a Files frame that was TAWC's (the wait for the tick) is gone. The rest is GTK 4 / Nautilus measuring and restyling recycled rows on a core held at 1.1 GHz, outside this project.
+
+## Queue item 5: the still page (2026-12-16). Not a TAWC cost: a native Android browser costs the same. Idle wakeups removed on the way (1.21.2).
+
+Scripts: `tmp/cmp/still.sh` (SurfaceFlinger frames, TAWC ticks, CPU by thread system wide), `tmp/cmp/wakes.sh` (wakeups and CPU per thread of the app and every guest process), `tmp/cmp/pwstill.sh` and `tmp/cmp/pwctl.sh` (the unplugged power runs), `tmp/cmp/pwidle.sh` (idle power, 1.21.0 against 1.21.2). Build `tmp/apk/tawc-v1.21.2-idle-wakeups-v8.apk` (1.21.0 plus the three fixes below), commit f9b6b574.
+
+- Assumption from the power readings: with a still page in front something keeps running (TAWC's vsync tick and frame callbacks, Firefox waking for them, SurfaceFlinger composing). Refuted. 30 s with nothing touched, tablet on its charger: a static page in Firefox gives 0 TAWC ticks, 0 frames drawn, 1 SurfaceFlinger frame, and 12.8% of one core for the whole system; Android's home in front gives 1 frame and 11.9%. The YouTube results page used for the power reading gives 156 ticks in 35 s (all skipped as unchanged), 2 SurfaceFlinger frames and 25.7%, the extra being the page's own scripts (Firefox content process 9.1%, timer thread 2.1%).
+- Napkin math: 14% of one core at 1.1 GHz is some tens of mW, not 310 to 400. And the old readings show the same gap at 60 Hz (313 mW) as at 120 Hz (339 mW), which fits something that does not scale with frames.
+- What is left: what the screen shows (web page against the dark home screen; panel type not confirmed from the device), the order and temperature of the old readings (home and still page were not interleaved), or a fixed cost of TAWC's window being in front. `tmp/cmp/pwstill.sh` interleaves Android home, TAWC's own home screen, a white page, a black page and the YouTube results page at fixed brightness; it needs the tablet unplugged.
+- A power reading on the charger does not work: `usb/current_now_port1` times `voltage_now_port1` looked plausible (1.6 to 1.9 W) but did not move between brightness 20 and 230, so its numbers were thrown away.
+- Found on the way, version-independent: TAWC's own process woke 110 times a second and used 4.0% of a core with everything idle and Android's home in front, for as long as a Linux session was alive. Sources (scheduler trace with `atrace sched`, stack with `simpleperf` on a build made profileable for the purpose): a metrics-file thread inside the ZeroTier core that polls every 10 ms from library load (93 wakeups a second, 1.1%), the two audio bridge threads polling every 200 ms to see a stop flag (5 a second and 0.4 to 0.5% each), and the session bus thread walking `/proc` every 10 s (1.1%).
+- Fixes: a thread-free stand-in for the core's `save_to_file.h` (`zerotier/src/stubs/`), an untimed poll with a wake pipe in `AudioBridge`, the bus idle check every 60 s instead of 10. Measured with `tmp/cmp/wakes.sh` (its rates run about 1.7 times high because its two snapshots are slow; same scale before and after): app 195 wakeups a second and 7.1% of a core before, 8 and 1.1% after; what is left is the compositor's 250 ms housekeeping timer. Checked on the tablet: the ZeroTier node test passes in the build container; a silent clip plays twice with the output thread asleep in between, a 3 s recording starts and stops the input thread, and quitting Firefox ends both threads within 10 s and a relaunch brings them back.
+- Unplugged run 1 (2026-12-16, `tmp/cmp/pwstill.sh`, build 1.21.2, brightness 91, 60 s per screen, three interleaved rounds, a Linux session with Firefox alive throughout), mW:
+
+| Screen in front | Round 1 | Round 2 | Round 3 | Mean over Android home |
+|---|---|---|---|---|
+| Android home | 1,633 | 1,431 | 1,421 | |
+| TAWC's own home screen | 1,704 | 1,512 | 1,548 | +93 |
+| Firefox, white page | 1,784 | 1,607 | 1,620 | +175 |
+| Firefox, black page | 1,685 | 1,660 | 1,717 | +192 |
+| Firefox, YouTube results | 1,859 | 1,944 | 1,783 | +367 |
+
+- Reading of run 1: the gap is real and reproduces interleaved (the YouTube results page is the old 310 to 400 mW reading). It is not screen content: white and black cost the same at this brightness. It comes in three steps: TAWC's own Android screen over the launcher (+93), a Linux window with a still page over that (about +80), the YouTube page's own scripts over a static page (about +190). Round 1 started right after unplugging at 100% and is noisier (sd up to 330 mW per sample against about 120 later). SurfaceFlinger runs the panel at 120 Hz in both cases and composes every layer on the display hardware in both; the one difference in its layer list is the wallpaper, which the launcher case composes by GPU.
+- Assumption after run 1: the gap is TAWC's. Control run (`tmp/cmp/pwctl.sh`, same conditions, three interleaved rounds): an ordinary Android app (Settings) and the Android Firefox already on the tablet (Klar, same engine) on the same two URLs (`https://example.org/` as the static page; Klar gets YouTube's mobile layout, Firefox in TAWC the desktop one), mW:
+
+| Screen in front | Round 1 | Round 2 | Round 3 | Mean over Android home |
+|---|---|---|---|---|
+| Android home | 1,550 | 1,488 | 1,493 | |
+| Android Settings | 1,718 | 1,714 | 1,701 | +201 |
+| TAWC's own home screen | 1,620 | 1,593 | 1,592 | +91 |
+| Klar (Android), static page | 1,674 | 1,637 | 1,611 | +130 |
+| Firefox in TAWC, static page | 1,657 | 1,629 | 1,714 | +156 |
+| Klar (Android), YouTube results | 1,847 | 1,763 | 1,787 | +289 |
+| Firefox in TAWC, YouTube results | 1,825 | 1,849 | 1,863 | +335 |
+
+- Result: refuted. Android's home screen is simply the cheapest screen on this tablet; every app costs 90 to 200 mW more, and the YouTube results page costs about 300 mW more in a native Android browser too. Firefox in TAWC against the same engine as an Android app: +26 mW on a static page and +47 mW on the YouTube page, both inside the spread between rounds (up to 85 mW for the same screen). The 310 to 400 mW was a comparison against the wrong baseline, not a cost of TAWC. Nothing to fix; item 5 closed.
+- Expected gain: small while the screen is on (a few tens of mW at most out of 1.5 W). Measured unplugged (`tmp/cmp/pwidle.sh`: 1.21.0 against 1.21.2 installed in turn, order A B B A, Firefox alive on a blank page): Android home in front, 120 s each: 1,465 and 1,521 mW before, 1,471 and 1,498 after. Screen off, 180 s each: 99 and 97 mW before, 105 and 122 after (noisy: the tablet sleeps for part of the time and the sampler with it). No power gain that this method can show in either case; what the fixes remove is the 6% of a core, which is below the spread of the readings (about 50 mW). Kept as tidiness, not as a battery win.
