@@ -164,10 +164,11 @@ impl TawcState {
             Some(old) => self.desktop.reassign_host(old, launch_host),
             None => self.desktop.assign_surface_to_host(root.clone(), launch_host.clone()),
         }
-        let foreground = self.desktop.foreground_host() == Some(launch_host);
+        let focused = self.desktop.foreground_host() == Some(launch_host);
+        let shown = self.desktop.host_shown(&self.hosts, launch_host);
         for toplevel in self.wayland_toplevels_for_host(launch_host) {
             if self.configure_toplevel_for_host(&toplevel, launch_host).is_some() {
-                crate::event_loop::set_toplevel_activated(&toplevel, foreground);
+                crate::event_loop::set_toplevel_host_state(&toplevel, focused, shown);
                 toplevel.send_pending_configure();
             }
             if toplevel.wl_surface() == root {

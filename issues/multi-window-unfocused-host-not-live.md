@@ -1,9 +1,12 @@
 # Unfocused split-screen windows don't update
 
-In split screen or pop-up view, a TAWC window that is visible but not focused is treated like a backgrounded one: its toplevels are configured Suspended and un-Activated, it gets no frame callbacks, and the frame tick only renders the focused host (`DesktopRegistry::visible_host_id` is the focused host). `render_changed_host` draws it once on every surface create/resize, so it shows its last frame instead of black, but it stays frozen until tapped: video playback and page loads in the unfocused half don't show.
+Reported on Galaxy S23 Ultra (One UI 8.5, Android 16) with Debian's Firefox, 2026-12-06: in split screen or pop-up view, a TAWC window that is visible but not focused stayed frozen until tapped.
 
-Reported on Galaxy S23 Ultra (One UI 8.5, Android 16) with Debian's Firefox, 2026-12-06, together with the black-window-on-resize bug that `render_changed_host` and the `isChangingConfigurations` check in `CompositorActivity.onDestroy` fix (notes/multi-activity.md "Resizes and Activity recreation").
+Fixed in trial build 1.20.3 (2026-12-16), waiting for confirmation on the phone, in particular in pop-up view, which the tablet test did not cover. Delete this file once confirmed. Design: notes/multi-activity.md ("Focus, visibility and suspend").
 
-## Fix shape
+Measured on the Lenovo Tab P11 Pro Gen 2 (split screen set up with `dumpsys activity service SystemUIService WMShell splitscreen moveToSideStage <taskId> 1`, Firefox playing a 60 fps video in one half):
 
-Track visibility separately from focus. A host with an EGL surface is visible (a SurfaceView's surface exists only while its window is shown). Visible hosts render and get frame callbacks; focus only drives `Activated`, keyboard and text input; `Suspended` follows "no surface". The focused-host projection has ~27 call sites (input picking, output mapping, presentation feedback, launch first frame), and each needs a decision. The single `wl_output` would be mapped into every visible host's `Space` (smithay keeps output state per space).
+- Unfocused half, Android Settings focused: 0 frames in 10 s before, 603 after.
+- Unfocused half, another TAWC window (Files) focused: 607 frames in 10 s.
+- First tap on the unfocused half: lost before (it only moved focus), delivered after (4 of 4).
+- Keyboard and typing in the split half work; Home, screen off and return release and rebind the surface with no render error; one fullscreen window measures the same as before (launch, video CPU).

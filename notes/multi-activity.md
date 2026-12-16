@@ -125,11 +125,7 @@ hosts: HashMap<ActivityId, OutputHost>,
 desktop: DesktopRegistry,
 ```
 
-The desktop registry owns surface -> host assignment and persistent per-host
-`Space<Window>` projections. The render loop renders only the foreground host's
-projection. Background hosts retain their window assignments but have no output
-mapped into their space, receive no frame callbacks, and do not trigger hidden
-texture imports.
+The desktop registry owns surface -> host assignment and persistent per-host `Space<Window>` projections. The render loop renders the hosts Android shows ("Focus, visibility and suspend" below). Hidden hosts retain their window assignments but have no output mapped into their space, receive no frame callbacks, and do not trigger hidden texture imports.
 
 ### Rust: the policy lives in `XdgShellHandler::new_toplevel`
 
@@ -337,6 +333,8 @@ external displays, we move to one wl_output per OutputHost.
   isn't needed to make windowing work.
 
 ## Backgrounded hosts: tell the client to stop rendering
+
+(Original design. As built, `Suspended` and rendering follow visibility, not focus: see "Focus, visibility and suspend" under "As built".)
 
 When a host is not in the foreground (Android `onWindowFocusChanged(false)`,
 or `surfaceDestroyed` while Activity still alive but stopped, or
@@ -648,29 +646,26 @@ makes a per-host `EGLSurface` later, when an Activity's
 `OutputHost::Drop` releases the `ANativeWindow` reference acquired by
 `ANativeWindow_fromSurface`.
 
-### Foreground / suspend semantics
+### Focus, visibility and suspend
 
-`OutputHost.foreground: bool` is the single source of truth.
-`set_host_foreground` walks toplevels assigned to the host and sets /
-unsets `XdgState::Activated` + `XdgState::Suspended` in their pending
-state, then `send_configure`. Smithay short-circuits no-op configures,
-so toggling is cheap and idempotent.
+Two separate facts per host (`DesktopRegistry`):
 
-Render loop draws only the foreground host's assigned windows to that host's
-EGL surface. The foreground `Space<Window>` drives output enter/leave, frame
-callbacks, and input hit-testing; when Android has not reported a foreground
-host, there is no visible desktop projection. Frame callbacks are sent through
-Smithay `Window::send_frame` for windows mapped in that foreground space.
-Backgrounded clients stop producing frames as soon as Smithay-aware
-clients (GTK4, recent Firefox, Qt6) honour `Suspended`; legacy clients
-see only cleared `Activated` and behave as if minimised. Commits from
-backgrounded surfaces can still mark the compositor dirty, but Smithay
-only imports textures for windows when the foreground desktop render
-path asks for render elements.
+- **Focused**: the Activity's window has Android focus (`foreground_host`, from `FocusChanged`). At most one host. Drives `Activated`, keyboard and text input, the pointer and cursor, hardware keys, Back, and the advertised output size.
+- **Shown** (`host_shown`): Android shows the window, which is "the host has a Surface, or it is focused". A SurfaceView's Surface exists only while its window is visible, so `Register` and `SurfaceDestroyed` are the visibility signal. Several hosts can be shown at once: split screen, pop-up view, or a window under the notification shade.
+
+Shown hosts render, get frame callbacks and presentation feedback, and have the `wl_output` mapped into their `Space<Window>` (output enter/leave). `Suspended` is set only on hosts that are not shown. So a window in the unfocused half of a split screen loses `Activated` and keeps drawing; a window whose Activity is stopped (Home, another task on top, screen off) is `Suspended` once its Surface is destroyed, a moment after it loses focus.
+
+`sync_host_toplevel_states` sets both states on a host's toplevels and calls `send_pending_configure` (a no-op when nothing changed). `Register` only clears `Suspended`, in the configure that carries the size, and leaves `Activated` to `FocusChanged`, so a launching window still gets a single first configure.
+
+Touch is hit-tested on any shown host (`surface_at`), because the touch that makes Android move focus to a window arrives before its `FocusChanged`; while another host is focused such a touch leaves keyboard focus alone, and `FocusChanged` moves it. Mouse events, hardware keys and Back stay with the focused host.
+
+`surfaceDestroyed` blocks Android's main thread until the event loop has dropped the host's EGL surface (`SurfaceEvent::SurfaceDestroyed { done }`, at most 500 ms): an unfocused host renders right up to that point, and Android frees the Surface when the callback returns. Without the wait the last frame fails with `EGL_BAD_NATIVE_WINDOW`.
+
+The frame tick (`render_shown_hosts`) renders every shown host when the compositor is dirty; `render_frame` keeps the frame of a host whose picture did not change, so a second shown host costs its damage check only. `needs_render` stays global. Commits from hidden surfaces can still mark the compositor dirty, but Smithay only imports textures when a shown host's render asks for render elements. Legacy clients (xdg-shell below v6) never see `Suspended`; a hidden host's clients stop drawing because their frame callbacks stop.
 
 ### Resizes and Activity recreation
 
-Split screen and pop-up view resize a `CompositorActivity` while another window usually has focus (the recents screen, the other half). `Register` and `SurfaceChanged` therefore render the host whose surface changed even when it is not the foreground host (`render_changed_host`): one frame of its windows' current buffers, placed for the new size, so a resized SurfaceView never stays black. Until it gains focus the host stays Suspended and gets no frame callbacks, so an unfocused split-screen window shows that frame and does not update ([issue](../issues/multi-window-unfocused-host-not-live.md)).
+Split screen and pop-up view resize a `CompositorActivity` while another window usually has focus (the recents screen, the other half). `Register` and `SurfaceChanged` therefore render the host whose surface changed right away, without waiting for a tick (`render_changed_host`), so a resized SurfaceView never stays black.
 
 `configChanges` includes `smallestScreenSize|screenLayout` so multi-window resizes don't recreate the Activity. Other configuration changes still do (dark mode, density, locale, hardware keyboard). `onDestroy` with `isChangingConfigurations` skips `nativeOnActivityDestroyed`, IME state clearing and `removeWindow`: reporting the Activity as destroyed would send `xdg_toplevel.close` and drop the host. The new instance gets the same `activityId` from the same Intent and rebinds the retained host from `surfaceCreated` (`Register` on an existing host).
 

@@ -145,6 +145,9 @@ pub(crate) fn stop_if_unpinned() -> bool {
 
 /// Longest a start or stop waits for a previous run to finish tearing down.
 const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long `surfaceDestroyed` waits for the event loop, on Android's
+/// main thread.
+const SURFACE_DROP_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Block until the compositor thread is fully gone. False on timeout.
 fn wait_for_idle<'a>(
@@ -522,7 +525,11 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnActivit
 ) {
     let activity_id = jstring_to_id(&mut env, activity_id);
     info!("nativeOnActivitySurfaceDestroyed({})", activity_id);
-    host::send_surface_event(SurfaceEvent::SurfaceDestroyed { activity_id });
+    let (done, dropped) = mpsc::channel();
+    if host::send_surface_event(SurfaceEvent::SurfaceDestroyed { activity_id, done }) {
+        // Until the event loop has let go of the Surface (a tick at most).
+        let _ = dropped.recv_timeout(SURFACE_DROP_TIMEOUT);
+    }
 }
 
 #[unsafe(no_mangle)]

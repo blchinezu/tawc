@@ -40,7 +40,7 @@ use smithay::utils::{Buffer as BufferCoord, Physical, Rectangle, Scale, Size, Tr
 use crate::compositor::TawcState;
 use crate::egl_android::AndroidNativeSurface;
 use crate::gl_import::AhbTextureImporter;
-use crate::host::OutputHost;
+use crate::host::{ActivityId, OutputHost};
 use crate::placement::Layout;
 use crate::scale::OutputScale;
 use crate::wlegl::{wlegl_buffer_data, BufferOrigin};
@@ -783,39 +783,39 @@ pub fn render_frame(
 // Frame callbacks
 // ---------------------------------------------------------------------------
 
-/// Send frame-done callbacks for windows Smithay currently considers mapped
-/// on TAWC's desktop output. Android host foreground/background transitions
-/// update the visible desktop projection; Smithay owns the popup/subsurface traversal.
-/// `time` is the vsync timestamp (`CLOCK_MONOTONIC`).
+/// Send frame-done callbacks for the windows of every host Android shows
+/// (`DesktopRegistry::host_shown`); Smithay owns the popup/subsurface
+/// traversal. `time` is the vsync timestamp (`CLOCK_MONOTONIC`).
 pub fn send_frame_callbacks(state: &TawcState, time: Duration) {
     let output = &state.output;
 
-    let Some(visible_space) = state.desktop.visible_space(&state.hosts) else {
-        return;
-    };
-
-    for window in visible_space.elements() {
-        window.send_frame(
-            output,
-            time,
-            None,
-            |_: &WlSurface, _: &smithay::wayland::compositor::SurfaceData| {
-                Some(output.clone())
-            },
-        );
+    for host_id in state.desktop.shown_host_ids(&state.hosts) {
+        let Some(space) = state.desktop.host_space(&host_id) else {
+            continue;
+        };
+        for window in space.elements() {
+            window.send_frame(
+                output,
+                time,
+                None,
+                |_: &WlSurface, _: &smithay::wayland::compositor::SurfaceData| {
+                    Some(output.clone())
+                },
+            );
+        }
     }
 }
 
-/// Answer `wp_presentation` feedback for the frame just swapped on the
-/// visible host. `time` is the vsync the frame was rendered on, an
+/// Answer `wp_presentation` feedback for the frame just swapped on
+/// `host_id`. `time` is the vsync the frame was rendered on, an
 /// approximation of when it reaches the panel.
-pub fn report_presentation_feedback(state: &TawcState, time: Duration) {
+pub fn report_presentation_feedback(state: &TawcState, host_id: &ActivityId, time: Duration) {
     let output = &state.output;
-    let Some(visible_space) = state.desktop.visible_space(&state.hosts) else {
+    let Some(space) = state.desktop.host_space(host_id) else {
         return;
     };
     let mut feedback = OutputPresentationFeedback::new(output);
-    for window in visible_space.elements() {
+    for window in space.elements() {
         window.take_presentation_feedback(
             &mut feedback,
             |_, _| Some(output.clone()),

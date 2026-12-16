@@ -71,11 +71,31 @@ impl DesktopRegistry {
         }
     }
 
+    /// The host with Android window focus: the one input goes to.
     pub fn visible_host_id(&self, hosts: &HashMap<ActivityId, OutputHost>) -> Option<ActivityId> {
         self.foreground_host
             .as_ref()
             .filter(|host_id| hosts.contains_key(*host_id))
             .cloned()
+    }
+
+    /// Android shows this host: it has focus, or its window is on screen
+    /// without it (split screen, pop-up view, under the notification
+    /// shade). Shown hosts render and get frame callbacks.
+    pub fn host_shown(&self, hosts: &HashMap<ActivityId, OutputHost>, host_id: &ActivityId) -> bool {
+        hosts
+            .get(host_id)
+            .is_some_and(|host| host.has_surface() || self.foreground_host.as_ref() == Some(host_id))
+    }
+
+    /// Every shown host, the focused one first.
+    pub fn shown_host_ids(&self, hosts: &HashMap<ActivityId, OutputHost>) -> Vec<ActivityId> {
+        let focused = self.visible_host_id(hosts);
+        let others = hosts
+            .iter()
+            .filter(|(id, host)| host.has_surface() && focused.as_ref() != Some(*id))
+            .map(|(id, _)| id.clone());
+        focused.iter().cloned().chain(others).collect()
     }
 
     pub fn assign_wayland_toplevel(
@@ -204,11 +224,6 @@ impl DesktopRegistry {
         self.windows.values()
     }
 
-    pub fn visible_space(&self, hosts: &HashMap<ActivityId, OutputHost>) -> Option<&Space<Window>> {
-        let host_id = self.visible_host_id(hosts)?;
-        self.host_spaces.get(&host_id)
-    }
-
     pub fn host_space(&self, host_id: &ActivityId) -> Option<&Space<Window>> {
         self.host_spaces.get(host_id)
     }
@@ -263,10 +278,10 @@ impl DesktopRegistry {
     pub fn sync_hosts(&mut self, hosts: &HashMap<ActivityId, OutputHost>, output: &Output) {
         let mut assigned_hosts = HashSet::new();
         assigned_hosts.extend(self.surface_to_host.values().cloned());
-        let visible_host = self.visible_host_id(hosts);
+        let shown_hosts = self.shown_host_ids(hosts);
         for host_id in hosts.keys().chain(assigned_hosts.iter()) {
             let space = self.host_spaces.entry(host_id.clone()).or_default();
-            if visible_host.as_ref() == Some(host_id) {
+            if shown_hosts.contains(host_id) {
                 space.map_output(output, (0, 0));
             } else {
                 space.unmap_output(output);

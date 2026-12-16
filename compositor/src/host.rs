@@ -48,13 +48,11 @@ pub struct OutputHost {
     /// (= physical_size / output_scale, rounded to logical pixels).
     pub logical_size: (i32, i32),
 
-    /// True iff Android currently shows this Activity in the foreground.
-    /// Drives `Activated`/`Suspended` configure events on assigned
-    /// toplevels and Smithay `Space<Window>` visibility so backgrounded
-    /// clients stop drawing. Updated by
-    /// `SurfaceEvent::FocusChanged`. Defaults to `false` — the FocusChanged
-    /// event arrives within ms of `Register` and flips it on for hosts
-    /// Android has actually given focus.
+    /// True iff this Activity's window has Android focus: mirrored into
+    /// `Activated` on assigned toplevels. Updated on
+    /// `SurfaceEvent::FocusChanged`, which arrives within ms of
+    /// `Register`. Whether the host renders is a separate question
+    /// (`DesktopRegistry::host_shown`).
     pub foreground: bool,
 
     /// Whether this Android Activity is in immersive fullscreen. This is
@@ -94,6 +92,12 @@ impl OutputHost {
 
     pub fn native_window(&self) -> *mut c_void {
         self.native_window
+    }
+
+    /// Android is showing this Activity's window: a SurfaceView's Surface
+    /// exists only while its window is visible.
+    pub fn has_surface(&self) -> bool {
+        !self.native_window.is_null()
     }
 
     /// Replace the Surface (e.g. after `surfaceDestroyed` →
@@ -173,8 +177,11 @@ pub enum SurfaceEvent {
         height: i32,
     },
     /// `surfaceDestroyed`. Drop the EGLSurface and ANativeWindow but keep
-    /// the host record alive (Activity still exists, may rebind).
-    SurfaceDestroyed { activity_id: ActivityId },
+    /// the host record alive (Activity still exists, may rebind). `done`
+    /// is answered once nothing can render to the Surface any more: an
+    /// unfocused host renders until then, and Android frees the Surface
+    /// when the callback returns.
+    SurfaceDestroyed { activity_id: ActivityId, done: mpsc::Sender<()> },
     /// Activity `onDestroy`. Remove the host record entirely. Toplevels
     /// assigned to this host become orphaned (handled by the policy layer
     /// in later phases — for phase 0/1 this is single-Activity so the

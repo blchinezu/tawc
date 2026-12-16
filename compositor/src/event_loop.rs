@@ -72,18 +72,20 @@ impl Hit {
     }
 }
 
-/// Hit-test the visible host's window stack at a screen (host logical)
-/// point, through each window's placement. Shared by touch and pointer: both
-/// honour the visible-host guard and `WindowSurfaceType::ALL`, which
-/// respects `wl_surface.set_input_region` (Firefox/WebRender attaches
-/// render-only children with an empty region). The scrim under a dialog
-/// swallows points that miss it.
+/// Hit-test a shown host's window stack at a screen (host logical) point,
+/// through each window's placement. Shared by touch and pointer: both
+/// honour `WindowSurfaceType::ALL`, which respects
+/// `wl_surface.set_input_region` (Firefox/WebRender attaches render-only
+/// children with an empty region). The scrim under a dialog swallows
+/// points that miss it. A shown host need not be the focused one: the
+/// touch that moves Android focus to a window (split screen, pop-up
+/// view) arrives before its `FocusChanged`.
 fn surface_at(
     data: &TawcState,
     activity_id: &ActivityId,
     screen: Point<f64, Logical>,
 ) -> Option<Hit> {
-    if data.desktop_visible_host_id().as_ref() != Some(activity_id) {
+    if !data.desktop.host_shown(&data.hosts, activity_id) {
         return None;
     }
     let layout = data.host_layout(activity_id)?;
@@ -299,8 +301,11 @@ fn touch_down(
     // alone. Do not speculatively commit preedit here: a touch may scroll,
     // hit a button, or be ignored. If the client really moves the cursor,
     // its following set_surrounding_text(cause=other) drives preedit
-    // cleanup.
-    apply_keyboard_focus_action(data, resolution.keyboard_focus);
+    // cleanup. A touch on a host while another has Android focus leaves
+    // the keyboard alone: `FocusChanged` moves it when Android moves focus.
+    if data.desktop.foreground_host().is_none_or(|focused| focused == activity_id) {
+        apply_keyboard_focus_action(data, resolution.keyboard_focus);
+    }
     // The slot's motion stays in the touched window's frame even after the
     // finger leaves it.
     let hit = resolution.hit;
@@ -1264,12 +1269,12 @@ fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
         error!("flush_clients error: {}", e);
     }
 
-    if (data.needs_render || data.frame_callbacks_pending) && visible_host_renderable(data) {
+    if (data.needs_render || data.frame_callbacks_pending) && any_host_renderable(data) {
         vsync.request();
     }
 }
 
-/// One vsync tick: send frame callbacks, then render the visible host if
+/// One vsync tick: send frame callbacks, then render the shown hosts if
 /// dirty (which answers presentation feedback), all stamped with the vsync
 /// time.
 fn frame_tick(data: &mut TawcState, time_ns: i64) {
@@ -1289,11 +1294,12 @@ fn frame_tick(data: &mut TawcState, time_ns: i64) {
         error!("flush_clients error in frame tick: {}", e);
     }
 
-    // Only the foreground bound host renders. Background hosts neither
-    // render nor get frame callbacks; hidden commits can mark the
-    // compositor dirty without triggering hidden texture imports.
+    // Only hosts Android shows render. Hidden hosts neither render nor
+    // get frame callbacks; hidden commits can mark the compositor dirty
+    // without triggering hidden texture imports. A shown host with nothing
+    // new keeps its frame (`render::render_frame`).
     let render_start = crate::frame_stats::monotonic_ns();
-    if let Some(drew) = data.needs_render.then(|| render_visible_host(data)).flatten() {
+    if let Some(drew) = data.needs_render.then(|| render_shown_hosts(data)).flatten() {
         if drew {
             data.frame_stats.rendered(time_ns, render_start, crate::frame_stats::monotonic_ns());
         }
@@ -1315,10 +1321,8 @@ fn monotonic_now() -> Duration {
     Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
 }
 
-fn visible_host_renderable(data: &TawcState) -> bool {
-    data.desktop_visible_host_id()
-        .and_then(|id| data.hosts.get(&id))
-        .is_some_and(|host| host.egl_surface.is_some())
+fn any_host_renderable(data: &TawcState) -> bool {
+    data.hosts.values().any(|host| host.egl_surface.is_some())
 }
 
 /// How long nothing may be connected before the compositor stops. Not
@@ -1358,17 +1362,29 @@ fn check_idle(data: &mut TawcState) {
     }
 }
 
+/// Render every host Android shows. `Some(true)` when a frame was drawn,
+/// `Some(false)` when the frames on screen already show everything, `None`
+/// when no host can render.
+fn render_shown_hosts(data: &mut TawcState) -> Option<bool> {
+    let mut result = None;
+    for id in data.desktop.shown_host_ids(&data.hosts) {
+        if let Some(drew) = render_host(data, &id) {
+            result = Some(result.unwrap_or(false) || drew);
+        }
+    }
+    result
+}
+
 /// `Some(true)` when a frame was drawn, `Some(false)` when the frame on
 /// screen already shows everything, `None` when the host can't render.
-fn render_visible_host(data: &mut TawcState) -> Option<bool> {
-    let id = data.desktop_visible_host_id()?;
-    if data.hosts.get(&id)?.egl_surface.is_none() {
+fn render_host(data: &mut TawcState, id: &ActivityId) -> Option<bool> {
+    if data.hosts.get(id)?.egl_surface.is_none() {
         return None;
     }
 
     // Take the host out of the map so render_frame can hold a
     // `&mut OutputHost` while still passing `&mut TawcState`.
-    let mut host = data.hosts.remove(&id)?;
+    let mut host = data.hosts.remove(id)?;
     let rendered = match render::render_frame(data, &mut host) {
         Ok(drew) => Some(drew),
         Err(e) => {
@@ -1376,7 +1392,9 @@ fn render_visible_host(data: &mut TawcState) -> Option<bool> {
             None
         }
     };
-    data.frame_stats.set_size(host.physical_size.w, host.physical_size.h);
+    if data.desktop.foreground_host().is_none_or(|focused| focused == id) {
+        data.frame_stats.set_size(host.physical_size.w, host.physical_size.h);
+    }
     data.hosts.insert(id.clone(), host);
 
     if rendered == Some(true) {
@@ -1391,41 +1409,27 @@ fn render_visible_host(data: &mut TawcState) -> Option<bool> {
             0 => monotonic_now(),
             ns => Duration::from_nanos(ns as u64),
         };
-        render::report_presentation_feedback(data, time);
-        if data.launch_first_frame.contains(&id) && data.launch_host_has_content(&id) {
-            data.launch_first_frame.remove(&id);
-            crate::launch_shown_from_native(&id);
+        render::report_presentation_feedback(data, id, time);
+        if data.launch_first_frame.contains(id) && data.launch_host_has_content(id) {
+            data.launch_first_frame.remove(id);
+            crate::launch_shown_from_native(id);
         }
     }
     rendered
 }
 
-/// Draw `id` right after its surface was created or resized. A resized
-/// SurfaceView stays black until something draws into it, and Android
-/// often resizes a window while another one has focus (split screen,
-/// pop-up view, the recents transition), so a host that is not the
-/// visible one still gets one frame of its windows' current buffers.
+/// Draw `id` right after its surface was created or resized, without
+/// waiting for a tick: a resized SurfaceView stays black until something
+/// draws into it.
 fn render_changed_host(data: &mut TawcState, id: &ActivityId) {
     data.needs_render = true;
     if let Some(host) = data.hosts.get_mut(id) {
         host.last_frame = None;
     }
-    if data.desktop_visible_host_id().as_ref() == Some(id) {
-        if render_visible_host(data).is_some() {
-            data.needs_render = false;
-        }
-        return;
+    let only_shown = data.desktop.shown_host_ids(&data.hosts) == [id.clone()];
+    if render_host(data, id).is_some() && only_shown {
+        data.needs_render = false;
     }
-    if !data.hosts.get(id).is_some_and(|host| host.egl_surface.is_some()) {
-        return;
-    }
-    let Some(mut host) = data.hosts.remove(id) else {
-        return;
-    };
-    if let Err(e) = render::render_frame(data, &mut host) {
-        error!("Render error on host {}: {}", id, e);
-    }
-    data.hosts.insert(id.clone(), host);
 }
 
 /// The visible host's placements for `query-state`, back to front:
@@ -1504,15 +1508,21 @@ fn handle_surface_event(
                 }
             }
             let fullscreen = data.host_fullscreen(&activity_id);
-            let foreground = data.desktop.foreground_host() == Some(&activity_id);
             if let Some(host) = data.hosts.get_mut(&activity_id) {
                 host.fullscreen = fullscreen;
-                host.foreground = foreground;
             }
             crate::set_activity_fullscreen_from_native(&activity_id, fullscreen);
             data.sync_advertised_output_to_host_if_visible(&activity_id);
             data.sync_desktop_hosts();
-            // Reconfigure existing toplevels with the new logical size.
+            // The host is shown now: its toplevels leave `Suspended` in the
+            // same configure that carries the new logical size. `Activated`
+            // is left to FocusChanged, so a launching window's first
+            // configure stays the only one.
+            for toplevel in data.wayland_toplevels_for_host(&activity_id) {
+                toplevel.with_pending_state(|s| {
+                    s.states.unset(wayland_protocols::xdg::shell::server::xdg_toplevel::State::Suspended);
+                });
+            }
             reconfigure_all_toplevels(data);
             info!(
                 "Host registered: {} ({}x{}) — bound={}, total hosts={}",
@@ -1535,12 +1545,16 @@ fn handle_surface_event(
             reconfigure_all_toplevels(data);
             render_changed_host(data, &activity_id);
         }
-        SurfaceEvent::SurfaceDestroyed { activity_id } => {
+        SurfaceEvent::SurfaceDestroyed { activity_id, done } => {
             clear_pointer_focus_for_host(data, &activity_id);
             if let Some(host) = data.hosts.get_mut(&activity_id) {
                 host.drop_surface();
                 info!("Host {} surface dropped (record retained)", activity_id);
             }
+            let _ = done.send(());
+            // Android stopped showing the window: its clients stop drawing.
+            sync_host_toplevel_states(data, &activity_id);
+            data.sync_desktop_hosts();
         }
         SurfaceEvent::ActivityDestroyed { activity_id } => {
             clear_pointer_focus_for_host(data, &activity_id);
@@ -1566,12 +1580,14 @@ fn handle_surface_event(
             data.toplevels_changed = true;
         }
         SurfaceEvent::FocusChanged { activity_id, has_focus } => {
-            // Update host state + send Activated/Suspended configures.
-            set_host_foreground(data, &activity_id, has_focus);
-            // Refresh wider TawcState bookkeeping (foreground_host pointer,
-            // keyboard / text input focus).
+            // The foreground_host pointer and keyboard / text input focus,
+            // then the Activated/Suspended configures that follow from it.
             if has_focus {
+                let previous = data.desktop.foreground_host().cloned();
                 data.desktop.set_foreground_host(Some(activity_id.clone()));
+                if let Some(previous) = previous.filter(|previous| previous != &activity_id) {
+                    sync_host_toplevel_states(data, &previous);
+                }
                 data.sync_advertised_output_to_host_if_visible(&activity_id);
                 let target = data.first_toplevel_for_host(&activity_id);
                 data.set_input_focus(target.as_ref());
@@ -1583,6 +1599,7 @@ fn handle_surface_event(
                 data.desktop.set_foreground_host(None);
                 data.set_input_focus(None);
             }
+            sync_host_toplevel_states(data, &activity_id);
             data.sync_desktop_hosts();
         }
         SurfaceEvent::OutputScaleChanged { scale } => {
@@ -1687,40 +1704,49 @@ fn live_surfaces(state: &TawcState) -> Vec<WlSurface> {
     surfaces
 }
 
-/// Flip a host's foreground state and notify assigned toplevels via
-/// `Activated`/`Suspended` configure events. Only sends a configure when
-/// the pending state actually changed — Vulkan WSI clients (vkcube) hang
-/// after recreating their swapchain on a redundant Activated configure
-/// that arrives mid-frame, so we go through `send_pending_configure`
-/// rather than the unconditional `send_configure` and skip the no-op
-/// case where the state already matched.
-fn set_host_foreground(state: &mut TawcState, host_id: &crate::host::ActivityId, foreground: bool) {
+/// Bring the `Activated`/`Suspended` state of a host's toplevels in line
+/// with whether it has Android window focus and whether Android shows it.
+/// Only sends a configure when the pending state actually changed: Vulkan
+/// WSI clients (vkcube) hang after recreating their swapchain on a
+/// redundant Activated configure that arrives mid-frame, so we go through
+/// `send_pending_configure` rather than the unconditional `send_configure`.
+fn sync_host_toplevel_states(state: &mut TawcState, host_id: &ActivityId) {
+    let focused = state.desktop.foreground_host() == Some(host_id);
+    let shown = state.desktop.host_shown(&state.hosts, host_id);
     let host_ready = state.host_logical_size(host_id).is_some();
     for t in state.wayland_toplevels_for_host(host_id) {
-        set_toplevel_activated(&t, foreground);
+        set_toplevel_host_state(&t, focused, shown);
         if host_ready {
             t.send_pending_configure();
         }
     }
     if let Some(host) = state.hosts.get_mut(host_id) {
-        host.foreground = foreground;
+        host.foreground = focused;
     }
 }
 
-/// Pending `Activated`/`Suspended` state for a toplevel on a foreground
-/// or background host.
-pub fn set_toplevel_activated(toplevel: &smithay::wayland::shell::xdg::ToplevelSurface, foreground: bool) {
+/// Pending state for a toplevel: `Activated` follows Android window
+/// focus, `Suspended` follows "Android does not show the host". A shown
+/// window without focus (split screen, pop-up view) keeps drawing.
+pub fn set_toplevel_host_state(
+    toplevel: &smithay::wayland::shell::xdg::ToplevelSurface,
+    focused: bool,
+    shown: bool,
+) {
     use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
 
     toplevel.with_pending_state(|s| {
-        if foreground {
+        if focused {
             s.states.set(XdgState::Activated);
-            s.states.unset(XdgState::Suspended);
         } else {
             s.states.unset(XdgState::Activated);
-            // xdg-shell v6 introduced `Suspended`. Smithay only emits
-            // it to clients on protocol version >= 6; for older
-            // clients the unset Activated is the signal.
+        }
+        // xdg-shell v6 introduced `Suspended`. Smithay only emits it to
+        // clients on protocol version >= 6; for older clients the unset
+        // Activated is the only signal.
+        if shown {
+            s.states.unset(XdgState::Suspended);
+        } else {
             s.states.set(XdgState::Suspended);
         }
     });
