@@ -1,0 +1,816 @@
+diff --git a/.gitignore b/.gitignore
+index 96653e0..d9368a3 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -60,6 +60,8 @@ hybris/opencl/OpenCL.pc
+ hybris/platforms/common/wayland-android-client-protocol.h
+ hybris/platforms/common/wayland-android-protocol.c
+ hybris/platforms/common/wayland-android-server-protocol.h
++hybris/egl/platforms/wayland/presentation-time-client-protocol.h
++hybris/egl/platforms/wayland/presentation-time-protocol.c
+ hybris/properties/libandroid-properties.pc
+ hybris/sf/libsf.pc
+ hybris/vibrator/libvibrator.pc
+diff --git a/hybris/egl/egl.c b/hybris/egl/egl.c
+index 2911cdb..c1530b7 100644
+--- a/hybris/egl/egl.c
++++ b/hybris/egl/egl.c
+@@ -241,6 +241,21 @@ EGLDisplay __eglHybrisGetPlatformDisplayCommon(EGLenum platform,
+ 		case EGL_PLATFORM_WAYLAND_KHR:
+ 			hybris_ws = "wayland";
+ 			break;
++
++		case EGL_PLATFORM_GBM_KHR:
++			/* ANGLE on Wayland (Chromium) names the GBM platform
++			 * and hands over its wl_display. There are no GBM
++			 * devices here, so a native display on this platform
++			 * is taken to be that; the default one is refused.
++			 * The wl_display cannot be told apart by its
++			 * interface pointer: Chromium may carry its own
++			 * libwayland. */
++			if (!display_id) {
++				__eglHybrisSetError(EGL_BAD_PARAMETER);
++				return EGL_NO_DISPLAY;
++			}
++			hybris_ws = "wayland";
++			break;
+ #endif
+ 
+ #ifdef WANT_X11
+@@ -325,7 +340,7 @@ const char * eglQueryString(EGLDisplay dpy, EGLint name)
+ 		const char *ret = _eglQueryString(dpy, name);
+ 		static char eglextensionsbuf[2048];
+ 		snprintf(eglextensionsbuf, 2046, "%s %s", ret,
+-			"EGL_EXT_client_extensions EGL_EXT_platform_wayland EGL_KHR_platform_wayland"
++			"EGL_EXT_client_extensions EGL_EXT_platform_base EGL_EXT_platform_wayland EGL_KHR_platform_wayland EGL_KHR_platform_gbm"
+ 		);
+ 		ret = eglextensionsbuf;
+ 		return ret;
+@@ -701,6 +716,11 @@ static struct FuncNamePair _eglHybrisOverrideFunctions[] = {
+ 	OVERRIDE_SAMENAME(eglCreateContext),
+ 	OVERRIDE_SAMENAME(eglSwapBuffers),
+ 	OVERRIDE_SAMENAME(eglGetProcAddress),
++	/* ANGLE loads every EGL function through eglGetProcAddress, core
++	 * ones included, so each one wrapped here has to be listed. */
++	OVERRIDE_SAMENAME(eglQueryString),
++	OVERRIDE_SAMENAME(eglGetConfigAttrib),
++	OVERRIDE_TO(eglSwapBuffersWithDamageKHR, _my_eglSwapBuffersWithDamageEXT),
+ 	/*
+ 	 * EGL_EXT_platform_base, in case Android EGL or glvnd advertise its
+ 	 * support.
+diff --git a/hybris/egl/platforms/wayland/Makefile.am b/hybris/egl/platforms/wayland/Makefile.am
+index 44ffe2b..e813f53 100644
+--- a/hybris/egl/platforms/wayland/Makefile.am
++++ b/hybris/egl/platforms/wayland/Makefile.am
+@@ -1,7 +1,23 @@
+ pkglib_LTLIBRARIES = eglplatform_wayland.la
+ 
+ eglplatform_wayland_la_SOURCES = eglplatform_wayland.cpp wayland_window.cpp $(top_srcdir)/platforms/wayland/wayland_window_common.cpp
++nodist_eglplatform_wayland_la_SOURCES = presentation-time-protocol.c
++
++# wp_presentation, for frame timing. private-code keeps its interface
++# symbols inside the plugin, away from the copies toolkits carry.
++BUILT_SOURCES = presentation-time-protocol.c presentation-time-client-protocol.h
++CLEANFILES = $(BUILT_SOURCES)
++EXTRA_DIST = presentation-time.xml
++
++presentation-time-protocol.c: $(srcdir)/presentation-time.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) private-code < $< > $@
++
++presentation-time-client-protocol.h: $(srcdir)/presentation-time.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) client-header < $< > $@
++
++eglplatform_wayland_la_CFLAGS = $(WAYLAND_CLIENT_CFLAGS)
+ eglplatform_wayland_la_CXXFLAGS = \
++	-I$(builddir) \
+ 	-I$(top_srcdir)/common \
+ 	-I$(top_srcdir)/platforms/common \
+ 	-I$(top_srcdir)/platforms/wayland \
+diff --git a/hybris/egl/platforms/wayland/wayland_window.cpp b/hybris/egl/platforms/wayland/wayland_window.cpp
+index 587d6bb..f056a0a 100644
+--- a/hybris/egl/platforms/wayland/wayland_window.cpp
++++ b/hybris/egl/platforms/wayland/wayland_window.cpp
+@@ -35,9 +35,15 @@
+ #include <stdio.h>
+ #include <unistd.h>
+ 
++#include <time.h>
++
+ #include "logging.h"
+ #include <eglhybris.h>
+ 
++extern "C" {
++#include "presentation-time-client-protocol.h"
++}
++
+ #if ANDROID_VERSION_MAJOR>=4 && ANDROID_VERSION_MINOR>=2 || ANDROID_VERSION_MAJOR>=5
+ extern "C" {
+ #include <sync/sync.h>
+@@ -67,6 +73,265 @@ static const struct wl_callback_listener frame_listener = {
+     wayland_frame_callback
+ };
+ 
++// ---- Frame timing ----
++
++// How long a frame may stay "pending". A hidden window is never presented,
++// and a client that polls pending frames would otherwise poll for good.
++static const int64_t TIMING_PENDING_MAX_NS = 100 * 1000000LL;
++// The refresh interval reported until the compositor has told the real one.
++static const int64_t TIMING_DEFAULT_REFRESH_NS = 16666667;
++
++static int64_t timing_now()
++{
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return ts.tv_sec * 1000000000LL + ts.tv_nsec;
++}
++
++static void timing_feedback_sync_output(void *, struct wp_presentation_feedback *, struct wl_output *)
++{
++}
++
++static void timing_feedback_presented(void *data, struct wp_presentation_feedback *feedback,
++                                      uint32_t tv_sec_hi, uint32_t tv_sec_lo, uint32_t tv_nsec,
++                                      uint32_t refresh, uint32_t, uint32_t, uint32_t)
++{
++    int64_t sec = ((int64_t) tv_sec_hi << 32) | tv_sec_lo;
++    static_cast<WaylandFrameTiming *>(data)->presented(feedback, sec * 1000000000LL + tv_nsec, refresh);
++}
++
++static void timing_feedback_discarded(void *data, struct wp_presentation_feedback *feedback)
++{
++    static_cast<WaylandFrameTiming *>(data)->discarded(feedback);
++}
++
++static const struct wp_presentation_feedback_listener timing_feedback_listener = {
++    timing_feedback_sync_output,
++    timing_feedback_presented,
++    timing_feedback_discarded
++};
++
++static void timing_presentation_clock_id(void *data, struct wp_presentation *, uint32_t clk_id)
++{
++    static_cast<WaylandFrameTiming *>(data)->clock(clk_id);
++}
++
++static const struct wp_presentation_listener timing_presentation_listener = {
++    timing_presentation_clock_id
++};
++
++static void timing_registry_global(void *data, struct wl_registry *registry, uint32_t name,
++                                   const char *interface, uint32_t)
++{
++    if (strcmp(interface, "wp_presentation") == 0)
++        static_cast<WaylandFrameTiming *>(data)->bind(registry, name);
++}
++
++static void timing_registry_global_remove(void *, struct wl_registry *, uint32_t)
++{
++}
++
++static const struct wl_registry_listener timing_registry_listener = {
++    timing_registry_global,
++    timing_registry_global_remove
++};
++
++WaylandFrameTiming::WaylandFrameTiming()
++    : m_display(NULL), m_queue(NULL), m_presentation(NULL), m_clock(-1), m_enabled(false),
++      m_next_id(1), m_first_queued(0), m_last_presented(0), m_refresh(0)
++{
++    memset(m_frames, 0, sizeof(m_frames));
++}
++
++WaylandFrameTiming::~WaylandFrameTiming()
++{
++    for (int i = 0; i < FRAMES; i++)
++        if (m_frames[i].feedback)
++            wp_presentation_feedback_destroy(m_frames[i].feedback);
++    if (m_presentation)
++        wp_presentation_destroy(m_presentation);
++    if (m_queue)
++        wl_event_queue_destroy(m_queue);
++}
++
++void WaylandFrameTiming::bind(struct wl_registry *registry, uint32_t name)
++{
++    if (m_presentation)
++        return;
++    m_presentation = static_cast<struct wp_presentation *>(
++        wl_registry_bind(registry, name, &wp_presentation_interface, 1));
++    wp_presentation_add_listener(m_presentation, &timing_presentation_listener, this);
++}
++
++void WaylandFrameTiming::enable(struct wl_display *display, bool enable)
++{
++    m_enabled = enable;
++    if (!enable || m_queue)
++        return;
++
++    m_display = display;
++    m_queue = wl_display_create_queue(display);
++    struct wl_display *wrapper = (struct wl_display *) wl_proxy_create_wrapper(display);
++    wl_proxy_set_queue((struct wl_proxy *) wrapper, m_queue);
++    struct wl_registry *registry = wl_display_get_registry(wrapper);
++    wl_proxy_wrapper_destroy(wrapper);
++    wl_registry_add_listener(registry, &timing_registry_listener, this);
++    // The first round trip lists the globals, the second brings the clock id.
++    if (wl_display_roundtrip_queue(display, m_queue) >= 0 && m_presentation)
++        wl_display_roundtrip_queue(display, m_queue);
++    wl_registry_destroy(registry);
++}
++
++// Android's frame times are CLOCK_MONOTONIC; a compositor on another clock
++// cannot answer them.
++bool WaylandFrameTiming::reportsPresent() const
++{
++    return m_presentation && m_clock == CLOCK_MONOTONIC;
++}
++
++void WaylandFrameTiming::dispatch()
++{
++    if (m_queue)
++        wl_display_dispatch_queue_pending(m_display, m_queue);
++}
++
++void WaylandFrameTiming::settle(Frame &frame, int64_t presented)
++{
++    frame.presented = presented;
++    if (frame.feedback) {
++        wp_presentation_feedback_destroy(frame.feedback);
++        frame.feedback = NULL;
++    }
++}
++
++void WaylandFrameTiming::frameQueued(struct wl_surface *surface)
++{
++    uint64_t id = m_next_id++;
++
++    if (!m_enabled)
++        return;
++
++    Frame &frame = m_frames[id % FRAMES];
++    settle(frame, NATIVE_WINDOW_TIMESTAMP_INVALID);
++    frame.id = id;
++    frame.queued = timing_now();
++    if (!m_first_queued)
++        m_first_queued = frame.queued;
++    if (reportsPresent()) {
++        frame.presented = NATIVE_WINDOW_TIMESTAMP_PENDING;
++        frame.feedback = wp_presentation_feedback(m_presentation, surface);
++        wp_presentation_feedback_add_listener(frame.feedback, &timing_feedback_listener, this);
++    }
++}
++
++void WaylandFrameTiming::presented(struct wp_presentation_feedback *feedback, int64_t time, int64_t refresh)
++{
++    m_last_presented = time;
++    if (refresh > 0)
++        m_refresh = refresh;
++    for (int i = 0; i < FRAMES; i++)
++        if (m_frames[i].feedback == feedback)
++            settle(m_frames[i], time);
++}
++
++void WaylandFrameTiming::discarded(struct wp_presentation_feedback *feedback)
++{
++    for (int i = 0; i < FRAMES; i++)
++        if (m_frames[i].feedback == feedback)
++            settle(m_frames[i], NATIVE_WINDOW_TIMESTAMP_INVALID);
++}
++
++int WaylandFrameTiming::compositorTiming(int64_t *deadline, int64_t *interval, int64_t *presentLatency)
++{
++    dispatch();
++
++    int64_t now = timing_now();
++    int64_t refresh = m_refresh;
++    if (!refresh) {
++        // Not presented yet. Say so for a moment, then settle for a default.
++        bool waiting = reportsPresent() && m_first_queued && now - m_first_queued < TIMING_PENDING_MAX_NS;
++        refresh = waiting ? NATIVE_WINDOW_TIMESTAMP_PENDING : TIMING_DEFAULT_REFRESH_NS;
++    }
++
++    if (interval)
++        *interval = refresh;
++    if (deadline) {
++        // The next refresh, counted from the last one the compositor reported.
++        *deadline = now;
++        if (m_refresh && m_last_presented && now > m_last_presented)
++            *deadline = m_last_presented + ((now - m_last_presented) / m_refresh + 1) * m_refresh;
++    }
++    // The compositor reports the refresh it composed on as the present time.
++    if (presentLatency)
++        *presentLatency = 0;
++    return 0;
++}
++
++int WaylandFrameTiming::frameTimestamps(uint64_t frameId, int64_t *out[9])
++{
++    dispatch();
++
++    Frame &frame = m_frames[frameId % FRAMES];
++    if (!frame.queued || frame.id != frameId)
++        return -ENOENT;
++
++    if (frame.presented == NATIVE_WINDOW_TIMESTAMP_PENDING &&
++        timing_now() - frame.queued > TIMING_PENDING_MAX_NS)
++        settle(frame, NATIVE_WINDOW_TIMESTAMP_INVALID);
++
++    // requested present, acquire, latch, first refresh start, last refresh
++    // start, GPU composition done, display present, dequeue ready, release.
++    // Only the queue and present times are known here.
++    const int64_t values[9] = {
++        frame.queued, frame.queued, frame.presented, frame.presented, frame.presented,
++        NATIVE_WINDOW_TIMESTAMP_INVALID, frame.presented,
++        NATIVE_WINDOW_TIMESTAMP_INVALID, NATIVE_WINDOW_TIMESTAMP_INVALID
++    };
++    for (int i = 0; i < 9; i++)
++        if (out[i])
++            *out[i] = values[i];
++    return 0;
++}
++
++int WaylandNativeWindow::enableFrameTimestamps(bool enable)
++{
++    lock();
++    m_timing.enable(m_display, enable);
++    unlock();
++    return 0;
++}
++
++int WaylandNativeWindow::getNextFrameId(uint64_t *frameId)
++{
++    lock();
++    *frameId = m_timing.nextFrameId();
++    unlock();
++    return 0;
++}
++
++int WaylandNativeWindow::getCompositorTiming(int64_t *deadline, int64_t *interval, int64_t *presentLatency)
++{
++    lock();
++    int ret = m_timing.compositorTiming(deadline, interval, presentLatency);
++    unlock();
++    return ret;
++}
++
++int WaylandNativeWindow::getFrameTimestamps(uint64_t frameId, int64_t *out[9])
++{
++    lock();
++    int ret = m_timing.frameTimestamps(frameId, out);
++    unlock();
++    return ret;
++}
++
++bool WaylandNativeWindow::frameTimestampsSupportPresent() const
++{
++    return m_timing.reportsPresent();
++}
++
++// ---- Buffers ----
++
+ int WaylandNativeWindow::dequeueBuffer(BaseNativeWindowBuffer **buffer, int *fenceFd){
+     HYBRIS_TRACE_BEGIN("wayland-platform", "dequeueBuffer", "");
+ 
+@@ -234,6 +499,7 @@ void WaylandNativeWindow::drainOneQueuedBufferLocked()
+         wl_surface_damage(wl_surface_wrapper, 0, 0, INT32_MAX, INT32_MAX);
+     }
+ 
++    m_timing.frameQueued(m_window->surface);
+     wl_surface_commit(wl_surface_wrapper);
+     wl_display_flush(m_display);
+ 
+diff --git a/hybris/egl/platforms/wayland/wayland_window.h b/hybris/egl/platforms/wayland/wayland_window.h
+index 7672060..57e392d 100644
+--- a/hybris/egl/platforms/wayland/wayland_window.h
++++ b/hybris/egl/platforms/wayland/wayland_window.h
+@@ -42,6 +42,56 @@ extern "C" {
+ #include <list>
+ #include <deque>
+ 
++struct wp_presentation;
++struct wp_presentation_feedback;
++
++// Frame timing for a window, taken from the compositor's wp_presentation
++// feedback. Its Wayland objects live on a private event queue that is only
++// ever dispatched without blocking, so nothing here depends on the window's
++// own queue or on the order the window tears down in.
++class WaylandFrameTiming {
++public:
++    WaylandFrameTiming();
++    ~WaylandFrameTiming();
++
++    // Binds wp_presentation on first use (two round trips).
++    void enable(struct wl_display *display, bool enable);
++    bool reportsPresent() const;
++    uint64_t nextFrameId() const { return m_next_id; }
++    // Call for every attached buffer, before its wl_surface.commit.
++    void frameQueued(struct wl_surface *surface);
++    int compositorTiming(int64_t *deadline, int64_t *interval, int64_t *presentLatency);
++    int frameTimestamps(uint64_t frameId, int64_t *out[9]);
++
++    void presented(struct wp_presentation_feedback *feedback, int64_t time, int64_t refresh);
++    void discarded(struct wp_presentation_feedback *feedback);
++    void clock(uint32_t id) { m_clock = (int) id; }
++    void bind(struct wl_registry *registry, uint32_t name);
++
++private:
++    enum { FRAMES = 32 };
++    struct Frame {
++        uint64_t id;
++        int64_t queued;
++        int64_t presented;
++        struct wp_presentation_feedback *feedback;
++    };
++
++    void dispatch();
++    void settle(Frame &frame, int64_t presented);
++
++    struct wl_display *m_display;
++    struct wl_event_queue *m_queue;
++    struct wp_presentation *m_presentation;
++    int m_clock;
++    bool m_enabled;
++    uint64_t m_next_id;
++    int64_t m_first_queued;
++    int64_t m_last_presented;
++    int64_t m_refresh;
++    Frame m_frames[FRAMES];
++};
++
+ class WaylandNativeWindow : public EGLBaseNativeWindow {
+ public:
+     WaylandNativeWindow(struct wl_egl_window *win, struct wl_display *display, android_wlegl *wlegl);
+@@ -85,6 +135,12 @@ protected:
+     virtual int setBuffersFormat(int format);
+     virtual int setBuffersDimensions(int width, int height);
+     virtual int setBufferCount(int cnt);
++    // frame timing
++    virtual int enableFrameTimestamps(bool enable);
++    virtual int getNextFrameId(uint64_t *frameId);
++    virtual int getCompositorTiming(int64_t *deadline, int64_t *interval, int64_t *presentLatency);
++    virtual int getFrameTimestamps(uint64_t frameId, int64_t *out[9]);
++    virtual bool frameTimestampsSupportPresent() const;
+ 
+ private:
+     WaylandNativeWindowBuffer *addBuffer();
+@@ -110,6 +166,7 @@ private:
+     int m_freeBufs;
+     EGLint *m_damage_rects, m_damage_n_rects;
+     struct wl_callback *frame_callback;
++    WaylandFrameTiming m_timing;
+     int m_swap_interval;
+     struct wl_display *wl_dpy_wrapper;
+     struct wl_surface *wl_surface_wrapper;
+diff --git a/hybris/platforms/common/nativewindowbase.cpp b/hybris/platforms/common/nativewindowbase.cpp
+index 16eb8c9..d9473d4 100644
+--- a/hybris/platforms/common/nativewindowbase.cpp
++++ b/hybris/platforms/common/nativewindowbase.cpp
+@@ -358,6 +358,11 @@ int BaseNativeWindow::_query(const struct ANativeWindow* window, int what, int*
+ 			*value = 0;
+ 			return NO_ERROR;
+ #endif
++#if ANDROID_VERSION_MAJOR>=8
++		case NATIVE_WINDOW_FRAME_TIMESTAMPS_SUPPORTS_PRESENT:
++			*value = self->frameTimestampsSupportPresent() ? 1 : 0;
++			return NO_ERROR;
++#endif
+ #if ANDROID_VERSION_MAJOR>=9
+ 		case NATIVE_WINDOW_MAX_BUFFER_COUNT:
+ 			// The default maximum count of BufferQueue items.
+@@ -449,6 +454,37 @@ int BaseNativeWindow::_perform(struct ANativeWindow* window, int operation, ...
+ 		TRACE("set post transform crop");
+ 		break;
+ #endif
++#if ANDROID_VERSION_MAJOR>=8
++	case NATIVE_WINDOW_GET_NEXT_FRAME_ID         : // 24,
++	{
++		uint64_t *frameId = va_arg(args, uint64_t *);
++		va_end(args);
++		return self->getNextFrameId(frameId);
++	}
++	case NATIVE_WINDOW_ENABLE_FRAME_TIMESTAMPS   : // 25,
++	{
++		bool enable = va_arg(args, int) != 0;
++		va_end(args);
++		return self->enableFrameTimestamps(enable);
++	}
++	case NATIVE_WINDOW_GET_COMPOSITOR_TIMING     : // 26,
++	{
++		int64_t *deadline = va_arg(args, int64_t *);
++		int64_t *interval = va_arg(args, int64_t *);
++		int64_t *presentLatency = va_arg(args, int64_t *);
++		va_end(args);
++		return self->getCompositorTiming(deadline, interval, presentLatency);
++	}
++	case NATIVE_WINDOW_GET_FRAME_TIMESTAMPS      : // 27,
++	{
++		uint64_t frameId = va_arg(args, uint64_t);
++		int64_t *out[9];
++		for (int i = 0; i < 9; i++)
++			out[i] = va_arg(args, int64_t *);
++		va_end(args);
++		return self->getFrameTimestamps(frameId, out);
++	}
++#endif
+ #if ANDROID_VERSION_MAJOR>=9
+ 	case NATIVE_WINDOW_SET_USAGE64               : // 30,
+ 	{
+diff --git a/hybris/platforms/common/nativewindowbase.h b/hybris/platforms/common/nativewindowbase.h
+index 707ac02..e94c42d 100644
+--- a/hybris/platforms/common/nativewindowbase.h
++++ b/hybris/platforms/common/nativewindowbase.h
+@@ -93,6 +93,19 @@ protected:
+ 	virtual int setBufferCount(int cnt) = 0;
+ 	// NATIVE_WINDOW_API_DISCONNECT: the producer forgets every buffer.
+ 	virtual void apiDisconnect() {}
++	// Frame timing, the window side of EGL_ANDROID_get_frame_timestamps.
++	// A window that cannot answer keeps these defaults: success with the
++	// outputs left alone, which is what unknown operations always gave.
++	virtual int enableFrameTimestamps(bool enable) { (void) enable; return 0; }
++	virtual int getNextFrameId(uint64_t *frameId) { (void) frameId; return 0; }
++	virtual int getCompositorTiming(int64_t *deadline, int64_t *interval,
++			int64_t *presentLatency)
++	{ (void) deadline; (void) interval; (void) presentLatency; return 0; }
++	// Any output may be NULL. The order is the one of
++	// native_window_get_frame_timestamps().
++	virtual int getFrameTimestamps(uint64_t frameId, int64_t *out[9])
++	{ (void) frameId; (void) out; return 0; }
++	virtual bool frameTimestampsSupportPresent() const { return false; }
+ private:
+ 	static int _setSwapInterval(struct ANativeWindow* window, int interval);
+ 	static int _dequeueBuffer_DEPRECATED(ANativeWindow* window, ANativeWindowBuffer** buffer);
+diff --git a/hybris/egl/platforms/wayland/presentation-time.xml b/hybris/egl/platforms/wayland/presentation-time.xml
+new file mode 100644
+index 0000000..c2431c5
+--- /dev/null
++++ b/hybris/egl/platforms/wayland/presentation-time.xml
+@@ -0,0 +1,268 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="presentation_time">
++<!-- wrap:70 -->
++
++  <copyright>
++    Copyright © 2013-2014 Collabora, Ltd.
++
++    Permission is hereby granted, free of charge, to any person obtaining a
++    copy of this software and associated documentation files (the "Software"),
++    to deal in the Software without restriction, including without limitation
++    the rights to use, copy, modify, merge, publish, distribute, sublicense,
++    and/or sell copies of the Software, and to permit persons to whom the
++    Software is furnished to do so, subject to the following conditions:
++
++    The above copyright notice and this permission notice (including the next
++    paragraph) shall be included in all copies or substantial portions of the
++    Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++    DEALINGS IN THE SOFTWARE.
++  </copyright>
++
++  <interface name="wp_presentation" version="2">
++    <description summary="timed presentation related wl_surface requests">
++
++<!-- Introduction -->
++
++      The main feature of this interface is accurate presentation
++      timing feedback to ensure smooth video playback while maintaining
++      audio/video synchronization. Some features use the concept of a
++      presentation clock, which is defined in the
++      presentation.clock_id event.
++
++      A content update for a wl_surface is submitted by a
++      wl_surface.commit request. Request 'feedback' associates with
++      the wl_surface.commit and provides feedback on the content
++      update, particularly the final realized presentation time.
++
++<!-- Completing presentation -->
++
++      When the final realized presentation time is available, e.g.
++      after a framebuffer flip completes, the requested
++      presentation_feedback.presented events are sent. The final
++      presentation time can differ from the compositor's predicted
++      display update time and the update's target time, especially
++      when the compositor misses its target vertical blanking period.
++    </description>
++
++    <enum name="error">
++      <description summary="fatal presentation errors">
++        These fatal protocol errors may be emitted in response to
++        illegal presentation requests.
++      </description>
++      <entry name="invalid_timestamp" value="0"
++             summary="invalid value in tv_nsec"/>
++      <entry name="invalid_flag" value="1"
++             summary="invalid flag"/>
++    </enum>
++
++    <request name="destroy" type="destructor">
++      <description summary="unbind from the presentation interface">
++        Informs the server that the client will no longer be using
++        this protocol object. Existing objects created by this object
++        are not affected.
++      </description>
++    </request>
++
++    <request name="feedback">
++      <description summary="request presentation feedback information">
++        Request presentation feedback for the current content submission
++        on the given surface. This creates a new presentation_feedback
++        object, which will deliver the feedback information once. If
++        multiple presentation_feedback objects are created for the same
++        submission, they will all deliver the same information.
++
++        For details on what information is returned, see the
++        presentation_feedback interface.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"
++           summary="target surface"/>
++      <arg name="callback" type="new_id" interface="wp_presentation_feedback"
++           summary="new feedback object"/>
++    </request>
++
++    <event name="clock_id">
++      <description summary="clock ID for timestamps">
++        This event tells the client in which clock domain the
++        compositor interprets the timestamps used by the presentation
++        extension. This clock is called the presentation clock.
++
++        The compositor sends this event when the client binds to the
++        presentation interface. The presentation clock does not change
++        during the lifetime of the client connection.
++
++        The clock identifier is platform dependent. On POSIX platforms, the
++        identifier value is one of the clockid_t values accepted by
++        clock_gettime(). clock_gettime() is defined by POSIX.1-2001.
++
++        Timestamps in this clock domain are expressed as tv_sec_hi,
++        tv_sec_lo, tv_nsec triples, each component being an unsigned
++        32-bit value. Whole seconds are in tv_sec which is a 64-bit
++        value combined from tv_sec_hi and tv_sec_lo, and the
++        additional fractional part in tv_nsec as nanoseconds. Hence,
++        for valid timestamps tv_nsec must be in [0, 999999999].
++
++        Note that clock_id applies only to the presentation clock,
++        and implies nothing about e.g. the timestamps used in the
++        Wayland core protocol input events.
++
++        Compositors should prefer a clock which does not jump and is
++        not slewed e.g. by NTP. The absolute value of the clock is
++        irrelevant. Precision of one millisecond or better is
++        recommended. Clients must be able to query the current clock
++        value directly, not by asking the compositor.
++      </description>
++      <arg name="clk_id" type="uint" summary="platform clock identifier"/>
++    </event>
++
++  </interface>
++
++  <interface name="wp_presentation_feedback" version="2">
++    <description summary="presentation time feedback event">
++      A presentation_feedback object returns an indication that a
++      wl_surface content update has become visible to the user.
++      One object corresponds to one content update submission
++      (wl_surface.commit). There are two possible outcomes: the
++      content update is presented to the user, and a presentation
++      timestamp delivered; or, the user did not see the content
++      update because it was superseded or its surface destroyed,
++      and the content update is discarded.
++
++      Once a presentation_feedback object has delivered a 'presented'
++      or 'discarded' event it is automatically destroyed.
++    </description>
++
++    <event name="sync_output">
++      <description summary="presentation synchronized to this output">
++        As presentation can be synchronized to only one output at a
++        time, this event tells which output it was. This event is only
++        sent prior to the presented event.
++
++        As clients may bind to the same global wl_output multiple
++        times, this event is sent for each bound instance that matches
++        the synchronized output. If a client has not bound to the
++        right wl_output global at all, this event is not sent.
++      </description>
++      <arg name="output" type="object" interface="wl_output"
++           summary="presentation output"/>
++    </event>
++
++    <enum name="kind" bitfield="true">
++      <description summary="bitmask of flags in presented event">
++        These flags provide information about how the presentation of
++        the related content update was done. The intent is to help
++        clients assess the reliability of the feedback and the visual
++        quality with respect to possible tearing and timings.
++      </description>
++      <entry name="vsync" value="0x1">
++        <description summary="presentation was vsync'd">
++          The presentation was synchronized to the "vertical retrace" by
++          the display hardware such that tearing does not happen.
++          Relying on software scheduling is not acceptable for this
++          flag. If presentation is done by a copy to the active
++          frontbuffer, then it must guarantee that tearing cannot
++          happen.
++        </description>
++      </entry>
++      <entry name="hw_clock" value="0x2">
++        <description summary="hardware provided the presentation timestamp">
++          The display hardware provided measurements that the hardware
++          driver converted into a presentation timestamp. Sampling a
++          clock in software is not acceptable for this flag.
++        </description>
++      </entry>
++      <entry name="hw_completion" value="0x4">
++        <description summary="hardware signalled the start of the presentation">
++          The display hardware signalled that it started using the new
++          image content. The opposite of this is e.g. a timer being used
++          to guess when the display hardware has switched to the new
++          image content.
++        </description>
++      </entry>
++      <entry name="zero_copy" value="0x8">
++        <description summary="presentation was done zero-copy">
++          The presentation of this update was done zero-copy. This means
++          the buffer from the client was given to display hardware as
++          is, without copying it. Compositing with OpenGL counts as
++          copying, even if textured directly from the client buffer.
++          Possible zero-copy cases include direct scanout of a
++          fullscreen surface and a surface on a hardware overlay.
++        </description>
++      </entry>
++    </enum>
++
++    <event name="presented" type="destructor">
++      <description summary="the content update was displayed">
++        The associated content update was displayed to the user at the
++        indicated time (tv_sec_hi/lo, tv_nsec). For the interpretation of
++        the timestamp, see presentation.clock_id event.
++
++        The timestamp corresponds to the time when the content update
++        turned into light the first time on the surface's main output.
++        Compositors may approximate this from the framebuffer flip
++        completion events from the system, and the latency of the
++        physical display path if known.
++
++        This event is preceded by all related sync_output events
++        telling which output's refresh cycle the feedback corresponds
++        to, i.e. the main output for the surface. Compositors are
++        recommended to choose the output containing the largest part
++        of the wl_surface, or keeping the output they previously
++        chose. Having a stable presentation output association helps
++        clients predict future output refreshes (vblank).
++
++        The 'refresh' argument gives the compositor's prediction of how
++        many nanoseconds after tv_sec, tv_nsec the very next output
++        refresh may occur. This is to further aid clients in
++        predicting future refreshes, i.e., estimating the timestamps
++        targeting the next few vblanks. If such prediction cannot
++        usefully be done, the argument is zero.
++
++        For version 2 and later, if the output does not have a constant
++        refresh rate, explicit video mode switches excluded, then the
++        refresh argument must be either an appropriate rate picked by the
++        compositor (e.g. fastest rate), or 0 if no such rate exists.
++        For version 1, if the output does not have a constant refresh rate,
++        the refresh argument must be zero.
++
++        The 64-bit value combined from seq_hi and seq_lo is the value
++        of the output's vertical retrace counter when the content
++        update was first scanned out to the display. This value must
++        be compatible with the definition of MSC in
++        GLX_OML_sync_control specification. Note, that if the display
++        path has a non-zero latency, the time instant specified by
++        this counter may differ from the timestamp's.
++
++        If the output does not have a concept of vertical retrace or a
++        refresh cycle, or the output device is self-refreshing without
++        a way to query the refresh count, then the arguments seq_hi
++        and seq_lo must be zero.
++      </description>
++      <arg name="tv_sec_hi" type="uint"
++           summary="high 32 bits of the seconds part of the presentation timestamp"/>
++      <arg name="tv_sec_lo" type="uint"
++           summary="low 32 bits of the seconds part of the presentation timestamp"/>
++      <arg name="tv_nsec" type="uint"
++           summary="nanoseconds part of the presentation timestamp"/>
++      <arg name="refresh" type="uint" summary="nanoseconds till next refresh"/>
++      <arg name="seq_hi" type="uint"
++           summary="high 32 bits of refresh counter"/>
++      <arg name="seq_lo" type="uint"
++           summary="low 32 bits of refresh counter"/>
++      <arg name="flags" type="uint" enum="kind" summary="combination of 'kind' values"/>
++    </event>
++
++    <event name="discarded" type="destructor">
++      <description summary="the content update was not displayed">
++        The content update was never displayed to the user.
++      </description>
++    </event>
++  </interface>
++
++</protocol>

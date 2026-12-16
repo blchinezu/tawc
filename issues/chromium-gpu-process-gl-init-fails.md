@@ -44,18 +44,43 @@ ws. Fixes GL (GPU rasterization/WebGL) for every Chromium-family app
 however launched; compositing stays software (readback to SHM, magenta
 tinted). Plan: [plans/libhybris-surfaceless.md](../plans/libhybris-surfaceless.md).
 
-## Option 2: `--in-process-gpu`
+## Option 2: `--in-process-gpu`. Tried end to end 2026-12-16, parked
 
-GPU work then runs in the browser process, which has the real
-wl_display, so `GetNativeDisplay` returns the Wayland platform, which
-libhybris supports. If Chromium then renders through `wl_egl_window`,
-frames go AHB → `android_wlegl` like Firefox: real GPU compositing with
-no dmabuf. Untested; Chromium may still insist on its NativePixmap
-(dmabuf) path. Costs: only launcher-started apps get the flag, a GPU
-crash kills the app, and it's a less-tested upstream mode. Try after
-option 1; ship in the launcher only if it really gets GPU compositing.
+GPU work then runs in the browser process, which has the real wl_display, and Chromium draws through `GLSurfaceWayland` (a `wl_egl_window`), so frames go AHB → `android_wlegl` like Firefox. It works and scrolls much better, but Chromium itself burns CPU at idle on that path, so it is not shipped. Everything below was measured on the Lenovo Tab P11 Pro Gen 2 (Mali-G77, 120 Hz), Debian sid, Chromium 156.0.8078.149, TAWC 1.20.3, with trial libraries loaded through `HYBRIS_EGLPLATFORM_DIR` and `LD_LIBRARY_PATH`.
 
-Tried 2026-12-15 (Lenovo Tab P11 Pro Gen 2, Mali-G77, Debian sid, Chromium 156.0.8078.149, TAWC trial build 1.19.6): with `--in-process-gpu` on the desktop entry's Exec, the window maps and the browser process starts Mali driver threads, but the window stays black and the compositor draws no frame at all during a 103 s touch replay. Not usable as is; why nothing is committed was not traced. Without the flag the same build scrolls the Wikipedia "Linux" article at about 32 frames per second in software, identical on the 1.8.0 pipeline.
+What it needs (all in [chromium-in-process-gpu-libhybris.patch](chromium-in-process-gpu-libhybris.patch), against the libhybris fork at tag `tawc-15-Dec-2026-0`; not applied):
+
+- `EGL_EXT_platform_base` in the client extension string. Without it ANGLE stops at once ("Failed to get system egl display"), which is why the 2026-12-15 attempt showed a black window.
+- `eglQueryString`, `eglGetConfigAttrib` and `eglSwapBuffersWithDamageKHR` in the `eglGetProcAddress` override table: ANGLE loads every EGL function through `eglGetProcAddress`, so it was getting Android's own, unwrapped ones.
+- `EGL_KHR_platform_gbm` advertised, and `eglGetPlatformDisplay(EGL_PLATFORM_GBM_KHR, <non-null>)` taken as the Wayland platform. Traced: Chromium's Wayland build always names the GBM platform to ANGLE and passes its `wl_display` in process (`EGL_DEFAULT_DISPLAY` in the GPU process, which the patch refuses, so default multi-process Chromium behaves exactly as today). The display cannot be checked by its interface pointer: Debian's Chromium links its own libwayland.
+- Frame timing: `EGL_ANDROID_get_frame_timestamps` answered by the Wayland window from `wp_presentation` feedback (`NATIVE_WINDOW_GET_COMPOSITOR_TIMING` and friends). Chromium has no vsync source on this path and assumes 60 Hz without it.
+- Chromium flags: `--in-process-gpu --disable-features=WaylandPerSurfaceScale,WaylandFractionalScaleV1`. With fractional scale and viewporter offered, Chromium never sends `wl_surface.set_buffer_scale` on this path and the window comes out twice too large.
+
+Results, 42 recorded flings over 100 s on the Wikipedia "Linux" article:
+
+| | frames on screen | on the next refresh | Chromium CPU | TAWC CPU |
+|---|---|---|---|---|
+| Software (today) | 3,569 | 34% | 89% of a core | 28% |
+| GPU, no frame timing (60 Hz) | 3,402 | 10% | 67% | 21% |
+| GPU, frame timing from `wp_presentation` (4 runs) | 6,336 to 6,525 | 98% | 92 to 95% | 29 to 31% |
+
+Why it is parked (20 s each, local test pages):
+
+| | software | GPU path |
+|---|---|---|
+| Static page, visible or hidden, Chromium CPU | 4 to 5% of a core | 21% (52% after a scrolling session) |
+| Animated page, hidden, Chromium CPU | 7% | 171%, plus TAWC 26% |
+
+Both are Chromium's own behaviour on the `GLSurfaceWayland` path (read at tag 156.0.8078.158 and on main), not ours:
+
+- `GLSurfaceWayland::SwapBuffers` returns `SWAP_NAK_RECREATE_BUFFERS` before touching EGL whenever the window has no configured xdg role, and `Display::DidReceiveSwapBuffersAck` re-damages the root on every such NAK. A widget that exists but is not shown (the omnibox popup created at startup, the status bubble after it hides) therefore redraws an empty frame on every BeginFrame for good. No flag stops it and nothing in EGL or the compositor is involved (no Wayland traffic at all during the loop).
+- Nothing throttles a hidden window: this path bypasses `WaylandFrameManager` (no frame callbacks), and at 156 the `suspended` state TAWC sends only reaches an off-by-default feature (`kWaylandExternalBeginFrameSource`). Main has `kWaylandWindowOcclusion`, on by default; untested here.
+
+Also seen: with stock libhybris, `--in-process-gpu` leaves Chromium spinning at about 210% of a core retrying GL init (the patch removes that). Default multi-process Chromium with the patched library was unchanged: GPU process exits as today, software drawing, 3,715 frames on the flings, 5% idle.
+
+Worth another look when Chromium acks instead of NAKs an unconfigured `GLSurfaceWayland` swap (main already does the equivalent in `WaylandFrameManager::ShouldAckSwapWithoutCommit`), or if a libhybris-side throttle for unshown windows is wanted for the second problem.
+
+A crash found on the way is fixed separately in the fork (window teardown, see `deps/libhybris/TAWC_FORK.md`).
 
 `zwp_linux_dmabuf_v1` is not an option: stock drivers can't import
 dmabufs (notes/gpu-strategy.md).
