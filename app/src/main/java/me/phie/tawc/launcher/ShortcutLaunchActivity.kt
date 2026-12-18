@@ -7,8 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
-import me.phie.tawc.install.Installation
-import me.phie.tawc.install.InstallationStore
 
 /**
  * Invisible trampoline behind every pinned home-screen shortcut
@@ -32,33 +30,17 @@ class ShortcutLaunchActivity : AppCompatActivity() {
         val installId = intent?.getStringExtra(EXTRA_INSTALL_ID) ?: ""
         val desktopId = intent?.getStringExtra(EXTRA_DESKTOP_ID) ?: ""
         val label = intent?.getStringExtra(EXTRA_LABEL).takeUnless { it.isNullOrEmpty() } ?: desktopId
-        val store = InstallationStore(this)
-        // Pinned-shortcut extras are the app's least-trusted input
-        // (the system replays them across updates); reject a malformed
-        // id before it reaches File(baseDir, id) path construction.
-        val inst = if (Installation.isValidId(installId)) store.load(installId) else null
-        if (inst == null) {
-            fail(label, getString(R.string.launcher_installation_not_found, installId))
-            return
-        }
-        if (inst.state != Installation.State.READY) {
-            fail(label, getString(R.string.shortcut_install_not_ready, inst.state.name.lowercase()))
-            return
-        }
-        LauncherEntry.Builtin.fromId(desktopId)?.takeIf { it.opensTerminal }?.let {
-            EntryLauncher.launch(applicationContext, inst, LauncherEntry.builtin(this, it))
-            finish()
-            return
-        }
         lifecycleScope.launch {
-            val entry = withContext(Dispatchers.IO) {
-                LauncherEntry.find(applicationContext, inst, desktopId)
+            val found = withContext(Dispatchers.IO) {
+                EntryLauncher.find(applicationContext, installId, desktopId)
             }
-            if (entry == null) {
-                fail(label, getString(R.string.shortcut_entry_gone))
-            } else {
-                EntryLauncher.launch(applicationContext, inst, entry)
-                finish()
+            when (found) {
+                is EntryLauncher.Found.Entry -> {
+                    EntryLauncher.launch(applicationContext, found.inst, found.entry)
+                    finish()
+                }
+                is EntryLauncher.Found.NotReady -> fail(label, found.message)
+                is EntryLauncher.Found.Gone -> fail(label, found.message)
             }
         }
     }

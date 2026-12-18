@@ -286,6 +286,8 @@ class TawcrootMethod(context: Context) : InstallationMethod {
         // Before the guest reads it; a no-op unless Android's zone moved.
         runCatching { LinuxTimezone.apply(File(rootfs), java.util.TimeZone.getDefault().id) }
             .onFailure { android.util.Log.w("tawc", "timezone: $rootfs failed", it) }
+        runCatching { FirefoxDefaults.apply(File(rootfs)) }
+            .onFailure { android.util.Log.w("tawc", "firefox defaults: $rootfs failed", it) }
         File(rootfs, GUEST_TAWC_SHARE_DIR.removePrefix("/")).mkdirs()
         for (dir in LIBHYBRIS_BIND_DIRS) {
             File(rootfs, dir.removePrefix("/")).mkdirs()

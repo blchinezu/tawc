@@ -11,6 +11,7 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/sysmacros.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -156,6 +157,9 @@ static const struct { const char *path; int kind; } shadow_paths[] = {
 	{ "/proc/sys/kernel/shmmni",         TAWCROOT_PROC_SHADOW_SHMMNI },
 	{ "/proc/vmstat",                    TAWCROOT_PROC_SHADOW_VMSTAT },
 	{ "/proc/diskstats",                 TAWCROOT_PROC_SHADOW_DISKSTATS },
+	{ "/proc/self/mountinfo",            TAWCROOT_PROC_SHADOW_MOUNTINFO },
+	{ "/proc/self/mounts",               TAWCROOT_PROC_SHADOW_MOUNTS },
+	{ "/proc/mounts",                    TAWCROOT_PROC_SHADOW_MOUNTS_LINK },
 };
 #define N_SHADOW_PATHS ((int)(sizeof shadow_paths / sizeof shadow_paths[0]))
 
@@ -170,6 +174,9 @@ test(proc_shadow_classify_spellings)
 		{ "/proc/thread-self/maps",      TAWCROOT_PROC_SHADOW_MAPS },
 		{ "/proc/sys/kernel/./overflowuid", TAWCROOT_PROC_SHADOW_OVERFLOWUID },
 		{ "/proc/../proc/version",       TAWCROOT_PROC_SHADOW_VERSION },
+		{ "/proc/thread-self/mountinfo", TAWCROOT_PROC_SHADOW_MOUNTINFO },
+		{ "/proc/1/mountinfo",           TAWCROOT_PROC_SHADOW_NONE },
+		{ "/proc/self/mountstats",       TAWCROOT_PROC_SHADOW_NONE },
 		{ "/proc/stat/",                 TAWCROOT_PROC_SHADOW_NONE },
 		{ "/proc/./stat/",               TAWCROOT_PROC_SHADOW_NONE },
 		{ "/proc/stat/.",                TAWCROOT_PROC_SHADOW_NONE },
@@ -407,6 +414,36 @@ test(hosted_proc_diskstats_shadow_empty)
 	test_int_eq(read((int)fd, buf, sizeof buf), 0);  /* empty file */
 	test_int_eq(close((int)fd), 0);
 
+	th_teardown(&v);
+}
+
+/* GIO finds a file's mount by walking up to where st_dev changes, then
+ * looking that path up here: "/" must be the mount the rootfs is on. */
+test(hosted_proc_mounts_shadow_root_is_the_rootfs_mount)
+{
+	th_view v;
+	th_setup(&v, "proc-mounts");
+	test_int_eq(tawcroot_path_add_bind("/proc", "/proc", 0), 0);
+	char buf[65536];
+	struct stat st;
+	test_int_eq(th_sys(TAWC_SYS_fstatat, AT_FDCWD, "/", &st, 0, 0, 0), 0);
+
+	read_shadow(test_ctx, "/proc/self/mountinfo", buf, sizeof buf);
+	unsigned maj = 0, min = 0;
+	char at[256] = "";
+	test_int_eq(sscanf(buf, "%*d %*d %u:%u %*s %255s", &maj, &min, at), 3);
+	test_str_eq(at, "/");
+	test_int_eq(maj, major(st.st_dev));
+	test_int_eq(min, minor(st.st_dev));
+
+	read_shadow(test_ctx, "/proc/mounts", buf, sizeof buf);
+	test_int_eq(sscanf(buf, "%*s %255s", at), 1);
+	test_str_eq(at, "/");
+
+	/* The link itself is still one. */
+	test_int_eq(th_sys(TAWC_SYS_fstatat, AT_FDCWD, "/proc/mounts", &st,
+			   AT_SYMLINK_NOFOLLOW, 0, 0), 0);
+	test_true(S_ISLNK(st.st_mode));
 	th_teardown(&v);
 }
 

@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.DataInputStream
+import java.io.FileDescriptor
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -42,6 +43,10 @@ class NotificationServerTest {
             while (true) {
                 val line = readLine(ins)
                 if (line == "BEGIN") break
+                if (line == "NEGOTIATE_UNIX_FD") {
+                    out.write("AGREE_UNIX_FD\r\n".toByteArray())
+                    continue
+                }
                 val uid = line.removePrefix("AUTH EXTERNAL ").chunked(2).map { it.toInt(16).toChar() }.joinToString("")
                 out.write((if (uid == acceptUid) "OK 0123456789abcdef\r\n" else "REJECTED EXTERNAL\r\n").toByteArray())
             }
@@ -122,22 +127,66 @@ class NotificationServerTest {
         }
     }
 
+    /** Stands in for ScreenShares: the test is the user. */
+    private class FakeShares : ScreenShareSource {
+        class Asked(val pid: Int, val types: Long, val key: String?, val answer: (ScreenShareSource.Answer) -> Unit, val ended: () -> Unit)
+        class FakeShare : ScreenShare {
+            override val node = 57L
+            override val width = 1920
+            override val height = 1152
+            override val key = "a-1"
+            override val sourceType = ScreenCastPortal.SOURCE_WINDOW
+            @Volatile var mayResume = false
+            @Volatile var stopped = false
+            val closedRemotes = LinkedBlockingQueue<Boolean>()
+            override fun openPipeWire() = ScreenShare.Remote(FileDescriptor.out) { closedRemotes.offer(true) }
+            override fun stop(mayResume: Boolean) {
+                stopped = true
+                this.mayResume = mayResume
+            }
+        }
+
+        val asked = LinkedBlockingQueue<Asked>()
+        val cancelled = LinkedBlockingQueue<Boolean>()
+
+        override fun ask(
+            pid: Int,
+            types: Long,
+            key: String?,
+            answer: (ScreenShareSource.Answer) -> Unit,
+            ended: () -> Unit,
+        ): ScreenShareSource.Pending {
+            asked.offer(Asked(pid, types, key, answer, ended))
+            return object : ScreenShareSource.Pending {
+                override fun cancel() {
+                    cancelled.offer(true)
+                }
+            }
+        }
+    }
+
     private lateinit var bus: FakeBus
     private lateinit var sink: RecordingSink
     private lateinit var server: NotificationServer
     private lateinit var portal: SettingsPortal
+    private lateinit var screenCast: ScreenCastPortal
+    private val shares = FakeShares()
+    private val sentFds = LinkedBlockingQueue<FileDescriptor>()
+    private val detached = LinkedBlockingQueue<Boolean>()
     @Volatile private var dark = true
 
     private fun connect(uids: List<Long> = listOf(0L), acceptUid: String = "0") {
         bus = FakeBus(acceptUid)
         bus.serve()
         val s = bus.connectClient()
-        val conn = DBusConnection.open(s.getInputStream(), s.getOutputStream(), { s.close() }, uids, "test")
+        val conn = DBusConnection.open(s.getInputStream(), s.getOutputStream(), { s.close() }, uids, "test",
+            attachFds = { if (it.isEmpty()) detached.offer(true) else sentFds.addAll(it) })
         sink = RecordingSink()
-        portal = SettingsPortal(conn) {
+        screenCast = ScreenCastPortal(conn, shares, graceMs = 300)
+        portal = SettingsPortal(conn, screenCast) {
             LinuxAppearance.portalValues(dark, null)
         }
-        server = NotificationServer(conn, sink, "9", portal::handle)
+        server = NotificationServer(conn, sink, "9", portal::handle, screenCast::senderGone)
         assertTrue(server.register())
         assertTrue(portal.register())
     }
@@ -345,5 +394,190 @@ class NotificationServerTest {
         bus.close()
         connect(uids = listOf(0L, 1234L), acceptUid = "1234")
         assertEquals(DBusMessage.METHOD_RETURN, bus.call("GetCapabilities").type)
+    }
+
+    // --- Screen sharing -----------------------------------------------------
+
+    private fun sessionPath(name: String) = "${SettingsPortal.PATH}/session/1_9/$name"
+    private val session = sessionPath("s1")
+
+    private fun request(token: String) = "${SettingsPortal.PATH}/request/1_9/$token"
+
+    private fun cast(member: String, sig: String, vararg body: Any?, sender: String = ":1.9") =
+        bus.call(member, sig, body.toList(), sender, SettingsPortal.PATH, ScreenCastPortal.IFACE)
+
+    private fun token(name: String) = mapOf("handle_token" to Variant("s", name))
+
+    /** The Response signal for request [token]: its code and results. */
+    private fun response(token: String): Pair<Long, Map<*, *>> {
+        val m = bus.nextSignal()
+        assertEquals("Response", m.member)
+        assertEquals(request(token), m.path)
+        assertEquals(":1.9", m.destination)
+        return (m.body[0] as Long) to (m.body[1] as Map<*, *>)
+    }
+
+    /** What Firefox does up to the point where the user is asked. */
+    private fun startShare(): FakeShares.Asked {
+        val created = cast("CreateSession", "a{sv}", token("r1") + ("session_handle_token" to Variant("s", "s1")))
+        assertEquals(listOf(request("r1")), created.body)
+        assertEquals(0L to mapOf("session_handle" to Variant("s", session)), response("r1"))
+        cast("SelectSources", "oa{sv}", session, token("r2") + ("types" to Variant("u", 3L)) + ("multiple" to Variant("b", false)))
+        assertEquals(0L, response("r2").first)
+        assertEquals(listOf(request("r3")), cast("Start", "osa{sv}", session, "", token("r3")).body)
+        return shares.asked.poll(5, TimeUnit.SECONDS) ?: error("the user wasn't asked")
+    }
+
+    private fun share(): FakeShares.FakeShare {
+        val asked = startShare()
+        assertEquals(4242, asked.pid)
+        assertEquals(3L, asked.types)
+        val share = FakeShares.FakeShare()
+        asked.answer(ScreenShareSource.Answer.Shared(share))
+        val (code, results) = response("r3")
+        assertEquals(0L, code)
+        assertEquals(
+            Variant("a(ua{sv})", listOf(listOf(57L, mapOf(
+                "source_type" to Variant("u", 2L), "size" to Variant("(ii)", listOf(1920, 1152)))))),
+            results["streams"],
+        )
+        return share
+    }
+
+    @Test
+    fun screenCastIsAnnounced() {
+        val all = bus.call("GetAll", "s", listOf(ScreenCastPortal.IFACE), path = SettingsPortal.PATH,
+            iface = "org.freedesktop.DBus.Properties").body[0] as Map<*, *>
+        assertEquals(Variant("u", 3L), all["AvailableSourceTypes"])
+        assertEquals(Variant("u", 4L), all["version"])
+    }
+
+    @Test
+    fun sharedWindowGetsToTheApp() {
+        val share = share()
+        val remote = cast("OpenPipeWireRemote", "oa{sv}", session, emptyMap<String, Variant>())
+        assertEquals("h", remote.signature)
+        assertEquals(listOf(0), remote.body)
+        assertEquals(FileDescriptor.out, sentFds.poll(1, TimeUnit.SECONDS))
+        // Before it is closed: the next message must not carry it again.
+        assertTrue(detached.poll(1, TimeUnit.SECONDS))
+        assertTrue(share.closedRemotes.poll(1, TimeUnit.SECONDS))
+        assertFalse(share.stopped)
+        bus.call("Close", path = session, iface = "org.freedesktop.portal.Session")
+        assertTrue(share.stopped)
+        // No restore token was given out: nothing may come back.
+        assertFalse(share.mayResume)
+    }
+
+    @Test
+    fun declinedShareIsACancel() {
+        startShare().answer(ScreenShareSource.Answer.Cancelled)
+        assertEquals(1L, response("r3").first)
+        val remote = cast("OpenPipeWireRemote", "oa{sv}", session, emptyMap<String, Variant>())
+        assertEquals("org.freedesktop.DBus.Error.InvalidArgs", remote.errorName)
+        assertNull(sentFds.poll())
+    }
+
+    @Test
+    fun appHearsThatTheWindowClosed() {
+        val asked = startShare()
+        asked.answer(ScreenShareSource.Answer.Shared(FakeShares.FakeShare()))
+        response("r3")
+        asked.ended()
+        val closed = bus.nextSignal()
+        assertEquals("Closed", closed.member)
+        assertEquals(session, closed.path)
+        assertEquals(":1.9", closed.destination)
+    }
+
+    @Test
+    fun shareEndsWithItsApp() {
+        val share = share()
+        bus.send(DBusMessage(DBusMessage.SIGNAL, DBusConnection.BUS_PATH, DBusConnection.BUS, "NameOwnerChanged", "sss",
+            listOf(":1.9", ":1.9", ""), sender = DBusConnection.BUS))
+        repeat(50) { if (!share.stopped) Thread.sleep(20) }
+        assertTrue(share.stopped)
+    }
+
+    @Test
+    fun appGivingUpClosesThePicker() {
+        val asked = startShare()
+        bus.call("Close", path = request("r3"), iface = "org.freedesktop.portal.Request")
+        assertTrue(shares.cancelled.poll(5, TimeUnit.SECONDS))
+        // A pick that was already on its way shares nothing.
+        val late = FakeShares.FakeShare()
+        asked.answer(ScreenShareSource.Answer.Shared(late))
+        assertTrue(late.stopped)
+    }
+
+    /** Chromium's way: [name]'s session, wanting a token, perhaps showing one. */
+    private fun askAgain(
+        name: String,
+        restore: String? = null,
+        sender: String = ":1.9",
+        types: Long? = null,
+    ): FakeShares.Asked {
+        val path = sessionPath(name).replace("1_9", sender.removePrefix(":").replace('.', '_'))
+        cast("CreateSession", "a{sv}", token("c") + ("session_handle_token" to Variant("s", name)), sender = sender)
+        assertEquals("Response", bus.nextSignal().member)
+        val options = token("d") + ("persist_mode" to Variant("u", 1L)) +
+            (restore?.let { mapOf("restore_token" to Variant("s", it)) } ?: emptyMap()) +
+            (types?.let { mapOf("types" to Variant("u", it)) } ?: emptyMap())
+        cast("SelectSources", "oa{sv}", path, options, sender = sender)
+        assertEquals("Response", bus.nextSignal().member)
+        cast("Start", "osa{sv}", path, "", token("e"), sender = sender)
+        return shares.asked.poll(5, TimeUnit.SECONDS) ?: error("not asked")
+    }
+
+    private fun FakeShares.Asked.shareForToken(share: FakeShares.FakeShare = FakeShares.FakeShare()): String {
+        answer(ScreenShareSource.Answer.Shared(share))
+        val results = bus.nextSignal().body[1] as Map<*, *>
+        assertEquals(Variant("u", 1L), results["persist_mode"])
+        return (results["restore_token"] as Variant).value as String
+    }
+
+    @Test
+    fun restoreTokenSharesTheSameWindowOnce() {
+        val first = askAgain("a")
+        assertNull(first.key)
+        val share = FakeShares.FakeShare()
+        val restore = first.shareForToken(share)
+        bus.call("Close", path = sessionPath("a"), iface = "org.freedesktop.portal.Session")
+        // A screen capture has to survive until then.
+        assertTrue(share.mayResume)
+        assertEquals("a-1", askAgain("b", restore).key)
+        assertNull("used twice", askAgain("c", restore).key)
+    }
+
+    @Test
+    fun restoreTokenIsForItsAppOnly() {
+        val restore = askAgain("a").shareForToken()
+        assertNull(askAgain("b", restore, sender = ":1.66").key)
+    }
+
+    @Test
+    fun restoreTokenExpires() {
+        val restore = askAgain("a").shareForToken()
+        bus.call("Close", path = sessionPath("a"), iface = "org.freedesktop.portal.Session")
+        Thread.sleep(400)
+        assertNull(askAgain("b", restore).key)
+    }
+
+    @Test
+    fun onlyWhatTheAppWantsIsOffered() {
+        // Chromium's "Entire Screen" and "Window" tabs; then no types at all.
+        assertEquals(1L, askAgain("a", types = 1).types)
+        assertEquals(2L, askAgain("b", types = 2).types)
+        assertEquals(3L, askAgain("c").types)
+    }
+
+    @Test
+    fun sessionsArePrivate() {
+        share()
+        val stolen = cast("OpenPipeWireRemote", "oa{sv}", session, emptyMap<String, Variant>(), sender = ":1.66")
+        assertEquals("org.freedesktop.DBus.Error.InvalidArgs", stolen.errorName)
+        val closed = bus.call("Close", sender = ":1.66", path = session, iface = "org.freedesktop.portal.Session")
+        assertEquals("org.freedesktop.DBus.Error.UnknownObject", closed.errorName)
+        assertNull(sentFds.poll())
     }
 }

@@ -2,11 +2,12 @@ package me.phie.tawc.notify
 
 /**
  * The XDG desktop portal's Settings interface, version 2, on a distro's
- * session bus (notes/appearance.md). Only this interface: TAWC owns
+ * session bus (notes/appearance.md). TAWC owns
  * `org.freedesktop.portal.Desktop` so libadwaita, GTK, Firefox,
  * Chromium and Qt find the light / dark preference and accent colour
- * there. Calls to any other portal interface fail at once, which those
- * toolkits treat as "no portal" (file dialogs fall back to their own).
+ * there. The only other interface is [screenCast]'s; calls to the rest
+ * fail at once, which those toolkits treat as "no portal" (file dialogs
+ * fall back to their own).
  *
  * Shares the bus connection with [NotificationServer], which hands
  * calls for [PATH] here ([handle]). [values] is read on every call;
@@ -14,6 +15,7 @@ package me.phie.tawc.notify
  */
 internal class SettingsPortal(
     private val conn: DBusConnection,
+    private val screenCast: ScreenCastPortal? = null,
     private val values: () -> Map<String, Map<String, Variant>>,
 ) {
     private val lock = Any()
@@ -42,9 +44,10 @@ internal class SettingsPortal(
         }
     }
 
-    /** Handle [msg] if it is for the portal object; false leaves it to the caller. */
+    /** Handle [msg] if it is for the portal; false leaves it to the caller. */
     fun handle(msg: DBusMessage): Boolean {
-        if (msg.type != DBusMessage.METHOD_CALL || msg.path != PATH) return false
+        if (msg.type != DBusMessage.METHOD_CALL) return false
+        if (msg.path != PATH) return screenCast?.onObject(msg) ?: false
         try {
             dispatch(msg)
         } catch (e: DBusException) {
@@ -61,7 +64,8 @@ internal class SettingsPortal(
             INTROSPECTABLE -> if (msg.member == "Introspect") conn.reply(msg, "s", listOf(INTROSPECTION)) else unknownMethod(msg)
             PROPERTIES -> properties(msg)
             IFACE, null -> settings(msg)
-            else -> conn.error(msg, ERR_UNKNOWN_INTERFACE, "no interface ${msg.iface}")
+            ScreenCastPortal.IFACE -> screenCast?.call(msg) ?: unknownInterface(msg, msg.iface)
+            else -> unknownInterface(msg, msg.iface)
         }
     }
 
@@ -91,21 +95,22 @@ internal class SettingsPortal(
 
     private fun properties(msg: DBusMessage) {
         val iface = msg.body.getOrNull(0) as? String
+        val all = when (iface) {
+            IFACE -> mapOf("version" to VERSION)
+            ScreenCastPortal.IFACE -> screenCast?.properties
+            else -> null
+        } ?: return unknownInterface(msg, iface)
         when (msg.member) {
-            "Get" -> when {
-                iface != IFACE -> conn.error(msg, ERR_UNKNOWN_INTERFACE, "no interface $iface")
-                msg.body.getOrNull(1) == "version" -> conn.reply(msg, "v", listOf(VERSION))
-                else -> conn.error(msg, ERR_UNKNOWN_PROPERTY, "no property ${msg.body.getOrNull(1)}")
-            }
-            "GetAll" -> if (iface == IFACE) {
-                conn.reply(msg, "a{sv}", listOf(mapOf("version" to VERSION)))
-            } else {
-                conn.error(msg, ERR_UNKNOWN_INTERFACE, "no interface $iface")
-            }
+            "Get" -> all[msg.body.getOrNull(1)]?.let { conn.reply(msg, "v", listOf(it)) }
+                ?: conn.error(msg, ERR_UNKNOWN_PROPERTY, "no property ${msg.body.getOrNull(1)}")
+            "GetAll" -> conn.reply(msg, "a{sv}", listOf(all))
             "Set" -> conn.error(msg, ERR_PROPERTY_READ_ONLY, "read-only")
             else -> unknownMethod(msg)
         }
     }
+
+    private fun unknownInterface(msg: DBusMessage, iface: String?) =
+        conn.error(msg, ERR_UNKNOWN_INTERFACE, "no interface $iface")
 
     private fun unknownMethod(msg: DBusMessage) =
         conn.error(msg, ERR_UNKNOWN_METHOD, "no method ${msg.iface}.${msg.member}")
@@ -140,6 +145,7 @@ internal class SettingsPortal(
                 <signal name="SettingChanged"><arg type="s" name="namespace"/><arg type="s" name="key"/><arg type="v" name="value"/></signal>
                 <property name="version" type="u" access="read"/>
               </interface>
+${ScreenCastPortal.INTROSPECTION}
             </node>
         """.trimIndent()
 

@@ -303,6 +303,83 @@ test(maps_rewrite_table)
 	}
 }
 
+/* --- mount table rewrite ------------------------------------------ */
+
+static const struct fake_bind B_MOUNTS[] = {
+	{ "/proc", "proc", 0 }, { "/dev", "dev", 0 }, { "/vendor", "vendor", 0 },
+	{ "/storage/emulated/0", "home/android", 0 }, { "/apex", "apex", 1 }, { 0 },
+};
+
+test(mounts_rewrite_table)
+{
+	static const char info[] =
+		"33 1 253:8 / / ro,relatime shared:1 - ext4 /dev/block/dm-8 ro,seclabel\n"
+		"34 33 0:16 / /dev rw,nosuid - tmpfs tmpfs rw\n"
+		"35 34 0:17 / /dev/pts rw,relatime - devpts devpts rw\n"
+		"36 33 0:4 / /proc rw,relatime - proc proc rw\n"
+		"37 33 253:10 / /vendor ro,relatime - ext4 /dev/block/dm-10 ro\n"
+		"38 33 253:48 / /data rw,noatime - f2fs /dev/block/dm-48 rw,acl\n"
+		"39 38 253:48 /data /data/user/0 rw,noatime - f2fs /dev/block/dm-48 rw\n"
+		"40 33 0:20 / /apex rw,noexec - tmpfs tmpfs rw\n"
+		"41 33 0:19 / /mnt rw - tmpfs tmpfs rw\n"
+		"42 33 0:85 / /storage/emulated rw - fuse /dev/fuse rw\n"
+		"43 42 253:48 /media/0/Android/data /storage/emulated/0/Android/data rw - f2fs /dev/block/dm-48 rw\n"
+		"44 33 0:99 / /data\\040x rw - tmpfs tmpfs rw";
+	static const char mounts[] =
+		"/dev/block/dm-8 / ext4 ro,seclabel,relatime 0 0\n"
+		"proc /proc proc rw,relatime 0 0\n"
+		"/dev/block/dm-48 /data f2fs rw,noatime 0 0\n"
+		"tmpfs /mnt tmpfs rw 0 0\n";
+	static const struct {
+		int mountinfo;
+		const char *root;
+		int root_ro;
+		const struct fake_bind *binds;
+		const char *in, *want;
+	} T[] = {
+		{ 1, "/data/app/rootfs", 0, B_MOUNTS, info,
+		  "33 1 253:48 / / rw,noatime - f2fs /dev/block/dm-48 rw,acl\n"
+		  "34 33 0:16 / /dev rw,nosuid - tmpfs tmpfs rw\n"
+		  "35 34 0:17 / /dev/pts rw,relatime - devpts devpts rw\n"
+		  "36 33 0:4 / /proc rw,relatime - proc proc rw\n"
+		  "37 33 253:10 / /vendor ro,relatime - ext4 /dev/block/dm-10 ro\n"
+		  "40 33 0:20 / /apex ro,noexec - tmpfs tmpfs rw\n"
+		  "43 42 253:48 /media/0/Android/data /home/android/Android/data rw - f2fs /dev/block/dm-48 rw\n" },
+		/* The longer of two that cover it, its root shown as "/". */
+		{ 1, "/data/user/0/app/rootfs", 0, 0, info,
+		  "33 1 253:48 / / rw,noatime - f2fs /dev/block/dm-48 rw\n" },
+		{ 1, "/data/app/rootfs", 1, 0, info,
+		  "33 1 253:48 / / ro,noatime - f2fs /dev/block/dm-48 rw,acl\n" },
+		{ 0, "/data/app/rootfs", 0, B_MOUNTS, mounts,
+		  "/dev/block/dm-48 / f2fs rw,noatime 0 0\n"
+		  "proc /proc proc rw,relatime 0 0\n" },
+		{ 0, "/data/app/rootfs", 1, 0, mounts,
+		  "/dev/block/dm-48 / f2fs ro,noatime 0 0\n" },
+		/* -r /: the host's own table. */
+		{ 0, "/", 0, 0, mounts, mounts },
+		/* No rootfs: copied. */
+		{ 0, "", 0, 0, mounts, mounts },
+	};
+	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+		FAKE_VIEW(T[i].root, T[i].root_ro, T[i].binds);
+		tawcroot_rootfs_fd = T[i].root[0] ? 0 : -1;   /* never used */
+		char out[2048];
+		long n = tawcroot_proc_mounts_rewrite(T[i].mountinfo, T[i].in,
+						      strlen(T[i].in), out,
+						      sizeof out - 1);
+		test_int_eq(n, (long)strlen(T[i].want));
+		if (n < 0) continue;
+		out[n] = 0;
+		test_str_eq(out, T[i].want);
+	}
+	FAKE_VIEW("/data/app/rootfs", 0, B_MOUNTS);
+	tawcroot_rootfs_fd = 0;
+	char small[60];
+	test_int_eq(tawcroot_proc_mounts_rewrite(1, info, sizeof info - 1,
+						 small, sizeof small), -28);
+	tawcroot_rootfs_fd = -1;
+}
+
 test(maps_output_too_small_returns_nospc)
 {
 	FAKE_VIEW("/data/rootfs", 0, 0);

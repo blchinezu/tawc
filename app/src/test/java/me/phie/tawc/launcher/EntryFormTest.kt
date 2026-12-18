@@ -47,6 +47,18 @@ class EntryFormTest {
     }
 
     @Test
+    fun keepScreenOnRoundTrips() {
+        val f = EntryForm.of(firefox.copy(keepScreenOn = true))
+        assertEquals(true, f.keepScreenOn)
+        assertEquals(true, f.overrides(firefox, EntryFields()).keepScreenOn)
+        assertEquals(true, f.shortcut(EntryFields()).keepScreenOn)
+        // Off clears a stored value.
+        assertNull(f.copy(keepScreenOn = false).overrides(firefox, EntryFields(keepScreenOn = true)).keepScreenOn)
+        assertEquals(true, EntryForm.of(EntryFields(keepScreenOn = true), false).keepScreenOn)
+        assertEquals(false, EntryForm.of(EntryFields(), false).keepScreenOn)
+    }
+
+    @Test
     fun startFullscreenRoundTrips() {
         val e = firefox.copy(fullscreen = "app")
         val f = EntryForm.of(e)

@@ -15,6 +15,9 @@ Text-input-v3 is a double-buffered, serial-synchronized protocol.
 - `set_content_type(hint, purpose)`: What kind of text field.
 - `set_cursor_rectangle(x, y, w, h)`: Cursor position in surface coords.
 - `commit`: Atomically applies all pending requests. Compositor counts these.
+- `show_input_panel` (version 2, not double-buffered): the user tapped a text field, so the client asks for the keyboard. See "Programs that ask for the keyboard".
+
+The compositor offers version 2, generated from `compositor/protocols/text-input-unstable-v3.xml` (wayland-protocols main; the `wayland-protocols` crate 0.32.12 only has version 1). Of its additions we use `show_input_panel` and the `on_screen_input_provided` hint (the client has its own keypad, so no keyboard). `hide_input_panel` and `set_available_actions` are ignored, `language`, `action` and `preedit_hint` are never sent; GTK then underlines the preedit as before.
 
 **Compositor → client (events), applied atomically on `done`:**
 - `enter(surface)` / `leave(surface)`: Text input focus.
@@ -166,8 +169,8 @@ With `fullEditor=true`, `mFallbackMode=false`, so `sendCurrentText()` is a no-op
 - When that target disappears or disables text input:
   `onHideKeyboard(activityId)` → matching Activity's
   `InputMethodManager.hideSoftInputFromWindow()`.
-- Keyboard visibility is tracked as `keyboard_target: Option<ActivityId>`,
-  not as a process-global boolean. Retargeting from one Android task to
+- Keyboard visibility is tracked as `keyboard_target`, the `ActivityId` and
+  which taps may raise it, not as a process-global boolean. Retargeting from one Android task to
   another emits `hide(old)` + `show(new)` even if text input remains
   logically enabled.
 - `CompositorActivity` opts into edge-to-edge drawing, so it must apply
@@ -195,7 +198,21 @@ Programs enable text input by themselves: Firefox focuses its address bar at sta
 - or within 500 ms of the keyboard going down on this Activity (the program moved between fields while the user types);
 - or the user taps while the request stands, and it still stands 250 ms after the finger lifts. The wait is there because a tap elsewhere moves focus away only after the lift (Firefox synthesizes the click then), and the hide must win. This path also brings back a keyboard the user closed by hand, which Android does not report.
 
-A tap is one finger (or the primary mouse button) down and up within the touch slop; a drag or a pinch never raises the keyboard. The compositor side is unchanged: `keyboard_target` still follows the focused enabled instance, and the hide path is not gated. Known cost: with a field focused, a tap on a toolbar button that leaves focus in the field raises the keyboard too (before this, it was simply always up).
+A tap is one finger (or the primary mouse button) down and up within the touch slop; a drag or a pinch never raises the keyboard. `keyboard_target` follows the focused enabled instance, and the hide path is not gated. Known cost: with a field focused, a tap on a toolbar button that leaves focus in the field raises the keyboard too (before this, it was simply always up).
+
+### Programs that ask for the keyboard
+
+"Any tap while a text field is enabled" is wrong for GTK 4 (seen with 4.24): an app with type-to-search gives its window an input interceptor (`gtk_editable_set_input_interceptor`), which focuses the hidden search field's IM context for the whole window. So System Monitor, and the preferences window of Files, enable text input with no text field in sight, and every tap raised the keyboard (reported on the S23, 2026-12-16).
+
+The caret rectangle alone can't tell: it is 0 by 0 until the search field was used, and keeps its last place afterwards. But GTK binds text-input version 2 and sends `show_input_panel` when a finger or pen taps one of its text widgets and when a search bar opens. So `onShowKeyboard` carries when the keyboard may come up (`KeyboardRaise` in text_input.rs, the constants in `KeyboardGate`):
+
+- `TAP`, any tap or click: version 1 clients (Firefox, GTK 3), as described above.
+- `CLICK`, only a mouse click: a version 2 client with a caret. GTK doesn't ask for mouse clicks.
+- `NEVER`: a version 2 client without a caret.
+- `ASKED`, one moment: the client sent `show_input_panel`. Raises it now.
+- `CARET`, one moment: the caret showed up or moved, in a version 2 client that never asked so far. Raises it within 600 ms of a touch. The preferences window of Files needs this: its search opens without asking (libadwaita opens the bar itself). An unchanged place is GTK repeating a field that is gone. Once a client asks, caret moves stop counting: GTK also reports them while a search bar slides shut.
+
+When a touch moves focus while the keyboard is up, it stays up for the 250 ms of the tap wait and then goes down unless the program asked: up for a tap into another field, down for a tap that closed the search. Known costs: in a window whose search opens without asking, opening it again with the caret at the same place takes a tap into the field; with a mouse, after the search was used once, a click anywhere in such a window still raises the keyboard.
 
 Tests are not gated: `ImeOutput.waitsForTap` is true only for `RealImeOutput`, so `RecordingImeOutput` still sees every request at once.
 

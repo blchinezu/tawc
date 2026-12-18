@@ -18,7 +18,7 @@ RUN apt-get update \
         libarchive-tools file meson ninja-build bison autoconf automake libtool \
         libtool-bin libltdl-dev perl python3 python3-libxml2 xsltproc libexpat1-dev \
         libwayland-dev libwayland-bin libwayland-egl-backend-dev wayland-protocols \
-        libvulkan-dev patchelf libx11-dev libx11-xcb-dev libxcb1-dev \
+        libpipewire-0.3-dev libvulkan-dev patchelf libx11-dev libx11-xcb-dev libxcb1-dev \
         gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
         binutils-aarch64-linux-gnu libc6-arm64-cross linux-libc-dev-arm64-cross \
     && rm -rf /var/lib/apt/lists/*

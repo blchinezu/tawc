@@ -26,6 +26,7 @@ import me.phie.tawc.install.distro.BootstrapFlavor
 import me.phie.tawc.install.distro.Distro
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.install.util.HumanSize
+import me.phie.tawc.launcher.DefaultBrowser
 import me.phie.tawc.launcher.EntryShortcuts
 import me.phie.tawc.ops.CancelConfirmation
 import me.phie.tawc.ops.MutableOperation
@@ -577,6 +578,7 @@ class InstallationService : Service() {
                         getString(R.string.shortcut_distro_uninstalled),
                     )
                 }
+                runCatching { DefaultBrowser.forgetInstall(applicationContext, id) }
             } catch (t: Throwable) {
                 handleUninstallThrow(store, id, t)
             } finally {

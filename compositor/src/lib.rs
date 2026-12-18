@@ -24,7 +24,9 @@ mod egl_android;
 mod gfxstream_present;
 mod gl_import;
 mod host;
+mod hold_drag;
 mod pointer_emulation;
+mod pointer_focus;
 mod protocol;
 mod remote_jni;
 mod zerotier_jni;
@@ -33,6 +35,7 @@ mod clipboard;
 mod compositor;
 mod cursor;
 mod desktop;
+mod dnd;
 mod render;
 mod placement;
 mod window_fit;
@@ -41,6 +44,7 @@ mod event_loop;
 mod frame_queue;
 mod frame_stats;
 mod input;
+mod keyboard_focus;
 mod late_callback;
 mod keymap;
 mod launch;
@@ -49,6 +53,9 @@ mod launch_match;
 mod notify;
 mod icon_cache;
 mod launcher;
+mod proc_distro;
+mod screenshare;
+mod share_frame;
 mod text_input;
 mod vsync;
 mod xwayland;
@@ -634,6 +641,107 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeNotificat
     }
 }
 
+fn pack_size(size: (i32, i32)) -> jlong {
+    i64::from(size.0) << 32 | i64::from(size.1)
+}
+
+/// The stream size for a screen of `width` x `height`, packed as
+/// `width << 32 | height`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeShareSize(
+    _env: JNIEnv,
+    _class: JClass,
+    width: jint,
+    height: jint,
+) -> jlong {
+    pack_size(share_frame::stream_size((width, height)))
+}
+
+/// Share `activity_id`'s window as `token` (notes/screen-sharing.md), or
+/// with an empty id the Android screen, whose pictures of `width` x
+/// `height` come through `nativeShareFrame`. Returns the stream's size,
+/// packed, or 0.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeStartShare(
+    mut env: JNIEnv,
+    _class: JClass,
+    token: jint,
+    activity_id: JString,
+    width: jint,
+    height: jint,
+) -> jlong {
+    let activity_id = jstring_to_id(&mut env, activity_id);
+    let source = if activity_id.is_empty() {
+        screenshare::Source::Screen((width, height))
+    } else {
+        screenshare::Source::Window(activity_id)
+    };
+    let (tx, rx) = mpsc::channel();
+    if !host::send_surface_event(SurfaceEvent::ShareStart { token: token as u32, source, response: tx }) {
+        return 0;
+    }
+    match rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(Some(size)) => pack_size(size),
+        _ => 0,
+    }
+}
+
+/// Copy a picture of the Android screen, RGBA rows `stride` bytes apart in
+/// the direct `pixels`, into share `token`'s stream. False if the stream
+/// takes none right now. `pixels` is not used after this returns.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeShareFrame(
+    env: JNIEnv,
+    _class: JClass,
+    token: jint,
+    pixels: jni::objects::JByteBuffer,
+    stride: jint,
+    width: jint,
+    height: jint,
+) -> jboolean {
+    let (Ok(memory), Ok(len)) = (env.get_direct_buffer_address(&pixels), env.get_direct_buffer_capacity(&pixels))
+    else {
+        return 0;
+    };
+    let Some((picture, copied)) = screenshare::ScreenPicture::new(memory, len, stride, (width, height)) else {
+        return 0;
+    };
+    if !host::send_surface_event(SurfaceEvent::ShareFrame { token: token as u32, picture }) {
+        return 0;
+    }
+    // No timeout: whoever drops the picture ends this wait, and until then
+    // somebody may read `pixels`.
+    copied.recv().is_ok().into()
+}
+
+/// A connection to the PipeWire of share `token`'s distro, as an fd the
+/// caller owns, or -1.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOpenShareRemote(
+    _env: JNIEnv,
+    _class: JClass,
+    token: jint,
+) -> jint {
+    use std::os::fd::IntoRawFd;
+    let (tx, rx) = mpsc::channel();
+    if !host::send_surface_event(SurfaceEvent::ShareRemote { token: token as u32, response: tx }) {
+        return -1;
+    }
+    match rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(Some(fd)) => fd.into_raw_fd(),
+        _ => -1,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeStopShare(
+    _env: JNIEnv,
+    _class: JClass,
+    token: jint,
+) {
+    host::send_surface_event(SurfaceEvent::ShareStop { token: token as u32 });
+}
+
 /// The tap's grace period is over: front the sender's window unless
 /// the app used `token`.
 #[unsafe(no_mangle)]
@@ -665,6 +773,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnTouchEv
     const ACTION_DOWN: i32 = 0;
     const ACTION_UP: i32 = 1;
     const ACTION_MOVE: i32 = 2;
+    const ACTION_CANCEL: i32 = 3;
     const ACTION_POINTER_DOWN: i32 = 5;
     const ACTION_POINTER_UP: i32 = 6;
 
@@ -674,6 +783,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnTouchEv
         ACTION_DOWN | ACTION_POINTER_DOWN => input::TouchEvent::Down { id: pointer_id, x, y, time, activity_id },
         ACTION_MOVE => input::TouchEvent::Motion { id: pointer_id, x, y, time },
         ACTION_UP | ACTION_POINTER_UP => input::TouchEvent::Up { id: pointer_id, time },
+        ACTION_CANCEL => input::TouchEvent::Cancel { id: pointer_id, time },
         _ => return,
     };
     input::send_touch_event(event);
@@ -683,7 +793,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnTouchEv
 /// constants and unit conversion live here so Kotlin only has to classify
 /// and forward; see notes/input.md ("Pointer Input").
 ///
-/// `kind`: 0 = motion, 1 = button, 2 = axis.
+/// `kind`: 0 = motion, 1 = button, 2 = axis, 3 = cancel.
 /// `button` is an Android `MotionEvent.BUTTON_*` bit; `vscroll`/`hscroll`
 /// are raw `AXIS_VSCROLL`/`AXIS_HSCROLL` values in wheel detents.
 #[unsafe(no_mangle)]
@@ -706,6 +816,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnPointer
     const KIND_MOTION: i32 = 0;
     const KIND_BUTTON: i32 = 1;
     const KIND_AXIS: i32 = 2;
+    const KIND_CANCEL: i32 = 3;
 
     // Android MotionEvent.BUTTON_* -> linux/input-event-codes.h BTN_*.
     const BUTTON_PRIMARY: i32 = 1 << 0;
@@ -760,6 +871,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnPointer
                 activity_id,
             }
         }
+        KIND_CANCEL => input::PointerEvent::Cancel { time },
         _ => return,
     };
     input::send_pointer_event(event);
@@ -1236,15 +1348,16 @@ pub fn update_editable_text(activity_id: &str, text: &str, sel_start: i32, sel_e
     });
 }
 
-/// Reverse-JNI: show the Android soft keyboard for one compositor Activity.
-pub fn show_keyboard_from_native(activity_id: &str) {
+/// Reverse-JNI: a text field of one compositor Activity wants the Android
+/// soft keyboard. `raise` says when it may come up (text_input.rs).
+pub fn show_keyboard_from_native(activity_id: &str, raise: i32) {
     with_native_bridge("onShowKeyboard", |env, class| {
         let activity_jstr = env.new_string(activity_id)?;
         env.call_static_method(
             class,
             "onShowKeyboard",
-            "(Ljava/lang/String;)V",
-            &[(&activity_jstr).into()],
+            "(Ljava/lang/String;I)V",
+            &[(&activity_jstr).into(), JValue::Int(raise)],
         )?;
         Ok(())
     });
@@ -1474,10 +1587,11 @@ pub fn update_window_metadata_from_native(
         let desktop_id_jstr = env.new_string(&metadata.desktop_id)?;
         let desktop_name_jstr = env.new_string(&metadata.desktop_name)?;
         let icon_path_jstr = env.new_string(&metadata.icon_path)?;
+        let install_id_jstr = env.new_string(&metadata.install_id)?;
         env.call_static_method(
             class,
             "updateWindowMetadata",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
             &[
                 (&id_jstr).into(),
                 (&title_jstr).into(),
@@ -1485,6 +1599,7 @@ pub fn update_window_metadata_from_native(
                 (&desktop_id_jstr).into(),
                 (&desktop_name_jstr).into(),
                 (&icon_path_jstr).into(),
+                (&install_id_jstr).into(),
             ],
         )?;
         Ok(())

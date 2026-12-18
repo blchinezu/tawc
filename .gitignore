@@ -16,6 +16,9 @@ compositor/deps/
 # libhybris asset (built by the buildLibhybris Gradle task)
 app/src/main/assets/libhybris/
 
+# tawc-share asset (built by the buildShareHelper Gradle task)
+app/src/main/assets/screenshare/
+
 # Xwayland asset (built by the buildXwayland Gradle task)
 app/src/main/assets/xwayland/
 

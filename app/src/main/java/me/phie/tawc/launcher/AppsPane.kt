@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.os.FileObserver
 import android.os.SystemClock
+import android.provider.Settings
+import android.text.InputType
 import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
@@ -14,9 +17,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -42,6 +47,7 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.ui.plainIconButton
 import me.phie.tawc.ui.searchPill
 import me.phie.tawc.ui.verticalLp
+import java.io.File
 
 /**
  * The home screen's apps tab: an alphabetical icon grid of installed
@@ -56,8 +62,8 @@ import me.phie.tawc.ui.verticalLp
  * match, ✕ or Back clears it, and typing on a hardware keyboard with
  * nothing focused types into it. Tap launches, or brings a running
  * app's window forward; long-press opens a per-entry action menu (New
- * window, Hide/Unhide, Add to home screen, Edit, Uninstall; assembled in
- * [entryActionsFor]). The home `+` menu drives Show
+ * window, Add to home screen, Set as default browser, Edit, Hide/Unhide,
+ * Uninstall; assembled in [entryActionsFor]). The home `+` menu drives Show
  * hidden ([showingHidden]) and Add entry ([addEntry]). Frecency and
  * window-list integration are deferred (see notes/launcher.md
  * "Future UX").
@@ -84,6 +90,9 @@ internal class AppsPane(
         fun onGridScrolled(down: Boolean)
         /** New terminal tab running [exec], labelled [label]. */
         fun openCommand(exec: String, label: String)
+        /** Start [DefaultBrowser.androidDefaultRequest] for result, then
+         *  call [reportDefaultBrowser]. */
+        fun askAndroidDefaultBrowser(request: Intent)
     }
 
     private val store = InstallationStore(activity)
@@ -211,6 +220,8 @@ internal class AppsPane(
     }
 
     fun destroy() {
+        watcher?.stopWatching()
+        view.removeCallbacks(rescanSoon)
         uiScope.cancel()
     }
 
@@ -271,6 +282,34 @@ internal class AppsPane(
             }
             loaded = true
             applyFilter()
+            watchApps()
+        }
+    }
+
+    private var watched: List<File> = emptyList()
+    private var watcher: FileObserver? = null
+    private val rescanSoon = Runnable { rescan() }
+
+    /**
+     * Rescan when apps come or go while this pane isn't looked at (`apt`
+     * in a terminal): the scan also decides which app opens a file
+     * ([FileDefaults]).
+     */
+    private fun watchApps() {
+        val rootfs = launcherStore.rootfs(installation.id)
+        val dirs = APP_DIRS.map { File(rootfs, it) }.filter { it.isDirectory }
+        if (dirs == watched) return
+        watcher?.stopWatching()
+        watched = dirs
+        watcher = if (dirs.isEmpty()) null else {
+            val mask = FileObserver.CLOSE_WRITE or FileObserver.DELETE or FileObserver.MOVED_FROM or FileObserver.MOVED_TO
+            object : FileObserver(dirs, mask) {
+                override fun onEvent(event: Int, path: String?) {
+                    if (path?.endsWith(".desktop") != true) return
+                    view.removeCallbacks(rescanSoon)
+                    view.postDelayed(rescanSoon, RESCAN_DELAY_MS)
+                }
+            }.also { it.startWatching() }
         }
     }
 
@@ -326,18 +365,27 @@ internal class AppsPane(
         return listOfNotNull(
             // A tap brings a running app's window forward; this starts it again.
             EntryAction(activity.getString(R.string.launcher_action_new_window)) { launchEntry(entry, newWindow = true) }
-                .takeIf { builtin == null && !entry.terminal },
+                .takeIf { builtin == null && !entry.terminal && EntryLauncher.isRunning(installation.id, entry.id) },
+            EntryAction(activity.getString(R.string.launcher_action_add_home)) { pinEntry(entry) }
+                .takeIf { builtin == null || builtin.opensTerminal },
+            when {
+                !entry.browser -> null
+                DefaultBrowser.current == DefaultBrowser.Ref(installation.id, entry.id) ->
+                    EntryAction(activity.getString(R.string.launcher_action_unset_browser)) {
+                        DefaultBrowser.set(activity, null)
+                        Toast.makeText(activity, R.string.browser_unset, Toast.LENGTH_SHORT).show()
+                    }
+                else -> EntryAction(activity.getString(R.string.launcher_action_set_browser)) { setDefaultBrowser(entry) }
+            },
+            // Scanned entries get field overrides, shortcuts are edited
+            // whole; both live in the LauncherStore.
+            EntryAction(activity.getString(R.string.launcher_action_edit)) { openEditor(entry) }
+                .takeIf { builtin == null },
             if (hidden) {
                 EntryAction(activity.getString(R.string.launcher_action_unhide)) { setEntryHidden(entry, false) }
             } else {
                 EntryAction(activity.getString(R.string.launcher_action_hide)) { setEntryHidden(entry, true) }
             },
-            EntryAction(activity.getString(R.string.launcher_action_add_home)) { pinEntry(entry) }
-                .takeIf { builtin == null || builtin.opensTerminal },
-            // Scanned entries get field overrides, shortcuts are edited
-            // whole; both live in the LauncherStore.
-            EntryAction(activity.getString(R.string.launcher_action_edit)) { openEditor(entry) }
-                .takeIf { builtin == null },
             uninstall?.let { u -> EntryAction(activity.getString(R.string.launcher_action_uninstall)) { uninstall(entry, u) } },
         )
     }
@@ -359,6 +407,33 @@ internal class AppsPane(
                 }
                 .show()
         }
+    }
+
+    /** Links from Android open in [entry] from now on. Android asks
+     *  whether TAWC may be its default browser, unless it is already. */
+    private fun setDefaultBrowser(entry: LauncherEntry) {
+        DefaultBrowser.set(activity, DefaultBrowser.Ref(installation.id, entry.id))
+        val request = DefaultBrowser.androidDefaultRequest(activity)
+        if (request != null) host.askAndroidDefaultBrowser(request) else reportDefaultBrowser()
+    }
+
+    /** Say where links from Android go now. */
+    fun reportDefaultBrowser() {
+        val browser = DefaultBrowser.current ?: return
+        val name = allEntries.firstOrNull { it.id == browser.desktopId }?.name?.ifEmpty { null } ?: browser.desktopId
+        if (DefaultBrowser.isAndroidDefault(activity)) {
+            Toast.makeText(activity, activity.getString(R.string.browser_set, name), Toast.LENGTH_LONG).show()
+            return
+        }
+        // Declined, or Android no longer asks after earlier refusals.
+        AlertDialog.Builder(activity)
+            .setTitle(R.string.browser_not_android_title)
+            .setMessage(activity.getString(R.string.browser_not_android, name))
+            .setPositiveButton(R.string.browser_open_settings) { _, _ ->
+                runCatching { activity.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+            }
+            .setNegativeButton(R.string.browser_not_now, null)
+            .show()
     }
 
     /** An entry's uninstall: the `uninstall.sh` command line. */
@@ -398,23 +473,54 @@ internal class AppsPane(
     }
 
     /**
-     * Pin [entry] to the home screen ([EntryShortcuts]). Icon decode is
-     * I/O, so build the request off the main thread; the system pin
-     * sheet takes over from there.
+     * Pin [entry] to the home screen ([EntryShortcuts]), under a name
+     * asked for here; the name in TAWC stays. Then the system pin sheet
+     * takes over.
      */
     private fun pinEntry(entry: LauncherEntry) {
         val inst = installation
         uiScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                EntryShortcuts.requestPin(activity, inst, entry)
+            val pinnedAs = withContext(Dispatchers.IO) { EntryShortcuts.pinnedName(activity, inst.id, entry.id) }
+            askPinName(entry, pinnedAs) { name ->
+                // Icon decode is I/O.
+                uiScope.launch {
+                    val result = withContext(Dispatchers.IO) { EntryShortcuts.requestPin(activity, inst, entry, name) }
+                    val toast = when (result) {
+                        EntryShortcuts.PinResult.REQUESTED -> null
+                        EntryShortcuts.PinResult.UPDATED -> R.string.shortcut_pin_updated
+                        EntryShortcuts.PinResult.UNSUPPORTED -> R.string.shortcut_pin_unsupported
+                    }
+                    toast?.let { Toast.makeText(activity, it, Toast.LENGTH_SHORT).show() }
+                }
             }
-            val toast = when (result) {
-                EntryShortcuts.PinResult.REQUESTED -> null
-                EntryShortcuts.PinResult.UPDATED -> R.string.shortcut_pin_updated
-                EntryShortcuts.PinResult.UNSUPPORTED -> R.string.shortcut_pin_unsupported
-            }
-            toast?.let { Toast.makeText(activity, it, Toast.LENGTH_SHORT).show() }
         }
+    }
+
+    /** [pinnedAs]: the name of [entry]'s icon if it has one already. */
+    private fun askPinName(entry: LauncherEntry, pinnedAs: String?, onName: (String) -> Unit) {
+        val field = EditText(activity).apply {
+            setText(pinnedAs ?: entry.name.ifEmpty { entry.id })
+            setSelectAllOnFocus(true)
+            hint = activity.getString(R.string.shortcut_pin_name_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            isSingleLine = true
+        }
+        val pad = (20 * density).toInt()
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle(R.string.launcher_action_add_home)
+            .apply { if (pinnedAs != null) setMessage(R.string.shortcut_pin_exists) }
+            .setView(FrameLayout(activity).apply {
+                setPadding(pad, 0, pad, 0)
+                addView(field)
+            })
+            .setPositiveButton(if (pinnedAs == null) R.string.shortcut_pin_add else R.string.shortcut_pin_rename) { _, _ ->
+                onName(field.text.toString().trim().ifEmpty { entry.name.ifEmpty { entry.id } })
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .create()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
+        field.requestFocus()
     }
 
     /**
@@ -555,5 +661,12 @@ internal class AppsPane(
         private const val BOTTOM_CLEARANCE_DP = 88
 
         private const val LAUNCH_DEBOUNCE_MS = 500L
+
+        /** Where packages, the app installer and the user put apps. */
+        private val APP_DIRS =
+            listOf("usr/share/applications", "usr/local/share/applications", "root/.local/share/applications")
+
+        /** A package brings several files. */
+        private const val RESCAN_DELAY_MS = 1000L
     }
 }

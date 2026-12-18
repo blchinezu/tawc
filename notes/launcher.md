@@ -207,14 +207,44 @@ done: a "Stop app" button on the timeout screen (killing the session).
 A tap on a GUI entry whose app has an open window brings that window's task to the front instead of starting the program again (measured on the tablet: a second Firefox launch cost 0.64 s and left a second window in a second task). `EntryLauncher.launch(..., newWindow = false)` asks `RunningApp.hosts` (pure, `RunningAppTest`) for candidate hosts, best first, and moves the first one whose task still exists (`NativeBridge.moveActivityToFront`, `AppTask.moveToFront`); with none it launches as before. Terminal entries and built-ins are unchanged: they open a tab.
 
 - Certain: a live `LaunchRegistry` record of the same distro and entry id (Waiting, Handoff, TimedOut, Matched, Shown). Its id is the host, so a launch still on its splash comes forward too, and a quick second tap no longer starts a second copy.
-- Likely: a `WindowRegistry` window whose `desktopId` is the entry id (a second window, a program started from a terminal). The compositor does not know which distro a window came from, so such a window counts unless its host belongs to another distro's launch.
+- Likely: a `WindowRegistry` window whose `desktopId` is the entry id (a second window, a program started from a terminal). It counts for its own distro only (`OpenWindow.installId`, below); with the distro unknown, unless its host belongs to another distro's launch.
 - Order: most recently focused window first (the registry's order).
 
 The long-press menu's **New window** calls `launch(..., newWindow = true)`, which skips this; so does Relaunch on a failed splash. Pinned shortcuts and notification taps take the default and bring the window forward. The debug broker's `launcher-launch` calls `launchGui` directly and always starts the program.
 
+**Which distro a window is from**: the compositor reads it from the window's process when the window is first named (`proc_distro.rs`: the `/proc/<pid>` links, else the mapped files, matched against `<distros>/<id>/rootfs`; Wayland credentials or X11 `_NET_WM_PID`). It is unknown for `chroot` guests. Titles and icons are looked up in that distro first.
+
+## Default browser
+
+One Linux browser opens links from Android, whichever distro it is in. **Set as default browser** in a browser tile's long-press menu sets it and replaces the previous one; on the current one the item reads **Remove as default browser**. It is stored as `<install id>/<entry id>` in the app settings (`Settings.defaultBrowser`, `DefaultBrowser`).
+
+- **What is a browser**: a scanned entry with the `WebBrowser` category (`launcher.rs::is_browser`, `browser` in the scan). Checked 2026-12-17 against Debian sid's app catalog (2221 apps): the category matched 17, all browsers; declaring `x-scheme-handler/http` missed five of them and matched a file manager. Shortcuts have no category, so they don't get the item; changing the browser's own Command in Edit works, the link is added to it.
+- **Android side**: `OpenLinkActivity` (exported, VIEW + BROWSABLE for http and https with no host, which makes TAWC eligible for Android's browser role) is disabled in the manifest and enabled only while a browser is set (`DefaultBrowser.syncComponent`, also run at process start). After setting one, TAWC asks for the role (`RoleManager.ROLE_BROWSER`); if refused, a dialog explains and links to Android's settings. Removing the browser disables the activity, which takes the role from TAWC; Android then asks which browser to use.
+- **Input**: any app can send a link, so only the intent's address is read, and only http(s), without control characters, up to 64 KiB (`DefaultBrowser.webLink`). It goes to the browser as the last argument, shell-quoted.
+- **Browser not running**: a normal launch with the splash. **Running**: its newest window comes forward (`RunningApp`) and the command runs again with the link and no splash; the browser's own single-instance handover opens the tab. A notification-tap token (`nativeNotificationToken`) goes along, so the browser can raise the window it used: with a private Firefox window in front, the link opens in the normal one and that comes forward.
+- **Gone**: if the entry or distro no longer exists, the link shows an error and the default is cleared. Uninstalling the distro clears it at once.
+
+Checked on the tablet 2026-12-17 (1.22.0) with Firefox, Chromium and Zen: not running, starting, running, two links at once, TAWC stopped, and a link tapped in F-Droid. Splash after about 0.2 s. Zen opens outside links in its own small "Little Zen" windows.
+
+## Default apps for files
+
+`FileDefaults` writes `/etc/xdg/mimeapps.list` in the distro, the system-wide list of which app opens which file type. A desktop ships one (`gnome-mimeapps.list`); a bare distro has none. GIO (Files) then takes the app last picked under "Open With", else the first one by name that claims the type: Firefox before Image Viewer for JPEG, PNG and GIF, and Firefox for PDF or video once it was picked there.
+
+- **Choice** per type, from the scan's `categories` and `mimeTypes`: an app made to open it (`Viewer`, `Player`; `FileManager` for folders) before others, browsers last, then by name. A line is written only where an app is made for the type, or a browser competes with one that isn't a browser. Web pages and links get none: the browser's own settings and the user's choice decide.
+- **When**: after every scan of the tiles (`LauncherEntry.list`, `find`). `AppsPane.watchApps` watches the distro's `applications` folders and rescans a second after a `.desktop` file changed, so an `apt install` in a terminal counts at once (while TAWC's home screen exists, also in the background). Files notices the change while running.
+- **Whose**: the first line marks the file as TAWC's; without it the file stays as it is. A default the user sets (`~/.config/mimeapps.list`, "Always use for this file type") wins over it.
+
+`xdg-open` (the terminal, Electron apps) follows the same list, but only knows a file's type with the `file` package; without it every file goes to the browser. `xdg-open` itself is the `xdg-utils` package. Both are base packages (`file` on Debian since 1.27.3, `xdg-utils` on Debian and Arch since 1.27.4; Arch has `file`), and the app installer adds them to older distros. A type no app claims still goes to the browser.
+
+Checked on the tablet 2026-12-18 (1.27.0) with Firefox, Zen, Chromium, Document Viewer, Image Viewer, VLC and Files.
+
+## Keep screen on
+
+A checkbox in the entry editor (`keepScreenOn`): the screen stays on while a window of the app is visible. `CompositorActivity.followKeepScreenOn` sets `keepScreenOn` on its root view from the store, for the launched entry or else the window's own distro and desktop id, and follows store writes (`LauncherStore.writes`), so it applies to running apps at once. A splash or error log without a window doesn't hold the screen. Hidden for "Run in terminal" entries: a terminal tab always keeps the screen on (`TerminalPane`).
+
 ## Hide / unhide + per-entry menu
 
-Long-press on a row opens an action-list dialog (plain `AlertDialog.setItems`, no Menu resources) built from a per-entry `List<EntryAction>` (label + enabled + handler) in `AppsPane.entryActionsFor`: append there to grow the menu. Today's items: **New window** first, on GUI entries (see "Tap on a running app"), **Hide** on visible entries, **Unhide** on hidden ones, **Add to home screen** (see "Home-screen shortcuts"), **Edit** on every scanned entry and shortcut (see "Entry editor"), **Uninstall** where the app can be removed.
+Long-press on a row opens an action-list dialog (plain `AlertDialog.setItems`, no Menu resources) built from a per-entry `List<EntryAction>` (label + enabled + handler) in `AppsPane.entryActionsFor`: append there to grow the menu. Today's items, in this order: **New window** on GUI entries that are running (`EntryLauncher.isRunning`, see "Tap on a running app"), **Add to home screen** (see "Home-screen shortcuts"), **Set as default browser** / **Remove as default browser** on browsers (see "Default browser"), **Edit** on every scanned entry and shortcut (see "Entry editor"), **Hide** on visible entries, **Unhide** on hidden ones, **Uninstall** where the app can be removed.
 
 Hidden state is the store's `hidden` field (an override of a scanned
 entry or built-in, or the shortcut's own field), written through
@@ -303,7 +333,7 @@ The store is app-owned, so it works for every method (chroot too),
 travels with export/import (notes/installation.md "Export / import")
 and goes away on uninstall.
 
-- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
+- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
 - **Overrides** apply field by field over the scanned entry; the rest
   still comes from the live file, so package upgrades reach it. An
   override whose entry is gone is kept and does nothing (it comes back
@@ -398,7 +428,7 @@ change (manifest, like the other activities), so the form survives it.
   re-enables it. New shortcuts default to Terminal checked (hand-made
   entries are usually CLI programs); an existing one with no `terminal`
   field shows unchecked, as it launches.
-- Form: Command, Name, Environment variables, Icon (below), Terminal, Override graphics, Override pointer emulation (checkbox + the shared radio group; the pick is kept while unchecked, so re-checking restores it), Start fullscreen.
+- Form: Command, Name, Environment variables, Icon (below), Terminal, Override graphics, Override pointer emulation (checkbox + the shared radio group; the pick is kept while unchecked, so re-checking restores it), Start fullscreen, Keep screen on.
 - **Environment variables** edit the store `env` directly. Rows are
   `[NAME] [value] ✕` plus a "+ Add" button; fully blank rows are
   ignored. An invalid name, or a name used in two rows (the store is a
@@ -485,15 +515,13 @@ are covered by the tests listed under "Entry store".
 
 ## Home-screen shortcuts (pinned)
 
-Per-entry action **"Add to home screen"** pins the entry as an Android
-pinned shortcut (`ShortcutManagerCompat.requestPinShortcut`, system
-sheet handles placement; unsupported launchers get a toast). Code:
+Per-entry action **"Add to home screen"** asks for a name (the entry's, or the one the icon already has) and pins the entry as an Android pinned shortcut (`ShortcutManagerCompat.requestPinShortcut`, system sheet handles placement; unsupported launchers get a toast). The name is only the icon's; the tile in TAWC keeps its own. An app has one icon: adding it again renames that one. Code:
 `EntryShortcuts` (build/pin + icon) and `ShortcutLaunchActivity` (tap
 trampoline).
 
 - **Payload is a reference, not a command**: the shortcut intent
   carries `(installId, desktopId, label)` — never the `Exec` string.
-  The trampoline re-resolves the entry with `LauncherEntry.find` at
+  The trampoline re-resolves the entry with `EntryLauncher.find` at
   tap time (store + fresh scan, the same merge the launcher shows), so
   pins stay current across edits and package upgrades, and the
   system's shortcut store never holds an executable command. Store

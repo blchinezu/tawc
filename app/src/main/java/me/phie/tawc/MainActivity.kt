@@ -113,6 +113,10 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == RESULT_OK) (pane as? Pane.Home)?.home?.apps?.rescan()
     }
 
+    private val askDefaultBrowser = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { (pane as? Pane.Home)?.home?.apps?.reportDefaultBrowser() }
+
     private sealed interface Pane {
         val installId: String?
         val view: View
@@ -336,6 +340,7 @@ class MainActivity : AppCompatActivity() {
                 DistroHome(this, inst!!, terminalMethod(inst), object : DistroHome.Host {
                     override fun openDrawer() = screen.openDrawer()
                     override fun openEditor(intent: Intent) = editEntry.launch(intent)
+                    override fun askAndroidDefaultBrowser(request: Intent) = askDefaultBrowser.launch(request)
                     override fun onGridScrolled(down: Boolean) {
                         if (!fabWanted) return
                         if (down) fab.hide() else fab.show()

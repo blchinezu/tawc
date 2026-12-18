@@ -1,0 +1,26 @@
+From: tawc
+Origin: own
+
+Android's seccomp filter for app processes terminates the process with
+SIGSYS on `shmat()`, so any client sending MIT-SHM's ShmAttach (a SysV
+segment id) took the whole server down. Clients inside a rootfs do have
+SysV segments: tawcroot's IPC broker emulates them, but only for guest
+processes, which Xwayland is not. Answer BadAccess, what a server on
+another machine answers: clients already handle it (Qt probes for it at
+startup) and send pixels through the socket. ShmAttachFd and
+ShmCreateSegment pass file descriptors and keep working.
+--- a/Xext/shm.c
++++ b/Xext/shm.c
+@@ -382,6 +382,12 @@
+         client->errorValue = stuff->readOnly;
+         return BadValue;
+     }
++#ifdef __ANDROID__
++    /* shmat() is a SIGSYS kill here, see the patch header. Clients fall
++     * back to plain requests or ShmAttachFd. */
++    client->errorValue = stuff->shmid;
++    return BadAccess;
++#endif
+     for (shmdesc = Shmsegs; shmdesc; shmdesc = shmdesc->next) {
+         if (!SHMDESC_IS_FD(shmdesc) && shmdesc->shmid == stuff->shmid)
+             break;

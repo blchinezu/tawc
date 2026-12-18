@@ -6,7 +6,7 @@ fall back to SHM (no `zwp_linux_dmabuf_v1` support yet in this compositor).
 
 **Status (2026-05-19):** Works under tawcroot with **no Firefox-specific configuration needed to run**: no env vars, no autoconfig `firefox.cfg`, no GPU-process prefs. Tested on Arch Linux ARM (Firefox 150.0.1), Void Linux (150.0.2), and Manjaro ARM (141.0.3). The `libhybris::test_firefox_renders_via_ahb` integration test passes on the OnePlus 9 against all three distros. The earlier "Firefox closed unexpectedly while starting" recovery-dialog symptom and the tawcroot-side parent-process SEGV (Mozilla's `shm_open(3)` against an unbacked `/dev/shm`) are both fixed by the in-handler `/dev/shm` memfd emulation in `tawcroot/src/shm.c`.
 
-**One default TAWC adds (2026-12-15):** the app installer's Firefox scripts write `/usr/lib/firefox/browser/defaults/preferences/tawc.js` with `pref("gfx.webrender.program-binary-disk", true);` (`apps/firefox/prefs.sh`; `cleanup.sh` removes it once Firefox is gone). Firefox keeps compiled shaders on disk by default only on Windows and Android; turning it on here brought a warm start's first paint about 0.3 s sooner on the Lenovo Tab P11 Pro Gen 2. It is a default, so about:config still overrides it. A Firefox installed by hand (pacman, apt) does not get it.
+**Defaults TAWC adds.** Turning OpenH264 back on (see "OpenH264" below), and the shader cache (2026-12-15): the app installer's Firefox scripts write `/usr/lib/firefox/browser/defaults/preferences/tawc.js` with `pref("gfx.webrender.program-binary-disk", true);` (`apps/firefox/prefs.sh`; `cleanup.sh` removes it once Firefox is gone). Firefox keeps compiled shaders on disk by default only on Windows and Android; turning it on here brought a warm start's first paint about 0.3 s sooner on the Lenovo Tab P11 Pro Gen 2. It is a default, so about:config still overrides it. A Firefox installed by hand (pacman, apt) does not get it.
 
 ## Launching
 
@@ -155,6 +155,21 @@ These live as patches in our libhybris fork (see `libhybris/TAWC_FORK.md`):
    old scrolled states for ~10 frames after a tap burst. Returning `0`
    ("content undefined") disables partial-present on the client and
    fixes it. See `notes/wsi-layer.md`.
+
+## OpenH264: the camera in calls (2026-12-16)
+
+Debian's `firefox` and `firefox-esr` turn off the OpenH264 plugin in `/etc/firefox/firefox.js` (`/etc/firefox-esr/firefox-esr.js`). It is the only H.264 encoder Firefox uses for calls on Linux without VA-API. With it off, a site that picks H.264 (Teams in Firefox, reported by the user) gets no picture from the camera, and nothing says so: sound works and the self-view shows the camera.
+
+Why it fails silently: on an accelerated GPU Firefox counts "hardware H.264 for WebRTC" as available (`DefaultCodecPreferences::HardwareH264EnabledStatic`; on Linux no probe stands behind that feature), so it still offers H.264, then finds no encoder (`WebrtcVideoCodecFactory.cpp`) and sends 0 frames. With software GL, in a container for example, it does not offer H.264 at all. Debian's `libavcodec`, which TAWC skips because `APT::Install-Recommends` is 0, does not help: still 0 frames.
+
+`FirefoxDefaults.apply` runs on every tawcroot spawn. Where the distro's file turns the plugin off and `/etc/firefox/00-tawc.js` (or the `-esr` one) does not exist, it writes that file with two prefs:
+
+- `media.gmp-gmpopenh264.enabled` true. Firefox then downloads the plugin (about 0.5 MB, from Cisco) into the profile, about 20 s after it starts.
+- `media.gmp-manager.secondsBetweenChecks` 600. Firefox looks for plugins at startup, but at most once a day, so a profile that looked before the file appeared would go without the plugin for up to a day (seen: not there 2 minutes after the start; with this pref, after 24 s). The cost is one small request to Mozilla's update server per start.
+
+Files in `/etc/firefox` load in reverse name order, so the name must sort before `firefox.js` to win: `tawc.js` and `zz-tawc.js` lose, and so does a file in `browser/defaults/preferences/`. The file is written only when missing, so an edited or emptied one stays, and `about:config` wins over it. Not covered: Firefox installed and started from a terminal that was already open; the next thing TAWC starts writes the file, and the next Firefox start reads it.
+
+Measured on the Lenovo Tab P11 Pro Gen 2, Firefox 162, TAWC's front camera at 1280x720 in a 12 s call from a page to itself: plugin off, H.264 sends 0 frames (VP8 251); plugin on, H.264 sends 234 and all arrive. To check on a device: `about:addons`, Plugins shows OpenH264 as active; during a call `about:webrtc` shows the codec and the frames encoded.
 
 ## libpci probe (tawcroot-side fix)
 

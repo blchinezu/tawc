@@ -568,6 +568,7 @@ PACMAN_EOF
      * `pipewire-pulse` pulls in libpulse for Pulse clients like Firefox.
      * `dbus` (dbus-daemon) and `libnotify`: the session bus and the
      * library Firefox posts notifications with (notes/notifications.md).
+     * `xdg-utils`: xdg-open, which apps call to open files and links.
      * Test/dev subsystems install their own deps via
      * `scripts/run-integration-tests.sh`.
      */
@@ -580,5 +581,6 @@ PACMAN_EOF
         "pipewire-pulse",
         "ttf-dejavu",
         "wireplumber",
+        "xdg-utils",
     )
 }

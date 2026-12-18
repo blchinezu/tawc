@@ -26,13 +26,13 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
-use wayland_protocols::wp::text_input::zv3::server::{
-    zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
-    zwp_text_input_v3::{self, ZwpTextInputV3},
-};
 
 use crate::compositor::TawcState;
 use crate::host::ActivityId;
+use crate::protocol::text_input::server::{
+    zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
+    zwp_text_input_v3::{self, ZwpTextInputV3},
+};
 
 // ---------------------------------------------------------------------------
 // Android → Compositor text input events (via calloop channel)
@@ -93,8 +93,27 @@ pub fn send_text_input_event(event: TextInputEvent) {
 // Compositor → Android (reverse JNI calls)
 // ---------------------------------------------------------------------------
 
-fn show_keyboard(activity_id: &str) {
-    crate::show_keyboard_from_native(activity_id);
+/// When the keyboard may come up for an enabled text input
+/// (notes/text-input.md, "The keyboard waits for a tap"). The values are
+/// `KeyboardGate`'s.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyboardRaise {
+    /// The user taps or clicks while it is enabled.
+    Tap = 0,
+    /// The user clicks with a mouse; a touch has to show up as one of the
+    /// moments below.
+    Click = 1,
+    /// Not by a tap: no text field is in sight.
+    Never = 2,
+    /// One moment: the client asked (`show_input_panel`).
+    Asked = 3,
+    /// One moment: the caret appeared or moved, in a client that does not
+    /// ask. Raises it if a touch just happened.
+    Caret = 4,
+}
+
+fn show_keyboard(activity_id: &str, raise: KeyboardRaise) {
+    crate::show_keyboard_from_native(activity_id, raise as i32);
 }
 
 fn hide_keyboard(activity_id: &str) {
@@ -163,6 +182,9 @@ enum ChangeCause {
     Other,
 }
 
+/// `set_cursor_rectangle`: x, y, width, height.
+type CaretRect = (i32, i32, i32, i32);
+
 /// Per-instance state for a zwp_text_input_v3 object.
 /// State is double-buffered: pending fields are applied atomically on commit.
 #[derive(Default)]
@@ -176,9 +198,20 @@ struct InstanceState {
     pending_change_cause: ChangeCause,
     pending_content_hint: u32,
     pending_content_purpose: u32,
+    pending_caret: Option<CaretRect>,
 
     // Current (committed) state
     enabled: bool,
+    /// The client reported a caret rectangle that is not empty.
+    caret: bool,
+    /// The last one, kept across enable: GTK repeats the place of a field
+    /// that is gone, so only a new place says that a field is there.
+    last_caret: Option<CaretRect>,
+    /// The client asks for the keyboard itself (it sent `show_input_panel`
+    /// before), so a touch that comes without asking missed its fields.
+    asks: bool,
+    /// What to tell Android once about this instance: asked, or caret moved.
+    moment: Option<KeyboardRaise>,
     surrounding: Option<SurroundingText>,
     /// Most recently committed (hint, purpose). Defaults are (0, normal).
     /// Reset on enable per the protocol.
@@ -198,10 +231,11 @@ pub struct TextInputState {
     instance_state: HashMap<ObjectId, InstanceState>,
     /// The surface that currently has text input focus.
     pub focused_surface: Option<WlSurface>,
-    /// Activity whose Android keyboard is currently requested visible.
-    /// Tracked by target rather than a boolean so focus retargets from one
-    /// Android task to another still produce a hide(old)+show(new) pair.
-    keyboard_target: Option<ActivityId>,
+    /// Activity whose Android keyboard is currently requested visible, and
+    /// when it may come up. Tracked by target rather than a boolean so focus
+    /// retargets from one Android task to another still produce a
+    /// hide(old)+show(new) pair.
+    keyboard_target: Option<(ActivityId, KeyboardRaise)>,
     /// Last `(activity_id, input_type, ime_flags)` pushed to Android via
     /// `onContentTypeChanged`. Used to dedupe — `restartInput` tears the
     /// IME's IC down and rebuilds it, so we only call it on real changes.
@@ -279,6 +313,22 @@ impl TextInputState {
         }
     }
 
+    pub fn set_pending_caret(&mut self, id: &ObjectId, rect: CaretRect) {
+        if let Some(state) = self.instance_state.get_mut(id) {
+            state.pending_caret = Some(rect);
+        }
+    }
+
+    /// The client asks for the keyboard (`show_input_panel`, not
+    /// double-buffered): the user tapped a text field or opened a search.
+    pub fn show_input_panel(&mut self, id: &ObjectId, focused_activity_id: Option<&ActivityId>) {
+        if let Some(state) = self.instance_state.get_mut(id) {
+            state.asks = true;
+            state.moment = Some(KeyboardRaise::Asked);
+        }
+        self.sync_keyboard_target(focused_activity_id);
+    }
+
     /// Process a commit from the client. Atomically applies all pending state.
     pub fn commit(&mut self, id: &ObjectId, focused_activity_id: Option<&ActivityId>) {
         // Look up the resource up-front so we can emit events outside the
@@ -289,6 +339,8 @@ impl TextInputState {
             .as_ref()
             .zip(self.focused_surface.as_ref())
             .is_some_and(|(ti, surface)| ti.id().same_client_as(&surface.id()));
+
+        let version2 = ti.as_ref().is_some_and(|ti| ti.version() >= 2);
 
         let state = match self.instance_state.get_mut(id) {
             Some(s) => s,
@@ -306,6 +358,9 @@ impl TextInputState {
             state.current_preedit = None;
             state.pending_content_hint = 0;
             state.pending_content_purpose = 0;
+            state.pending_caret = None;
+            state.caret = false;
+            state.moment = None;
         } else if state.pending_enable {
             state.enabled = true;
             // Per spec: enable resets all associated state.
@@ -313,7 +368,14 @@ impl TextInputState {
             state.current_preedit = None;
             state.content_hint = 0;
             state.content_purpose = 0;
+            state.caret = false;
             just_enabled = true;
+        }
+        if let Some(rect) = state.pending_caret.take() {
+            state.caret = rect.3 > 0;
+            if state.caret && state.last_caret.replace(rect) != Some(rect) && !state.asks && version2 {
+                state.moment = Some(KeyboardRaise::Caret);
+            }
         }
 
         // Apply pending content type (defaults to (0, normal) if the
@@ -445,40 +507,62 @@ impl TextInputState {
         }
     }
 
-    fn focused_instance_enabled(&self) -> bool {
-        let focused_client = match &self.focused_surface {
-            Some(s) => s.id(),
-            None => return false,
-        };
-        self.instances.iter().any(|ti| {
+    /// The focused client's enabled text input, if it wants a keyboard.
+    fn focused_enabled_instance(&self) -> Option<&ZwpTextInputV3> {
+        let focused_client = self.focused_surface.as_ref()?.id();
+        self.instances.iter().find(|ti| {
             ti.id().same_client_as(&focused_client)
-                && self
-                    .instance_state
-                    .get(&ti.id())
-                    .is_some_and(|inst| inst.enabled)
+                && self.instance_state.get(&ti.id()).is_some_and(|inst| {
+                    inst.enabled
+                        && inst.content_hint & wayland_content::HINT_ON_SCREEN_INPUT_PROVIDED == 0
+                })
         })
+    }
+
+    /// When a tap raises the keyboard for `ti`. A version 1 client can't
+    /// tell us which tap meant a text field, so any tap does. A version 2
+    /// client can, and GTK 4 depends on it: an app with type-to-search
+    /// enables text input for its whole window, with an empty caret
+    /// rectangle until the search field was used and a stale one after.
+    fn keyboard_raise(&self, ti: &ZwpTextInputV3) -> KeyboardRaise {
+        if ti.version() < 2 {
+            return KeyboardRaise::Tap;
+        }
+        match self.instance_state.get(&ti.id()) {
+            Some(inst) if inst.caret => KeyboardRaise::Click,
+            _ => KeyboardRaise::Never,
+        }
     }
 
     /// Show/hide Android keyboard to match the focused enabled text input.
     /// The target Activity is part of the state so focus changes between
     /// Android tasks retarget the IME even when text-input remains enabled.
     fn sync_keyboard_target(&mut self, focused_activity_id: Option<&ActivityId>) {
-        let desired = if self.focused_instance_enabled() {
-            focused_activity_id.cloned()
-        } else {
-            None
-        };
-        if self.keyboard_target == desired {
-            return;
+        let ti = self.focused_enabled_instance();
+        let instance = ti.map(|ti| ti.id());
+        let desired = focused_activity_id
+            .cloned()
+            .zip(ti.map(|ti| self.keyboard_raise(ti)));
+        if self.keyboard_target != desired {
+            if let Some((old, _)) = self.keyboard_target.take() {
+                if desired.as_ref().is_none_or(|(new, _)| *new != old) {
+                    hide_keyboard(&old);
+                }
+            }
+            if let Some((new, raise)) = desired.as_ref() {
+                show_keyboard(new, *raise);
+            }
+            self.keyboard_target = desired;
         }
 
-        if let Some(old) = self.keyboard_target.take() {
-            hide_keyboard(&old);
+        let Some((activity_id, _)) = self.keyboard_target.as_ref() else {
+            return;
+        };
+        if let Some(inst) = instance.and_then(|id| self.instance_state.get_mut(&id)) {
+            if let Some(moment) = inst.moment.take() {
+                show_keyboard(activity_id, moment);
+            }
         }
-        if let Some(new) = desired.as_ref() {
-            show_keyboard(new);
-        }
-        self.keyboard_target = desired;
     }
 
     // --- Focus management ---
@@ -521,6 +605,9 @@ impl TextInputState {
                 inst.pending_change_cause = ChangeCause::default();
                 inst.pending_content_hint = 0;
                 inst.pending_content_purpose = 0;
+                inst.pending_caret = None;
+                inst.caret = false;
+                inst.moment = None;
             }
             ti.leave(surface);
         }
@@ -793,6 +880,9 @@ mod wayland_content {
     pub const HINT_HIDDEN_TEXT: u32         = 0x040;
     pub const HINT_SENSITIVE_DATA: u32      = 0x080;
     pub const HINT_MULTILINE: u32           = 0x200;
+    /// Version 2: the client has its own keypad for the field (GTK's
+    /// `INHIBIT_OSK`).
+    pub const HINT_ON_SCREEN_INPUT_PROVIDED: u32 = 0x400;
 
     pub const P_DIGITS: u32   = 2;
     pub const P_NUMBER: u32   = 3;
@@ -911,7 +1001,6 @@ impl Dispatch<ZwpTextInputManagerV3, ()> for TawcState {
                 state.text_input_state.add_instance(ti);
             }
             zwp_text_input_manager_v3::Request::Destroy => {}
-            _ => {}
         }
     }
 }
@@ -947,7 +1036,20 @@ impl Dispatch<ZwpTextInputV3, TextInputData> for TawcState {
             zwp_text_input_v3::Request::SetContentType { hint, purpose } => {
                 state.text_input_state.set_pending_content_type(&id, hint.into(), purpose.into());
             }
-            zwp_text_input_v3::Request::SetCursorRectangle { .. } => {}
+            zwp_text_input_v3::Request::SetCursorRectangle { x, y, width, height } => {
+                state.text_input_state.set_pending_caret(&id, (x, y, width, height));
+            }
+            zwp_text_input_v3::Request::ShowInputPanel => {
+                let focused_activity_id = state
+                    .text_input_state
+                    .focused_surface
+                    .as_ref()
+                    .and_then(|surface| state.desktop.host_for_surface(surface));
+                state.text_input_state.show_input_panel(&id, focused_activity_id.as_ref());
+            }
+            // No client sends it yet, and the protocol lets us ignore it:
+            // the keyboard goes down with disable.
+            zwp_text_input_v3::Request::HideInputPanel => {}
             zwp_text_input_v3::Request::Commit => {
                 let focused_activity_id = state
                     .text_input_state

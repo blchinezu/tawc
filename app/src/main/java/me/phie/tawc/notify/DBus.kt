@@ -4,6 +4,7 @@ import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.EOFException
+import java.io.FileDescriptor
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -17,7 +18,8 @@ import kotlin.concurrent.thread
 /*
  * The parts of D-Bus TAWC's notification server needs (spec "Message
  * Protocol"): EXTERNAL auth, the wire format, method calls, replies and
- * signals. No fd passing, no introspection data beyond a fixed string.
+ * signals. File descriptors can be sent, not received. No introspection
+ * data beyond a fixed string.
  *
  * Kotlin values: y n q i h as Int, b Boolean, u x t Long, d Double,
  * s o g String, v [Variant], ay ByteArray, a{..} Map (insertion order),
@@ -320,6 +322,8 @@ class DBusMessage(
     val errorName: String? = null,
     val flags: Int = 0,
     val serial: Long = 0,
+    /** Descriptors sent along; `h` values in [body] are indexes into this. */
+    val fds: List<FileDescriptor> = emptyList(),
 ) {
     val noReplyExpected: Boolean get() = flags and FLAG_NO_REPLY_EXPECTED != 0
 
@@ -337,6 +341,7 @@ class DBusMessage(
         field(F_DESTINATION, "s", destination)
         field(F_SENDER, "s", sender)
         if (signature.isNotEmpty()) field(F_SIGNATURE, "g", signature)
+        if (fds.isNotEmpty()) field(F_UNIX_FDS, "u", fds.size.toLong())
         val w = DBusWriter()
         w.byte('l'.code)
         w.byte(type)
@@ -371,6 +376,7 @@ class DBusMessage(
         private const val F_DESTINATION = 6
         private const val F_SENDER = 7
         private const val F_SIGNATURE = 8
+        private const val F_UNIX_FDS = 9
 
         private fun little(first: Byte): Boolean = when (first.toInt().toChar()) {
             'l' -> true
@@ -434,6 +440,9 @@ class DBusConnection private constructor(
     private val output: OutputStream,
     private val closeTransport: () -> Unit,
     private val name: String,
+    /** Attaches descriptors to what is written to [output] from now on, an
+     *  empty list detaches them; null if the transport can't carry any. */
+    private val attachFds: ((List<FileDescriptor>) -> Unit)?,
 ) : Closeable {
     private val serials = AtomicLong(0)
     private val pending = ConcurrentHashMap<Long, LinkedBlockingQueue<DBusMessage>>()
@@ -457,6 +466,10 @@ class DBusConnection private constructor(
 
     val isOpen: Boolean get() = !closed.get()
 
+    /** The bus takes descriptors from us. */
+    var canSendFds = false
+        private set
+
     private fun auth(uids: List<Long>) {
         output.write(0)
         for (uid in uids) {
@@ -465,6 +478,11 @@ class DBusConnection private constructor(
             output.flush()
             val line = readAuthLine()
             if (line.startsWith("OK ")) {
+                if (attachFds != null) {
+                    output.write("NEGOTIATE_UNIX_FD\r\n".toByteArray())
+                    output.flush()
+                    canSendFds = readAuthLine().startsWith("AGREE_UNIX_FD")
+                }
                 output.write("BEGIN\r\n".toByteArray())
                 output.flush()
                 return
@@ -531,11 +549,18 @@ class DBusConnection private constructor(
         }
     }
 
-    private fun write(bytes: ByteArray) {
+    private fun write(bytes: ByteArray, fds: List<FileDescriptor> = emptyList()) {
         try {
             synchronized(writeLock) {
-                output.write(bytes)
-                output.flush()
+                if (fds.isNotEmpty()) attachFds?.invoke(fds)
+                try {
+                    output.write(bytes)
+                    output.flush()
+                } finally {
+                    // LocalSocket would send them again with the next
+                    // message, when they are closed.
+                    if (fds.isNotEmpty()) attachFds?.invoke(emptyList())
+                }
             }
         } catch (t: Throwable) {
             close()
@@ -545,8 +570,9 @@ class DBusConnection private constructor(
 
     /** Send [msg] with a fresh serial; returns the serial. */
     fun send(msg: DBusMessage): Long {
+        if (msg.fds.isNotEmpty() && !canSendFds) throw DBusException("the bus takes no file descriptors")
         val serial = serials.incrementAndGet()
-        write(msg.encode(serial))
+        write(msg.encode(serial), msg.fds)
         return serial
     }
 
@@ -580,12 +606,17 @@ class DBusConnection private constructor(
         }
     }
 
-    fun reply(call: DBusMessage, signature: String = "", body: List<Any?> = emptyList()) {
+    fun reply(
+        call: DBusMessage,
+        signature: String = "",
+        body: List<Any?> = emptyList(),
+        fds: List<FileDescriptor> = emptyList(),
+    ) {
         if (call.noReplyExpected) return
         send(
             DBusMessage(
                 DBusMessage.METHOD_RETURN, signature = signature, body = body,
-                destination = call.sender, replySerial = call.serial,
+                destination = call.sender, replySerial = call.serial, fds = fds,
             ),
         )
     }
@@ -640,8 +671,9 @@ class DBusConnection private constructor(
             uids: List<Long>,
             name: String = "dbus",
             timeoutMs: Long = 5_000,
+            attachFds: ((List<FileDescriptor>) -> Unit)? = null,
         ): DBusConnection {
-            val c = DBusConnection(input, output, close, name)
+            val c = DBusConnection(input, output, close, name, attachFds)
             try {
                 c.auth(uids)
                 thread(name = "$name-read", isDaemon = true) { c.readLoop() }

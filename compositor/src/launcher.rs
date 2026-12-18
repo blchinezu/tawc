@@ -173,6 +173,14 @@ pub struct Entry {
     pub pointer: String,
     /// How the launched window starts (`bars`, `app`), or empty.
     pub fullscreen: String,
+    /// The screen stays on while the app's window is visible.
+    pub keep_screen_on: bool,
+    /// A web browser ([is_browser]); false for shortcuts.
+    pub browser: bool,
+    /// `Categories=` and `MimeType=`, for the default apps per file type
+    /// (Kotlin's `FileDefaults`); empty for shortcuts.
+    pub categories: Vec<String>,
+    pub mime_types: Vec<String>,
 }
 
 impl Entry {
@@ -196,6 +204,10 @@ impl Entry {
             graphics: String::new(),
             pointer: String::new(),
             fullscreen: String::new(),
+            keep_screen_on: false,
+            browser: false,
+            categories: Vec::new(),
+            mime_types: Vec::new(),
         };
         e.apply(f, false);
         if e.name.trim().is_empty() {
@@ -256,10 +268,29 @@ impl Entry {
                 self.overridden.push(key.into());
             }
         }
+        if let Some(Value::Bool(k)) = fields.get("keepScreenOn") {
+            self.keep_screen_on = *k;
+            if record {
+                self.overridden.push("keepScreenOn".into());
+            }
+        }
         if let Some(Value::Bool(h)) = fields.get("hidden") {
             self.hidden = *h;
         }
     }
+}
+
+/// Whether an entry calls itself a web browser. The registered `WebBrowser`
+/// category, not the http(s) MIME handlers: over Debian's whole app catalog
+/// the category matched the 17 browsers and nothing else, while the handlers
+/// missed five of them and matched a file manager.
+fn is_browser(de: &DesktopEntry) -> bool {
+    de.categories().is_some_and(|c| c.iter().any(|c| c.trim() == "WebBrowser"))
+}
+
+/// A `;`-separated desktop entry value.
+fn list_field(value: Option<Vec<&str>>) -> Vec<String> {
+    value.unwrap_or_default().iter().map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string).collect()
 }
 
 fn str_field<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -374,6 +405,10 @@ fn scan_entries(rootfs: &Path, launchable_only: bool) -> Vec<Entry> {
             graphics: String::new(),
             pointer: String::new(),
             fullscreen: String::new(),
+            keep_screen_on: false,
+            browser: is_browser(&de),
+            categories: list_field(de.categories()),
+            mime_types: list_field(de.mime_type()),
         });
     }
 
@@ -416,19 +451,24 @@ pub struct DesktopAppMetadata {
 }
 
 /// Resolve a Wayland app_id / XWayland WM_CLASS against every installed
-/// rootfs. Returns the first launchable desktop entry whose id is a
-/// plausible match, with its icon resolved to a PNG path.
+/// rootfs, the window's own distro ([install_id], if known) first. Returns
+/// the first launchable desktop entry whose id is a plausible match, with
+/// its icon resolved to a PNG path.
 ///
 /// Matching happens first, resolution second: this runs on the
 /// compositor thread (via `Compositor::resolve_cached_app_metadata`) on
 /// first window map, so it resolves exactly the one winning icon rather
 /// than every icon in every installed rootfs.
-pub fn resolve_metadata_for_app_id(app_id: &str) -> Option<DesktopAppMetadata> {
+pub fn resolve_metadata_for_app_id(app_id: &str, install_id: &str) -> Option<DesktopAppMetadata> {
     let query = app_id.trim();
     if query.is_empty() {
         return None;
     }
-    for rootfs in installed_rootfs_dirs() {
+    let mut dirs = installed_rootfs_dirs();
+    let own = Path::new(install_id).join("rootfs");
+    // Stable: the others keep their order.
+    dirs.sort_by_key(|d| install_id.is_empty() || !d.ends_with(&own));
+    for rootfs in dirs {
         for entry in scan_entries(&rootfs, false) {
             if desktop_id_matches_app_id(&entry.id, query) {
                 let icon_path = IconResolver::new(&rootfs).entry_icon(&entry);
@@ -482,8 +522,8 @@ fn normalize_desktop_id(value: &str) -> String {
 /// JSON-encode the scan result for the JNI boundary. Each element is an
 /// object: `{id, name, comment, exec, terminal, icon, iconFile, iconPath,
 /// path, shadows, source, overridden, packaged, hidden, env, graphics,
-/// pointer, fullscreen}` (merged; see [merge_store]). Always returns a valid JSON
-/// array (empty `[]` if the rootfs has no apps).
+/// pointer, fullscreen, keepScreenOn, browser, categories, mimeTypes}` (merged; see [merge_store]).
+/// Always returns a valid JSON array (empty `[]` if the rootfs has no apps).
 ///
 /// This is where icons get resolved for the launcher list — Kotlin calls
 /// it on `Dispatchers.IO`, so the per-entry stat walk is off the
@@ -516,6 +556,10 @@ pub fn scan_json(rootfs: &Path) -> String {
                 "graphics": e.graphics,
                 "pointer": e.pointer,
                 "fullscreen": e.fullscreen,
+                "keepScreenOn": e.keep_screen_on,
+                "browser": e.browser,
+                "categories": e.categories,
+                "mimeTypes": e.mime_types,
             })
         })
         .collect();

@@ -5,7 +5,8 @@
 //! - `Hover`: also moves the pointer (no buttons) with the first finger.
 //!   Some GTK3 code polls the client pointer instead of reading touch
 //!   events (Nemo's rubberband), and the pointer entering before the first
-//!   tap fixes GTK3's cold menubar path.
+//!   tap fixes GTK3's cold menubar path. A finger that rests and then moves
+//!   drags like a mouse (notes/drag-and-drop.md).
 //! - `Full`: no `wl_touch` at all. A tap clicks, a drag holds the left
 //!   button, a long press without moving right-clicks.
 //!
@@ -16,6 +17,7 @@
 //! handoffs to an already-running instance and X11 windows.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use log::info;
 use smithay::reexports::calloop::RegistrationToken;
@@ -60,7 +62,9 @@ pub enum Gesture {
     Touch { hover: bool },
     /// Drives the pointer as a mouse ([`State::full`]).
     Full,
-    /// A second finger on a `Full` window: dropped.
+    /// Was a `Touch`, rested, and now drags as a mouse ([`State::drag`]).
+    Drag,
+    /// A second finger on a `Full` window or during a `Drag`: dropped.
     Ignored,
 }
 
@@ -77,6 +81,29 @@ pub struct FullGesture {
     pub timer: Option<RegistrationToken>,
 }
 
+/// The one finger that is down, until it moves: it may become a drag.
+pub struct Hold {
+    pub slot: i32,
+    pub host: ActivityId,
+    /// Down point, screen (host logical) coordinates, and its event time.
+    pub down: Point<f64, Logical>,
+    pub time: u32,
+    pub since: Instant,
+    /// Popups that were open already.
+    pub popups: Vec<WlSurface>,
+}
+
+/// The one live `Drag` gesture.
+pub struct FingerDrag {
+    pub hold: Hold,
+    /// Where the finger is, and the event time.
+    pub at: Point<f64, Logical>,
+    pub time: u32,
+    pub start: crate::hold_drag::Start,
+    /// Left button is held.
+    pub pressed: bool,
+}
+
 pub struct State {
     pub global: Mode,
     /// Launch overrides by the launched program's session id.
@@ -85,6 +112,8 @@ pub struct State {
     hosts: HashMap<ActivityId, Mode>,
     pub gestures: HashMap<i32, Gesture>,
     pub full: Option<FullGesture>,
+    pub hold: Option<Hold>,
+    pub drag: Option<FingerDrag>,
     /// Mode the last touch on a window resolved to, and how many there
     /// were, for `query-state`.
     pub last_touch: Option<Mode>,
@@ -99,6 +128,8 @@ impl State {
             hosts: HashMap::new(),
             gestures: HashMap::new(),
             full: None,
+            hold: None,
+            drag: None,
             last_touch: None,
             touch_downs: 0,
         }

@@ -28,6 +28,7 @@ object Settings {
     private const val KEY_XWAYLAND = "xwayland"
     private const val KEY_POINTER_EMULATION = "pointer_emulation"
     private const val KEY_OPEN_DISTRO = "open_distro"
+    private const val KEY_DEFAULT_BROWSER = "default_browser"
     private const val KEY_REMOTE_RELAY = "remote_relay"
     private const val KEY_REMOTE_IDLE_CLOSE = "remote_idle_close"
     private const val KEY_REMOTE_MODE = "remote_mode"
@@ -70,6 +71,7 @@ object Settings {
         var xwayland: Boolean
         var pointerEmulation: PointerEmulation
         var openDistroId: String?
+        var defaultBrowser: String?
         var remoteRelay: String
         var remoteIdleClose: Boolean
         var remoteMode: String
@@ -138,6 +140,12 @@ object Settings {
             get() = prefs.getString(KEY_OPEN_DISTRO, null)
             set(value) {
                 prefs.edit { if (value == null) remove(KEY_OPEN_DISTRO) else putString(KEY_OPEN_DISTRO, value) }
+            }
+
+        override var defaultBrowser: String?
+            get() = prefs.getString(KEY_DEFAULT_BROWSER, null)
+            set(value) {
+                prefs.edit { if (value == null) remove(KEY_DEFAULT_BROWSER) else putString(KEY_DEFAULT_BROWSER, value) }
             }
 
         override var remoteRelay: String
@@ -250,6 +258,7 @@ object Settings {
         @Volatile override var xwayland: Boolean = true
         @Volatile override var pointerEmulation: PointerEmulation = PointerEmulation.DEFAULT
         @Volatile override var openDistroId: String? = null
+        @Volatile override var defaultBrowser: String? = null
         @Volatile override var remoteRelay: String = DEFAULT_REMOTE_RELAY
         @Volatile override var remoteIdleClose: Boolean = true
         @Volatile override var remoteMode: String = REMOTE_MODE_LOCAL
@@ -358,6 +367,12 @@ object Settings {
     var openDistroId: String?
         get() = requireStore().openDistroId
         set(value) { requireStore().openDistroId = value }
+
+    /** The browser for links from Android, as `<install id>/<entry id>`;
+     *  see [me.phie.tawc.launcher.DefaultBrowser]. */
+    var defaultBrowser: String?
+        get() = requireStore().defaultBrowser
+        set(value) { requireStore().defaultBrowser = value }
 
     /** Remote access relay base URL (the start screen's field). */
     var remoteRelay: String

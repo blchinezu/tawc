@@ -23,6 +23,8 @@ pub enum TouchEvent {
     /// Slots keep the host and window they went down on.
     Motion { id: i32, x: f32, y: f32, time: u32 },
     Up { id: i32, time: u32 },
+    /// Android took the finger away (its own gesture, another window).
+    Cancel { id: i32, time: u32 },
 }
 
 /// Global sender. Replaced each time the compositor restarts.
@@ -80,6 +82,9 @@ pub enum PointerEvent {
         time: u32,
         activity_id: ActivityId,
     },
+    /// Android took the mouse away with a button held. The button's release
+    /// follows.
+    Cancel { time: u32 },
 }
 
 static POINTER_SENDER: Mutex<Option<channel::Sender<PointerEvent>>> = Mutex::new(None);

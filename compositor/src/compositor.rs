@@ -14,7 +14,6 @@ use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::backend::renderer::{buffer_type, BufferType};
 use smithay::delegate_dispatch2;
 use smithay::input::{Seat, SeatHandler, SeatState};
-use smithay::input::dnd::DndGrabHandler;
 use smithay::input::keyboard::XkbConfig;
 use smithay::reexports::wayland_server::protocol::{wl_output, wl_seat};
 use smithay::reexports::wayland_server::protocol::wl_buffer;
@@ -41,7 +40,7 @@ use smithay::wayland::fractional_scale::{
 };
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
 use smithay::wayland::selection::data_device::{
-    DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
+    DataDeviceHandler, DataDeviceState, set_data_device_focus,
 };
 use smithay::wayland::selection::ext_data_control::{
     DataControlHandler as ExtDataControlHandler, DataControlState as ExtDataControlState,
@@ -76,14 +75,16 @@ use smithay::wayland::xwayland_shell::XWaylandShellState;
 use smithay::xwayland::{X11Surface, X11Wm, XWaylandActivation, XWaylandClientData};
 
 use crate::host::{ActivityId, OutputHost};
+use crate::keyboard_focus::KeyboardFocus;
 use crate::launcher;
+use crate::pointer_focus::PointerFocus;
 use crate::protocol::android_wlegl::server::android_wlegl::AndroidWlegl;
 #[cfg(feature = "gfxstream")]
 use crate::protocol::tawc_gfxstream::server::tawc_gfxstream::TawcGfxstream;
 use crate::scale::OutputScale;
 use crate::text_input::TextInputState;
 use crate::wlegl;
-use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
+use crate::protocol::text_input::server::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct WindowMetadata {
@@ -92,6 +93,8 @@ pub struct WindowMetadata {
     pub desktop_id: String,
     pub desktop_name: String,
     pub icon_path: String,
+    /// The distro the window's process runs in, or empty.
+    pub install_id: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -171,7 +174,7 @@ pub struct TawcState {
     /// grab is active: smithay's own `current_focus` is, and the state
     /// query reads that.
     pub pointer_location: Point<f64, Logical>,
-    pub pointer_focus: Option<(WlSurface, Point<f64, Logical>)>,
+    pub pointer_focus: Option<(PointerFocus, Point<f64, Logical>)>,
     /// The pointer's position in host logical (screen) coordinates.
     pub pointer_screen_location: Point<f64, Logical>,
     /// Window whose placement maps pointer motion into smithay's
@@ -180,6 +183,9 @@ pub struct TawcState {
     pub pointer_frame: Option<Window>,
     /// Same, per touch slot: the window touched at down.
     pub touch_frames: HashMap<i32, Window>,
+
+    /// The Wayland drag and drop in progress, if any. See `dnd.rs`.
+    pub dnd: Option<crate::dnd::Dnd>,
 
     /// Cursor presentation state. Android draws the pointer sprite; this
     /// tracks what was last pushed to the Activity's `PointerIcon`.
@@ -228,6 +234,7 @@ pub struct TawcState {
 
     /// Rootfs desktop-entry lookup cache. Includes misses so repeated
     /// title updates for unmatched app ids never rescan the filesystem.
+    /// Keyed by `<install id>/<app id>`.
     pub app_metadata_cache: HashMap<String, Option<launcher::DesktopAppMetadata>>,
 
     /// Hosts minted for new xdg toplevels whose Activity is spawned after
@@ -302,6 +309,9 @@ pub struct TawcState {
     /// gets a backing wl_surface it is mirrored into `desktop` as a Smithay
     /// `Window`; this list remains for XWM events and parent/selection policy.
     pub x11_surfaces: Vec<X11Surface>,
+    /// The host whose windows are on top of the X server's stack, unless
+    /// something changed since (`xwayland::raise_host`).
+    pub x11_top_host: Option<ActivityId>,
     /// X display number Xwayland is listening on. None until the
     /// XWayland Ready event arrives.
     pub xdisplay: Option<u32>,
@@ -326,6 +336,8 @@ pub struct TawcState {
     pub frame_queue: crate::frame_queue::FrameQueue,
     /// Early frame callbacks for clients that are behind (late_callback.rs).
     pub late_callbacks: crate::late_callback::LateCallbacks,
+    /// Windows shared with Linux apps (screenshare.rs).
+    pub shares: crate::screenshare::Shares,
     /// Trial switch: don't redraw a frame identical to the one on screen.
     pub skip_unchanged_frames: bool,
     /// Refresh rate in the output's single mode, in mHz, as the Activity
@@ -417,7 +429,7 @@ impl TawcState {
         CursorShapeManagerState::new::<Self>(&dh);
 
         dh.create_global::<Self, AndroidWlegl, ()>(3, ());
-        dh.create_global::<Self, ZwpTextInputManagerV3, ()>(1, ());
+        dh.create_global::<Self, ZwpTextInputManagerV3, ()>(2, ());
         // gfxstream-bridge custom Vulkan WSI. Disabled builds do not
         // advertise the protocol or link the gfxstream backend.
         #[cfg(feature = "gfxstream")]
@@ -445,6 +457,7 @@ impl TawcState {
             popup_manager: PopupManager::default(),
             active_popup_grab: None,
             mouse_attached: false,
+            dnd: None,
             cursor: crate::cursor::State::new(),
             pointer_location: Point::from((0.0, 0.0)),
             pointer_focus: None,
@@ -488,6 +501,7 @@ impl TawcState {
             xwayland_start_after: None,
             xwm: None,
             x11_surfaces: Vec::new(),
+            x11_top_host: None,
             xdisplay: None,
             render,
             output,
@@ -499,6 +513,7 @@ impl TawcState {
             frame_stats: Default::default(),
             frame_queue: Default::default(),
             late_callbacks: Default::default(),
+            shares: Default::default(),
             skip_unchanged_frames: true,
             output_refresh_mhz: DEFAULT_OUTPUT_REFRESH_MHZ,
             last_rendered_toplevels: 0,
@@ -616,12 +631,22 @@ impl TawcState {
     }
 
     pub fn set_input_focus(&mut self, target: Option<&WlSurface>) {
-        let target_owned = target.cloned();
+        let target_activity_id = target.and_then(|surface| self.desktop.host_for_surface(surface));
+        if let Some(host) = &target_activity_id {
+            crate::xwayland::raise_host(self, host);
+        }
+        let focus = target.map(|surface| KeyboardFocus {
+            surface: surface.clone(),
+            x11: crate::xwayland::focusable_window(self, surface),
+        });
         let mut focus_moved = false;
         if let Some(keyboard) = self.seat.get_keyboard() {
-            focus_moved = keyboard.current_focus().as_ref() != target;
+            focus_moved = keyboard.current_focus() != focus;
+            if focus_moved {
+                crate::xwayland::set_activated_window(self, focus.as_ref().and_then(|f| f.x11.as_ref()));
+            }
             let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-            keyboard.set_focus(self, target_owned, serial);
+            keyboard.set_focus(self, focus, serial);
         }
         let target_client = target.and_then(|surface| surface.client());
         set_data_device_focus(&self.display_handle, &self.seat, target_client);
@@ -633,7 +658,6 @@ impl TawcState {
         if focus_moved {
             crate::clipboard::refresh_android_selection(self);
         }
-        let target_activity_id = target.and_then(|surface| self.desktop.host_for_surface(surface));
         self.text_input_state.update_focus(target, target_activity_id.as_ref());
     }
 
@@ -859,7 +883,12 @@ impl TawcState {
             return;
         };
         let (title, app_id) = xdg_toplevel_metadata(toplevel);
-        self.update_host_window_metadata(&host_id, title, app_id);
+        let pid = toplevel
+            .wl_surface()
+            .client()
+            .and_then(|client| client.get_credentials(&self.display_handle).ok())
+            .map(|creds| creds.pid);
+        self.update_host_window_metadata(&host_id, title, app_id, pid);
     }
 
     pub fn x11_surface_host(&self, surface: &X11Surface) -> Option<ActivityId> {
@@ -961,8 +990,16 @@ impl TawcState {
         host_id: &ActivityId,
         title: String,
         app_id: String,
+        pid: Option<i32>,
     ) {
         let old = self.window_metadata.get(host_id);
+        // Looked up once per window: titles change often.
+        let install_id = match old {
+            Some(m) if !m.install_id.is_empty() => m.install_id.clone(),
+            _ => pid
+                .and_then(|pid| crate::proc_distro::distro_of_pid(&crate::app_paths::get().distros_dir, pid))
+                .unwrap_or_default(),
+        };
         let desktop = if old.is_some_and(|m| m.app_id == app_id) {
             old.and_then(|m| {
                 (!m.desktop_id.is_empty() || !m.desktop_name.is_empty() || !m.icon_path.is_empty())
@@ -973,7 +1010,7 @@ impl TawcState {
                     })
             })
         } else {
-            self.resolve_cached_app_metadata(&app_id)
+            self.resolve_cached_app_metadata(&app_id, &install_id)
         };
         let metadata = WindowMetadata {
             title,
@@ -989,6 +1026,7 @@ impl TawcState {
             icon_path: desktop
                 .map(|d| d.icon_path)
                 .unwrap_or_default(),
+            install_id,
         };
 
         if self.window_metadata.get(host_id) == Some(&metadata) {
@@ -998,14 +1036,20 @@ impl TawcState {
         crate::update_window_metadata_from_native(host_id, &metadata);
     }
 
-    fn resolve_cached_app_metadata(&mut self, app_id: &str) -> Option<launcher::DesktopAppMetadata> {
-        let key = app_id.trim().to_ascii_lowercase();
-        if key.is_empty() {
+    fn resolve_cached_app_metadata(
+        &mut self,
+        app_id: &str,
+        install_id: &str,
+    ) -> Option<launcher::DesktopAppMetadata> {
+        let app = app_id.trim().to_ascii_lowercase();
+        if app.is_empty() {
             return None;
         }
+        // Install ids have no `/`.
+        let key = format!("{install_id}/{app}");
         if !self.app_metadata_cache.contains_key(&key) {
             self.app_metadata_cache
-                .insert(key.clone(), launcher::resolve_metadata_for_app_id(app_id));
+                .insert(key.clone(), launcher::resolve_metadata_for_app_id(app_id, install_id));
         }
         self.app_metadata_cache.get(&key).cloned().flatten()
     }
@@ -1200,6 +1244,7 @@ impl CompositorHandler for TawcState {
         crate::late_callback::committed(self, surface);
 
         crate::cursor::after_commit(self, surface);
+        crate::dnd::committed(self, surface);
     }
 }
 
@@ -1299,7 +1344,7 @@ impl XdgShellHandler for TawcState {
         };
         let grab = match self
             .popup_manager
-            .grab_popup::<Self>(root.clone(), popup, &self.seat, serial)
+            .grab_popup::<Self>(root.clone().into(), popup, &self.seat, serial)
         {
             Ok(grab) => grab,
             Err(e) => {
@@ -1313,7 +1358,8 @@ impl XdgShellHandler for TawcState {
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
         }
-        if let Some(pointer) = self.seat.get_pointer() {
+        // A menu that opens under a drag must not end it.
+        if let Some(pointer) = self.seat.get_pointer().filter(|_| self.dnd.is_none()) {
             pointer.set_grab(
                 self,
                 PopupPointerGrab::new(&grab),
@@ -1544,15 +1590,15 @@ impl KdeDecorationHandler for TawcState {
 }
 
 impl SeatHandler for TawcState {
-    type KeyboardFocus = WlSurface;
-    type PointerFocus = WlSurface;
-    type TouchFocus = WlSurface;
+    type KeyboardFocus = KeyboardFocus;
+    type PointerFocus = PointerFocus;
+    type TouchFocus = PointerFocus;
 
     fn seat_state(&mut self) -> &mut SeatState<Self> {
         &mut self.seat_state
     }
 
-    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {}
+    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&KeyboardFocus>) {}
     fn cursor_image(
         &mut self,
         _seat: &Seat<Self>,
@@ -1615,9 +1661,6 @@ impl WlrDataControlHandler for TawcState {
         &mut self.wlr_data_control_state
     }
 }
-
-impl WaylandDndGrabHandler for TawcState {}
-impl DndGrabHandler for TawcState {}
 
 impl SelectionHandler for TawcState {
     type SelectionUserData = crate::clipboard::SelectionUserData;

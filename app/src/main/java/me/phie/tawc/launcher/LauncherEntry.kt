@@ -1,12 +1,14 @@
 package me.phie.tawc.launcher
 
 import android.content.Context
+import android.util.Log
 import me.phie.tawc.R
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.TawcrootMethod
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
  * One launchable entry of a distro: a scanned `.desktop` file with the
@@ -55,6 +57,13 @@ data class LauncherEntry(
     val pointer: String? = null,
     /** [StartFullscreen.key], or null for a normal window. */
     val fullscreen: String? = null,
+    /** The screen stays on while the app's window is visible. */
+    val keepScreenOn: Boolean = false,
+    /** The `.desktop` file says it is a web browser ([DefaultBrowser]). */
+    val browser: Boolean = false,
+    /** The `.desktop` file's `Categories=` and `MimeType=` ([FileDefaults]). */
+    val categories: List<String> = emptyList(),
+    val mimeTypes: List<String> = emptyList(),
     val builtin: Builtin? = null,
 ) {
     enum class Source { DESKTOP, SHORTCUT, BUILTIN }
@@ -122,20 +131,28 @@ data class LauncherEntry(
         /**
          * The store (migrated first, see [LauncherStore.load]) merged
          * into a scan, plus [builtinsFor]: what the apps list shows
-         * before filtering. Blocking, like [scan].
+         * before filtering. Brings the distro's default apps for files up
+         * to date with the scan ([FileDefaults]). Blocking, like [scan].
          */
         fun list(context: Context, inst: Installation): List<LauncherEntry> {
             val launcher = LauncherStore(context)
             val store = launcher.load(inst.id)
-            return withBuiltins(scan(launcher.rootfs(inst.id).path), builtinsFor(context, inst, store))
+            return withBuiltins(scanAndSync(launcher.rootfs(inst.id)), builtinsFor(context, inst, store))
         }
 
         /** The merged entry [id] of [inst] (built-ins excluded), or null.
-         *  Migrates the store first. Blocking. */
+         *  Side effects and blocking like [list]. */
         fun find(context: Context, inst: Installation, id: String): LauncherEntry? {
             val launcher = LauncherStore(context)
             launcher.load(inst.id)
-            return scan(launcher.rootfs(inst.id).path).firstOrNull { it.id == id }
+            return scanAndSync(launcher.rootfs(inst.id)).firstOrNull { it.id == id }
+        }
+
+        private fun scanAndSync(rootfs: File): List<LauncherEntry> {
+            val entries = scan(rootfs.path)
+            runCatching { FileDefaults.apply(rootfs, entries) }
+                .onFailure { Log.w("tawc", "launcher: default apps for files in $rootfs failed", it) }
+            return entries
         }
 
         /** Merge [builtins] into the name-sorted [scanned] list in the
@@ -209,21 +226,26 @@ data class LauncherEntry(
                                 icon = o.optString("icon"),
                                 iconFile = o.optString("iconFile"),
                                 source = if (o.optString("source") == "shortcut") Source.SHORTCUT else Source.DESKTOP,
-                                overridden = o.optJSONArray("overridden")?.let { a ->
-                                    (0 until a.length()).map { a.getString(it) }.toSet()
-                                } ?: emptySet(),
+                                overridden = list(o.optJSONArray("overridden")).toSet(),
                                 packaged = strings(o.optJSONObject("packaged")),
                                 hidden = o.optBoolean("hidden", false),
                                 env = strings(o.optJSONObject("env")),
                                 graphics = o.optString("graphics").ifEmpty { null },
                                 pointer = o.optString("pointer").ifEmpty { null },
                                 fullscreen = o.optString("fullscreen").ifEmpty { null },
+                                keepScreenOn = o.optBoolean("keepScreenOn", false),
+                                browser = o.optBoolean("browser", false),
+                                categories = list(o.optJSONArray("categories")),
+                                mimeTypes = list(o.optJSONArray("mimeTypes")),
                             )
                         )
                     }
                 }
             }.getOrDefault(emptyList())
         }
+
+        private fun list(a: JSONArray?): List<String> =
+            a?.let { (0 until it.length()).map(it::getString) } ?: emptyList()
 
         /** An object's values as strings (`true`/`false` for booleans). */
         private fun strings(o: JSONObject?): Map<String, String> =

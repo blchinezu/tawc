@@ -17,10 +17,10 @@ internal object RunningApp {
      *
      * A live launch of this entry is certain. A window that only matches
      * by desktop id (a second window, or a program started from a
-     * terminal) counts too, unless its host belongs to a launch from
-     * another distro: the compositor does not know which distro a window
-     * came from. [windows] is most recently focused first and decides the
-     * order; a launch still on its splash has no window and goes last.
+     * terminal) counts too if it is this distro's, or its distro is
+     * unknown and its host doesn't belong to another distro's launch.
+     * [windows] is most recently focused first and decides the order; a
+     * launch still on its splash has no window and goes last.
      */
     fun hosts(
         launches: Collection<LaunchRef>,
@@ -33,7 +33,12 @@ internal object RunningApp {
             .map { it.id }
         val otherDistros = launches.filter { it.installId != installId }.mapTo(HashSet()) { it.id }
         val shown = windows
-            .filter { it.activityId in mine || (it.desktopId == desktopId && it.activityId !in otherDistros) }
+            .filter {
+                it.activityId in mine || (
+                    it.desktopId == desktopId &&
+                        if (it.installId.isEmpty()) it.activityId !in otherDistros else it.installId == installId
+                    )
+            }
             .map { it.activityId }
         return (shown + mine).distinct()
     }

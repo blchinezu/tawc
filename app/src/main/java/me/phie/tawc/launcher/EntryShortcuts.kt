@@ -50,18 +50,24 @@ object EntryShortcuts {
         UNSUPPORTED,
     }
 
+    /** The name of [desktopId]'s icon on the home screen, or null if it
+     *  has none. */
+    fun pinnedName(context: Context, installId: String, desktopId: String): String? =
+        ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+            .firstOrNull { it.id == shortcutId(installId, desktopId) && it.isEnabled }
+            ?.shortLabel?.toString()
+
     /**
-     * Ask the system launcher to pin [entry] on the home screen; the
-     * system sheet handles placement/confirmation. An already-pinned id
-     * is updated in place instead — re-requesting would duplicate the
+     * Ask the system launcher to pin [entry] on the home screen as
+     * [label]; the system sheet handles placement/confirmation. An
+     * already-pinned id is updated in place instead; re-requesting would duplicate the
      * workspace icon on launchers that don't dedupe (Pixel launcher
      * does not). Decodes the entry icon, so call off the main thread.
      */
-    fun requestPin(context: Context, inst: Installation, entry: LauncherEntry): PinResult {
+    fun requestPin(context: Context, inst: Installation, entry: LauncherEntry, label: String): PinResult {
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
             return PinResult.UNSUPPORTED
         }
-        val label = entry.name.ifEmpty { entry.id }
         // Shortcut intents require an action; the extras are the payload.
         val intent = Intent(context, ShortcutLaunchActivity::class.java)
             .setAction(Intent.ACTION_VIEW)
@@ -90,16 +96,17 @@ object EntryShortcuts {
     }
 
     /**
-     * Pins of tiles keep the label they were pinned with: bring them up
-     * to date (TAWC Term became Terminal, Update packages Upgrade
-     * packages). Cheap when nothing changed; call off the main thread.
+     * Pins of tiles keep the label they were pinned with: bring the ones
+     * with a tile's old name up to date ([FORMER_TILE_NAMES]); any other
+     * name is the user's. Cheap when nothing changed; call off the main
+     * thread.
      */
     fun refreshBuiltinPins(context: Context) {
         val infos = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED).mapNotNull { info ->
             val (installId, desktopId) = splitShortcutId(info.id) ?: return@mapNotNull null
             val kind = LauncherEntry.Builtin.fromId(desktopId) ?: return@mapNotNull null
             val label = context.getString(kind.nameRes)
-            if (info.shortLabel.toString() == label) return@mapNotNull null
+            if (info.shortLabel.toString() !in FORMER_TILE_NAMES) return@mapNotNull null
             val intent = Intent(context, ShortcutLaunchActivity::class.java)
                 .setAction(Intent.ACTION_VIEW)
                 .putExtra(ShortcutLaunchActivity.EXTRA_INSTALL_ID, installId)
@@ -230,6 +237,9 @@ object EntryShortcuts {
         val t = (canvasPx - h) / 2
         return intArrayOf(l, t, l + w, t + h)
     }
+
+    /** What Terminal and Upgrade packages were called. */
+    private val FORMER_TILE_NAMES = setOf("TAWC Term", "Update packages")
 
     /** Built-in glyphs' share of the safe-zone fit rect. */
     private const val BUILTIN_GLYPH_SCALE = 0.55f

@@ -7,7 +7,7 @@
 
 use std::ffi::c_void;
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use log::{error, info, warn};
 use smithay::reexports::wayland_server::Resource;
@@ -26,8 +26,9 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
+use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::wayland::compositor::{
-    get_parent, get_role, SUBSURFACE_ROLE,
+    get_parent, get_role, with_surface_tree_downward, SurfaceAttributes, TraversalAction, SUBSURFACE_ROLE,
 };
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::XDG_POPUP_ROLE;
@@ -41,7 +42,9 @@ use crate::vsync::VsyncEvent;
 use crate::clipboard::ClipboardEvent;
 
 use crate::compositor::{ClientState, TawcState};
-use crate::pointer_emulation::{FullGesture, Gesture, Mode as Emulation};
+use crate::hold_drag::{Finger, Step};
+use crate::pointer_emulation::{FingerDrag, FullGesture, Gesture, Hold, Mode as Emulation};
+use crate::pointer_focus::PointerFocus;
 use crate::placement::Role;
 use crate::render;
 
@@ -67,8 +70,12 @@ struct Hit {
 }
 
 impl Hit {
-    fn focus(&self) -> (WlSurface, Point<f64, Logical>) {
-        (self.surface.clone(), self.origin)
+    fn focus(&self) -> (PointerFocus, Point<f64, Logical>) {
+        let focus = PointerFocus {
+            surface: self.surface.clone(),
+            x11: self.window.x11_surface().cloned(),
+        };
+        (focus, self.origin)
     }
 }
 
@@ -85,7 +92,7 @@ fn surface_at(
     activity_id: &ActivityId,
     screen: Point<f64, Logical>,
 ) -> Option<Hit> {
-    if !data.desktop.host_shown(&data.hosts, activity_id) {
+    if !data.desktop.host_on_screen(&data.hosts, activity_id) {
         return None;
     }
     let layout = data.host_layout(activity_id)?;
@@ -146,9 +153,12 @@ fn resolve_touch_down(
     screen: Point<f64, Logical>,
 ) -> TouchResolution {
     let hit = surface_at(data, activity_id, screen);
-    let keyboard_focus = match hit.as_ref().map(|hit| &hit.surface) {
-        Some(surface) if is_in_xdg_popup_tree(surface) => KeyboardFocusAction::Keep,
-        Some(surface) => KeyboardFocusAction::Set(main_surface_for_subsurface_tree(surface)),
+    let keyboard_focus = match &hit {
+        Some(hit) if is_in_xdg_popup_tree(&hit.surface) => KeyboardFocusAction::Keep,
+        Some(hit) if hit.window.x11_surface().is_some_and(|x11| !crate::xwayland::takes_focus(x11)) => {
+            KeyboardFocusAction::Keep
+        }
+        Some(hit) => KeyboardFocusAction::Set(main_surface_for_subsurface_tree(&hit.surface)),
         None => KeyboardFocusAction::Clear,
     };
 
@@ -170,7 +180,7 @@ fn apply_keyboard_focus_action(data: &mut TawcState, action: KeyboardFocusAction
 /// wired to Android's `ACTION_HOVER_EXIT` — Android synthesizes one before
 /// every mouse `ACTION_DOWN`, and wrapping each click in leave/enter closes
 /// GTK menus and breaks drags.
-fn clear_pointer_focus(data: &mut TawcState) {
+pub fn clear_pointer_focus(data: &mut TawcState) {
     if data.pointer_focus.is_none() {
         return;
     }
@@ -194,7 +204,7 @@ fn clear_pointer_focus(data: &mut TawcState) {
 }
 
 /// Real-mouse (and `Full` emulation) motion to `screen` on `activity_id`.
-fn pointer_motion_to(
+pub fn pointer_motion_to(
     data: &mut TawcState,
     activity_id: &ActivityId,
     screen: Point<f64, Logical>,
@@ -205,9 +215,13 @@ fn pointer_motion_to(
     };
     // Hover is not activation: motion never moves keyboard focus.
     let hit = surface_at(data, activity_id, screen);
+    if hit.is_some() {
+        crate::xwayland::raise_host(data, activity_id);
+    }
     // A grab (held button, popup) keeps delivering in the frame it started
-    // in; a hit on another window is outside it.
-    if !pointer.is_grabbed() {
+    // in; a hit on another window is outside it. Not so for a drag: that is
+    // about the window under the pointer.
+    if !pointer.is_grabbed() || data.dnd.is_some() {
         data.pointer_frame = hit.as_ref().map(|hit| hit.window.clone());
     }
     let location = to_window_frame(data, data.pointer_frame.as_ref(), screen);
@@ -217,6 +231,7 @@ fn pointer_motion_to(
     data.pointer_screen_location = screen;
     data.pointer_location = location;
     data.pointer_focus = focus.clone();
+    data.dnd_moved(screen);
     let serial = SERIAL_COUNTER.next_serial();
     pointer.motion(data, focus, &PointerMotionEvent { location, serial, time });
     pointer.frame(data);
@@ -235,9 +250,8 @@ fn pointer_button(data: &mut TawcState, activity_id: &ActivityId, code: u32, pre
         // held.
         let screen = data.pointer_screen_location;
         let resolution = resolve_touch_down(data, activity_id, screen);
-        dismiss_host_popups_if_touch_is_outside_popup(
+        end_popup_grab_if_outside(
             data,
-            activity_id,
             resolution.hit.as_ref().map(|hit| &hit.surface),
             serial,
             time,
@@ -263,11 +277,18 @@ fn touch_down(
     screen: Point<f64, Logical>,
     time: u32,
 ) {
+    // Only one finger drags.
+    data.pointer_emulation.hold = None;
+    if data.pointer_emulation.drag.is_some() {
+        data.pointer_emulation.gestures.insert(id, Gesture::Ignored);
+        return;
+    }
     let resolution = resolve_touch_down(data, activity_id, screen);
     let mode = resolution.hit.as_ref().map_or(Emulation::None, |hit| {
         data.pointer_emulation_for(&hit.surface, activity_id)
     });
     if resolution.hit.is_some() {
+        crate::xwayland::raise_host(data, activity_id);
         data.pointer_emulation.last_touch = Some(mode);
         data.pointer_emulation.touch_downs += 1;
     }
@@ -288,9 +309,8 @@ fn touch_down(
         return;
     };
     let serial = SERIAL_COUNTER.next_serial();
-    dismiss_host_popups_if_touch_is_outside_popup(
+    end_popup_grab_if_outside(
         data,
-        activity_id,
         resolution.hit.as_ref().map(|hit| &hit.surface),
         serial,
         time,
@@ -318,8 +338,21 @@ fn touch_down(
         && pointer
         && data.pointer_emulation.full.is_none()
         && data.pointer_emulation.hover_slot().is_none_or(|slot| slot == id);
+    let alone = data.pointer_emulation.gestures.is_empty();
     data.pointer_emulation.gestures.insert(id, Gesture::Touch { hover });
     if let (true, Some(hit)) = (hover, &hit) {
+        // Most X11 apps don't know touch and get a mouse from Xwayland
+        // already; ending their touch would click.
+        if alone && hit.window.x11_surface().is_none() {
+            data.pointer_emulation.hold = Some(Hold {
+                slot: id,
+                host: activity_id.clone(),
+                down: screen,
+                time,
+                since: Instant::now(),
+                popups: open_popups(data, activity_id),
+            });
+        }
         // Before the touch, so the pointer is in place when GTK starts
         // acting on the emulated press.
         hover_down(data, hit, screen, time);
@@ -337,21 +370,33 @@ fn touch_down(
     touch.frame(data);
 }
 
-fn touch_motion(data: &mut TawcState, id: i32, screen: Point<f64, Logical>, time: u32) {
+pub fn touch_motion(data: &mut TawcState, id: i32, screen: Point<f64, Logical>, time: u32) {
     match data.pointer_emulation.gestures.get(&id).copied() {
         Some(Gesture::Full) => return full_motion(data, screen, time),
+        Some(Gesture::Drag) => return drag_motion(data, screen, time),
         Some(Gesture::Ignored) => return,
-        Some(Gesture::Touch { hover: true }) => hover_motion(data, screen, time),
-        Some(Gesture::Touch { hover: false }) | None => {}
+        Some(Gesture::Touch { .. }) | None => {}
+    }
+    if hold_became_drag(data, id, screen, time) {
+        return;
     }
     let Some(touch) = data.seat.get_touch() else {
         return;
     };
+    // Smithay keeps the focus from down, except for an app that drags with
+    // the finger itself.
+    let focus = if crate::dnd::touch_drags(&touch) {
+        touch_drag_focus(data, id, screen)
+    } else {
+        if data.pointer_emulation.gestures.get(&id) == Some(&Gesture::Touch { hover: true }) {
+            hover_motion(data, screen, time);
+        }
+        None
+    };
     let location = to_window_frame(data, data.touch_frames.get(&id), screen);
-    // Smithay keeps the focus from down; this argument is unused.
     touch.motion(
         data,
-        None,
+        focus,
         &MotionEvent {
             slot: TouchSlot::from(Some(id as u32)),
             location,
@@ -364,22 +409,191 @@ fn touch_motion(data: &mut TawcState, id: i32, screen: Point<f64, Logical>, time
 fn touch_up(data: &mut TawcState, id: i32, time: u32) {
     match data.pointer_emulation.gestures.remove(&id) {
         Some(Gesture::Full) => return full_up(data, time),
+        Some(Gesture::Drag) => return drag_up(data, time),
         Some(Gesture::Ignored) => return,
         Some(Gesture::Touch { .. }) | None => {}
     }
+    data.pointer_emulation.hold = None;
     data.touch_frames.remove(&id);
     let Some(touch) = data.seat.get_touch() else {
         return;
     };
-    touch.up(
-        data,
-        &UpEvent {
-            slot: TouchSlot::from(Some(id as u32)),
-            serial: SERIAL_COUNTER.next_serial(),
-            time,
-        },
-    );
+    let drags = crate::dnd::touch_drags(&touch);
+    let up = UpEvent {
+        slot: TouchSlot::from(Some(id as u32)),
+        serial: SERIAL_COUNTER.next_serial(),
+        time,
+    };
+    touch.up(data, &up);
+    if drags {
+        // That was the drop. The app that drags hasn't seen the finger lift
+        // yet: an X11 app only drops then, and Chromium ignores the next
+        // touch while it counts this one as down.
+        touch.up(data, &up);
+    }
     touch.frame(data);
+}
+
+/// Android took the finger away. A drag must not drop what it carries
+/// wherever the finger happened to be; anything else ends as a lift.
+fn touch_cancel(data: &mut TawcState, id: i32, time: u32) {
+    crate::dnd::cancel(data, time);
+    touch_up(data, id, time);
+}
+
+/// The window a finger drags over, for an app that started the drag from
+/// the touch itself.
+fn touch_drag_focus(
+    data: &mut TawcState,
+    id: i32,
+    screen: Point<f64, Logical>,
+) -> Option<(PointerFocus, Point<f64, Logical>)> {
+    data.dnd_moved(screen);
+    let from = data.touch_frames.get(&id).cloned();
+    let host = match (&data.dnd, &from) {
+        (Some(dnd), _) => dnd.host.clone(),
+        (None, Some(window)) => data.desktop.assigned_host(window.wl_surface()?.as_ref())?.clone(),
+        (None, None) => return None,
+    };
+    let hit = surface_at(data, &host, screen)?;
+    if data.dnd.is_some() {
+        data.touch_frames.insert(id, hit.window.clone());
+    } else if from.as_ref() != Some(&hit.window) {
+        return None;
+    }
+    Some(hit.focus())
+}
+
+/// Popups shown on `activity_id`'s windows that take input, so not
+/// tooltips.
+fn open_popups(data: &TawcState, activity_id: &ActivityId) -> Vec<WlSurface> {
+    data.wayland_toplevels_for_host(activity_id)
+        .iter()
+        .flat_map(|toplevel| PopupManager::popups_for_surface(toplevel.wl_surface()))
+        .map(|(popup, _)| popup.wl_surface().clone())
+        .filter(takes_input)
+        .collect()
+}
+
+/// Whether anything in `popup`'s surface tree is shown and takes input.
+/// Firefox's tab preview doesn't, but when it is open, a tab's menu is a
+/// subsurface of it.
+fn takes_input(popup: &WlSurface) -> bool {
+    let mut found = false;
+    with_surface_tree_downward(
+        popup,
+        (),
+        |_, _, _| TraversalAction::DoChildren(()),
+        |_, states, _| {
+            let shown = states
+                .data_map
+                .get::<RendererSurfaceStateUserData>()
+                .is_some_and(|state| state.lock().unwrap().buffer().is_some());
+            let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+            let region = attributes.current().input_region.as_ref();
+            found |= shown && region.is_none_or(|region| !region.rects.is_empty());
+        },
+        |_, _, _| true,
+    );
+    found
+}
+
+/// `Hover` emulation: a finger that rests and then moves drags like a mouse.
+/// True when this move made it one: the app's touch is over and the rest of
+/// the gesture is a [`Gesture::Drag`].
+fn hold_became_drag(data: &mut TawcState, id: i32, screen: Point<f64, Logical>, time: u32) -> bool {
+    let Some(hold) = data.pointer_emulation.hold.as_ref().filter(|hold| hold.slot == id) else {
+        return false;
+    };
+    let moved = screen - hold.down;
+    match crate::hold_drag::finger(moved.x, moved.y, time.wrapping_sub(hold.time)) {
+        Finger::Resting => return false,
+        Finger::Swipes => {
+            data.pointer_emulation.hold = None;
+            return false;
+        }
+        Finger::Drags => {}
+    }
+    let Some(hold) = data.pointer_emulation.hold.take() else {
+        return false;
+    };
+    if let Some(touch) = data.seat.get_touch() {
+        // Smithay sends no cancel when nothing happened since the last
+        // frame, and every event here ends with one.
+        let location = to_window_frame(data, data.touch_frames.get(&id), screen);
+        touch.motion(data, None, &MotionEvent { slot: TouchSlot::from(Some(id as u32)), location, time });
+        touch.cancel(data);
+    }
+    data.touch_frames.remove(&id);
+    data.pointer_emulation.gestures.insert(id, Gesture::Drag);
+    data.pointer_emulation.drag =
+        Some(FingerDrag { hold, at: screen, time, start: Default::default(), pressed: false });
+    let started = data.loop_handle().insert_source(Timer::immediate(), |_, _, data| drag_start(data));
+    if let Err(e) = started {
+        warn!("drag: no timer: {}", e);
+    }
+    true
+}
+
+/// How often to look whether the app's menu has closed.
+const MENU_POLL: Duration = Duration::from_millis(10);
+
+/// Press the button once the menu the long press opened is out of the way.
+fn drag_start(data: &mut TawcState) -> TimeoutAction {
+    let Some(drag) = data.pointer_emulation.drag.as_ref().filter(|drag| !drag.pressed) else {
+        return TimeoutAction::Drop;
+    };
+    let host = drag.hold.host.clone();
+    let menus = open_popups(data, &host).iter().filter(|popup| !drag.hold.popups.contains(popup)).count();
+    let Some(drag) = data.pointer_emulation.drag.as_mut() else {
+        return TimeoutAction::Drop;
+    };
+    let held_ms = drag.hold.since.elapsed().as_millis() as u32;
+    let (down, at, time) = (drag.hold.down, drag.at, drag.time);
+    match drag.start.step(held_ms, menus) {
+        Step::Wait => return TimeoutAction::ToDuration(MENU_POLL),
+        Step::CloseMenu => close_menu(data, &host),
+        Step::Press => {
+            drag.pressed = true;
+            pointer_motion_to(data, &host, down, time);
+            pointer_button(data, &host, BTN_LEFT, true, time);
+            pointer_motion_to(data, &host, at, time);
+        }
+    }
+    if let Err(e) = data.display_handle.flush_clients() {
+        error!("flush_clients error after drag start: {}", e);
+    }
+    TimeoutAction::ToDuration(MENU_POLL)
+}
+
+/// Close the menu on top. A popup grab is the compositor's to end. Without
+/// one the app closes its menu itself, on Escape: Firefox doesn't notice a
+/// bare `popup_done` and then swallows the next press.
+fn close_menu(data: &mut TawcState, activity_id: &ActivityId) {
+    if dismiss_topmost_grabbing_popup(data, activity_id) {
+        return;
+    }
+    let focused = data.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus());
+    if focused.and_then(|focus| host_for_surface(data, &focus.surface)).as_ref() == Some(activity_id) {
+        send_keyboard_key_press(data, crate::keymap::EVDEV_KEY_ESC);
+    }
+}
+
+fn drag_motion(data: &mut TawcState, screen: Point<f64, Logical>, time: u32) {
+    let Some(drag) = data.pointer_emulation.drag.as_mut() else {
+        return;
+    };
+    (drag.at, drag.time) = (screen, time);
+    if drag.pressed {
+        let host = drag.hold.host.clone();
+        pointer_motion_to(data, &host, screen, time);
+    }
+}
+
+fn drag_up(data: &mut TawcState, time: u32) {
+    if let Some(drag) = data.pointer_emulation.drag.take().filter(|drag| drag.pressed) {
+        pointer_button(data, &drag.hold.host, BTN_LEFT, false, time);
+    }
 }
 
 /// `Hover` emulation: put the pointer (no buttons) on the touched surface.
@@ -510,7 +724,7 @@ fn clear_pointer_focus_for_host(data: &mut TawcState, activity_id: &ActivityId) 
     let inside = data
         .pointer_focus
         .as_ref()
-        .is_some_and(|(surface, _)| host_for_surface(data, surface).as_ref() == Some(activity_id));
+        .is_some_and(|(focus, _)| host_for_surface(data, &focus.surface).as_ref() == Some(activity_id));
     if inside {
         clear_pointer_focus(data);
     }
@@ -531,7 +745,7 @@ fn host_for_surface(data: &TawcState, surface: &WlSurface) -> Option<ActivityId>
     None
 }
 
-fn send_keyboard_key_press(data: &mut TawcState, evdev_keycode: u32) {
+pub fn send_keyboard_key_press(data: &mut TawcState, evdev_keycode: u32) {
     if let Some(keyboard) = data.seat.get_keyboard() {
         let serial = SERIAL_COUNTER.next_serial();
         let time = data.start_time.elapsed().as_millis() as u32;
@@ -602,7 +816,7 @@ fn dismiss_topmost_grabbing_popup(data: &mut TawcState, activity_id: &ActivityId
     let Some(surface) = grab.current_grab() else {
         return false;
     };
-    if host_for_surface(data, &surface).as_ref() != Some(activity_id) {
+    if host_for_surface(data, &surface.surface).as_ref() != Some(activity_id) {
         return false;
     }
 
@@ -675,9 +889,11 @@ fn close_topmost_dialog(data: &mut TawcState, activity_id: &ActivityId) -> bool 
     true
 }
 
-fn dismiss_host_popups_if_touch_is_outside_popup(
+/// End the popup grab for a press outside its menu. Popups without a grab
+/// are the app's to close on that press, as on any desktop: Firefox doesn't
+/// notice when they just disappear, and swallows its next press.
+fn end_popup_grab_if_outside(
     data: &mut TawcState,
-    activity_id: &ActivityId,
     focus: Option<&WlSurface>,
     serial: smithay::utils::Serial,
     time: u32,
@@ -709,21 +925,6 @@ fn dismiss_host_popups_if_touch_is_outside_popup(
     }
     if dismissed_active_grab {
         data.needs_render = true;
-        return;
-    }
-
-    let roots: Vec<WlSurface> = data
-        .wayland_toplevels_for_host(activity_id)
-        .into_iter()
-        .map(|t| t.wl_surface().clone())
-        .collect();
-
-    for root in roots {
-        if let Some((popup, _)) = PopupManager::popups_for_surface(&root).next() {
-            if PopupManager::dismiss_popup(&root, &popup).is_ok() {
-                data.needs_render = true;
-            }
-        }
     }
 }
 
@@ -797,6 +998,7 @@ pub fn run(
             }
             TouchEvent::Motion { id, x, y, time, .. } => touch_motion(data, id, to_screen(x, y), time),
             TouchEvent::Up { id, time, .. } => touch_up(data, id, time),
+            TouchEvent::Cancel { id, time } => touch_cancel(data, id, time),
         }
 
         // Flush immediately so clients see events without waiting for a frame
@@ -828,6 +1030,7 @@ pub fn run(
             PointerEvent::Motion { activity_id, .. }
             | PointerEvent::Button { activity_id, .. }
             | PointerEvent::Axis { activity_id, .. } => activity_id.clone(),
+            PointerEvent::Cancel { time } => return crate::dnd::cancel(data, *time),
         };
         // Host scoping, like touch: only the visible host drives the pointer.
         if data.desktop_visible_host_id().as_ref() != Some(&activity_id) {
@@ -876,6 +1079,7 @@ pub fn run(
                 pointer.axis(data, frame);
                 pointer.frame(data);
             }
+            PointerEvent::Cancel { .. } => {}
         }
 
         if let Err(e) = data.display_handle.flush_clients() {
@@ -1238,6 +1442,7 @@ fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
     }
 
     data.desktop.retain_live_assignments();
+    crate::screenshare::retain_live(data);
 
     data.popup_manager.cleanup();
     if data
@@ -1270,7 +1475,8 @@ fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
         error!("flush_clients error: {}", e);
     }
 
-    if (data.needs_render || data.frame_callbacks_pending) && any_host_renderable(data) {
+    let dirty = data.needs_render || data.frame_callbacks_pending;
+    if (dirty && (any_host_renderable(data) || data.shares.watched())) || data.shares.needs_tick() {
         vsync.request();
     }
 }
@@ -1289,9 +1495,11 @@ fn frame_tick(data: &mut TawcState, time_ns: i64) {
     // tick, so this frame's content can't change under the render. Sent
     // even when nothing renders, so visible clients that committed without
     // new content keep animating.
-    data.frame_callbacks_pending = false;
+    let pending = std::mem::take(&mut data.frame_callbacks_pending);
     crate::late_callback::before_tick(data, time_ns);
-    render::send_frame_callbacks(data, time);
+    let period_ns = data.output_refresh_period().as_nanos() as i64;
+    let held = data.shares.held_callbacks(time_ns, period_ns);
+    data.frame_callbacks_pending = render::send_frame_callbacks(data, time, &held) && pending;
     if let Err(e) = data.display_handle.flush_clients() {
         error!("flush_clients error in frame tick: {}", e);
     }
@@ -1301,6 +1509,9 @@ fn frame_tick(data: &mut TawcState, time_ns: i64) {
     // without triggering hidden texture imports. A shown host with nothing
     // new keeps its frame (`render::render_frame`).
     let render_start = crate::frame_stats::monotonic_ns();
+    if data.needs_render {
+        data.shares.mark_dirty();
+    }
     if let Some(drew) = data.needs_render.then(|| render_shown_hosts(data)).flatten() {
         if drew {
             data.frame_stats.rendered(time_ns, render_start, crate::frame_stats::monotonic_ns());
@@ -1310,7 +1521,11 @@ fn frame_tick(data: &mut TawcState, time_ns: i64) {
         if let Err(e) = data.display_handle.flush_clients() {
             error!("flush_clients error in frame tick: {}", e);
         }
+    } else if data.shares.watched() {
+        // Nothing on screen to draw on; the shared windows saw it.
+        data.needs_render = false;
     }
+    crate::screenshare::tick(data, time_ns);
     // Frames queued behind the ones just drawn apply now, for the next tick.
     crate::frame_queue::release(data);
     data.frame_clock.tick_done(monotonic_now().as_nanos() as i64);
@@ -1425,6 +1640,7 @@ fn render_host(data: &mut TawcState, id: &ActivityId) -> Option<bool> {
 /// draws into it.
 fn render_changed_host(data: &mut TawcState, id: &ActivityId) {
     data.needs_render = true;
+    data.shares.mark_dirty();
     if let Some(host) = data.hosts.get_mut(id) {
         host.last_frame = None;
     }
@@ -1644,6 +1860,18 @@ fn handle_surface_event(
         SurfaceEvent::ReleaseLaunch { launch_id } => {
             data.release_launch(&launch_id);
         }
+        SurfaceEvent::ShareStart { token, source, response } => {
+            let _ = response.send(crate::screenshare::start(data, token, source));
+        }
+        SurfaceEvent::ShareFrame { token, picture } => {
+            crate::screenshare::screen_frame(data, token, picture);
+        }
+        SurfaceEvent::ShareRemote { token, response } => {
+            crate::screenshare::open_remote(data, token, response);
+        }
+        SurfaceEvent::ShareStop { token } => {
+            crate::screenshare::stop(data, token);
+        }
         SurfaceEvent::NotificationToken { pid, response } => {
             let _ = response.send(data.notification_token(pid));
         }
@@ -1712,7 +1940,7 @@ fn live_surfaces(state: &TawcState) -> Vec<WlSurface> {
 /// WSI clients (vkcube) hang after recreating their swapchain on a
 /// redundant Activated configure that arrives mid-frame, so we go through
 /// `send_pending_configure` rather than the unconditional `send_configure`.
-fn sync_host_toplevel_states(state: &mut TawcState, host_id: &ActivityId) {
+pub fn sync_host_toplevel_states(state: &mut TawcState, host_id: &ActivityId) {
     let focused = state.desktop.foreground_host() == Some(host_id);
     let shown = state.desktop.host_shown(&state.hosts, host_id);
     let host_ready = state.host_logical_size(host_id).is_some();

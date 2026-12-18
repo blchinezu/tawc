@@ -46,6 +46,8 @@ internal object AptCommon {
     // fails with EUNATCH when statx() lacks STATX_MNT_ID (kernel <5.8, e.g.
     // 5.4 phone kernels). The rootfs is systemd-less by design anyway, so
     // seed the standalone providers to steer the resolver away from it.
+    // file, xdg-utils: xdg-open, which apps call to open files and links;
+    // it needs file for a file's type, else every file opens in the browser.
     // fonts-dejavu-core: a font, without which apps like foot exit.
     // pipewire*, wireplumber, libpulse0: TAWC's audio stack
     // (notes/audio.md). Recommends are off, so each is listed; libpulse0
@@ -56,6 +58,7 @@ internal object AptCommon {
     val DEFAULT_BASE_PACKAGES: List<String> = listOf(
         "ca-certificates",
         "dbus-x11",
+        "file",
         "fonts-dejavu-core",
         "libnotify4",
         "libpulse0",
@@ -67,6 +70,7 @@ internal object AptCommon {
         "systemd-standalone-sysusers",
         "systemd-standalone-tmpfiles",
         "wireplumber",
+        "xdg-utils",
     )
 
     fun configure(

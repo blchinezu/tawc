@@ -9,9 +9,9 @@ import org.junit.Test
 
 /** [RunningApp.hosts]: which window a tile tap brings forward. */
 class RunningAppTest {
-    private fun window(activityId: String, desktopId: String, lastFocused: Long = 0) = OpenWindow(
+    private fun window(activityId: String, desktopId: String, lastFocused: Long = 0, installId: String = "") = OpenWindow(
         activityId = activityId, title = "", appId = desktopId, desktopId = desktopId, desktopName = "",
-        iconPath = "", focused = false, fullscreen = false, lastFocusedAtMillis = lastFocused,
+        iconPath = "", installId = installId, focused = false, fullscreen = false, lastFocusedAtMillis = lastFocused,
     )
 
     @Test
@@ -54,6 +54,18 @@ class RunningAppTest {
         val windows = listOf(window("launch-1", "firefox"))
         assertEquals(emptyList<String>(), RunningApp.hosts(launches, windows, "arch", "firefox"))
         assertEquals(listOf("launch-1"), RunningApp.hosts(launches, windows, "debian", "firefox"))
+    }
+
+    /** A window whose distro is known counts for that distro only. */
+    @Test
+    fun windowsCountForTheirOwnDistro() {
+        val windows = listOf(
+            window("activity-1", "firefox", installId = "debian"),
+            window("activity-2", "firefox", installId = "arch"),
+        )
+        assertEquals(listOf("activity-2"), RunningApp.hosts(emptyList(), windows, "arch", "firefox"))
+        assertEquals(listOf("activity-1"), RunningApp.hosts(emptyList(), windows, "debian", "firefox"))
+        assertEquals(emptyList<String>(), RunningApp.hosts(emptyList(), windows, "void", "firefox"))
     }
 
     @Test

@@ -810,6 +810,19 @@ if ("arm64-v8a" in tawcAbis) {
         outputs.dir(libhybrisInstallDir)
     }
 
+    // tawc-share (screenshare/): the PipeWire end of a screen share, a
+    // glibc program for the distros, copied into place by ScreenShares.
+    val shareHelperFile = "src/main/assets/screenshare/$libhybrisAbi/tawc-share"
+    val buildShareHelperTask = tasks.register<Exec>("buildShareHelper") {
+        workingDir = tawcRoot
+        commandLine("screenshare/build.sh", "${project.projectDir}/$shareHelperFile")
+        inputs.dir("$tawcRoot/screenshare")
+        outputs.file(shareHelperFile)
+    }
+    tasks.named("preBuild") {
+        dependsOn(buildShareHelperTask)
+    }
+
     val packLibhybrisTask = tasks.register<Exec>("packLibhybris") {
         dependsOn(buildLibhybrisTask)
         // Use tar(1) on the host because the Android packager strips

@@ -17,26 +17,59 @@ package me.phie.tawc.compositor
  * - or the user taps while it stands, and it still stands [SETTLE_MS]
  *   later (the tap did not move focus away from the field).
  *
+ * Programs whose text input says more (version 2) are not second-guessed:
+ * a touch counts when the program asks ([ASKED]) or its caret shows up or
+ * moves ([CARET]), and any other touch leaves the keyboard alone.
+ *
  * Pure state with the clock passed in, so it is unit-tested. Main thread.
  */
 internal class KeyboardGate {
+    enum class Settled { NOTHING, SHOW, HIDE }
+
     /** The compositor wants the keyboard up. */
     var wanted = false
         private set
+    /** Which taps may raise it for the current request. */
+    private var raise = TAP
     /** We raised it for the current request. */
     private var raised = false
-    private var lastTouchMs = NEVER
-    private var loweredMs = NEVER
+    /** It only stayed up because focus moved with a touch; unless the
+     *  program asks, the touch missed its text fields. */
+    private var provisional = false
+    private var lastTouchMs = NEVER_MS
+    private var lastTouchIsMouse = false
+    private var loweredMs = NEVER_MS
 
     /** A finger or mouse button went down or up. */
-    fun touched(nowMs: Long) {
+    fun touched(nowMs: Long, mouse: Boolean = false) {
         lastTouchMs = nowMs
+        lastTouchIsMouse = mouse
     }
 
-    /** The compositor asks for the keyboard. True: show it now. */
-    fun requested(nowMs: Long): Boolean {
+    /** The compositor asks for the keyboard, for a new field or because
+     *  [raise] changed. True: show it now. */
+    fun requested(nowMs: Long, raise: Int = TAP): Boolean {
         wanted = true
-        if (nowMs - lastTouchMs <= AFTER_TOUCH_MS || nowMs - loweredMs <= CONTINUITY_MS) raised = true
+        if (raise == ASKED) {
+            raised = true
+            provisional = false
+            return true
+        }
+        val afterTouch = nowMs - lastTouchMs <= AFTER_TOUCH_MS
+        if (raise == CARET) {
+            if (afterTouch) {
+                raised = true
+                provisional = false
+            }
+            return raised
+        }
+        this.raise = raise
+        if (afterTouch && tapCounts()) {
+            raised = true
+        } else if (!raised && raise != NEVER && nowMs - loweredMs <= CONTINUITY_MS) {
+            raised = true
+            provisional = afterTouch
+        }
         return raised
     }
 
@@ -45,19 +78,42 @@ internal class KeyboardGate {
         if (raised) loweredMs = nowMs
         wanted = false
         raised = false
+        provisional = false
     }
 
-    /** [SETTLE_MS] after a tap. True: show it now. Also after the user
-     *  closed the keyboard by hand, which nobody reports. */
-    fun tapSettled(): Boolean {
-        if (wanted) raised = true
-        return wanted
+    /** [SETTLE_MS] after a tap. SHOW also after the user closed the
+     *  keyboard by hand, which nobody reports. */
+    fun tapSettled(): Settled = when {
+        wanted && tapCounts() -> {
+            raised = true
+            Settled.SHOW
+        }
+        provisional -> {
+            raised = false
+            provisional = false
+            Settled.HIDE
+        }
+        else -> Settled.NOTHING
     }
+
+    private fun tapCounts() = raise == TAP || (raise == CLICK && lastTouchIsMouse)
 
     companion object {
+        // The compositor's KeyboardRaise (text_input.rs).
+        /** Any tap or click raises it. */
+        const val TAP = 0
+        /** A mouse click does; a touch has to be followed by one of the moments below. */
+        const val CLICK = 1
+        /** No tap does: no text field is in sight. */
+        const val NEVER = 2
+        /** A moment: the program asks for it. */
+        const val ASKED = 3
+        /** A moment: the caret showed up or moved. */
+        const val CARET = 4
+
         const val AFTER_TOUCH_MS = 600L
         const val CONTINUITY_MS = 500L
         const val SETTLE_MS = 250L
-        private const val NEVER = Long.MIN_VALUE / 2
+        private const val NEVER_MS = Long.MIN_VALUE / 2
     }
 }

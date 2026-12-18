@@ -45,6 +45,8 @@ internal class DistroHome(
         fun openDrawer()
         /** Start the `.desktop` editor for result. */
         fun openEditor(intent: Intent)
+        /** See [AppsPane.Host.askAndroidDefaultBrowser]. */
+        fun askAndroidDefaultBrowser(request: Intent)
         /** Grid scrolled; hide the FAB going down, show it going up. */
         fun onGridScrolled(down: Boolean)
         /** The selected tab changed (FAB, bar styling). */
@@ -87,6 +89,7 @@ internal class DistroHome(
         val body = FrameLayout(activity)
         apps = AppsPane(activity, inst, object : AppsPane.Host {
             override fun openEditor(intent: Intent) = host.openEditor(intent)
+            override fun askAndroidDefaultBrowser(request: Intent) = host.askAndroidDefaultBrowser(request)
             override fun onGridScrolled(down: Boolean) = host.onGridScrolled(down)
             override fun openCommand(exec: String, label: String) =
                 openTerminal(TerminalPane.CommandTab(exec, label, backToApps = true))

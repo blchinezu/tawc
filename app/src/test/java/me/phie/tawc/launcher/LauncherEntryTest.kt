@@ -38,7 +38,7 @@ class LauncherEntryTest {
               "overridden": ["name", "iconFile", "graphics"],
               "packaged": {"name": "Firefox", "terminal": false},
               "hidden": true, "env": {"A": "1"}, "graphics": "cpu", "pointer": "",
-              "fullscreen": "bars"
+              "fullscreen": "bars", "keepScreenOn": true, "browser": true
             }, {"id": "tawc:app:htop", "exec": "htop", "source": "shortcut"}]
         """.trimIndent()
         val (e, s) = LauncherEntry.parseList(json)
@@ -54,6 +54,10 @@ class LauncherEntryTest {
         assertEquals(null, e.pointer)
         assertEquals("bars", e.fullscreen)
         assertEquals(null, s.fullscreen)
+        assertTrue(e.keepScreenOn)
+        assertTrue(e.browser)
+        assertEquals(false, s.keepScreenOn)
+        assertEquals(false, s.browser)
         assertEquals(LauncherEntry.Source.SHORTCUT, s.source)
         assertEquals(false, s.hidden)
     }

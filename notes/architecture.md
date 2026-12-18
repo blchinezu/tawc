@@ -198,7 +198,7 @@ explicitly, and an idle one stops.
 - `wl_compositor`, `xdg_wm_base` (v6), `wl_shm`, `wl_seat`, `wl_output`
 - `wp_viewporter` (required by Firefox/WebRender — see rendering notes)
 - `xdg_decoration` and KDE server-decoration (desktop titlebars suppressed)
-- `wl_data_device_manager` (clipboard/DnD, stub implementations)
+- `wl_data_device_manager` (clipboard, [drag and drop](drag-and-drop.md))
 - `zwp_text_input_v3` (custom impl bridging Android IME)
 - `android_wlegl` (libhybris's standard GPU buffer sharing protocol; client-side
   allocation only — `get_server_buffer_handle` is rejected)

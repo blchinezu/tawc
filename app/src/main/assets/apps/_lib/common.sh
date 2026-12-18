@@ -261,6 +261,11 @@ tawc_prelude_debian() {
         tawc_err "apt update failed. Check the network connection and the sources in /etc/apt/sources.list.d/."
         return 1
     fi
+    # Base packages since 1.27.3 (file) and 1.27.4 (xdg-utils, for xdg-open);
+    # older distros get them here. The apps don't depend on them, so go on
+    # without. One at a time, so one that fails doesn't stop the other.
+    tawc_need xdg-utils || true
+    tawc_need file || true
 }
 
 tawc_prelude_arch() {
@@ -277,4 +282,6 @@ tawc_prelude_arch() {
         tawc_err "pacman -Syu failed. Check the network connection and the messages above."
         return 1
     fi
+    # A base package since 1.27.4, for xdg-open; older distros get it here.
+    tawc_need xdg-utils || true
 }

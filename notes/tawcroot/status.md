@@ -239,11 +239,12 @@ profiled win.
   one. A classifier kind plus a content synthesizer covers open and the
   stat/statx/access surface (Android denies `getattr` as well as `read`;
   LibreOffice's `oosplash` only stats `/proc/version`). Shadowed today:
-  `<pid>/maps`, `sys/kernel/overflow{uid,gid}`, `bus/pci/devices`,
+  `<pid>/maps`, `<pid>/mountinfo` and `mounts` (below), `sys/kernel/overflow{uid,gid}`, `bus/pci/devices`,
   `stat` (synthesized btime and idle-only cpu line; procps needs
   btime), `version`, `uptime`, `loadavg`. Denied and unshadowed, no one
   has asked: `cmdline`, `filesystems`, `sys/kernel/osrelease`,
   `kallsyms`, `modules`, `vmstat`.
+  The mount list (`tawcroot_proc_mounts_rewrite`, 2026-12-17): `/` is the mount the rootfs lies on, then the mounts in view at their guest paths; a bind that is no mount of its own isn't listed. Before, a guest saw Android's table, whose `/` is a read-only system partition. GIO looks up a file's mount where `st_dev` changes going up, so it called everything outside the external binds read-only: Files refused every copy, move and new file in `~/` ("The destination is read-only"), while `~/Downloads`, a bind with a device of its own and no entry, worked. The result is a memfd, so a program that polls the file for changes never sees one.
 - **Path-component negative cache** (perf; profile first): remember
   recent "not a symlink" prefixes so the walk skips repeated
   `readlinkat`s; invalidate on root-view changes and `symlinkat`.

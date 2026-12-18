@@ -68,6 +68,7 @@ class TawcApplication : Application() {
         AudioStack.init(this)
         me.phie.tawc.notify.SessionBus.init(this)
         me.phie.tawc.notify.LinuxNotifications.init(this)
+        me.phie.tawc.share.ScreenShares.init(this)
         lastUiConfig = uiConfigKey(resources.configuration)
         // Linux apps follow Android's timezone (notes/installation.md "Timezone").
         androidx.core.content.ContextCompat.registerReceiver(
@@ -83,6 +84,8 @@ class TawcApplication : Application() {
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         thread(name = "tawc-startup", isDaemon = true) {
+            runCatching { me.phie.tawc.launcher.DefaultBrowser.syncComponent(this) }
+                .onFailure { Log.w(TAG, "default browser state failed", it) }
             runCatching { me.phie.tawc.launcher.EntryShortcuts.refreshBuiltinPins(this) }
                 .onFailure { Log.w(TAG, "refreshing pinned tiles failed", it) }
             // Production ando broker (run Android commands from rootfs

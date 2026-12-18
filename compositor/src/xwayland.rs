@@ -39,7 +39,7 @@ use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, Regist
 use smithay::utils::{Logical, Rectangle, Size};
 use smithay::wayland::xwayland_shell::{XWaylandShellHandler, XWaylandShellState};
 use smithay::xwayland::{
-    xwm::{Reorder, ResizeEdge, WmWindowProperty, XwmId},
+    xwm::{Reorder, ResizeEdge, WmInputModel, WmWindowProperty, XwmId},
     X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
 };
 use smithay::reexports::wayland_server::{
@@ -109,6 +109,58 @@ pub fn configure_x11_toplevels_for_hosts(state: &TawcState) -> bool {
         configured |= configure_x11_toplevel_for_host(state, surface, &host_id, None).is_some();
     }
     configured
+}
+
+/// Whether an X11 window can hold keyboard focus. Menus and tooltips
+/// (override-redirect) can't, nor can a window that asks for no input.
+pub fn takes_focus(surface: &X11Surface) -> bool {
+    !surface.is_override_redirect() && surface.input_model() != WmInputModel::None
+}
+
+/// The X11 window behind `surface`, if it can hold keyboard focus.
+pub fn focusable_window(state: &TawcState, surface: &WlSurface) -> Option<X11Surface> {
+    state
+        .x11_surfaces
+        .iter()
+        .find(|x11| x11.wl_surface().as_ref() == Some(surface))
+        .filter(|x11| takes_focus(x11))
+        .cloned()
+}
+
+/// Mark `active` as the focused window (`_NET_WM_STATE_FOCUSED`), and no other.
+pub fn set_activated_window(state: &TawcState, active: Option<&X11Surface>) {
+    for surface in state.x11_surfaces.iter().filter(|surface| !surface.is_override_redirect()) {
+        if let Err(e) = surface.set_activated(Some(surface) == active) {
+            warn!("xwayland: set_activated failed: {}", e);
+        }
+    }
+}
+
+/// Put `host_id`'s X11 windows on top of the X server's stack, in the order
+/// they are drawn. All X11 windows start at X position `(0,0)` whatever
+/// Activity shows them, so the X server gives a tap to the topmost one under
+/// that point, not to the one the user sees.
+pub fn raise_host(state: &mut TawcState, host_id: &ActivityId) {
+    if state.x11_top_host.as_ref() == Some(host_id) {
+        return;
+    }
+    let Some(xwm) = state.xwm.as_mut() else {
+        return;
+    };
+    let mut raised = false;
+    for window in state.desktop.host_space(host_id).into_iter().flat_map(|space| space.elements()) {
+        let Some(surface) = window.x11_surface() else {
+            continue;
+        };
+        if let Err(e) = xwm.raise_window(surface) {
+            warn!("xwayland: raise_window failed: {}", e);
+            return;
+        }
+        raised = true;
+    }
+    if raised {
+        state.x11_top_host = Some(host_id.clone());
+    }
 }
 
 pub fn set_enabled(
@@ -470,6 +522,7 @@ fn cleanup_xwayland_runtime_state(state: &mut TawcState) {
         .filter_map(|surface| state.x11_surface_host(surface))
         .collect();
     let surfaces = std::mem::take(&mut state.x11_surfaces);
+    state.x11_top_host = None;
     for surface in surfaces {
         if let Some(wl) = surface.wl_surface() {
             state.desktop.remove_surface(&wl);
@@ -618,6 +671,8 @@ impl XwmHandler for TawcState {
             }
         }
         self.x11_surfaces.push(window.clone());
+        // Its X window was just created on top of every other.
+        self.x11_top_host = None;
         // Defer host assignment until the X11Surface gets a backing
         // wl_surface (commit hook captures it). For now record the
         // pending host on the X11Surface's user_data so we don't lose
@@ -625,7 +680,7 @@ impl XwmHandler for TawcState {
         window
             .user_data()
             .insert_if_missing(|| PendingHost(std::cell::RefCell::new(Some(assignment.host.clone()))));
-        self.update_host_window_metadata(&assignment.host, window.title(), window.class());
+        update_x11_window_metadata(self, &assignment.host, &window);
         self.toplevels_changed = true;
         if assignment.spawn_activity {
             crate::spawn_activity_from_native(&assignment.host);
@@ -635,10 +690,18 @@ impl XwmHandler for TawcState {
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {
         let assignment = assign_host_for_x11(self, &window);
         self.x11_surfaces.push(window.clone());
+        // A menu of another app came up above the one in front. Tell smithay
+        // it is on top, or raising the front one again would do nothing.
+        if self.x11_top_host.as_ref() != Some(&assignment.host) {
+            if let Some(xwm) = self.xwm.as_mut() {
+                let _ = xwm.raise_window(&window);
+            }
+            self.x11_top_host = None;
+        }
         window
             .user_data()
             .insert_if_missing(|| PendingHost(std::cell::RefCell::new(Some(assignment.host.clone()))));
-        self.update_host_window_metadata(&assignment.host, window.title(), window.class());
+        update_x11_window_metadata(self, &assignment.host, &window);
         self.toplevels_changed = true;
         if assignment.spawn_activity {
             crate::spawn_activity_from_native(&assignment.host);
@@ -680,7 +743,7 @@ impl XwmHandler for TawcState {
         };
         match property {
             WmWindowProperty::Title | WmWindowProperty::Class => {
-                self.update_host_window_metadata(&host, window.title(), window.class());
+                update_x11_window_metadata(self, &host, &window);
             }
             // A new minimum size may change the size it should get.
             WmWindowProperty::NormalHints if window.is_transient_for().is_none() => {
@@ -774,7 +837,7 @@ impl XwmHandler for TawcState {
                 && surface
                     .wl_surface()
                     .as_ref()
-                    .is_some_and(|wl| wl.id().same_client_as(&focus.id()))
+                    .is_some_and(|wl| wl.id().same_client_as(&focus.surface.id()))
         })
     }
     fn send_selection(
@@ -853,6 +916,19 @@ impl XwmHandler for TawcState {
     }
 }
 
+/// A host is named after its root window; a dialog or menu only names it
+/// while there is no root window.
+fn update_x11_window_metadata(state: &mut TawcState, host: &ActivityId, window: &X11Surface) {
+    let is_root = |w: &X11Surface| !w.is_override_redirect() && w.is_transient_for().is_none();
+    if !is_root(window)
+        && state.x11_surfaces.iter().any(|w| is_root(w) && state.x11_surface_host(w).as_ref() == Some(host))
+    {
+        return;
+    }
+    let pid = window.pid().map(|pid| pid as i32);
+    state.update_host_window_metadata(host, window.title(), window.class(), pid);
+}
+
 /// `PendingHost` is the host an X11Surface was assigned to at
 /// map_window_request time. The wl_surface backing arrives later (via
 /// xwayland_shell_v1.set_serial), at which point the compositor's
@@ -864,8 +940,18 @@ pub struct PendingHost(pub std::cell::RefCell<Option<ActivityId>>);
 /// its `_NET_WM_PID` (the Wayland client is Xwayland, so credentials don't
 /// help), else by WM_CLASS.
 fn claim_launch_for_x11(state: &mut TawcState, surface: &X11Surface) -> Option<ActivityId> {
-    if state.pending_launches.is_empty() || surface.is_transient_for().is_some() {
+    if state.pending_launches.is_empty() {
         return None;
+    }
+    // A dialog goes to its parent's host. One that opens before its parent
+    // does (VLC's first-run question) takes the launch, and the parent joins
+    // it (`assign_host_for_x11`). A dialog for the whole program (the parent
+    // is its window group) says nothing about which window that will be.
+    if let Some(parent) = surface.is_transient_for() {
+        let group = surface.hints().and_then(|hints| hints.window_group);
+        if group == Some(parent) || state.x11_surfaces.iter().any(|s| s.window_id() == parent) {
+            return None;
+        }
     }
     if let Some(host) = surface.pid().and_then(|pid| state.claim_launch_for_pid(pid as i32)) {
         return Some(host);
@@ -879,7 +965,8 @@ fn claim_launch_for_x11(state: &mut TawcState, surface: &X11Surface) -> Option<A
 /// - **Override-redirect** popups (menus, tooltips, dropdowns) and
 ///   **transient_for** dialogs ride on the parent toplevel's host.
 ///   This keeps a Wine right-click menu or an xterm tooltip from
-///   spawning its own recents card.
+///   spawning its own recents card. One that names no parent (the
+///   picture of a GTK drag) goes on the X11 app in front.
 /// - **single_activity_mode**: collapse onto the first existing host;
 ///   if none exists, mint+spawn one.
 /// - **Default (multi-window)**: every X11 toplevel gets its own
@@ -899,8 +986,18 @@ fn assign_host_for_x11(
             .iter()
             .find(|s| Some(s.window_id()) == parent_id)
             .and_then(|parent| state.x11_surface_host(parent))
+            .or_else(|| {
+                let front = state.desktop.foreground_host().filter(|_| surface.is_override_redirect())?;
+                let mut x11_hosts = state.x11_surfaces.iter().filter_map(|s| state.x11_surface_host(s));
+                x11_hosts.find(|host| host == front)
+            })
     } else {
-        None
+        // Its dialog may be open already: share that host.
+        state
+            .x11_surfaces
+            .iter()
+            .find(|s| !s.is_override_redirect() && s.is_transient_for() == Some(surface.window_id()))
+            .and_then(|dialog| state.x11_surface_host(dialog))
     };
 
     crate::desktop::DesktopRegistry::choose_host(
@@ -979,6 +1076,12 @@ fn associate_x11_surface(state: &mut TawcState, surface: X11Surface) -> bool {
     };
     state.desktop.assign_surface_to_host(wl.clone(), host.clone());
     state.desktop.ensure_x11_window(wl, surface.clone());
+    // It wasn't in the host's stack until now, so a raise since it mapped put
+    // its parent above it. Menus raise nothing: restacking under an open one
+    // sends it pointer leave and enter.
+    if !surface.is_override_redirect() {
+        state.x11_top_host = None;
+    }
     state.toplevels_changed = true;
     state.sync_desktop_hosts();
     if spawn_activity {

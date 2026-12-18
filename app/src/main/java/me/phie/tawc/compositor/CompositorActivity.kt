@@ -43,6 +43,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.RefreshRate
@@ -51,6 +54,7 @@ import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.launcher.Launch
 import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.LaunchState
+import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.launcher.StartFullscreen
 import java.io.File
 import kotlin.math.abs
@@ -83,8 +87,13 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private var tapCandidate = false
     private val tapSettledRunnable = Runnable {
         val out = NativeBridge.imeOutput
-        if (initialized && keyboardGate.tapSettled() && out.waitsForTap && hasWindowFocus()) {
-            out.showSoftInput(surfaceView)
+        if (initialized) {
+            val settled = keyboardGate.tapSettled()
+            if (out.waitsForTap && hasWindowFocus()) when (settled) {
+                KeyboardGate.Settled.SHOW -> out.showSoftInput(surfaceView)
+                KeyboardGate.Settled.HIDE -> out.hideSoftInput(surfaceView)
+                KeyboardGate.Settled.NOTHING -> Unit
+            }
         }
     }
 
@@ -110,6 +119,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private val metadataScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val taskIconCache = HashMap<String, Bitmap?>()
     private var taskMetadataVersion = 0
+    /** The app in this window (install id, entry id), for its "Keep screen
+     *  on" option; null while no window of it is up, or it is unknown. */
+    private val windowApp = MutableStateFlow<Pair<String, String>?>(null)
 
     private var compositorService: CompositorService? = null
     /** The surface was created while no compositor ran; [registerSurface] is owed. */
@@ -192,6 +204,19 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
         initialized = true
         if (launch != null) showLaunchSplash(launch)
+        followKeepScreenOn()
+    }
+
+    /** Keep the screen on while this window is visible, if the app's entry
+     *  says so. Follows edits made while the app runs. */
+    private fun followKeepScreenOn() {
+        metadataScope.launch {
+            combine(windowApp, LauncherStore.writes) { app, _ -> app }.collectLatest { app ->
+                rootView.keepScreenOn = app != null && withContext(Dispatchers.IO) {
+                    LauncherStore(applicationContext).load(app.first)?.keepsScreenOn(app.second) == true
+                }
+            }
+        }
     }
 
     private fun showLaunchSplash(launch: Launch) {
@@ -214,6 +239,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      *  may keep the task to show why the window went ([LaunchRegistry.windowClosed]);
      *  it needs no compositor for that. */
     fun finishFromCompositor() {
+        // An error log must not hold the screen.
+        windowApp.value = null
         val id = launchId
         if (launchSplash != null && id != null) {
             if (LaunchRegistry.windowClosed(id)) return
@@ -416,12 +443,12 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    internal fun showKeyboardFromCompositor() {
+    internal fun showKeyboardFromCompositor(raise: Int) {
         if (!initialized) return
         surfaceView.requestFocus()
         // A program focusing a text field by itself does not raise the
         // keyboard; a tap does (KeyboardGate).
-        val show = keyboardGate.requested(SystemClock.uptimeMillis()) || !NativeBridge.imeOutput.waitsForTap
+        val show = keyboardGate.requested(SystemClock.uptimeMillis(), raise) || !NativeBridge.imeOutput.waitsForTap
         if (!show || !hasWindowFocus()) return
         NativeBridge.imeOutput.showSoftInput(surfaceView)
     }
@@ -433,8 +460,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     }
 
     /** A finger or the primary mouse button went down at ([x], [y]). */
-    private fun keyboardTapDown(x: Float, y: Float) {
-        keyboardGate.touched(SystemClock.uptimeMillis())
+    private fun keyboardTapDown(x: Float, y: Float, mouse: Boolean = false) {
+        keyboardGate.touched(SystemClock.uptimeMillis(), mouse)
         tapDownX = x
         tapDownY = y
         tapCandidate = true
@@ -449,8 +476,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     /** It went up. After a tap, raise the keyboard if a text field still
      *  wants it once the program had time to move focus elsewhere. */
-    private fun keyboardTapUp() {
-        keyboardGate.touched(SystemClock.uptimeMillis())
+    private fun keyboardTapUp(mouse: Boolean = false) {
+        keyboardGate.touched(SystemClock.uptimeMillis(), mouse)
         if (!tapCandidate) return
         tapCandidate = false
         surfaceView.removeCallbacks(tapSettledRunnable)
@@ -490,6 +517,10 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             }
         }
         applyTaskDescription(label, window.iconPath)
+        // The launched entry, which a shortcut's window can't be traced back
+        // to; else what the window itself says.
+        windowApp.value = launchId?.let { LaunchRegistry.get(it) }?.let { it.installId to it.desktopId }
+            ?: (window.installId to window.desktopId).takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() }
     }
 
     /** Recents label and icon; the latest call wins over slower decodes. */
@@ -718,7 +749,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 tapCandidate = false
                 for (i in 0 until event.pointerCount) {
                     NativeBridge.nativeOnTouchEvent(
-                        activityId, MotionEvent.ACTION_UP, event.getPointerId(i),
+                        activityId, actionMasked, event.getPointerId(i),
                         event.getX(i), event.getY(i), event.eventTime
                     )
                 }
@@ -756,7 +787,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             MotionEvent.ACTION_DOWN -> {
                 // A primary click is a tap (0: producers that leave the mask empty).
                 if (event.buttonState == 0 || event.buttonState and MotionEvent.BUTTON_PRIMARY != 0) {
-                    keyboardTapDown(event.x, event.y)
+                    keyboardTapDown(event.x, event.y, mouse = true)
                 }
                 sendPointerMotion(event)
                 // A mouse ACTION_DOWN unambiguously means a button went
@@ -776,14 +807,24 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             MotionEvent.ACTION_HOVER_MOVE -> {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_MOVE -> keyboardTapMoved(event.x, event.y)
-                    MotionEvent.ACTION_UP -> keyboardTapUp()
+                    MotionEvent.ACTION_UP -> keyboardTapUp(mouse = true)
                 }
                 sendPointerMotion(event)
-                syncMouseButtons(event, event.buttonState)
+                // ACTION_MOVE only comes with a button held; the same
+                // injector leaves the mask at 0 here too.
+                if (event.actionMasked != MotionEvent.ACTION_MOVE || event.buttonState != 0) {
+                    syncMouseButtons(event, event.buttonState)
+                }
             }
             MotionEvent.ACTION_HOVER_EXIT -> Unit
             MotionEvent.ACTION_CANCEL -> {
                 tapCandidate = false
+                if (mouseButtonState != 0) {
+                    NativeBridge.nativeOnPointerEvent(
+                        activityId, POINTER_KIND_CANCEL, event.x, event.y,
+                        0, false, 0f, 0f, false, false, event.eventTime,
+                    )
+                }
                 syncMouseButtons(event, 0)
             }
             MotionEvent.ACTION_SCROLL -> {
@@ -1134,6 +1175,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         private const val POINTER_KIND_MOTION = 0
         private const val POINTER_KIND_BUTTON = 1
         private const val POINTER_KIND_AXIS = 2
+        private const val POINTER_KIND_CANCEL = 3
 
         /** The five mouse buttons the compositor maps to evdev `BTN_*`. */
         private const val MOUSE_BUTTON_MASK =

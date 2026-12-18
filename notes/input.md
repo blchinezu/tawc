@@ -40,8 +40,8 @@ Touch events flow: Android `onTouchEvent` -> JNI `nativeOnTouchEvent` -> `calloo
   keyboard-focusable surface via `TawcState::set_input_focus` — they are
   conceptually one focus and splitting them invites drift. `wl_subsurface`
   targets focus their main surface because the core protocol forbids keyboard
-  focus on subsurfaces; non-grabbed `xdg_popup` touches leave keyboard focus
-  unchanged. Touch does not commit or finish text input preedit. If the client
+  focus on subsurfaces; touches on non-grabbed `xdg_popup`s and on X11 menus leave
+  keyboard focus unchanged. Touch does not commit or finish text input preedit. If the client
   moves its cursor, its next
   `set_surrounding_text(cause=other)` drives reactive preedit cleanup.
 
@@ -63,7 +63,7 @@ launcher entry editor's "Override pointer emulation" sets one per entry
 | Mode | `wl_touch` | `wl_pointer` |
 |---|---|---|
 | None | yes | untouched |
-| Hover (default) | yes | the first finger moves it, no buttons |
+| Hover (default) | yes | the first finger moves it, no buttons; rest, then move = left drag ([drag-and-drop.md](drag-and-drop.md)) |
 | Full | no | tap = left click, drag past 8 logical px = left drag, 500 ms still = right click |
 
 **Hover.** The pointer is pinned to the touch-down surface for the gesture,
@@ -232,8 +232,6 @@ Deliberately out of scope so far, in rough order of usefulness:
   apps. Android's `View.requestPointerCapture()` is the matching side;
   locked-pointer without capture would let the system cursor drift out of the
   window.
-- Pointer-initiated `wl_data_device` drag-and-drop. `clipboard.rs` handles
-  selections only.
 - `pointer_gestures` (pinch/swipe) from Android touchpad gestures.
 - Xwayland move/resize grabs, still stubbed with an explicit "we don't have an
   X11-aware seat path yet" (`compositor/src/xwayland.rs`). X11 clients get

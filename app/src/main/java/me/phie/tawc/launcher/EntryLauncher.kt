@@ -68,12 +68,50 @@ object EntryLauncher {
      */
     private val LAUNCH_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** What a stored (install id, entry id) points at now. */
+    internal sealed interface Found {
+        class Entry(val inst: Installation, val entry: LauncherEntry) : Found
+        /** The distro is there but can't start anything now. */
+        class NotReady(val message: String) : Found
+        /** The distro or the entry no longer exists. */
+        class Gone(val message: String) : Found
+    }
+
+    /**
+     * Resolve [desktopId] of [installId], as stored by a pinned shortcut
+     * or [DefaultBrowser]: the entry comes from a fresh rootfs scan, so it
+     * follows `.desktop` edits. Blocking.
+     */
+    internal fun find(appContext: Context, installId: String, desktopId: String): Found {
+        // Pinned-shortcut extras are the app's least-trusted input
+        // (the system replays them across updates); reject a malformed
+        // id before it reaches File(baseDir, id) path construction.
+        val inst = if (Installation.isValidId(installId)) InstallationStore(appContext).load(installId) else null
+        if (inst == null) return Found.Gone(appContext.getString(R.string.launcher_installation_not_found, installId))
+        if (inst.state != Installation.State.READY) {
+            return Found.NotReady(appContext.getString(R.string.shortcut_install_not_ready, inst.state.name.lowercase()))
+        }
+        val entry = LauncherEntry.Builtin.fromId(desktopId)?.takeIf { it.opensTerminal }
+            ?.let { LauncherEntry.builtin(appContext, it) }
+            ?: LauncherEntry.find(appContext, inst, desktopId)
+            ?: return Found.Gone(appContext.getString(R.string.shortcut_entry_gone))
+        return Found.Entry(inst, entry)
+    }
+
     /**
      * Fire-and-forget launch of [entry] in [inst]'s rootfs. A GUI entry
      * with an open window brings that window forward instead, unless
-     * [newWindow] (the tile's long-press "New window").
+     * [newWindow] (the tile's long-press "New window"). [link] is an
+     * argument for a browser ([DefaultBrowser.webLink]); a running one gets
+     * it too, and opens it the way its own settings say (a new tab).
      */
-    fun launch(appContext: Context, inst: Installation, entry: LauncherEntry, newWindow: Boolean = false) {
+    fun launch(
+        appContext: Context,
+        inst: Installation,
+        entry: LauncherEntry,
+        newWindow: Boolean = false,
+        link: String? = null,
+    ) {
         val method = InstallationMethod.forKey(appContext, inst.method)
         if (method == null) {
             // E.g. a proot install opened by a release build (which
@@ -93,11 +131,12 @@ object EntryLauncher {
             return
         }
         val opensTab = entry.builtin != null || (entry.terminal && method is TawcrootMethod)
-        if (!newWindow && !opensTab && bringForward(appContext, inst.id, entry.id)) return
+        val running = !newWindow && !opensTab && bringForward(appContext, inst.id, entry.id)
+        if (running && link == null) return
         // ZeroTier networks first (plans/zerotier.md); runs again once connected.
         if (!me.phie.tawc.zerotier.ZeroTier.isReady(inst.id)) {
             me.phie.tawc.zerotier.ZtGate.runWhenConnected(appContext, inst.id) {
-                launch(appContext, inst, entry, newWindow)
+                launch(appContext, inst, entry, newWindow, link)
             }
             return
         }
@@ -109,7 +148,7 @@ object EntryLauncher {
         val graphics = graphicsFor(entry)
         if (entry.terminal) {
             if (method is TawcrootMethod) {
-                val command = envPrefix(entry.env) + entry.exec
+                val command = envPrefix(entry.env) + entry.exec + linkArg(link)
                 appContext.startActivity(
                     MainActivity.commandIntent(appContext, inst.id, command, entry.name.ifEmpty { entry.id }, graphics)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -118,28 +157,71 @@ object EntryLauncher {
             }
             Log.w(TAG, "terminal entry ${entry.id}: native terminal is tawcroot-only, running headless")
         }
+        val rootfs = InstallationStore(appContext).rootfsDir(inst.id).absolutePath
+        if (running && link != null) {
+            passLink(appContext, method, rootfs, entry, graphics, link)
+            return
+        }
         launchGui(
             appContext,
             inst.id,
             method,
-            InstallationStore(appContext).rootfsDir(inst.id).absolutePath,
+            rootfs,
             entry,
             graphics,
             pointerEmulation = pointerEmulationFor(entry),
             fullscreen = startFullscreenFor(entry),
+            link = link,
         )
+    }
+
+    /**
+     * Open [link] in the running browser [entry], whose window is already
+     * coming forward: running its command again hands the link to the
+     * running instance, so there is no splash. The token lets it raise the
+     * window it opened the link in, should that be another one.
+     */
+    private fun passLink(
+        appContext: Context,
+        method: InstallationMethod,
+        rootfs: String,
+        entry: LauncherEntry,
+        graphics: GraphicsBackend?,
+        link: String,
+    ) {
+        LAUNCH_SCOPE.launch {
+            try {
+                val token = NativeBridge.nativeNotificationToken(0)
+                val proc = UserRootfsSession.startInside(
+                    appContext, method, rootfs, guiCommand(entry.exec, token, entry.env, link), graphics,
+                )
+                MethodRunHelper.collectProcess(proc, onLine = null, keepOutput = false)
+            } catch (e: Exception) {
+                Log.w(TAG, "link for ${entry.id}: $e")
+                LaunchErrorActivity.start(
+                    appContext,
+                    appContext.getString(R.string.open_link_failed_title),
+                    e.message ?: e.javaClass.simpleName,
+                )
+            }
+        }
     }
 
     /**
      * Bring the most recently used window of a running [desktopId] to the
      * front. False if it has none (or its task is gone): launch it.
      */
-    private fun bringForward(appContext: Context, installId: String, desktopId: String): Boolean {
+    private fun bringForward(appContext: Context, installId: String, desktopId: String): Boolean =
+        hosts(installId, desktopId).any { NativeBridge.moveActivityToFront(appContext, it) }
+
+    /** Whether [desktopId] has an open window, or is about to. */
+    fun isRunning(installId: String, desktopId: String): Boolean = hosts(installId, desktopId).isNotEmpty()
+
+    private fun hosts(installId: String, desktopId: String): List<String> {
         val launches = LaunchRegistry.all().map {
             RunningApp.LaunchRef(it.id, it.installId, it.desktopId, RunningApp.isLive(it.state.value))
         }
         return RunningApp.hosts(launches, NativeBridge.openWindows(), installId, desktopId)
-            .any { NativeBridge.moveActivityToFront(appContext, it) }
     }
 
     /**
@@ -159,7 +241,9 @@ object EntryLauncher {
                 }
                 val entry = LauncherEntry.find(appContext, inst, launch.desktopId)
                     ?: return@runCatching appContext.getString(R.string.shortcut_entry_gone)
-                withContext(Dispatchers.Main) { EntryLauncher.launch(appContext, inst, entry, newWindow = true) }
+                withContext(Dispatchers.Main) {
+                    EntryLauncher.launch(appContext, inst, entry, newWindow = true, link = launch.link)
+                }
                 null
             }.getOrElse { it.message ?: it.javaClass.simpleName }
             if (error != null) {
@@ -184,11 +268,12 @@ object EntryLauncher {
         timeoutMs: Long = LaunchRegistry.DEFAULT_TIMEOUT_MS,
         pointerEmulation: PointerEmulation? = null,
         fullscreen: StartFullscreen? = null,
+        link: String? = null,
     ): Launch {
         val name = entry.name.ifEmpty { entry.id }
         val launch = LaunchRegistry.create(
             installId, entry.id, name, entry.iconPath, entry.terminal, graphics, timeoutMs, pointerEmulation,
-            fullscreen,
+            fullscreen, link,
         )
         // The splash starts fullscreen too; the compositor hears it from
         // the reservation, before the window can map.
@@ -202,7 +287,7 @@ object EntryLauncher {
             if (token == null) LaunchRegistry.dispatch(launch.id, LaunchEvent.Detached)
             val proc = try {
                 UserRootfsSession.startInside(
-                    appContext, method, rootfs, guiCommand(entry.exec, token, entry.env), graphics,
+                    appContext, method, rootfs, guiCommand(entry.exec, token, entry.env, link), graphics,
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "launch ${entry.id}: $e")
@@ -240,27 +325,31 @@ object EntryLauncher {
      * Electron reads `ELECTRON_DISABLE_SANDBOX`. So resolve argv0 in the
      * guest and append the flag when the real binary sits next to
      * `chrome_100_percent.pak`, or `/usr/lib/<name>/` holds one (distro
-     * chromium wrappers). The entry's [vars] are exported first.
+     * chromium wrappers). The entry's [vars] are exported first; [link]
+     * goes last, where browsers' own Exec lines have `%u`.
      */
     internal fun guiCommand(
         exec: String,
         activationToken: String? = null,
         vars: Map<String, String> = emptyMap(),
+        link: String? = null,
     ): String {
-        val tail = "</dev/null 2>&1"
+        val tail = "${linkArg(link)} </dev/null 2>&1"
         val env = envPrefix(vars) + (activationToken?.let {
             val t = Sh.quote(it)
             "export XDG_ACTIVATION_TOKEN=$t DESKTOP_STARTUP_ID=$t; "
         } ?: "")
         // Probe the program, not a leading `env K=V` in a packaged Exec.
-        val argv0 = execArgv0(DesktopEntryFile.splitExec(exec).command) ?: return "$env$exec $tail"
+        val argv0 = execArgv0(DesktopEntryFile.splitExec(exec).command) ?: return "$env$exec$tail"
         val pak = "chrome_100_percent.pak"
         val probe = "_tawc_ns=; if _p=$(command -v -- ${Sh.quote(argv0)}) && " +
             "_p=$(readlink -f -- \"\$_p\") && " +
             "{ [ -e \"\${_p%/*}/$pak\" ] || [ -e \"/usr/lib/\${_p##*/}/$pak\" ]; }; " +
             "then _tawc_ns=--no-sandbox; fi; "
-        return "$env$probe$exec \$_tawc_ns $tail"
+        return "$env$probe$exec \$_tawc_ns$tail"
     }
+
+    private fun linkArg(link: String?): String = link?.let { " " + Sh.quote(it) } ?: ""
 
     /** First word of a desktop-entry Exec line (spec quoting), or null. */
     internal fun execArgv0(exec: String): String? {

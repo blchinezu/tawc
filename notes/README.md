@@ -43,10 +43,12 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 ## Input And Apps
 
 - [input.md](input.md) - touch, mouse/pointer, cursor, and Android Back behavior.
+- [drag-and-drop.md](drag-and-drop.md) - drags within a window, and the finger gesture for them.
 - [text-input.md](text-input.md) - Android IME to `zwp_text_input_v3` bridge.
 - [clipboard.md](clipboard.md) - Android/Wayland clipboard bridge: announce-only syncs, paste-time fetch, eager client mirror.
 - [audio.md](audio.md) - PipeWire in the rootfs bridged to AudioTrack/AudioRecord over FIFOs: lifetime, microphone gating, device picks.
 - [camera.md](camera.md) - virtual `/dev/video*` webcams: tawcroot's V4L2 emulation and the app's camera server protocol.
+- [screen-sharing.md](screen-sharing.md) - sharing a Linux window or the Android screen from Firefox, Chromium, OBS: the ScreenCast portal, the picker, capture, `tawc-share` and PipeWire.
 - [notifications.md](notifications.md) - Linux app notifications as Android ones: per-distro session bus, the Kotlin notification server, taps raising the app's window.
 - [appearance.md](appearance.md) - light / dark for TAWC and its Linux apps: the Settings portal on the session bus, GTK 3 fallback, accent colour.
 - [firefox.md](firefox.md) - Firefox setup, libhybris fixes, browser-specific issues.

@@ -236,6 +236,20 @@ pub enum SurfaceEvent {
     /// The tap's grace period is over: front the sender's window unless
     /// the token was used.
     NotificationFallback { token: String },
+    /// Share a window, or the Android screen, with a Linux app
+    /// (screenshare.rs): answer the stream's size, or `None` if it can't be
+    /// shared.
+    ShareStart {
+        token: u32,
+        source: crate::screenshare::Source,
+        response: mpsc::Sender<Option<(i32, i32)>>,
+    },
+    /// A picture of the Android screen for such a share.
+    ShareFrame { token: u32, picture: crate::screenshare::ScreenPicture },
+    /// A connection to the PipeWire of the share's distro.
+    ShareRemote { token: u32, response: mpsc::Sender<Option<std::os::fd::OwnedFd>> },
+    /// End that share.
+    ShareStop { token: u32 },
     /// Test hook: ask every attached client window to close.
     CloseAllClientsForTest { response: mpsc::Sender<usize> },
 }

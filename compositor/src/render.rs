@@ -22,15 +22,16 @@ use smithay::backend::renderer::element::{
 };
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
-    WaylandSurfaceRenderElement, WaylandSurfaceTexture,
+    render_elements_from_surface_tree, WaylandSurfaceRenderElement, WaylandSurfaceTexture,
 };
 use smithay::backend::renderer::element::AsRenderElements;
+use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::{buffer_type, Bind, BufferType, Color32F, Frame, Renderer};
 use smithay::backend::renderer::utils::{
     draw_render_elements, CommitCounter, DamageSet, OpaqueRegions,
 };
 use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface};
-use smithay::desktop::utils::OutputPresentationFeedback;
+use smithay::desktop::utils::{send_frames_surface_tree, OutputPresentationFeedback};
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::Monotonic;
 use smithay::wayland::presentation::Refresh;
@@ -42,7 +43,6 @@ use crate::egl_android::AndroidNativeSurface;
 use crate::gl_import::AhbTextureImporter;
 use crate::host::{ActivityId, OutputHost};
 use crate::placement::Layout;
-use crate::scale::OutputScale;
 use crate::wlegl::{wlegl_buffer_data, BufferOrigin};
 
 /// TAWC dark window surface (#1B1B22) — matches the home/install/distro-info
@@ -658,18 +658,113 @@ impl RenderElement<GlesRenderer> for TawcRenderElement<'_> {
 fn draw_elements(
     elements: &[TawcRenderElement<'_>],
     frame: &mut GlesFrame<'_, '_>,
-    scale: OutputScale,
-    screen_w: i32,
-    screen_h: i32,
+    scale: f64,
+    size: Size<i32, Physical>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let output_damage = Rectangle::from_size(Size::from((screen_w, screen_h)));
+    let output_damage = Rectangle::from_size(size);
     draw_render_elements::<GlesRenderer, _, _>(
         frame,
-        Scale::from(scale.fractional()),
+        Scale::from(scale),
         &elements,
         &[output_damage],
     )?;
     Ok(())
+}
+
+/// What `host_id` shows, front to back as `draw_render_elements` expects:
+/// its windows at their placements, with a scrim under the topmost dialog.
+/// `size` is the target's, `scale` its pixels per logical point and `at`
+/// where the host's top left corner goes. `shaders` are the plain one and,
+/// to tint buffers by type, the tinting one.
+#[allow(clippy::too_many_arguments)]
+fn host_elements<'a>(
+    desktop: &crate::desktop::DesktopRegistry,
+    renderer: &mut GlesRenderer,
+    shaders: (Option<&'a GlesTexProgram>, Option<&'a GlesTexProgram>),
+    host_id: &ActivityId,
+    logical_size: (i32, i32),
+    size: Size<i32, Physical>,
+    scale: f64,
+    at: (i32, i32),
+) -> Vec<TawcRenderElement<'a>> {
+    let mut elements: Vec<TawcRenderElement> = Vec::new();
+    let Some(space) = desktop.host_space(host_id) else {
+        return elements;
+    };
+    let layout = Layout::new(space, Size::from(logical_size));
+    for (i, entry) in layout.entries.iter().enumerate().rev() {
+        let placement = entry.placement;
+        let mut location = placement.offset.to_physical(scale).to_i32_round();
+        location.x += at.0;
+        location.y += at.1;
+        let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            entry.window.render_elements(renderer, location, Scale::from(scale * placement.scale), 1.0);
+        elements.extend(surfaces.into_iter().map(|surface| {
+            TawcRenderElement::Wayland(wrap_wayland_render_element(
+                surface,
+                placement.scale,
+                shaders.0,
+                shaders.1,
+                shaders.1.is_some(),
+            ))
+        }));
+        if layout.scrim_below == Some(i) {
+            elements.push(TawcRenderElement::Solid(SolidColorRenderElement::new(
+                RenderElementId::new(),
+                Rectangle::from_size(size),
+                CommitCounter::default(),
+                SCRIM_COLOR,
+                RenderElementKind::Unspecified,
+            )));
+        }
+    }
+    elements
+}
+
+/// Damage tracker for a shared window's stream (screenshare.rs): `source`
+/// is the host's physical size and the output scale.
+pub fn share_damage_tracker(
+    size: (i32, i32),
+    source: ((i32, i32), f64),
+) -> smithay::backend::renderer::damage::OutputDamageTracker {
+    let (fit, _) = crate::share_frame::fit(source.0, size);
+    smithay::backend::renderer::damage::OutputDamageTracker::new(size, source.1 * fit, Transform::Normal)
+}
+
+/// Draw `host_id` into `texture` for a screen share, fitted into `size`,
+/// the first row at the top. Returns when the GPU is done, or `None` when
+/// nothing changed since the last time and nothing was drawn.
+pub fn draw_shared_host(
+    state: &mut TawcState,
+    host_id: &ActivityId,
+    texture: &mut smithay::backend::renderer::gles::GlesTexture,
+    size: (i32, i32),
+    source: ((i32, i32), f64),
+    damage: &mut smithay::backend::renderer::damage::OutputDamageTracker,
+) -> Result<Option<SyncPoint>, Box<dyn std::error::Error>> {
+    let logical_size = state.hosts.get(host_id).ok_or("window gone")?.logical_size;
+    let (fit, at) = crate::share_frame::fit(source.0, size);
+    let scale = source.1 * fit;
+    let size = Size::from(size);
+    let render = state.render.get().ok_or("renderer unavailable")?;
+    let elements = host_elements(
+        &state.desktop,
+        &mut render.renderer,
+        (render.plain_shader.as_ref(), None),
+        host_id,
+        logical_size,
+        size,
+        scale,
+        at,
+    );
+    if damage.damage_output(1, &elements).is_ok_and(|(damage, _)| damage.is_none()) {
+        return Ok(None);
+    }
+    let mut target = render.renderer.bind(texture)?;
+    let mut frame = render.renderer.render(&mut target, size, Transform::Normal)?;
+    frame.clear(BACKGROUND_COLOR, &[Rectangle::from_size(size)])?;
+    draw_elements(&elements, &mut frame, scale, size)?;
+    Ok(Some(frame.finish()?))
 }
 
 /// Render one frame for the active desktop host: bind that host's EGL surface,
@@ -686,47 +781,42 @@ pub fn render_frame(
 
     let output_size = host.physical_size;
     let scale = state.output_scale;
-    let screen_w = output_size.w;
-    let screen_h = output_size.h;
 
     let render = state.render.get().ok_or("renderer unavailable")?;
-    let plain_shader = render.plain_shader.as_ref();
-    let tint_shader = render.tint_shader.as_ref();
-    let tint_enabled = TINT_BUFFERS_BY_TYPE.load(Ordering::Relaxed);
-    // Front to back, as `draw_render_elements` expects.
-    let mut elements: Vec<TawcRenderElement> = Vec::new();
-    if let Some(space) = state.desktop.host_space(&host.activity_id) {
-        let layout = Layout::new(space, Size::from(host.logical_size));
-        for (i, entry) in layout.entries.iter().enumerate().rev() {
-            let placement = entry.placement;
-            let location = placement.offset.to_physical(scale.fractional()).to_i32_round();
-            let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = entry
-                .window
-                .render_elements(
-                    &mut render.renderer,
-                    location,
-                    Scale::from(scale.fractional() * placement.scale),
-                    1.0,
-                );
-            elements.extend(surfaces.into_iter().map(|surface| {
-                TawcRenderElement::Wayland(wrap_wayland_render_element(
-                    surface,
-                    placement.scale,
-                    plain_shader,
-                    tint_shader,
-                    tint_enabled,
-                ))
-            }));
-            if layout.scrim_below == Some(i) {
-                elements.push(TawcRenderElement::Solid(SolidColorRenderElement::new(
-                    RenderElementId::new(),
-                    Rectangle::from_size(output_size),
-                    CommitCounter::default(),
-                    SCRIM_COLOR,
-                    RenderElementKind::Unspecified,
-                )));
-            }
-        }
+    let tint = TINT_BUFFERS_BY_TYPE.load(Ordering::Relaxed);
+    let shaders = (render.plain_shader.as_ref(), render.tint_shader.as_ref().filter(|_| tint));
+    let mut elements = host_elements(
+        &state.desktop,
+        &mut render.renderer,
+        shaders,
+        &host.activity_id,
+        host.logical_size,
+        output_size,
+        scale.fractional(),
+        (0, 0),
+    );
+    // What is being dragged, on top of everything.
+    if let Some((icon, at, icon_scale)) =
+        state.dnd.as_ref().filter(|dnd| dnd.host == host.activity_id).and_then(|dnd| dnd.icon())
+    {
+        let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = render_elements_from_surface_tree(
+            &mut render.renderer,
+            icon,
+            at.to_physical(scale.fractional()).to_i32_round::<i32>(),
+            Scale::from(scale.fractional() * icon_scale),
+            1.0,
+            RenderElementKind::Unspecified,
+        );
+        let icon = surfaces.into_iter().map(|surface| {
+            TawcRenderElement::Wayland(wrap_wayland_render_element(
+                surface,
+                icon_scale,
+                shaders.0,
+                shaders.1,
+                shaders.1.is_some(),
+            ))
+        });
+        elements.splice(0..0, icon);
     }
 
     // Clients commit without a new picture all the time (Firefox asks for
@@ -754,7 +844,7 @@ pub fn render_frame(
     // of the app (home / install / distro-info screens).
     frame.clear(BACKGROUND_COLOR, &[Rectangle::from_size(output_size)])?;
 
-    draw_elements(&elements, &mut frame, scale, screen_w, screen_h)?;
+    draw_elements(&elements, &mut frame, scale.fractional(), output_size)?;
 
     let _ = frame.finish()?;
     let drawn_ns = crate::frame_stats::monotonic_ns();
@@ -783,16 +873,23 @@ pub fn render_frame(
 // Frame callbacks
 // ---------------------------------------------------------------------------
 
-/// Send frame-done callbacks for the windows of every host Android shows
+/// Send frame-done callbacks for the windows of every shown host
 /// (`DesktopRegistry::host_shown`); Smithay owns the popup/subsurface
-/// traversal. `time` is the vsync timestamp (`CLOCK_MONOTONIC`).
-pub fn send_frame_callbacks(state: &TawcState, time: Duration) {
+/// traversal. `time` is the vsync timestamp (`CLOCK_MONOTONIC`). Hosts in
+/// `held` wait for a later refresh unless they are on screen; true if any
+/// did.
+pub fn send_frame_callbacks(state: &TawcState, time: Duration, held: &[ActivityId]) -> bool {
     let output = &state.output;
+    let mut waiting = false;
 
     for host_id in state.desktop.shown_host_ids(&state.hosts) {
         let Some(space) = state.desktop.host_space(&host_id) else {
             continue;
         };
+        if held.contains(&host_id) && !state.desktop.host_on_screen(&state.hosts, &host_id) {
+            waiting = true;
+            continue;
+        }
         for window in space.elements() {
             window.send_frame(
                 output,
@@ -804,6 +901,10 @@ pub fn send_frame_callbacks(state: &TawcState, time: Duration) {
             );
         }
     }
+    if let Some((icon, ..)) = state.dnd.as_ref().and_then(|dnd| dnd.icon()) {
+        send_frames_surface_tree(icon, output, time, None, |_, _| Some(output.clone()));
+    }
+    waiting
 }
 
 /// Answer `wp_presentation` feedback for the frame just swapped on

@@ -1,0 +1,413 @@
+From: tawc
+Origin: own
+
+TAWC-DRI attached every present to the toplevel's wl_surface, whatever
+window it was for. A child window that covers only part of its toplevel
+(VLC's video, between the menu bar and the controls) then replaced the
+whole window. Give such a child a subsurface at its place, without input
+so events still go to the toplevel. Toplevels and children that cover
+all of it keep the direct path. Each surface paces its own frames.
+--- a/hw/xwayland/xwayland-screen.c
++++ b/hw/xwayland/xwayland-screen.c
+@@ -556,6 +556,10 @@
+         xwl_screen->tawc_wlegl =
+             wl_registry_bind(registry, id, &android_wlegl_interface, v);
+     }
++    else if (strcmp(interface, wl_subcompositor_interface.name) == 0) {
++        xwl_screen->tawc_subcompositor =
++            wl_registry_bind(registry, id, &wl_subcompositor_interface, 1);
++    }
+ #endif
+ #ifdef XWL_HAS_GLAMOR
+     else if (xwl_screen->glamor) {
+--- a/hw/xwayland/xwayland-screen.h
++++ b/hw/xwayland/xwayland-screen.h
+@@ -159,6 +159,8 @@
+     /* android_wlegl global, used to ship AHB-backed buffers from this
+      * X server to the compositor. See hw/xwayland/xwayland-tawc.c. */
+     struct android_wlegl *tawc_wlegl;
++    /* For windows inside a toplevel that present on their own. */
++    struct wl_subcompositor *tawc_subcompositor;
+ #endif
+ };
+ 
+--- a/hw/xwayland/xwayland-tawc.c
++++ b/hw/xwayland/xwayland-tawc.c
+@@ -32,6 +32,7 @@
+ #include <X11/X.h>
+ #include "os.h"
+ #include "windowstr.h"
++#include "damage.h"
+ 
+ #include "xwayland-screen.h"
+ #include "xwayland-window.h"
+@@ -180,7 +181,7 @@
+  * compositor's wl_surface.frame callback (sent at display cadence for
+  * visible windows): the first present on an idle surface commits
+  * immediately and requests a callback; presents that arrive while one
+- * is outstanding queue FIFO on the xwl_window, one committed per
++ * is outstanding queue FIFO on the target, one committed per
+  * callback. Releases then tick at display rate, and a v0.3 client
+  * blocks in dequeueBuffer once all its buffers are busy — clamped to
+  * the display for free. Clients slower than the display never find a
+@@ -194,6 +195,29 @@
+  * The dropped trio is destroyed, so server-side fds stay bounded. */
+ #define TAWC_MAX_QUEUED 8
+ 
++/* ── Where presents go ──
++ *
++ * A toplevel, or a child that covers all of it (fullscreen video), takes
++ * over the toplevel's wl_surface. Any other child (VLC's video between its
++ * menu bar and its controls) gets a subsurface of its own above it: on the
++ * toplevel's surface it would replace everything the X server draws around
++ * it. The subsurface takes no input, so events keep arriving for the
++ * toplevel, where the X server finds the child itself. */
++struct xwl_tawc_target {
++    struct xorg_list link;             /* xwl_window->tawc_targets */
++    struct xwl_window *xwl_window;
++    WindowPtr window;                  /* the child, NULL: the toplevel */
++    struct wl_surface *surface;        /* with window only */
++    struct wl_subsurface *subsurface;
++    int x, y;
++
++    /* Frame pacing, see above. */
++    struct wl_callback *frame_callback;
++    struct xwl_tawc_buffer *queue_head;
++    struct xwl_tawc_buffer *queue_tail;
++    int queue_len;
++};
++
+ static void tawc_frame_done(void *data, struct wl_callback *callback,
+                             uint32_t time);
+ 
+@@ -204,27 +228,30 @@
+ /* Attach + commit now, and request the frame callback that paces the
+  * next commit. buf->buffer must exist (present creates it eagerly). */
+ static void
+-xwl_tawc_commit(struct xwl_window *xwl_window, struct xwl_tawc_buffer *buf)
++xwl_tawc_commit(struct xwl_tawc_target *target, struct xwl_tawc_buffer *buf)
+ {
+-    wl_surface_attach(xwl_window->surface, buf->buffer, 0, 0);
+-    wl_surface_damage(xwl_window->surface, 0, 0, buf->width, buf->height);
+-    xwl_window->tawc_frame_callback = wl_surface_frame(xwl_window->surface);
+-    wl_callback_add_listener(xwl_window->tawc_frame_callback,
+-                             &tawc_frame_listener, xwl_window);
+-    wl_surface_commit(xwl_window->surface);
++    struct wl_surface *surface =
++        target->window ? target->surface : target->xwl_window->surface;
++
++    wl_surface_attach(surface, buf->buffer, 0, 0);
++    wl_surface_damage(surface, 0, 0, buf->width, buf->height);
++    target->frame_callback = wl_surface_frame(surface);
++    wl_callback_add_listener(target->frame_callback,
++                             &tawc_frame_listener, target);
++    wl_surface_commit(surface);
+ }
+ 
+ static struct xwl_tawc_buffer *
+-tawc_queue_pop(struct xwl_window *xwl_window)
++tawc_queue_pop(struct xwl_tawc_target *target)
+ {
+-    struct xwl_tawc_buffer *buf = xwl_window->tawc_queue_head;
++    struct xwl_tawc_buffer *buf = target->queue_head;
+ 
+     if (!buf)
+         return NULL;
+-    xwl_window->tawc_queue_head = buf->queue_next;
+-    if (!xwl_window->tawc_queue_head)
+-        xwl_window->tawc_queue_tail = NULL;
+-    xwl_window->tawc_queue_len--;
++    target->queue_head = buf->queue_next;
++    if (!target->queue_head)
++        target->queue_tail = NULL;
++    target->queue_len--;
+     buf->queue_next = NULL;
+     return buf;
+ }
+@@ -232,28 +259,26 @@
+ static void
+ tawc_frame_done(void *data, struct wl_callback *callback, uint32_t time)
+ {
+-    struct xwl_window *xwl_window = data;
++    struct xwl_tawc_target *target = data;
+     struct xwl_tawc_buffer *buf;
+ 
+     (void) time;
+     wl_callback_destroy(callback);
+-    xwl_window->tawc_frame_callback = NULL;
++    target->frame_callback = NULL;
+ 
+-    buf = tawc_queue_pop(xwl_window);
++    buf = tawc_queue_pop(target);
+     if (buf)
+-        xwl_tawc_commit(xwl_window, buf);
++        xwl_tawc_commit(target, buf);
+ }
+ 
+-void
+-xwl_tawc_window_teardown(struct xwl_window *xwl_window)
++static void
++tawc_target_destroy(struct xwl_tawc_target *target)
+ {
+     struct xwl_tawc_buffer *buf;
+ 
+-    if (xwl_window->tawc_frame_callback) {
+-        wl_callback_destroy(xwl_window->tawc_frame_callback);
+-        xwl_window->tawc_frame_callback = NULL;
+-    }
+-    while ((buf = tawc_queue_pop(xwl_window))) {
++    if (target->frame_callback)
++        wl_callback_destroy(target->frame_callback);
++    while ((buf = tawc_queue_pop(target))) {
+         /* Never committed, so no compositor release will come; free the
+          * client's slot ourselves so it isn't stranded until its 500ms
+          * fallback. */
+@@ -261,10 +286,132 @@
+                                      buf->serial);
+         xwl_tawc_buffer_destroy(buf);
+     }
++    if (target->subsurface)
++        wl_subsurface_destroy(target->subsurface);
++    if (target->surface)
++        wl_surface_destroy(target->surface);
++    xorg_list_del(&target->link);
++    free(target);
++}
++
++void
++xwl_tawc_window_teardown(struct xwl_window *xwl_window)
++{
++    struct xwl_tawc_target *target, *next;
++
++    xorg_list_for_each_entry_safe(target, next, &xwl_window->tawc_targets, link)
++        tawc_target_destroy(target);
++}
++
++void
++xwl_tawc_window_unrealize(struct xwl_window *xwl_window, WindowPtr window)
++{
++    struct xwl_tawc_target *target, *next;
++
++    xorg_list_for_each_entry_safe(target, next, &xwl_window->tawc_targets, link)
++        if (target->window == window)
++            tawc_target_destroy(target);
++}
++
++/* The toplevel's surface shows its window pixmap, border included. */
++static Bool
++tawc_target_place(struct xwl_tawc_target *target)
++{
++    WindowPtr toplevel = target->xwl_window->toplevel;
++    int x = target->window->drawable.x - toplevel->drawable.x + wBorderWidth(toplevel);
++    int y = target->window->drawable.y - toplevel->drawable.y + wBorderWidth(toplevel);
++
++    if (x == target->x && y == target->y)
++        return FALSE;
++    wl_subsurface_set_position(target->subsurface, x, y);
++    target->x = x;
++    target->y = y;
++    return TRUE;
++}
++
++void
++xwl_tawc_window_place_targets(struct xwl_window *xwl_window)
++{
++    struct xwl_tawc_target *target;
++
++    xorg_list_for_each_entry(target, &xwl_window->tawc_targets, link)
++        if (target->window)
++            tawc_target_place(target);
++}
++
++static struct xwl_tawc_target *
++tawc_target_find(struct xwl_window *xwl_window, WindowPtr window)
++{
++    struct xwl_tawc_target *target;
++
++    xorg_list_for_each_entry(target, &xwl_window->tawc_targets, link)
++        if (target->window == window)
++            return target;
++    return NULL;
++}
++
++static struct xwl_tawc_target *
++tawc_target_get(struct xwl_window *xwl_window, WindowPtr window)
++{
++    struct xwl_screen *xwl_screen = xwl_window->xwl_screen;
++    WindowPtr toplevel = xwl_window->toplevel;
++    struct xwl_tawc_target *target, *other;
++    struct wl_region *region;
++
++    if (window == toplevel || !xwl_screen->tawc_subcompositor ||
++        (window->drawable.x <= toplevel->drawable.x &&
++         window->drawable.y <= toplevel->drawable.y &&
++         window->drawable.x + window->drawable.width >=
++         toplevel->drawable.x + toplevel->drawable.width &&
++         window->drawable.y + window->drawable.height >=
++         toplevel->drawable.y + toplevel->drawable.height)) {
++        /* Its old subsurface would hide the new frames. */
++        if (window != toplevel && (other = tawc_target_find(xwl_window, window))) {
++            tawc_target_destroy(other);
++            wl_surface_commit(xwl_window->surface);
++        }
++        window = NULL;
++    }
++
++    target = tawc_target_find(xwl_window, window);
++    if (target) {
++        if (window && tawc_target_place(target))
++            wl_surface_commit(xwl_window->surface);
++        return target;
++    }
++
++    target = calloc(1, sizeof(*target));
++    if (!target)
++        return NULL;
++    xorg_list_init(&target->link);
++    target->xwl_window = xwl_window;
++    target->window = window;
++    if (window) {
++        target->surface = wl_compositor_create_surface(xwl_screen->compositor);
++        target->subsurface =
++            wl_subcompositor_get_subsurface(xwl_screen->tawc_subcompositor,
++                                            target->surface, xwl_window->surface);
++        wl_subsurface_set_desync(target->subsurface);
++        region = wl_compositor_create_region(xwl_screen->compositor);
++        wl_surface_set_input_region(target->surface, region);
++        wl_region_destroy(region);
++        tawc_target_place(target);
++        wl_surface_commit(xwl_window->surface);
++
++        /* The toplevel's surface may still hold frames of this child, from
++         * when it covered everything: draw the window again. */
++        if ((other = tawc_target_find(xwl_window, NULL))) {
++            tawc_target_destroy(other);
++            DamageDamageRegion(&xwl_window->surface_window->drawable,
++                               &xwl_window->surface_window->borderSize);
++        }
++    }
++    xorg_list_add(&target->link, &xwl_window->tawc_targets);
++    return target;
+ }
+ 
+ /* TAWC-DRI step 3: client-shipped native_handle → AHB → wl_buffer →
+- * direct attach + commit on the X11 window's wl_surface, paced by
++ * direct attach + commit on the X11 window's target surface, paced by
+  * wl_surface.frame (see the frame-pacing block above).
+  *
+  * This bypasses the X server's normal pixmap flow: rather than wrap the
+@@ -292,6 +439,7 @@
+ {
+     struct xwl_screen *xwl_screen;
+     struct xwl_window *xwl_window;
++    struct xwl_tawc_target *target;
+     struct tawc_native_handle *handle = NULL;
+     struct tawc_ahb_desc desc;
+     struct AHardwareBuffer *ahb = NULL;
+@@ -376,24 +524,30 @@
+      * leak an FD per present. See `buffer_release_listener` block. */
+     wl_buffer_add_listener(wlbuf, &buffer_release_listener, buf);
+ 
++    target = tawc_target_get(xwl_window, window);
++    if (!target) {
++        xwl_tawc_buffer_destroy(buf);
++        return BadAlloc;
++    }
++
+     /* Direct wl_surface attach — bypasses the X-side pixmap flow (see
+      * the comment above this function) — paced by wl_surface.frame (see
+      * the frame-pacing block). */
+-    if (xwl_window->tawc_frame_callback) {
+-        if (xwl_window->tawc_queue_len >= TAWC_MAX_QUEUED) {
++    if (target->frame_callback) {
++        if (target->queue_len >= TAWC_MAX_QUEUED) {
+             /* Callbacks aren't flowing (hidden window) or the client
+              * outruns even the queue; drop the oldest, silently. */
+-            xwl_tawc_buffer_destroy(tawc_queue_pop(xwl_window));
++            xwl_tawc_buffer_destroy(tawc_queue_pop(target));
+         }
+-        if (xwl_window->tawc_queue_tail)
+-            xwl_window->tawc_queue_tail->queue_next = buf;
++        if (target->queue_tail)
++            target->queue_tail->queue_next = buf;
+         else
+-            xwl_window->tawc_queue_head = buf;
+-        xwl_window->tawc_queue_tail = buf;
+-        xwl_window->tawc_queue_len++;
++            target->queue_head = buf;
++        target->queue_tail = buf;
++        target->queue_len++;
+     }
+     else
+-        xwl_tawc_commit(xwl_window, buf);
++        xwl_tawc_commit(target, buf);
+ 
+     /* The compositor side logs `wlegl: create_buffer ...` and
+      * `wlegl: imported ANativeWindowBuffer as texture ...` per AHB
+--- a/hw/xwayland/xwayland-tawc.h
++++ b/hw/xwayland/xwayland-tawc.h
+@@ -96,4 +96,11 @@
+  * xwl_window_dispose before the wl_surface goes away. */
+ void xwl_tawc_window_teardown(struct xwl_window *xwl_window);
+ 
++/* Move the subsurfaces of presenting child windows to where their windows
++ * are now. Takes effect with the toplevel surface's next commit. */
++void xwl_tawc_window_place_targets(struct xwl_window *xwl_window);
++
++/* `window`, inside xwl_window's toplevel, is gone from the screen. */
++void xwl_tawc_window_unrealize(struct xwl_window *xwl_window, WindowPtr window);
++
+ #endif /* XWAYLAND_TAWC_H */
+--- a/hw/xwayland/xwayland-window.c
++++ b/hw/xwayland/xwayland-window.c
+@@ -1526,6 +1526,7 @@
+     xorg_list_init(&xwl_window->link_damage);
+     xorg_list_add(&xwl_window->link_window, &xwl_screen->window_list);
+     xorg_list_init(&xwl_window->frame_callback_list);
++    xorg_list_init(&xwl_window->tawc_targets);
+ 
+     xwl_window_buffers_init(xwl_window);
+ 
+@@ -1764,6 +1765,10 @@
+     struct xwl_window *xwl_window = xwl_window_from_window(window);
+     Bool ret;
+ 
++#ifdef TAWC
++    if (xwl_window && window != xwl_window->toplevel)
++        xwl_tawc_window_unrealize(xwl_window, window);
++#endif
+     screen->UnrealizeWindow = xwl_screen->UnrealizeWindow;
+     ret = (*screen->UnrealizeWindow) (window);
+     xwl_screen->UnrealizeWindow = screen->UnrealizeWindow;
+@@ -2085,6 +2090,9 @@
+ {
+     assert(!xwl_window->frame_callback);
+ 
++#ifdef TAWC
++    xwl_tawc_window_place_targets(xwl_window);
++#endif
+     if (!xwl_window_attach_buffer(xwl_window))
+         return;
+ 
+--- a/hw/xwayland/xwayland-window.h
++++ b/hw/xwayland/xwayland-window.h
+@@ -109,15 +109,10 @@
+     int fractional_scale_numerator;
+     struct wp_linux_drm_syncobj_surface_v1 *surface_sync;
+ 
+-    /* TAWC-DRI frame pacing (hw/xwayland/xwayland-tawc.c): commits are
+-     * throttled to the compositor's wl_surface.frame cadence. While a
+-     * callback is outstanding, presents queue FIFO here; one is
+-     * committed per callback. All NULL/0 unless the window receives
+-     * TAWC-DRI presents; torn down in xwl_window_dispose. */
+-    struct wl_callback *tawc_frame_callback;
+-    struct xwl_tawc_buffer *tawc_queue_head;
+-    struct xwl_tawc_buffer *tawc_queue_tail;
+-    int tawc_queue_len;
++    /* Surfaces of this toplevel that take TAWC-DRI presents, see struct
++     * xwl_tawc_target (hw/xwayland/xwayland-tawc.c). Empty unless there
++     * are any; torn down in xwl_window_dispose. */
++    struct xorg_list tawc_targets;
+ };
+ 
+ struct xwl_window *xwl_window_get(WindowPtr window);

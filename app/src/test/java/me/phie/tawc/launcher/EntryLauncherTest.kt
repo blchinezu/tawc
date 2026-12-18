@@ -23,7 +23,7 @@ class EntryLauncherTest {
     }
 
     /** Runs [guiCommand] for `app` through bash; returns the args `app` saw. */
-    private fun argsSeen(chromium: Boolean, exec: String = "app --x"): String {
+    private fun argsSeen(chromium: Boolean, exec: String = "app --x", link: String? = null): String {
         val root = tmp.newFolder()
         val out = File(root, "args")
         val real = File(root, "opt/app/app").apply {
@@ -34,7 +34,7 @@ class EntryLauncherTest {
         if (chromium) File(real.parentFile, "chrome_100_percent.pak").writeText("")
         val bin = File(root, "bin").apply { mkdirs() }
         Files.createSymbolicLink(File(bin, "app").toPath(), real.toPath())
-        val script = "PATH=${bin.path}:/usr/bin:/bin; " + EntryLauncher.guiCommand(exec)
+        val script = "PATH=${bin.path}:/usr/bin:/bin; " + EntryLauncher.guiCommand(exec, link = link)
         val proc = ProcessBuilder("bash", "-c", script).start()
         assertEquals(0, proc.waitFor())
         return out.readText().trim()
@@ -45,6 +45,20 @@ class EntryLauncherTest {
 
     @Test
     fun otherAppsUntouched() = assertEquals("--x", argsSeen(chromium = false))
+
+    /** A link is the last argument, as it is, whatever shell syntax it holds. */
+    @Test
+    fun linkIsTheLastArgument() {
+        val root = tmp.newFolder()
+        val link = "https://a.b/it's \"q\" ${'$'}(touch ${root.path}/pwned) `touch ${root.path}/pwned`;&|?x=%20#y"
+        assertEquals("--x $link", argsSeen(chromium = false, link = link))
+        assertEquals("--x --no-sandbox $link", argsSeen(chromium = true, link = link))
+        val out = File(root, "n")
+        val exec = "sh -c 'echo ${'$'}# > ${out.path}' sh"
+        assertEquals(0, ProcessBuilder("bash", "-c", EntryLauncher.guiCommand(exec, link = link)).start().waitFor())
+        assertEquals("1", out.readText().trim())
+        assertEquals(false, File(root, "pwned").exists())
+    }
 
     @Test
     fun activationTokenExported() {

@@ -16,6 +16,7 @@ import me.phie.tawc.install.InstallationMethod
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.MethodRunHelper
 import me.phie.tawc.session.SessionHolds
+import me.phie.tawc.share.ScreenShares
 import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessScanner
 import java.io.File
@@ -29,9 +30,9 @@ import kotlin.concurrent.thread
  * One D-Bus session bus per running distro (notes/notifications.md):
  * `dbus-daemon` with TAWC's config at guest `/tmp/bus`, where
  * [me.phie.tawc.install.RootfsEnv] points `DBUS_SESSION_BUS_ADDRESS`,
- * and TAWC's [NotificationServer] (when Linux notifications are on) and
- * [SettingsPortal] (notes/appearance.md) connected to it from the app
- * side. It runs whatever the notification setting, except in test mode
+ * and TAWC's [NotificationServer] (when Linux notifications are on),
+ * [SettingsPortal] (notes/appearance.md) and [ScreenCastPortal]
+ * (notes/screen-sharing.md) connected to it from the app side. It runs whatever the notification setting, except in test mode
  * ([Settings.sessionBus]).
  *
  * [ensure] starts it before a program starts (waiting for it off the
@@ -73,6 +74,7 @@ internal object SessionBus {
         /** Last start or [ensure]: a program may be starting right after. */
         var lastUse = SystemClock.uptimeMillis()
         var idleRounds = 0
+        var reconnected = false
     }
 
     private lateinit var app: Context
@@ -225,16 +227,21 @@ internal object SessionBus {
                 try {
                     conn = open(socket.path)
                     conn.onError = { Log.w(TAG, "dbus: ${bus.distroId}: ${it.message}") }
-                    val portal = SettingsPortal(conn) { LinuxAppearance.portalValues(app) }
+                    val screenCast = ScreenCastPortal(conn, ScreenShares.forDistro(bus.distroId, bus.rootfs))
+                    val portal = SettingsPortal(conn, screenCast) { LinuxAppearance.portalValues(app) }
                     val server = NotificationServer(
                         conn, LinuxNotifications.sinkFor(bus.distroId, bus.generation), BuildConfig.VERSION_NAME,
                         portal::handle,
+                        screenCast::senderGone,
                     )
                     if (!server.register(ownName = Settings.linuxNotifications)) {
                         Log.w(TAG, "dbus: another notification service runs in ${bus.distroId}")
                     }
                     if (!portal.register()) Log.w(TAG, "dbus: another portal runs in ${bus.distroId}")
-                    conn.onClosed = { executor.execute { onServerClosed(bus) } }
+                    conn.onClosed = {
+                        screenCast.closeAll()
+                        executor.execute { onServerClosed(bus) }
+                    }
                     bus.server = server
                     bus.portal = portal
                     return true
@@ -267,10 +274,19 @@ internal object SessionBus {
             runCatching { s.close() }
             Unit
         }
+        // We only send descriptors; any that come in are closed, not kept.
+        val input = object : java.io.FilterInputStream(s.inputStream) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { dropFds() }
+            override fun read(): Int = super.read().also { dropFds() }
+            private fun dropFds() {
+                s.ancillaryFileDescriptors?.forEach { fd -> runCatching { Os.close(fd) } }
+            }
+        }
         return DBusConnection.open(
-            s.inputStream, s.outputStream, close,
+            input, s.outputStream, close,
             uids = listOf(0L, android.os.Process.myUid().toLong()),
             name = "tawc-dbus",
+            attachFds = { fds -> s.setFileDescriptorsForSend(fds.takeIf { it.isNotEmpty() }?.toTypedArray()) },
         )
     }
 
@@ -278,8 +294,15 @@ internal object SessionBus {
         bus.server = null
         bus.portal = null
         LinuxNotifications.busGone(bus.distroId, bus.generation)
-        // A daemon we can't talk to is no use to anyone.
-        if (buses[bus.distroId] === bus && bus.proc.isAlive) stop(bus)
+        if (buses[bus.distroId] !== bus || !bus.proc.isAlive) return
+        // Every GTK app on the bus quits when the daemon stops, so try
+        // once more before giving up on it.
+        if (!bus.reconnected) {
+            bus.reconnected = true
+            Log.w(TAG, "dbus: lost the session bus of ${bus.distroId}, connecting again")
+            if (connect(bus)) return
+        }
+        stop(bus)
     }
 
     private fun onExited(bus: Bus, code: Int) {

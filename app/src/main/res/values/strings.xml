@@ -55,6 +55,18 @@
     <string name="settings_notifications_keep">Keep notifications after the distro stops</string>
     <string name="settings_notifications_keep_detail">Tapping one then starts its app again.</string>
     <string name="settings_notifications_per_app">Per-app settings</string>
+    <!-- Screen sharing (notes/screen-sharing.md) -->
+    <string name="share_title">Share with %1$s</string>
+    <string name="share_screen">Android screen</string>
+    <string name="share_screen_detail">What you see, in any app</string>
+    <string name="share_untitled">Untitled window</string>
+    <string name="share_channel">Screen sharing</string>
+    <string name="share_notification_title">%1$s is sharing a window</string>
+    <string name="share_notification_screen">%1$s is sharing your screen</string>
+    <string name="share_stop">Stop sharing</string>
+    <string name="share_failed_title">Can\'t share</string>
+    <string name="share_failed">Starting the video stream failed. Close the app and try again.</string>
+    <string name="share_no_pipewire">Sharing goes through PipeWire, which isn\'t running in this distro. Turn on Settings, Audio, \"Sound for Linux apps\", then start the app again. An older distro may also need PipeWire installed; that setting says what.</string>
     <string name="linux_notif_group">Linux apps</string>
     <string name="linux_notif_unknown_app">Linux app</string>
     <string name="linux_notif_subtext">%1$s · %2$s</string>
@@ -88,7 +100,7 @@
     <string name="pointer_emulation_none">None</string>
     <string name="pointer_emulation_none_detail">Apps see touch (makes GTK3 unhappy)</string>
     <string name="pointer_emulation_hover">Hover</string>
-    <string name="pointer_emulation_hover_detail">Apps see touch, pointer follows</string>
+    <string name="pointer_emulation_hover_detail">Apps see touch, pointer follows. Hold, then move to drag</string>
     <string name="pointer_emulation_full">Full</string>
     <string name="pointer_emulation_full_detail">Touch converted to pointer</string>
     <string name="settings_terminal_scale">Terminal scale: %1$s</string>
@@ -189,6 +201,18 @@
     <string name="launcher_menu_show_hidden">Show hidden (%1$d)</string>
     <string name="launcher_menu_hide_hidden">Stop showing hidden</string>
     <string name="launcher_action_new_window">New window</string>
+    <string name="launcher_action_set_browser">Set as default browser</string>
+    <string name="launcher_action_unset_browser">Remove as default browser</string>
+    <string name="browser_set">Links from Android now open in %1$s.</string>
+    <string name="browser_unset">Links from Android no longer open in TAWC.</string>
+    <string name="browser_not_android_title">Android uses another browser</string>
+    <string name="browser_not_android">%1$s is set in TAWC, but Android still opens links in another app. To change that, choose TAWC as the browser app in Android\'s settings.</string>
+    <string name="browser_open_settings">Open settings</string>
+    <string name="browser_not_now">Not now</string>
+    <string name="open_link_failed_title">Couldn\'t open the link</string>
+    <string name="open_link_bad">This is not a web link.</string>
+    <string name="open_link_no_browser">No Linux browser is set for links. Long-press a browser in the apps list and choose Set as default browser.</string>
+    <string name="open_link_browser_gone">The default browser is no longer installed. Long-press another browser in the apps list to set it as the default.</string>
     <string name="launcher_action_hide">Hide</string>
     <string name="launcher_action_unhide">Unhide</string>
     <string name="launcher_action_edit">Edit</string>
@@ -198,6 +222,10 @@
     <string name="uninstall_failed_prepare">Could not prepare the uninstall script.</string>
     <string name="shortcut_pin_unsupported">This launcher does not support pinned shortcuts.</string>
     <string name="shortcut_pin_updated">Updated the existing home-screen shortcut.</string>
+    <string name="shortcut_pin_name_hint">Name on the home screen</string>
+    <string name="shortcut_pin_exists">It is on your home screen already. This changes the name there.</string>
+    <string name="shortcut_pin_add">Add</string>
+    <string name="shortcut_pin_rename">Rename</string>
     <string name="shortcut_install_not_ready">Installation is %1$s.</string>
     <string name="shortcut_entry_gone">This app is no longer installed in the distro.</string>
     <string name="shortcut_distro_uninstalled">The distro was uninstalled.</string>
@@ -228,6 +256,8 @@
     <string name="start_fullscreen_bars_detail">The app fills the screen and keeps its toolbars</string>
     <string name="start_fullscreen_app">Like F11</string>
     <string name="start_fullscreen_app_detail">The app\'s own fullscreen mode too; Back leaves it</string>
+    <string name="editor_keep_screen_on">Keep screen on</string>
+    <string name="editor_keep_screen_on_detail">While this app is on screen</string>
     <string name="editor_field_env">Environment variables</string>
     <string name="editor_env_add">Add</string>
     <string name="editor_env_remove">Remove variable</string>

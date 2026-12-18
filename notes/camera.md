@@ -1,6 +1,6 @@
 # Camera
 
-Linux apps see the phone's cameras as webcams at `/dev/video0` and up, served by tawcroot's V4L2 emulation (`tawcroot/src/v4l2_emu.c`) from the app's camera server (`app/src/main/java/me/phie/tawc/camera/`). Goal: video calls (Teams in Firefox). Status, 2026-12-10: verified on the S23 in Firefox, first with a test pattern, then with the Camera2 sources; landscape came out upside down there (the phone's turn was added with the wrong sign), fixed in release 1.0.1 (`PhoneCamera.uprightTurn`, `UprightTurnTest`) and confirmed on the phone.
+Linux apps see the phone's cameras as webcams at `/dev/video0` and up, served by tawcroot's V4L2 emulation (`tawcroot/src/v4l2_emu.c`) from the app's camera server (`app/src/main/java/me/phie/tawc/camera/`). Goal: video calls (Teams in Firefox). Others in a call see the camera only if Firefox can encode what the site asks for: notes/firefox.md, "OpenH264". Status, 2026-12-10: verified on the S23 in Firefox, first with a test pattern, then with the Camera2 sources; landscape came out upside down there (the phone's turn was added with the wrong sign), fixed in release 1.0.1 (`PhoneCamera.uprightTurn`, `UprightTurnTest`) and confirmed on the phone.
 
 ## Why V4L2
 
@@ -51,7 +51,7 @@ Android only gives the camera to a foreground app. When TAWC isn't visible, or a
 
 ## Next
 
-- Keep the camera (and the microphone) working with TAWC in the background: the session service would need the `camera` and `microphone` foreground types, started from the foreground with the permissions granted.
+- Keep the camera (and the microphone) working with TAWC in the background, as they already do while the Android screen is shared (notes/screen-sharing.md): the session service would need the `camera` and `microphone` foreground types, started from the foreground with the permissions granted.
 - A stream that starts larger than the one the camera opened for gets upscaled until the camera reopens; reconfiguring on the fly would fix it.
 - Portrait framing choices (crop instead of bars) could become a setting.
 

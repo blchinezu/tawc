@@ -23,7 +23,8 @@ object NativeBridge {
     /** Sticky keyboard visibility by Activity. A show can arrive before the
      *  corresponding CompositorActivity has registered with the Service; the
      *  Service replays only that Activity's pending show on registration. */
-    private val pendingKeyboardShownByActivity = mutableMapOf<String, Boolean>()
+    /** Activities whose focused text field wants the keyboard, and how ([KeyboardGate]). */
+    private val pendingKeyboardByActivity = mutableMapOf<String, Int>()
 
     /** The currently active TawcInputConnection. Set by TawcInputConnection's
      *  init, cleared by closeConnection. The Wayland-to-Android Editable sync
@@ -76,8 +77,8 @@ object NativeBridge {
     fun detachService() {
         ClipboardBridge.detach()
         serviceRef = null
-        synchronized(pendingKeyboardShownByActivity) {
-            pendingKeyboardShownByActivity.clear()
+        synchronized(pendingKeyboardByActivity) {
+            pendingKeyboardByActivity.clear()
         }
         synchronized(imeEditorInfoByActivity) {
             imeEditorInfoByActivity.clear()
@@ -103,17 +104,15 @@ object NativeBridge {
         }
 
     fun replayPendingKeyboardForActivity(activityId: String, activity: CompositorActivity) {
-        val shouldShow = synchronized(pendingKeyboardShownByActivity) {
-            pendingKeyboardShownByActivity[activityId] == true
-        }
-        if (shouldShow) {
-            activity.showKeyboardFromCompositor()
+        val raise = synchronized(pendingKeyboardByActivity) { pendingKeyboardByActivity[activityId] }
+        if (raise != null) {
+            activity.showKeyboardFromCompositor(raise)
         }
     }
 
     fun clearActivityImeState(activityId: String) {
-        synchronized(pendingKeyboardShownByActivity) {
-            pendingKeyboardShownByActivity.remove(activityId)
+        synchronized(pendingKeyboardByActivity) {
+            pendingKeyboardByActivity.remove(activityId)
         }
         synchronized(imeEditorInfoByActivity) {
             imeEditorInfoByActivity.remove(activityId)
@@ -183,6 +182,28 @@ object NativeBridge {
     /** The launched program's session id (0: unknown), or that it exited. */
     external fun nativeUpdateLaunch(launchId: String, sid: Int, exited: Boolean)
 
+    // --- Screen sharing (me.phie.tawc.share.ScreenShares) ---
+
+    /** Share [activityId]'s window as [token]: `tawc-share` connects with
+     *  it. An empty id shares the Android screen, in pictures of [width] x
+     *  [height]. Returns the stream's size, width in the upper half, or 0. */
+    external fun nativeStartShare(token: Int, activityId: String, width: Int, height: Int): Long
+
+    /** The size to share a [width] x [height] screen in, packed the same way. */
+    external fun nativeShareSize(width: Int, height: Int): Long
+
+    /** Copy a picture of the Android screen (direct [pixels], RGBA rows
+     *  [stride] bytes apart) into share [token]'s stream. False if it
+     *  can't take one now. Blocks for the copy. */
+    external fun nativeShareFrame(token: Int, pixels: java.nio.ByteBuffer, stride: Int, width: Int, height: Int): Boolean
+
+    /** A connection to the PipeWire of share [token]'s distro: an fd the
+     *  caller owns, or -1. Blocks up to 2 s. */
+    external fun nativeOpenShareRemote(token: Int): Int
+
+    /** End share [token]; its `tawc-share` then exits. */
+    external fun nativeStopShare(token: Int)
+
     // --- Linux notification taps (me.phie.tawc.notify.LinuxNotifications) ---
 
     /** An activation token for a tap on a notification from process [pid]
@@ -224,7 +245,8 @@ object NativeBridge {
      *  Mouse-source MotionEvents never go down [nativeOnTouchEvent]; see
      *  notes/input.md for the source split.
      *
-     *  `kind` is 0 = motion, 1 = button, 2 = axis. `button` is a single
+     *  `kind` is 0 = motion, 1 = button, 2 = axis, 3 = cancel (sent before
+     *  the releases when Android takes the mouse away). `button` is a single
      *  `MotionEvent.BUTTON_*` bit (mapped to evdev `BTN_*` natively),
      *  `vscroll`/`hscroll` are raw `AXIS_VSCROLL`/`AXIS_HSCROLL` detents
      *  (native applies the Wayland sign and units), `fromTouchpad` picks
@@ -404,24 +426,26 @@ object NativeBridge {
 
     // --- Reverse JNI: Compositor → Android (called from compositor thread) ---
 
-    /** Called from native when a Wayland client enables text input. */
+    /** Called from native when a Wayland client enables text input, when
+     *  [raise] ([KeyboardGate]) changes, and when the client asks. */
     @JvmStatic
-    fun onShowKeyboard(activityId: String) {
-        synchronized(pendingKeyboardShownByActivity) {
-            pendingKeyboardShownByActivity[activityId] = true
+    fun onShowKeyboard(activityId: String, raise: Int) {
+        // The moments are over by the time an Activity is recreated.
+        if (raise < KeyboardGate.ASKED) synchronized(pendingKeyboardByActivity) {
+            pendingKeyboardByActivity[activityId] = raise
         }
         mainHandler.post {
             serviceRef?.get()
                 ?.getActivity(activityId)
-                ?.showKeyboardFromCompositor()
+                ?.showKeyboardFromCompositor(raise)
         }
     }
 
     /** Called from native when a Wayland client disables text input. */
     @JvmStatic
     fun onHideKeyboard(activityId: String) {
-        synchronized(pendingKeyboardShownByActivity) {
-            pendingKeyboardShownByActivity[activityId] = false
+        synchronized(pendingKeyboardByActivity) {
+            pendingKeyboardByActivity.remove(activityId)
         }
         mainHandler.post {
             serviceRef?.get()
@@ -654,6 +678,7 @@ object NativeBridge {
         desktopId: String,
         desktopName: String,
         iconPath: String,
+        installId: String,
     ) {
         mainHandler.post {
             serviceRef?.get()?.updateWindowMetadata(
@@ -663,6 +688,7 @@ object NativeBridge {
                 desktopId = desktopId,
                 desktopName = desktopName,
                 iconPath = iconPath,
+                installId = installId,
             )
         }
     }

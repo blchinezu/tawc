@@ -45,6 +45,8 @@ pub struct DesktopRegistry {
     host_spaces: HashMap<ActivityId, Space<Window>>,
     surface_to_host: HashMap<WlSurface, ActivityId>,
     foreground_host: Option<ActivityId>,
+    /// Hosts an app is watching through a screen share (screenshare.rs).
+    shared_hosts: HashSet<ActivityId>,
 }
 
 impl DesktopRegistry {
@@ -54,6 +56,7 @@ impl DesktopRegistry {
             host_spaces: HashMap::new(),
             surface_to_host: HashMap::new(),
             foreground_host: None,
+            shared_hosts: HashSet::new(),
         }
     }
 
@@ -81,20 +84,35 @@ impl DesktopRegistry {
 
     /// Android shows this host: it has focus, or its window is on screen
     /// without it (split screen, pop-up view, under the notification
-    /// shade). Shown hosts render and get frame callbacks.
-    pub fn host_shown(&self, hosts: &HashMap<ActivityId, OutputHost>, host_id: &ActivityId) -> bool {
+    /// shade).
+    pub fn host_on_screen(&self, hosts: &HashMap<ActivityId, OutputHost>, host_id: &ActivityId) -> bool {
         hosts
             .get(host_id)
             .is_some_and(|host| host.has_surface() || self.foreground_host.as_ref() == Some(host_id))
+    }
+
+    /// Someone sees this host: it is on screen, or an app is watching it
+    /// through a screen share. Shown hosts get frame callbacks and, with a
+    /// Surface, render.
+    pub fn host_shown(&self, hosts: &HashMap<ActivityId, OutputHost>, host_id: &ActivityId) -> bool {
+        self.host_on_screen(hosts, host_id)
+            || (hosts.contains_key(host_id) && self.shared_hosts.contains(host_id))
+    }
+
+    /// Replace the watched hosts; returns those that changed.
+    pub fn set_shared_hosts(&mut self, shared: HashSet<ActivityId>) -> Vec<ActivityId> {
+        let changed = self.shared_hosts.symmetric_difference(&shared).cloned().collect();
+        self.shared_hosts = shared;
+        changed
     }
 
     /// Every shown host, the focused one first.
     pub fn shown_host_ids(&self, hosts: &HashMap<ActivityId, OutputHost>) -> Vec<ActivityId> {
         let focused = self.visible_host_id(hosts);
         let others = hosts
-            .iter()
-            .filter(|(id, host)| host.has_surface() && focused.as_ref() != Some(*id))
-            .map(|(id, _)| id.clone());
+            .keys()
+            .filter(|id| focused.as_ref() != Some(*id) && self.host_shown(hosts, id))
+            .cloned();
         focused.iter().cloned().chain(others).collect()
     }
 
@@ -238,13 +256,13 @@ impl DesktopRegistry {
     }
 
     /// Root surface of the topmost window on `host_id` that can take
-    /// keyboard focus (X11 override-redirect menus can't).
+    /// keyboard focus (X11 menus can't, `xwayland::takes_focus`).
     pub fn topmost_focusable_surface(&self, host_id: &ActivityId) -> Option<WlSurface> {
         self.host_spaces
             .get(host_id)?
             .elements()
             .rev()
-            .filter(|window| !window.x11_surface().is_some_and(|x11| x11.is_override_redirect()))
+            .filter(|window| window.x11_surface().is_none_or(crate::xwayland::takes_focus))
             .find_map(|window| window.wl_surface().map(|surface| surface.into_owned()))
     }
 

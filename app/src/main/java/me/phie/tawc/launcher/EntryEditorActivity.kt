@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MenuItem
@@ -25,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.text.inSpans
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
@@ -72,8 +75,9 @@ import java.io.File
  * (required) + Name (blank = the command), environment variables
  * (exported at launch), Icon (a theme name or in-rootfs path with a live
  * preview, picked by [IconPickerActivity], or an image imported by
- * [IconImport] into the store), Terminal, and graphics backend /
- * pointer emulation overrides. Launched for result by [AppsPane];
+ * [IconImport] into the store), Terminal, graphics backend / pointer
+ * emulation overrides, how the window starts, and whether it keeps the
+ * screen on. Launched for result by [AppsPane];
  * RESULT_OK = rescan. Rotation is a handled config change (manifest),
  * so the form survives it.
  */
@@ -121,6 +125,7 @@ class EntryEditorActivity : AppCompatActivity() {
 
     /** Null: a normal window. */
     private var fullscreenChoice: StartFullscreen? = null
+    private lateinit var keepScreenOn: CheckBox
 
     /** The form as loaded; the dirty check compares against it. */
     private var initial: EntryForm? = null
@@ -222,6 +227,15 @@ class EntryEditorActivity : AppCompatActivity() {
             startFullscreenGroup(fullscreenChoice) { fullscreenChoice = it; revalidate() },
             verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2),
         )
+        keepScreenOn = CheckBox(this).apply {
+            text = SpannableStringBuilder()
+                .append(getString(R.string.editor_keep_screen_on))
+                .append('\n')
+                .inSpans(RelativeSizeSpan(0.85f)) { append(getString(R.string.editor_keep_screen_on_detail)) }
+            isChecked = initial.keepScreenOn
+            setOnCheckedChangeListener { _, _ -> revalidate() }
+        }
+        form.addView(keepScreenOn, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
 
         saveButton = primaryButton(getString(R.string.editor_save)) { save() }
         form.addView(saveButton, verticalLp(MATCH_PARENT, WRAP_CONTENT))
@@ -263,6 +277,7 @@ class EntryEditorActivity : AppCompatActivity() {
         graphics = graphicsOverride.value,
         pointer = pointerChoice.takeIf { pointerOverride.isChecked },
         fullscreen = fullscreenChoice,
+        keepScreenOn = keepScreenOn.isChecked,
     )
 
     private fun isDirty() = initial.let { it != null && it != form() }
@@ -532,6 +547,8 @@ class EntryEditorActivity : AppCompatActivity() {
                 iconField.hint = if (form.hasImage) getString(R.string.editor_icon_imported) else null
             }
         }
+        // A terminal tab always keeps the screen on (TerminalPane).
+        keepScreenOn.visibility = if (form.terminal) View.GONE else View.VISIBLE
         val envOk = validateEnv(form)
         saveButton.isEnabled = (form.exec.isNotBlank() || target is Target.Scanned) && envOk
         discardGuard.isEnabled = isDirty()

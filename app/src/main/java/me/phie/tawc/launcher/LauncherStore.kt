@@ -2,6 +2,8 @@ package me.phie.tawc.launcher
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
@@ -36,6 +38,8 @@ data class EntryFields(
     val pointer: String? = null,
     /** [StartFullscreen.key]. */
     val fullscreen: String? = null,
+    /** The screen stays on while the app's window is visible. */
+    val keepScreenOn: Boolean? = null,
     val hidden: Boolean? = null,
     val extra: Map<String, String> = emptyMap(),
 ) {
@@ -62,6 +66,7 @@ data class EntryFields(
             "graphics" -> copy(graphics = str())
             "pointer" -> copy(pointer = str())
             "fullscreen" -> copy(fullscreen = str())
+            "keepScreenOn" -> copy(keepScreenOn = bool())
             "hidden" -> copy(hidden = bool())
             else -> throw IllegalArgumentException("unknown entry field '$field'")
         }
@@ -79,13 +84,14 @@ data class EntryFields(
         graphics?.let { put("graphics", it) }
         pointer?.let { put("pointer", it) }
         fullscreen?.let { put("fullscreen", it) }
+        keepScreenOn?.let { put("keepScreenOn", it) }
         hidden?.let { put("hidden", it) }
     }
 
     companion object {
         val FIELDS = listOf(
             "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "fullscreen",
-            "hidden",
+            "keepScreenOn", "hidden",
         )
 
         private fun bad(field: String, value: Any?): Nothing =
@@ -108,6 +114,7 @@ data class EntryFields(
                 graphics = str("graphics"),
                 pointer = str("pointer"),
                 fullscreen = str("fullscreen"),
+                keepScreenOn = bool("keepScreenOn"),
                 hidden = bool("hidden"),
                 extra = buildMap { for (k in o.keys()) if (k !in FIELDS) put(k, jsonText(o.get(k))) },
             )
@@ -169,6 +176,8 @@ data class LauncherEntries(
     }
 
     fun isHidden(id: String): Boolean = (shortcuts[id] ?: overrides[id])?.hidden == true
+
+    fun keepsScreenOn(id: String): Boolean = (shortcuts[id] ?: overrides[id])?.keepScreenOn == true
 
     /** `iconFile` names some entry uses. */
     fun referencedIcons(): Set<String> =
@@ -297,6 +306,7 @@ class LauncherStore internal constructor(
     internal fun save(id: String, entries: LauncherEntries) {
         dir(id).mkdirs()
         atomicWriteText(file(id), entries.toJson())
+        mutableWrites.value++
         val keep = entries.referencedIcons()
         iconsDir(id).listFiles()?.forEach { if (it.name !in keep) it.delete() }
     }
@@ -313,6 +323,11 @@ class LauncherStore internal constructor(
 
     companion object {
         private const val TAG = "tawc"
+
+        /** Bumped after every store write, so open windows can follow a
+         *  changed setting. */
+        val writes: StateFlow<Int> get() = mutableWrites
+        private val mutableWrites = MutableStateFlow(0)
 
         /** Process-global, like [InstallationStore]'s: instances are
          *  made ad hoc. */

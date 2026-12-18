@@ -122,6 +122,8 @@ class Launch internal constructor(
      *  at [LaunchRegistry.reserve], [StartFullscreen.BARS] is the splash
      *  task's own. */
     val fullscreen: StartFullscreen? = null,
+    /** The link a browser was started for ([DefaultBrowser]), or null. */
+    val link: String? = null,
 ) {
     private val _state = MutableStateFlow<LaunchState>(LaunchState.Waiting)
     val state: StateFlow<LaunchState> = _state
@@ -222,10 +224,12 @@ object LaunchRegistry {
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         pointerEmulation: PointerEmulation? = null,
         fullscreen: StartFullscreen? = null,
+        link: String? = null,
     ): Launch {
         val id = "launch-%016x".format(Random.nextLong())
         val launch = Launch(
             id, installId, desktopId, name, iconPath, terminal, graphics, timeoutMs, pointerEmulation, fullscreen,
+            link,
         )
         launches[id] = launch
         scope.launch { schedule(launch, LaunchState.Waiting) }

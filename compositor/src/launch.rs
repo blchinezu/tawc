@@ -176,6 +176,7 @@ impl TawcState {
             }
         }
         crate::xwayland::configure_x11_toplevels_for_hosts(self);
+        self.x11_top_host = None;
         self.sync_desktop_hosts();
         self.toplevels_changed = true;
         self.needs_render = true;

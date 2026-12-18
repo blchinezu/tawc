@@ -17,6 +17,8 @@ const EGL_IMAGE_PRESERVED_KHR: i32 = 0x30D2;
 
 // GL constants
 const GL_TEXTURE_EXTERNAL_OES: u32 = 0x8D65;
+const GL_TEXTURE_2D: u32 = 0x0DE1;
+const GL_RGBA8: u32 = 0x8058;
 const GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
 const GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
 const GL_LINEAR: i32 = 0x2601;
@@ -112,6 +114,26 @@ impl AhbTextureImporter {
         }
     }
 
+    /// Like [`import_ahb`](Self::import_ahb), but as a plain 2D texture, for
+    /// drawing into an RGBA buffer allocated with the colour output usage.
+    pub fn import_ahb_target(
+        &self,
+        renderer: &GlesRenderer,
+        raw_display: *const c_void,
+        ahb: *mut ndk_sys::AHardwareBuffer,
+        width: i32,
+        height: i32,
+    ) -> Result<GlesTexture, String> {
+        unsafe {
+            let client_buffer = (self.egl_get_native_client_buffer)(ahb as *const c_void);
+            if client_buffer.is_null() {
+                return Err("eglGetNativeClientBufferANDROID returned null".into());
+            }
+            let tex = self.texture_of(raw_display, client_buffer, GL_TEXTURE_2D)?;
+            Ok(GlesTexture::from_raw(renderer, Some(GL_RGBA8), true, tex, Size::from((width, height))))
+        }
+    }
+
     /// Import an EGLClientBuffer (typically an `ANativeWindowBuffer*`) as a
     /// GlesTexture via `eglCreateImageKHR(EGL_NATIVE_BUFFER_ANDROID, ...)`.
     ///
@@ -124,6 +146,23 @@ impl AhbTextureImporter {
         width: i32,
         height: i32,
     ) -> Result<GlesTexture, String> {
+        let tex = self.texture_of(raw_display, client_buffer, GL_TEXTURE_EXTERNAL_OES)?;
+
+        let size = Size::from((width, height));
+        let texture = GlesTexture::from_raw_with_flags(
+            renderer, None, false, true, false, tex, size,
+        );
+
+        Ok(texture)
+    }
+
+    /// A GL texture on `target` backed by `client_buffer`.
+    unsafe fn texture_of(
+        &self,
+        raw_display: *const c_void,
+        client_buffer: *const c_void,
+        target: u32,
+    ) -> Result<u32, String> {
         // Clear any prior GL errors
         while (self.gl_get_error)() != 0 {}
 
@@ -150,8 +189,8 @@ impl AhbTextureImporter {
             return Err("glGenTextures failed".into());
         }
 
-        (self.gl_bind_texture)(GL_TEXTURE_EXTERNAL_OES, tex);
-        (self.gl_egl_image_target_texture_2d_oes)(GL_TEXTURE_EXTERNAL_OES, egl_image);
+        (self.gl_bind_texture)(target, tex);
+        (self.gl_egl_image_target_texture_2d_oes)(target, egl_image);
 
         let gl_err = (self.gl_get_error)();
         if gl_err != 0 {
@@ -164,15 +203,9 @@ impl AhbTextureImporter {
         // Destroy the intermediate EGLImage to avoid leaking one per import.
         egl_ffi::egl::DestroyImageKHR(raw_display, egl_image);
 
-        (self.gl_tex_parameteri)(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        (self.gl_tex_parameteri)(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        (self.gl_bind_texture)(GL_TEXTURE_EXTERNAL_OES, 0);
-
-        let size = Size::from((width, height));
-        let texture = GlesTexture::from_raw_with_flags(
-            renderer, None, false, true, false, tex, size,
-        );
-
-        Ok(texture)
+        (self.gl_tex_parameteri)(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        (self.gl_tex_parameteri)(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        (self.gl_bind_texture)(target, 0);
+        Ok(tex)
     }
 }

@@ -11,6 +11,8 @@ data class OpenWindow(
     val desktopId: String,
     val desktopName: String,
     val iconPath: String,
+    /** The distro its process runs in, or empty when unknown. */
+    val installId: String,
     val focused: Boolean,
     val fullscreen: Boolean,
     val lastFocusedAtMillis: Long,
@@ -31,6 +33,7 @@ class WindowRegistry {
         desktopId: String,
         desktopName: String,
         iconPath: String,
+        installId: String,
     ): OpenWindow {
         val old = records[activityId]
         val next = old?.copy(
@@ -39,6 +42,7 @@ class WindowRegistry {
             desktopId = desktopId,
             desktopName = desktopName,
             iconPath = iconPath,
+            installId = installId,
         ) ?: OpenWindow(
             activityId = activityId,
             title = title,
@@ -46,6 +50,7 @@ class WindowRegistry {
             desktopId = desktopId,
             desktopName = desktopName,
             iconPath = iconPath,
+            installId = installId,
             focused = false,
             fullscreen = false,
             lastFocusedAtMillis = 0L,
@@ -102,6 +107,7 @@ class WindowRegistry {
         desktopId = "",
         desktopName = "",
         iconPath = "",
+        installId = "",
         focused = false,
         fullscreen = false,
         lastFocusedAtMillis = 0L,

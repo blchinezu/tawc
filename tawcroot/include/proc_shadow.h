@@ -1,8 +1,9 @@
 /* /proc shadow synthesis + /proc/self path classification.
  *
  * A handful of /proc files need a synthesized stand-in before the guest
- * may open them — either because the kernel's content leaks host paths
- * the guest's world view doesn't contain (/proc/self/maps), or because
+ * may open them, either because the kernel's content names host paths
+ * the guest's world view doesn't contain (/proc/self/maps, mountinfo,
+ * mounts), or because
  * Android's sandbox makes the real file unreadable in a way guests
  * mishandle (/proc/sys/kernel/overflow{uid,gid}, /proc/bus/pci/devices,
  * /proc/stat, /proc/version, /proc/uptime, /proc/loadavg, /proc/vmstat,
@@ -49,7 +50,10 @@ struct statx;
 #define TAWCROOT_PROC_SHADOW_SHMMNI      18
 #define TAWCROOT_PROC_SHADOW_VMSTAT      19 /* /proc/vmstat */
 #define TAWCROOT_PROC_SHADOW_DISKSTATS   20 /* /proc/diskstats */
-#define TAWCROOT_PROC_SHADOW_KIND_MAX    20
+#define TAWCROOT_PROC_SHADOW_MOUNTINFO   21 /* /proc/<own>/mountinfo */
+#define TAWCROOT_PROC_SHADOW_MOUNTS      22 /* /proc/<own>/mounts */
+#define TAWCROOT_PROC_SHADOW_MOUNTS_LINK 23 /* /proc/mounts, a link to it */
+#define TAWCROOT_PROC_SHADOW_KIND_MAX    23
 int tawcroot_proc_shadow_classify(const char *path);
 
 /* Synthesize the shadow fd for a classified kind. Returns the new fd or
@@ -68,6 +72,23 @@ long tawcroot_proc_shadow_open(int kind);
  * output is not NUL-terminated. */
 long tawcroot_proc_maps_rewrite(const char *in, size_t in_len,
 				char *out, size_t out_cap);
+
+/* The mount table as the guest should see it, from the kernel's
+ * /proc/self/mountinfo (`mountinfo` set) or /proc/self/mounts:
+ *
+ *   - first "/": the mount the rootfs lies on (longest prefix, the later
+ *     one of two on the same point), so its device and read-only flag
+ *     are the ones the guest's files have. Android's own "/" is a
+ *     read-only system partition, and GIO, which looks up where a file's
+ *     st_dev changes, refuses to write anywhere under it.
+ *   - then the mounts in view, at their guest paths. The others are
+ *     dropped. A bind that is no mount of its own isn't listed.
+ *
+ * Read-only parts of the view say "ro". Without a rootfs the input is
+ * copied. A mount point with an escaped character (\\040) counts as out
+ * of view. Returns like tawcroot_proc_maps_rewrite. */
+long tawcroot_proc_mounts_rewrite(int mountinfo, const char *in, size_t in_len,
+				  char *out, size_t out_cap);
 
 /* Metadata surfaces for a classified kind. `stat`/`statx` describe a
  * procfs regular file (0444, root-owned, size 0) WITHOUT building the

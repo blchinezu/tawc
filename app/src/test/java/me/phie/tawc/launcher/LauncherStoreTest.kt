@@ -114,6 +114,19 @@ class LauncherStoreTest {
     }
 
     @Test
+    fun keepScreenOnIsPerEntry() {
+        var e = LauncherEntries()
+            .withField("firefox", "keepScreenOn", true)
+            .withShortcut("tawc:app:a", EntryFields(exec = "a"))
+        e = LauncherEntries.parse(e.toJson())
+        assertTrue(e.keepsScreenOn("firefox"))
+        assertEquals(false, e.keepsScreenOn("vlc"))
+        assertEquals(false, e.keepsScreenOn("tawc:app:a"))
+        assertTrue(e.withField("tawc:app:a", "keepScreenOn", true).keepsScreenOn("tawc:app:a"))
+        assertNull(e.withField("firefox", "keepScreenOn", null).overrides["firefox"])
+    }
+
+    @Test
     fun resetKeepsHideState() {
         val e = LauncherEntries().withOverride("x", EntryFields(name = "N", graphics = "cpu", hidden = true))
         assertEquals(EntryFields(hidden = true), e.withoutOverrides("x").overrides["x"])

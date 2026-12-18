@@ -60,7 +60,7 @@ Offered outputs are media-capable ones (speaker, wired, USB, A2DP and LE audio, 
 
 ## Known limits
 
-- Microphone only while a TAWC window is visible: Android silences `AudioRecord` for apps in the background unless they run a foreground service of type `microphone`. The session service is `specialUse`. Adding the microphone type needs `FOREGROUND_SERVICE_MICROPHONE` and a start from the foreground with the permission granted.
+- Microphone only while a TAWC window is visible: Android silences `AudioRecord` for apps in the background unless they run a foreground service of type `microphone`. The session service is `specialUse`; only `ShareScreenService` has the type, so the microphone stays on while the Android screen is shared (notes/screen-sharing.md). Adding the microphone type needs `FOREGROUND_SERVICE_MICROPHONE` and a start from the foreground with the permission granted.
 - No audio focus: Linux sound mixes with other Android apps instead of pausing them, and Android media keys don't reach Linux players.
 - No echo cancellation on the Android side: `MIC` is unprocessed apart from the device's defaults; WebRTC apps run their own. Use headphones for calls.
 - Latency is roughly 60-80 ms out (plus Bluetooth's own) and about 200 ms in.

@@ -88,6 +88,8 @@ class NotificationServer(
     private val version: String,
     /** Other services on the same connection: true if it handled the call. */
     private val other: ((DBusMessage) -> Boolean)? = null,
+    /** A bus client (unique name) disconnected. */
+    private val clientGone: ((String) -> Unit)? = null,
 ) {
     interface Sink {
         /** Show [n], replacing an earlier one with the same id. */
@@ -185,6 +187,7 @@ class NotificationServer(
                         if (records.values.any { it.sender == name }) gone += name
                         pids.remove(name)
                     }
+                    clientGone?.invoke(name)
                 }
             }
             DBusMessage.METHOD_CALL -> try {

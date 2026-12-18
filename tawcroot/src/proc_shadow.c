@@ -20,7 +20,7 @@
 #include "tawc_uapi.h"
 
 /* Could a /proc-relative leaf name a shadow? First chars of bus/, cwd,
- * self/, stat, sys/, task/, maps, exe, loadavg, uptime, version, vmstat,
+ * self/, stat, sys/, task/, maps, mounts, mountinfo, exe, loadavg, uptime, version, vmstat,
  * diskstats and <tid>/; everything else skips the dirfd readlink. */
 int tawcroot_could_be_proc_relative(const char *p)
 {
@@ -282,6 +282,7 @@ static int shadow_classify_rel(const char *p)
 		{ "loadavg",                TAWCROOT_PROC_SHADOW_LOADAVG },
 		{ "vmstat",                 TAWCROOT_PROC_SHADOW_VMSTAT },
 		{ "diskstats",              TAWCROOT_PROC_SHADOW_DISKSTATS },
+		{ "mounts",                 TAWCROOT_PROC_SHADOW_MOUNTS_LINK },
 		/* SysV IPC is the broker's, not the kernel's (ipc.h). */
 		{ "sysvipc/msg",            TAWCROOT_PROC_SHADOW_SYSVIPC_MSG },
 		{ "sysvipc/sem",            TAWCROOT_PROC_SHADOW_SYSVIPC_SEM },
@@ -299,8 +300,13 @@ static int shadow_classify_rel(const char *p)
 	/* Last: the only kind that can cost a /proc/<n>/status read. */
 	long tid;
 	const char *tail = strip_pid_prefix_rel(p, &tid);
-	if (tail && tawc_streq(tail, "maps") && resolve_mine(tid))
-		return TAWCROOT_PROC_SHADOW_MAPS;
+	int kind = !tail ? TAWCROOT_PROC_SHADOW_NONE
+		 : tawc_streq(tail, "maps") ? TAWCROOT_PROC_SHADOW_MAPS
+		 : tawc_streq(tail, "mountinfo") ? TAWCROOT_PROC_SHADOW_MOUNTINFO
+		 : tawc_streq(tail, "mounts") ? TAWCROOT_PROC_SHADOW_MOUNTS
+		 : TAWCROOT_PROC_SHADOW_NONE;
+	if (kind != TAWCROOT_PROC_SHADOW_NONE && resolve_mine(tid))
+		return kind;
 	return TAWCROOT_PROC_SHADOW_NONE;
 }
 
@@ -460,16 +466,6 @@ long tawcroot_proc_maps_rewrite(const char *in, size_t in_len,
 	return (long)out_off;
 }
 
-/* /proc/self/maps shadow: read the kernel's file in full, rewrite each
- * path, hand back a memfd. Both buffers are anonymous mmaps that grow
- * by doubling from 1 MiB (one allocation for most processes, little
- * self-perturbation of the maps being read; a Firefox-scale process
- * needs more). */
-#define MAPS_BUF_SIZE  ((size_t)1 << 20)
-/* Hard ceiling so a runaway never exhausts address space; 256 MiB is
- * orders of magnitude past any real /proc/self/maps. */
-#define MAPS_BUF_MAX   ((size_t)256 << 20)
-
 static long maps_mmap(size_t cap)
 {
 	long r = tawc_mmap(0, cap, TAWC_MM_PROT_READ | TAWC_MM_PROT_WRITE,
@@ -478,6 +474,129 @@ static long maps_mmap(size_t cap)
 	if (r == 0) return TAWC_ENOMEM;
 	return r;
 }
+
+/* Where a mount table line's fields are. */
+#define MNT_FIELDS 6
+struct mnt_line {
+	const char *f[MNT_FIELDS];
+	size_t      n[MNT_FIELDS];
+	const char *end;           /* past the '\n', if there is one */
+};
+
+/* Split off the line at `p`; 0 when it has too few fields. */
+static int mnt_split(const char *p, const char *in_end, struct mnt_line *l)
+{
+	int k = 0;
+	while (p < in_end && *p != '\n') {
+		const char *start = p;
+		while (p < in_end && *p != '\n' && *p != ' ') p++;
+		if (k < MNT_FIELDS) {
+			l->f[k] = start;
+			l->n[k] = (size_t)(p - start);
+			k++;
+		}
+		if (p < in_end && *p == ' ') p++;
+	}
+	l->end = p < in_end ? p + 1 : p;
+	return k == MNT_FIELDS;
+}
+
+/* Emit `l` with its mount point replaced by `at`, and its options' "rw"
+ * by "ro" when `ro`. `ids`, when given, lends its mount and parent id,
+ * and the mount's root within its filesystem becomes "/". */
+static long mnt_emit(const struct mnt_line *l, int mountinfo,
+		     const char *at, size_t at_len, int ro,
+		     const struct mnt_line *ids,
+		     char *out, size_t out_cap, size_t *off)
+{
+	int at_field  = mountinfo ? 4 : 1;
+	int opt_field = mountinfo ? 5 : 3;
+	long e = 0;
+	for (int k = 0; k < MNT_FIELDS && !e; k++) {
+		const char *f = l->f[k];
+		size_t      n = l->n[k];
+		if (ids && k < 2) { f = ids->f[k]; n = ids->n[k]; }
+		if (ids && k == 3) { f = "/"; n = 1; }
+		if (k == at_field) { f = at; n = at_len; }
+		if (k == opt_field && ro && n >= 2 && f[0] == 'r' && f[1] == 'w') {
+			e = out_write(out, out_cap, off, "ro", 2);
+			f += 2; n -= 2;
+		}
+		if (!e) e = out_write(out, out_cap, off, f, n);
+		/* The space after it, or the rest of the line. */
+		const char *next = k + 1 < MNT_FIELDS ? l->f[k + 1] : l->end;
+		const char *rest = l->f[k] + l->n[k];
+		if (!e) e = out_write(out, out_cap, off, rest, (size_t)(next - rest));
+	}
+	return e;
+}
+
+long tawcroot_proc_mounts_rewrite(int mountinfo, const char *in, size_t in_len,
+				  char *out, size_t out_cap)
+{
+	if (!in || !out) return TAWC_ENOSPC;
+	const char *in_end = in + in_len;
+	int at = mountinfo ? 4 : 1;
+	size_t off = 0;
+
+	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
+	char *guest = scratch->buf[0];
+	/* Too big for the signal stack. */
+	struct tawcroot_view_snap *view;
+	long region = maps_mmap(sizeof *view);
+	if (region < 0) return region;
+	view = (struct tawcroot_view_snap *)(uintptr_t)region;
+	tawcroot_view_snapshot(view);
+
+	struct mnt_line l, root, cover;
+	const char *root_at = 0;
+	size_t cover_len = 0;
+	for (const char *p = in; p < in_end; p = l.end) {
+		if (!mnt_split(p, in_end, &l)) continue;
+		if (l.n[at] == 1 && l.f[at][0] == '/') {
+			root = l;
+			root_at = p;
+		}
+		if (l.n[at] >= cover_len &&
+		    tawcroot_host_path_under(view->host, view->host_len,
+					     l.f[at], l.n[at])) {
+			cover = l;
+			cover_len = l.n[at];
+		}
+	}
+	long e = 0;
+	if (cover_len == 0) {
+		e = out_write(out, out_cap, &off, in, in_len);
+		goto done;
+	}
+	/* The real root's ids keep /proc, /dev and /sys its children. */
+	e = mnt_emit(&cover, mountinfo, "/", 1, view->root_ro,
+		     mountinfo ? (root_at ? &root : &cover) : 0,
+		     out, out_cap, &off);
+
+	for (const char *p = in; p < in_end && !e; p = l.end) {
+		if (!mnt_split(p, in_end, &l)) continue;
+		long n = tawcroot_host_path_to_guest_abs(
+			l.f[at], l.n[at], guest, TAWCROOT_PATH_SCRATCH_SIZE);
+		if (n <= 1) continue;   /* out of view, or the root */
+		e = mnt_emit(&l, mountinfo, guest, (size_t)n,
+			     tawcroot_host_path_in_ro_bind(l.f[at], l.n[at]),
+			     0, out, out_cap, &off);
+	}
+done:
+	(void)tawc_munmap((void *)(uintptr_t)region, sizeof *view);
+	return e ? e : (long)off;
+}
+
+/* maps, mountinfo and mounts shadows: read the kernel's file in full,
+ * rewrite its paths, hand back a memfd. Both buffers are anonymous mmaps that grow
+ * by doubling from 1 MiB (one allocation for most processes, little
+ * self-perturbation of the maps being read; a Firefox-scale process
+ * needs more). */
+#define MAPS_BUF_SIZE  ((size_t)1 << 20)
+/* Hard ceiling so a runaway never exhausts address space; 256 MiB is
+ * orders of magnitude past any real /proc/self/maps. */
+#define MAPS_BUF_MAX   ((size_t)256 << 20)
 
 /* Read the whole of an already-open fd into a growable anonymous
  * mapping. On success sets the region and cap out-params to the mapping
@@ -540,10 +659,19 @@ static long memfd_from_bytes(const char *name, const char *bytes, size_t len)
 	return memfd;
 }
 
-static long open_proc_maps_shadow(void)
+static long rewrite_own(int kind, const char *in, size_t in_len,
+			char *out, size_t out_cap)
 {
-	long src = tawc_openat(AT_FDCWD, "/proc/self/maps",
-			       O_RDONLY | O_CLOEXEC, 0);
+	if (kind == TAWCROOT_PROC_SHADOW_MAPS)
+		return tawcroot_proc_maps_rewrite(in, in_len, out, out_cap);
+	return tawcroot_proc_mounts_rewrite(
+		kind == TAWCROOT_PROC_SHADOW_MOUNTINFO, in, in_len, out, out_cap);
+}
+
+static long open_rewritten_shadow(int kind, const char *path,
+				  const char *memfd_name)
+{
+	long src = tawc_openat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
 	if (src < 0) return src;
 
 	long in_region;
@@ -564,9 +692,8 @@ static long open_proc_maps_shadow(void)
 	}
 	long out_len;
 	for (;;) {
-		out_len = tawcroot_proc_maps_rewrite(
-			in_buf, (size_t)in_len,
-			(char *)(uintptr_t)out_region, out_cap);
+		out_len = rewrite_own(kind, in_buf, (size_t)in_len,
+				      (char *)(uintptr_t)out_region, out_cap);
 		if (out_len != TAWC_ENOSPC) break;
 		if (out_cap >= MAPS_BUF_MAX) break;  /* ceiling */
 		(void)tawc_munmap((void *)(uintptr_t)out_region, out_cap);
@@ -582,7 +709,7 @@ static long open_proc_maps_shadow(void)
 		(void)tawc_munmap((void *)(uintptr_t)out_region, out_cap);
 		return out_len;
 	}
-	long memfd = memfd_from_bytes("tawcroot-maps",
+	long memfd = memfd_from_bytes(memfd_name,
 				      (const char *)(uintptr_t)out_region,
 				      (size_t)out_len);
 	(void)tawc_munmap((void *)(uintptr_t)out_region, out_cap);
@@ -831,7 +958,15 @@ long tawcroot_proc_shadow_open(int kind)
 	case TAWCROOT_PROC_SHADOW_SHMMNI:
 		return open_ipc_limit_shadow(kind);
 	case TAWCROOT_PROC_SHADOW_MAPS:
-		return open_proc_maps_shadow();
+		return open_rewritten_shadow(kind, "/proc/self/maps",
+					     "tawcroot-maps");
+	case TAWCROOT_PROC_SHADOW_MOUNTINFO:
+		return open_rewritten_shadow(kind, "/proc/self/mountinfo",
+					     "tawcroot-mounts");
+	case TAWCROOT_PROC_SHADOW_MOUNTS:
+	case TAWCROOT_PROC_SHADOW_MOUNTS_LINK:
+		return open_rewritten_shadow(kind, "/proc/self/mounts",
+					     "tawcroot-mounts");
 	case TAWCROOT_PROC_SHADOW_OVERFLOWUID:
 		return open_proc_overflow_id_shadow("tawcroot-overflowuid");
 	case TAWCROOT_PROC_SHADOW_OVERFLOWGID:

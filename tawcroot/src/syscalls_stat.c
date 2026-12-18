@@ -253,9 +253,13 @@ static long stat_core(int dirfd, const char *gpath, int flags,
 
 	/* Shadowed /proc files (SELinux-denied for real) must stat too:
 	 * LibreOffice only ever stats /proc/version. All are regular
-	 * files, so NOFOLLOW makes no difference. */
+	 * files, so NOFOLLOW makes no difference, but for the link
+	 * /proc/mounts. */
 	kind = tawcroot_fs_proc_shadow_classify_at(scratch, dirfd,
 						   scratch->buf[0]);
+	if (kind == TAWCROOT_PROC_SHADOW_MOUNTS_LINK &&
+	    (flags & AT_SYMLINK_NOFOLLOW))
+		kind = TAWCROOT_PROC_SHADOW_NONE;
 	if (kind != TAWCROOT_PROC_SHADOW_NONE)
 		return tawcroot_proc_shadow_statx(kind, mask, sx);
 

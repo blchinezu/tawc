@@ -59,6 +59,7 @@ pub fn before_tick(state: &mut TawcState, time_ns: i64) {
         .desktop
         .shown_host_ids(&state.hosts)
         .iter()
+        .filter(|host| state.desktop.host_on_screen(&state.hosts, host))
         .flat_map(|host| state.desktop.roots_for_host(host))
         .filter(|root| wants_callback(root))
         .map(|root| root.id())
@@ -85,7 +86,7 @@ pub fn committed(state: &mut TawcState, surface: &WlSurface) {
     let shown = state
         .desktop
         .host_for_surface(surface)
-        .is_some_and(|host| state.desktop.host_shown(&state.hosts, &host));
+        .is_some_and(|host| state.desktop.host_on_screen(&state.hosts, &host));
     if !shown {
         return;
     }

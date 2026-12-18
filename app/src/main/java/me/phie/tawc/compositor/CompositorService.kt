@@ -191,6 +191,7 @@ class CompositorService : Service() {
         desktopId: String,
         desktopName: String,
         iconPath: String,
+        installId: String,
     ) {
         val window = windowRegistry.updateMetadata(
             activityId = activityId,
@@ -199,6 +200,7 @@ class CompositorService : Service() {
             desktopId = desktopId,
             desktopName = desktopName,
             iconPath = iconPath,
+            installId = installId,
         )
         getActivity(activityId)?.setTaskMetadata(window)
     }

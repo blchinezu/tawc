@@ -24,6 +24,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- ShareScreenService: the Android screen in a Linux app's call, with
+         the call's microphone and camera (notes/screen-sharing.md). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- SessionService's opt-in "Keep awake" (CPU + Wi-Fi locks). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -269,6 +274,27 @@
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 
+        <!-- Links from Android, for the Linux browser set as default
+             (DefaultBrowser; notes/launcher.md "Default browser"). Off
+             until one is set. The filter has no host, which is what makes
+             TAWC eligible as Android's default browser. -->
+        <activity
+            android:name=".launcher.OpenLinkActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+        </activity>
+
         <!-- Linux notifications (notes/notifications.md): the tap
              trampoline stays visible while the app raises its window. -->
         <activity
@@ -278,6 +304,26 @@
             android:noHistory="true"
             android:excludeFromRecents="true"
             android:taskAffinity="" />
+
+        <!-- Screen sharing (notes/screen-sharing.md): the picker an app's
+             request opens, the service behind a share of the Android
+             screen, and the notification's Stop button. -->
+        <activity
+            android:name=".share.ShareWindowActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
+
+        <service
+            android:name=".share.ShareScreenService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone|camera" />
+
+        <receiver
+            android:name=".share.ScreenShares$StopReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".notify.NotificationDismissReceiver"

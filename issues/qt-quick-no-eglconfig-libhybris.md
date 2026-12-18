@@ -21,6 +21,8 @@ Widgets apps draw via SHM and are unaffected, as are non-Qt apps.
 
 Repro: `QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="qt.qpa.wayland*=true;qt.scenegraph.general=true" qmlkonsole`.
 
+(2026-12-16: the Audacity crash below may be gone. libhybris didn't announce EGL on X11, so a client passed its X11 display as a Wayland one; fixed for VLC in 1.21.6, see notes/xwayland.md "EGL on X11 from a program that isn't a test". Not retested with Audacity.)
+
 Audacity 4 (Debian sid, 4.0.2, Galaxy S23 Ultra, 2026-12-09) forces `QT_QPA_PLATFORM=xcb` unless `AU_QT_QPA_PLATFORM` is set (its `src/app/main.cpp`), so it runs on Xwayland, and segfaults right after libhybris loads, at Qt Quick's OpenGL setup. Debian ships no `qt6-wayland` there either. Workaround that works: its own graphics fallback file, `printf '4.0.2|software|3' > ~/.local/share/Audacity/Audacity4/required_graphicsapi.dat` (version, API, status 3 = checked); a new Audacity version ignores the file and crashes again until it is rewritten.
 
 ## Cause

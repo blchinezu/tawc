@@ -373,6 +373,8 @@ spawning Xwayland. That is where the compositor mkdirs `.X11-unix/`,
 | `wayland` | XDG_RUNTIME_DIR fallback to `/tmp` prefix | defense-in-depth; libwayland-client fails ENOENT otherwise |
 | `xwayland` | drop `setgid()`/`setuid()` from `Popen()` on `__ANDROID__` | Android's seccomp filter SIGKILLs those calls; we run as the app uid anyway |
 | `xwayland` | re-arm `-terminate` timer on `XFixesSetClientDisconnectMode` | upstream bug: see "Idle termination" below |
+| `xwayland` | MIT-SHM `ShmAttach` answers `BadAccess` on `__ANDROID__` | `shmat()` is a SIGSYS kill: see "MIT-SHM" below |
+| `xwayland` | a presenting child window gets a subsurface | see "Presents from a window inside a window" below |
 
 ### Stages built (in dep order)
 
@@ -736,6 +738,19 @@ activity policy used for Wayland toplevels:
   ask for (map and `configure_request`), clamped to the host, and are
   centered over a scrim like Wayland dialogs.
 
+A dialog can map before its parent does: VLC opens its first-run "Privacy and Network Access Policy" question from the main window's constructor. Such a dialog takes the launch splash, and the parent joins the dialog's host when it maps (`claim_launch_for_x11`, `assign_host_for_x11`), so the two share one Activity with the dialog on top. Not covered: a dialog that is transient for its window group (Qt does that for a dialog without a parent) and one that sets no `WM_TRANSIENT_FOR` (Qt's GTK file chooser); those get their own Activity. A host is named after its root window, not its dialogs.
+
+### Stacking and focus in the X server
+
+Two things a window manager has to do, missing until 2026-12-17:
+
+- **Stacking.** Every window starts at `(0,0)`, whichever Activity shows it, so the X server gives a tap to the topmost window at that point. Nothing kept that order in line with Android's, so the newest window got every tap. VLC's first-run dialog maps before the main window and could not be used at all. `xwayland::raise_host` now raises a host's windows, in drawing order, when it gets focus, a touch or the pointer. It does nothing while that host is already on top (`x11_top_host`), because restacking under an open menu sends it pointer leave and enter. Any new window resets that, once when it maps and once when its `wl_surface` is linked.
+- **Input focus.** `wl_keyboard.enter` tells Xwayland which surface has the keyboard, but the X input focus is the window manager's to set. Without it Qt takes its window for inactive: no shortcuts (Ctrl+N in VLC did nothing), and xterm got no keys. The seat's keyboard focus is now `KeyboardFocus` (`keyboard_focus.rs`), which carries the `X11Surface`, so smithay sends `SetInputFocus` and `WM_TAKE_FOCUS`. Menus and windows that ask for no input never take focus (`takes_focus`).
+
+Tested on the Lenovo tablet with VLC and two xterms. Not tested: two X11 windows side by side in split screen. There the first tap on the other window raises it and sends the touch in the same step, over two connections, so the X server could in theory see the touch first.
+
+To look at it on a device: `xwininfo -root -tree` (top of the stack first), `xdotool getwindowfocus`, `xprop -root _NET_CLIENT_LIST_STACKING`.
+
 Every non-override-redirect X11 window sits at X position `(0,0)`; centering
 and fit-scaling happen only at composite time (`placement.rs`). Override-redirect
 windows keep their own X position: smithay stores it on `ConfigureNotify`
@@ -859,6 +874,32 @@ that Kotlin exports before `nativeStartCompositor`. No `su`, no
   `libc.so.6` and the load collapses. Server-side AHB allocation
   needs only the bionic libnativewindow already in `/system/lib64`,
   so libhybris stays out of the X server's link path.
+
+## MIT-SHM
+
+Android's seccomp filter kills an app process on `shmat()`, and Xwayland runs outside tawcroot, so nothing emulates it there. That was harmless while `shmget()` in a rootfs failed. Since tawcroot's IPC broker (merged 2026-12-15) clients have SysV segments, and one `XShmAttach` took the server down: every Qt app on xcb (Qt attaches a test segment at startup), GTK 3 on X11, anything on libXext's shm. Qt reported it as "XKeyboard extension not present on the X server" and "Could not load the Qt platform plugin xcb"; the real line is `Caught signal 31 (Bad system call)` in `share/xtmp/xwayland.log` (`/usr/share/tawc/xtmp/xwayland.log` in the rootfs).
+
+Fix: `deps/xwayland-patches/xwayland/04-android-no-sysv-shm-attach.patch` answers `BadAccess`, as a server on another machine would, and clients send pixels through the socket, as before the broker. `ShmAttachFd` and `ShmCreateSegment` (file descriptors) are untouched.
+
+## Presents from a window inside a window
+
+TAWC-DRI used to attach every present to the toplevel's wl_surface. VLC's video is a child window between its menu bar and its controls, so the video replaced both. `deps/xwayland-patches/xwayland/05-tawc-child-window-subsurface.patch` keeps one `struct xwl_tawc_target` per surface that takes presents:
+
+- The toplevel, and a child that covers all of it (fullscreen video), present on the toplevel's surface as before.
+- Any other child gets a desynchronized `wl_subsurface` above the toplevel, at its place in the window, moved along on presents and whenever the toplevel posts damage. Its input region is empty: Xwayland ignores events on surfaces it doesn't know, so they have to reach the toplevel, where the X server finds the child itself.
+- The subsurface goes away when the child is unmapped, destroyed or covers everything. Going the other way redraws the toplevel, whose surface still holds the child's last frame.
+- Not handled: X windows stacked above the presenting child inside the same toplevel are hidden by it. Menus and popups are toplevels of their own and fine.
+
+## EGL on X11 from a program that isn't a test
+
+Our own test only used `eglGetPlatformDisplay(EGL_PLATFORM_X11_KHR)` plus `eglCreateWindowSurface()`, from the main thread. VLC 3 (`modules/video_output/opengl/egl.c`) found four gaps in libhybris, all fixed in `hybris/egl/egl.c` (2026-12-16):
+
+- The client extensions named Wayland only. Without `EGL_EXT_platform_x11` VLC calls `eglGetDisplay(Display *)`, which the Wayland platform takes for a `wl_display`.
+- `eglCreatePlatformWindowSurface[EXT]()` gets a pointer to the window id on X11, not the id.
+- All displays map to one Android display, which kept the first X11 connection. VLC tries desktop GL, terminates, closes the connection and comes back with a new one for GLES.
+- Mali's driver (`libGLES_meow.so`, `MEOW_get_tls_meow_offset`) reads 3 KB past the thread pointer when it loads. In a glibc thread that can be the guard page of the next stack, so loading EGL first from a worker thread crashed. If that memory isn't readable, libhybris now loads the driver from a helper thread that has room there. Not X11-specific; Adreno not checked.
+
+With all of it, VLC plays 1080p30 H.264 on the tablet through `gles2` + `egl_x11` with no late frames and Xwayland at 4% CPU. Its fallback `xcb_x11` (pixels through the socket) was late 65 times in 8 s. A legacy client that only knows `eglGetDisplay(Display *)` still crashes; `HYBRIS_EGLPLATFORM=x11` is the way around.
 
 ## Idle termination
 
