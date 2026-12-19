@@ -575,7 +575,7 @@ First, before the numbered items: merge upstream main, with a before/after compa
 Fix attempts, in this order:
 
 1. Firefox stalls at the splash when ZeroTier has to connect first (issues/firefox-splash-stall-with-zerotier.md). Parked on 2026-12-16 (user: "later"): it needs a ZeroTier network linked on the tablet's distro, or three facts from the phone (the splash log after 20 s, whether Remote access answers during the stall, whether "Start fullscreen" is on).
-2. Split-screen and pop-up windows freeze when not focused (issues/multi-window-unfocused-host-not-live.md). Fixed in build 1.20.3 on 2026-12-16 (commit c4d04a5f): on the tablet the unfocused half went from 0 to 603 frames in 10 s, the first tap on it is no longer lost, and a single fullscreen window measures the same as before. Waiting for the user to confirm on the phone, pop-up view included.
+2. Split-screen and pop-up windows freeze when not focused (issues/multi-window-unfocused-host-not-live.md). Fixed in build 1.20.3 on 2026-12-16 (commit c4d04a5f): on the tablet the unfocused half went from 0 to 603 frames in 10 s, the first tap on it is no longer lost, and a single fullscreen window measures the same as before. Measured on the S23 on 2026-12-18, pop-up view included: the unfocused window keeps drawing (notes/multi-activity.md); issue file deleted.
 3. Chromium draws in software (issues/chromium-gpu-process-gl-init-fails.md, plans/libhybris-surfaceless.md). Tried on 2026-12-16 with `--in-process-gpu`: it scrolls at 98% on-time instead of 34%, but Chromium then burns CPU at idle and when hidden, so it is not kept; see "Queue item 3" at the end.
 
 Further investigation, after those:

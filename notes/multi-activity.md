@@ -663,6 +663,8 @@ Touch is hit-tested on any shown host (`surface_at`), because the touch that mak
 
 The frame tick (`render_shown_hosts`) renders every shown host when the compositor is dirty; `render_frame` keeps the frame of a host whose picture did not change, so a second shown host costs its damage check only. `needs_render` stays global. Commits from hidden surfaces can still mark the compositor dirty, but Smithay only imports textures when a shown host's render asks for render elements. Legacy clients (xdg-shell below v6) never see `Suspended`; a hidden host's clients stop drawing because their frame callbacks stop.
 
+Checked with Firefox drawing a 60 or 120 fps page in the unfocused window. Lenovo tablet, split screen (set up with `dumpsys activity service SystemUIService WMShell splitscreen moveToSideStage <taskId> 1`): 0 frames in 10 s before this design, 603 after; 607 with another TAWC window focused. S23 (One UI 8.5), 5 s each: split screen next to TAWC's terminal 600 frames, next to Android Settings 596 (Android composited 605), pop-up view over Settings 600 (615). On both the first tap on the unfocused window reaches the app.
+
 ### Resizes and Activity recreation
 
 Split screen and pop-up view resize a `CompositorActivity` while another window usually has focus (the recents screen, the other half). `Register` and `SurfaceChanged` therefore render the host whose surface changed right away, without waiting for a tick (`render_changed_host`), so a resized SurfaceView never stays black.
