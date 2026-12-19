@@ -6,8 +6,8 @@ import org.junit.Test
 /** [afterSelectedTabClosed]: notes/terminal.md "Lifecycle". */
 class DistroHomeTabPolicyTest {
     @Test
-    fun lastTerminalClosesTheApp() {
-        assertEquals(AfterClose.CloseApp, afterSelectedTabClosed(index = 0, left = 0, backToApps = false))
+    fun lastTerminalShowsTheAppsTab() {
+        assertEquals(AfterClose.Apps, afterSelectedTabClosed(index = 0, left = 0, backToApps = false))
     }
 
     @Test

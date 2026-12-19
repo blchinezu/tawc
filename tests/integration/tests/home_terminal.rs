@@ -29,10 +29,11 @@ fn release(name: &str) {
         .expect("rootfs run");
 }
 
-/// The last terminal exiting while selected closes the app; with others
-/// left the right neighbour is selected, else the left one.
+/// The last terminal exiting while selected shows the apps tab and the
+/// app stays open; with others left the right neighbour is selected,
+/// else the left one.
 #[test]
-fn test_terminal_exit_selects_neighbour_then_closes_app() {
+fn test_terminal_exit_selects_neighbour_then_apps() {
     test_init();
     show_home_terminal();
     let reasons = adb::session_state().expect("session-state");
@@ -50,9 +51,9 @@ fn test_terminal_exit_selects_neighbour_then_closes_app() {
     terminal_run("exit");
     wait_terminal_state("tabs:1 selected:0");
 
-    // Last one: the app closes.
+    // Last one: the apps tab.
     terminal_run("exit");
-    wait_terminal_state("tabs:0 selected:none");
+    wait_terminal_state("tabs:0 selected:apps");
     let reasons = adb::session_state().expect("session-state");
     assert!(!reasons.iter().any(|r| r.starts_with("terminal ")), "closed shell still holds: {reasons:?}");
 
@@ -80,6 +81,6 @@ fn test_unselected_terminal_exit_keeps_selection() {
     release("b");
     wait_terminal_state("tabs:1 selected:0");
     terminal_run("exit");
-    wait_terminal_state("tabs:0 selected:none");
+    wait_terminal_state("tabs:0 selected:apps");
     show_home_apps();
 }

@@ -27,9 +27,9 @@ import me.phie.tawc.ui.paneTopRowHeightPx
  * - a new tab is always selected; selecting a terminal pops the IME,
  *   selecting apps drops it unless the search field has focus;
  * - a terminal going away (exit or ×) while selected selects its right
- *   neighbour, else its left; the last one closes the app
- *   ([Host.onLastSelectedTerminalClosed]); while apps or another tab is
- *   selected the selection stays ([afterSelectedTabClosed]);
+ *   neighbour, else its left; after the last one the apps tab shows
+ *   and the app stays open; while apps or another tab is selected the
+ *   selection stays ([afterSelectedTabClosed]);
  * - except a run started from the apps tab (Install apps, Uninstall,
  *   Upgrade packages; [TerminalPane.CommandTab.backToApps]), which
  *   returns to the apps tab, rescanned since packages changed.
@@ -51,8 +51,6 @@ internal class DistroHome(
         fun onGridScrolled(down: Boolean)
         /** The selected tab changed (FAB, bar styling). */
         fun onSelectionChanged()
-        /** The selected terminal went away and no other was left. */
-        fun onLastSelectedTerminalClosed()
     }
 
     val installId = inst.id
@@ -214,11 +212,6 @@ internal class DistroHome(
         when (val next = afterSelectedTabClosed(index, sessions().size, backToApps)) {
             // selectApps rescans while [selected] still names the closed tab.
             AfterClose.Apps -> selectApps()
-            AfterClose.CloseApp -> {
-                selected = null
-                // Like closing the last desktop terminal window.
-                host.onLastSelectedTerminalClosed()
-            }
             is AfterClose.Tab -> {
                 selected = null
                 selectTerminal(next.index)
@@ -236,7 +229,6 @@ internal class DistroHome(
 /** What follows the selected terminal tab going away ([DistroHome.onSessionExited]). */
 internal sealed interface AfterClose {
     object Apps : AfterClose
-    object CloseApp : AfterClose
     data class Tab(val index: Int) : AfterClose
 }
 
@@ -244,10 +236,10 @@ internal sealed interface AfterClose {
  * The tab policy for the selected tab at [index] going away, [left]
  * terminal tabs remaining: a run started from the apps tab
  * ([backToApps]) returns there; otherwise the right neighbour, else the
- * left, and closing the last one closes the app.
+ * left, and after the last one the apps tab.
  */
 internal fun afterSelectedTabClosed(index: Int, left: Int, backToApps: Boolean): AfterClose = when {
     backToApps -> AfterClose.Apps
-    left == 0 -> AfterClose.CloseApp
+    left == 0 -> AfterClose.Apps
     else -> AfterClose.Tab(minOf(index, left - 1))
 }

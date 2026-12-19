@@ -95,13 +95,6 @@ internal object TerminalSessions {
         Handler(Looper.getMainLooper()).postDelayed({ for (s in sessions) s.kill() }, HANGUP_GRACE_MS)
     }
 
-    /**
-     * Set just before the app removes its own home task (last shell
-     * exited), so [SessionService.onTaskRemoved] doesn't take that for a
-     * swipe and hang up other distros' shells. Main thread only.
-     */
-    var selfRemoving = false
-
     private const val HANGUP_GRACE_MS = 3000L
 }
 

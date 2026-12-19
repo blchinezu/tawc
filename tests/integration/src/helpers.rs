@@ -730,11 +730,11 @@ pub fn terminal_run(line: &str) {
     adb::shell("input keyevent 66").expect("enter");
 }
 
-/// `exit` the last terminal tab (which closes the app), then reopen the
-/// home screen: later tests expect a TAWC activity in front.
+/// `exit` the last terminal tab (the apps tab shows), then make sure the
+/// home screen is in front: later tests expect a TAWC activity there.
 pub fn close_home_terminal() {
     terminal_run("exit");
-    wait_terminal_state("tabs:0 selected:none");
+    wait_terminal_state("tabs:0 selected:apps");
     show_home_apps();
 }
 

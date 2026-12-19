@@ -161,7 +161,7 @@ When a terminal goes away — its shell exits or its × is tapped:
 
 | What was selected | Other terminals left? | Result |
 |---|---|---|
-| This terminal | none | close the app (`finishAndRemoveTask`) |
+| This terminal | none | show the apps tab; the app stays open (closed the app until 1.27.5) |
 | This terminal | some | select the right neighbour, else the left |
 | Apps tab or another terminal | any | drop the tab; the selection stays |
 
@@ -184,11 +184,7 @@ do on a pty hangup (this needs tawcroot's top-level SIGHUP reset:
 Android apps inherit it ignored); shells still up after 3 s are killed. `nohup`,
 `disown` and `setsid` children survive and keep the service up as the
 stray tail ([session-service.md](session-service.md)).
-`onTaskRemoved` also fires for the app's own `finishAndRemoveTask`
-(last tab closed), which must not hang up other distros' tabs:
-`TerminalSessions.selfRemoving` marks that one (reset by
-`MainActivity.onCreate` in case the callback never comes). Otherwise
-shells outlive the activity; the notification brings them
+Otherwise shells outlive the activity; the notification brings them
 back. Detached sessions get a
 `DetachedTerminalClient`, which drops their tab if they exit meanwhile.
 

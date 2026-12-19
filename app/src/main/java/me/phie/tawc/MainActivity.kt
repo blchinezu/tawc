@@ -137,9 +137,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         requestNotificationPermissionIfNeeded()
-        // A new home task: any earlier self-removal is over, whether or
-        // not onTaskRemoved saw it.
-        TerminalSessions.selfRemoving = false
 
         // Registered before the drawer's own callback so an open drawer
         // (added later, so consulted first) still closes on Back.
@@ -346,11 +343,6 @@ class MainActivity : AppCompatActivity() {
                         if (down) fab.hide() else fab.show()
                     }
                     override fun onSelectionChanged() = this@MainActivity.onSelectionChanged()
-                    override fun onLastSelectedTerminalClosed() {
-                        if (isFinishing) return
-                        TerminalSessions.selfRemoving = true
-                        finishAndRemoveTask()
-                    }
                 }).also { home ->
                     addTopActions(inst) { icon, description, onClick ->
                         val button = home.addAction(icon, description, onClick)

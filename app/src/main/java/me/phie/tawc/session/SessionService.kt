@@ -111,11 +111,7 @@ class SessionService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         if (!isHomeTask(rootIntent)) return
-        if (TerminalSessions.selfRemoving) {
-            TerminalSessions.selfRemoving = false
-        } else {
-            TerminalSessions.hangUpAll()
-        }
+        TerminalSessions.hangUpAll()
     }
 
     /** The default-affinity task, where MainActivity lives (compositor
