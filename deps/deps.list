@@ -26,7 +26,7 @@
 # a fresh download by construction.
 
 # name              repo                                                                  commit                                      ref-hint                       dest
-libhybris	https://github.com/wmww/libhybris.git	fa890ed5b49c6117e5674fdd9a3b1d44aaa615e7	master	deps/libhybris
+libhybris	https://github.com/blchinezu/tawc-libhybris.git	fa890ed5b49c6117e5674fdd9a3b1d44aaa615e7	master	deps/libhybris
 android-headers	https://github.com/Halium/android-headers.git	2c6ac3dcc4f8db593dd69906b0ec22822abfed91	halium-11.0	deps/android-headers
 libxkbcommon	https://github.com/xkbcommon/libxkbcommon.git	7a31e3585edf78be281559377e26d15f8c4bc655	xkbcommon-1.7.0	deps/libxkbcommon
 proot	https://github.com/termux/proot.git	ab2e3464d04483b98a0614b470f3f8950d5a6468	master	deps/proot
@@ -55,7 +55,7 @@ libxshmfence	https://gitlab.freedesktop.org/xorg/lib/libxshmfence.git	89f0647485
 xkbcomp	https://gitlab.freedesktop.org/xorg/app/xkbcomp.git	e26102f28f08e5432b1ad44bbaef7f32aff199f6	xkbcomp-1.4.7	deps/xwayland-src/xkbcomp
 xkeyboard-config	https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config.git	a8b1be93168cbd3246359c724f090e821079b313	xkeyboard-config-2.45	deps/xwayland-src/xkeyboard-config
 xwayland	https://gitlab.freedesktop.org/xorg/xserver.git	a0241c1d38297a800d2aae3d8ca7213b7b873879	xwayland-24.1.11	deps/xwayland-src/xwayland
-smithay	https://github.com/wmww/smithay.git	0bd15ccfe9de626aa28f2306e0479fa42701509f	tawc-patches	compositor/deps/smithay
+smithay	https://github.com/blchinezu/tawc-smithay.git	0bd15ccfe9de626aa28f2306e0479fa42701509f	tawc-patches	compositor/deps/smithay
 
 # gfxstream-bridge deps (Phase 1.1+; see notes/gfxstream-bridge.md)
 mesa	https://gitlab.freedesktop.org/mesa/mesa.git	06f9e28304d5d3f109c33535c1c25b9df5769af2	mesa-25.3.6	deps/mesa
