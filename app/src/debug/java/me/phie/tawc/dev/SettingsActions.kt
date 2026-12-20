@@ -6,6 +6,8 @@ import me.phie.tawc.PointerEmulation
 import me.phie.tawc.Settings
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.InstallationStore
+import me.phie.tawc.install.applyMirrorRegion
+import me.phie.tawc.install.distro.DistroRegistry
 
 /**
  * Broker actions that read/write entries in [Settings]. Registered
@@ -28,6 +30,8 @@ import me.phie.tawc.install.InstallationStore
  * | `get-pointer-emulation` | — | prints none/hover/full |
  * | `set-ando` | `installId`, `enabled` ∈ true|false | set the test-mode ando override for the install and reconcile the broker |
  * | `get-ando` | `installId` | prints true/false (override or metadata) |
+ * | `set-mirror-region` | `installId`, `value` = preset id or `default` | the Settings mirror pick: rewrite the rootfs mirror config and save it |
+ * | `get-mirror-region` | `installId` | prints the saved preset id or `default`, then the choices |
  *
  * `set-ando`/`get-ando` are per-distro (notes/ando.md), so unlike the
  * others they don't touch [Settings]: `set-ando` writes an in-memory
@@ -49,6 +53,36 @@ internal object SettingsActions {
         ActionRegistry.register("get-pointer-emulation", GetPointerEmulationAction)
         ActionRegistry.register("set-ando", SetAndoAction)
         ActionRegistry.register("get-ando", GetAndoAction)
+        ActionRegistry.register("set-mirror-region", SetMirrorRegionAction)
+        ActionRegistry.register("get-mirror-region", GetMirrorRegionAction)
+    }
+
+    /** Same write path as the Settings row ([applyMirrorRegion]); durable. */
+    private object SetMirrorRegionAction : BrokerAction {
+        override fun run(args: Map<String, String>, ctx: ActionContext): Int {
+            val id = args["installId"]
+                ?: return ctx.fail("set-mirror-region: --arg installId=<id> required")
+            val raw = args["value"]
+                ?: return ctx.fail("set-mirror-region: --arg value=<preset id>|default required")
+            val region = raw.takeIf { it != "default" }
+            val error = applyMirrorRegion(ctx.appContext, InstallationStore(ctx.appContext), id, region) { ctx.out(it) }
+            if (error != null) return ctx.fail("set-mirror-region: $error")
+            ctx.out(raw)
+            return 0
+        }
+    }
+
+    private object GetMirrorRegionAction : BrokerAction {
+        override fun run(args: Map<String, String>, ctx: ActionContext): Int {
+            val id = args["installId"]
+                ?: return ctx.fail("get-mirror-region: --arg installId=<id> required")
+            val inst = InstallationStore(ctx.appContext).load(id)
+                ?: return ctx.fail("get-mirror-region: no distro $id")
+            ctx.out(inst.mirrorRegion ?: "default")
+            val choices = DistroRegistry.forInstallation(inst)?.mirrorRegions.orEmpty()
+            ctx.out("choices: default" + choices.joinToString("") { ", ${it.id}" })
+            return 0
+        }
     }
 
     private object SetGraphicsBackendAction : BrokerAction {

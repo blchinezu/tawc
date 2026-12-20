@@ -162,9 +162,9 @@ int tawcroot_proc_self_fd_num(const char *path);
 size_t tawcroot_proc_magic_link_classify(const char *suf, int follow,
 					 int *kind);
 
-/* Fast-out for fd-relative accesses: can this relative leaf even
- * compose into a /proc path we shadow? Cheap first-byte test that skips
- * the readlinkat for the vast majority of fd-relative opens and stats. */
+/* Fast-out for fd-relative accesses: can this relative path even
+ * compose into a /proc path we shadow or rewrite? A last-component test
+ * that skips the readlinkat for nearly all fd-relative opens and stats. */
 int tawcroot_could_be_proc_relative(const char *p);
 
 /* Compose `dirfd`'s host path (via /proc/self/fd/<n>) with a relative

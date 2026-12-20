@@ -11,7 +11,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.PointerEmulation
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.compositor.NativeBridge
@@ -113,8 +112,10 @@ class Launch internal constructor(
     val name: String,
     val iconPath: String,
     val terminal: Boolean,
-    /** The entry's graphics override at launch, or null. */
-    val graphics: GraphicsBackend?,
+    /** The entry's Graphics choice at launch ([EntryLauncher.choiceFor]), or null. */
+    val graphics: GraphicsChoice?,
+    /** Whether the launcher took the program for Chromium-family. */
+    val chromium: Boolean,
     internal val timeoutMs: Long,
     /** The entry's override, handed to the compositor at [LaunchRegistry.reserve]. */
     val pointerEmulation: PointerEmulation? = null,
@@ -220,7 +221,8 @@ object LaunchRegistry {
         name: String,
         iconPath: String,
         terminal: Boolean,
-        graphics: GraphicsBackend?,
+        graphics: GraphicsChoice?,
+        chromium: Boolean,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         pointerEmulation: PointerEmulation? = null,
         fullscreen: StartFullscreen? = null,
@@ -228,8 +230,8 @@ object LaunchRegistry {
     ): Launch {
         val id = "launch-%016x".format(Random.nextLong())
         val launch = Launch(
-            id, installId, desktopId, name, iconPath, terminal, graphics, timeoutMs, pointerEmulation, fullscreen,
-            link,
+            id, installId, desktopId, name, iconPath, terminal, graphics, chromium, timeoutMs, pointerEmulation,
+            fullscreen, link,
         )
         launches[id] = launch
         scope.launch { schedule(launch, LaunchState.Waiting) }

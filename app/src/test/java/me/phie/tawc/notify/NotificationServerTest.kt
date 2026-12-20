@@ -170,6 +170,9 @@ class NotificationServerTest {
     private lateinit var server: NotificationServer
     private lateinit var portal: SettingsPortal
     private lateinit var screenCast: ScreenCastPortal
+    private lateinit var ibus: IbusPortal
+    /** What the IBus portal handed the compositor: (kind, ctx, a, b). */
+    private val ibusEvents = LinkedBlockingQueue<List<Int>>()
     private val shares = FakeShares()
     private val sentFds = LinkedBlockingQueue<FileDescriptor>()
     private val detached = LinkedBlockingQueue<Boolean>()
@@ -186,9 +189,13 @@ class NotificationServerTest {
         portal = SettingsPortal(conn, screenCast) {
             LinuxAppearance.portalValues(dark, null)
         }
-        server = NotificationServer(conn, sink, "9", portal::handle, screenCast::senderGone)
+        ibus = IbusPortal(conn) { kind, _, ctx, a, b -> ibusEvents.offer(listOf(kind, ctx, a, b)) }
+        server = NotificationServer(
+            conn, sink, "9", { ibus.handle(it) || portal.handle(it) }, { screenCast.senderGone(it); ibus.senderGone(it) },
+        )
         assertTrue(server.register())
         assertTrue(portal.register())
+        assertTrue(ibus.register())
     }
 
     @Before
@@ -217,7 +224,7 @@ class NotificationServerTest {
     @Test
     fun registersAndWatchesSenders() {
         val calls = generateSequence { bus.busCalls.poll() }.map { it.member }.toList()
-        assertEquals(listOf("Hello", "AddMatch", "RequestName", "RequestName"), calls)
+        assertEquals(listOf("Hello", "AddMatch", "RequestName", "RequestName", "RequestName"), calls)
     }
 
     private fun portalCall(member: String, sig: String = "", body: List<Any?> = emptyList(), iface: String? = SettingsPortal.IFACE) =
@@ -579,5 +586,100 @@ class NotificationServerTest {
         val closed = bus.call("Close", sender = ":1.66", path = session, iface = "org.freedesktop.portal.Session")
         assertEquals("org.freedesktop.DBus.Error.UnknownObject", closed.errorName)
         assertNull(sentFds.poll())
+    }
+
+    private fun ibusCall(member: String, sig: String = "", body: List<Any?> = emptyList(), ctx: Int? = null,
+                         iface: String? = null, sender: String = ":1.9"): DBusMessage =
+        bus.call(
+            member, sig, body, sender,
+            path = if (ctx == null) IbusPortal.PATH else "/org/freedesktop/IBus/InputContext_$ctx",
+            iface = iface ?: if (ctx == null) "org.freedesktop.IBus.Portal" else "org.freedesktop.IBus.InputContext",
+        )
+
+    private fun nextIbusEvent(): List<Int> = ibusEvents.poll(5, TimeUnit.SECONDS) ?: error("no IBus event")
+
+    /** A context for client ":1.9" (pid 4242 from the fake bus); returns its number. */
+    private fun ibusContext(): Int {
+        val reply = ibusCall("CreateInputContext", "s", listOf("QIBusInputContext"))
+        assertEquals(DBusMessage.METHOD_RETURN, reply.type)
+        val path = reply.body[0] as String
+        val ctx = path.substringAfterLast('_').toInt()
+        assertEquals(listOf(IbusPortal.CREATED, ctx, 4242, 0), nextIbusEvent())
+        return ctx
+    }
+
+    @Test
+    fun ibusPassesContextCallsOn() {
+        val ctx = ibusContext()
+        ibusCall("SetCapabilities", "u", listOf(9L), ctx)
+        assertEquals(listOf(IbusPortal.CAPABILITIES, ctx, 9, 0), nextIbusEvent())
+        ibusCall("FocusIn", ctx = ctx)
+        assertEquals(listOf(IbusPortal.FOCUS, ctx, 1, 0), nextIbusEvent())
+        ibusCall("Reset", ctx = ctx)
+        assertEquals(listOf(IbusPortal.RESET, ctx, 0, 0), nextIbusEvent())
+        // Content type is a property, as libibus sets it.
+        ibusCall(
+            "Set", "ssv", listOf("org.freedesktop.IBus.InputContext", "ContentType", Variant("(uu)", listOf(8L, 0L))),
+            ctx, iface = "org.freedesktop.DBus.Properties",
+        )
+        assertEquals(listOf(IbusPortal.CONTENT_TYPE, ctx, 8, 0), nextIbusEvent())
+        val got = ibusCall(
+            "Get", "ss", listOf("org.freedesktop.IBus.InputContext", "ContentType"), ctx, iface = "org.freedesktop.DBus.Properties",
+        )
+        assertEquals(Variant("(uu)", listOf(8L, 0L)), got.body[0])
+        // No engine: keys go on.
+        assertEquals(listOf(false), ibusCall("ProcessKeyEvent", "uuu", listOf(97L, 30L, 0L), ctx).body)
+        ibusCall("FocusOut", ctx = ctx)
+        assertEquals(listOf(IbusPortal.FOCUS, ctx, 0, 0), nextIbusEvent())
+        ibusCall("Destroy", ctx = ctx, iface = "org.freedesktop.IBus.Service")
+        assertEquals(listOf(IbusPortal.DESTROYED, ctx, 0, 0), nextIbusEvent())
+    }
+
+    @Test
+    fun ibusContextsAreTheirOwners() {
+        val ctx = ibusContext()
+        val other = ibusCall("FocusIn", ctx = ctx, sender = ":1.10")
+        assertEquals(DBusMessage.ERROR, other.type)
+        assertEquals("org.freedesktop.DBus.Error.AccessDenied", other.errorName)
+        assertEquals(DBusMessage.ERROR, ibusCall("FocusIn", ctx = ctx + 100).type)
+        assertTrue(ibusEvents.isEmpty())
+    }
+
+    @Test
+    fun ibusTextGoesToTheOwnerBeforeLaterReplies() {
+        val ctx = ibusContext()
+        IbusPortal.signal(IbusPortal.SIGNAL_COMMIT, ibus.id, ctx, "hé", 0, 0)
+        // A key the client asks about after the commit: its reply comes second.
+        val key = bus.send(
+            DBusMessage(
+                DBusMessage.METHOD_CALL, "/org/freedesktop/IBus/InputContext_$ctx", "org.freedesktop.IBus.InputContext",
+                "ProcessKeyEvent", "uuu", listOf(65293L, 28L, 0L), destination = IbusPortal.NAME, sender = ":1.9",
+            ),
+        )
+        val first = bus.received.poll(5, TimeUnit.SECONDS)!!
+        assertEquals(DBusMessage.SIGNAL, first.type)
+        assertEquals("CommitText", first.member)
+        assertEquals(":1.9", first.destination)
+        assertEquals(IbusPortal.ibusText("hé"), first.body[0])
+        val second = bus.received.poll(5, TimeUnit.SECONDS)!!
+        assertEquals(key, second.replySerial)
+        IbusPortal.signal(IbusPortal.SIGNAL_PREEDIT, ibus.id, ctx, "ab", 2, 1)
+        val preedit = bus.nextSignal()
+        assertEquals("UpdatePreeditText", preedit.member)
+        assertEquals(listOf(IbusPortal.ibusText("ab"), 2L, true), preedit.body)
+        IbusPortal.signal(IbusPortal.SIGNAL_DELETE, ibus.id, ctx, "", -2, 2)
+        assertEquals(listOf<Any>(-2, 2L), bus.nextSignal().body)
+    }
+
+    @Test
+    fun ibusContextsGoWithTheirOwner() {
+        val ctx = ibusContext()
+        bus.send(
+            DBusMessage(
+                DBusMessage.SIGNAL, DBusConnection.BUS_PATH, DBusConnection.BUS, "NameOwnerChanged", "sss",
+                listOf(":1.9", ":1.9", ""), sender = DBusConnection.BUS,
+            ),
+        )
+        assertEquals(listOf(IbusPortal.DESTROYED, ctx, 0, 0), nextIbusEvent())
     }
 }

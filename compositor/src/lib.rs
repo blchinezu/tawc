@@ -26,6 +26,7 @@ mod gl_import;
 mod host;
 mod hold_drag;
 mod pointer_emulation;
+mod pointer_capture;
 mod pointer_focus;
 mod protocol;
 mod remote_jni;
@@ -57,6 +58,7 @@ mod proc_distro;
 mod screenshare;
 mod share_frame;
 mod text_input;
+mod x11_text_input;
 mod vsync;
 mod xwayland;
 
@@ -817,6 +819,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnPointer
     const KIND_BUTTON: i32 = 1;
     const KIND_AXIS: i32 = 2;
     const KIND_CANCEL: i32 = 3;
+    const KIND_RELATIVE: i32 = 4;
 
     // Android MotionEvent.BUTTON_* -> linux/input-event-codes.h BTN_*.
     const BUTTON_PRIMARY: i32 = 1 << 0;
@@ -872,9 +875,25 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnPointer
             }
         }
         KIND_CANCEL => input::PointerEvent::Cancel { time },
+        // x and y carry the raw counts of a captured mouse.
+        KIND_RELATIVE => input::PointerEvent::Relative { dx: x as f64, dy: y as f64, time, activity_id },
         _ => return,
     };
     input::send_pointer_event(event);
+}
+
+/// Android granted or ended the Activity's pointer capture.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnPointerCaptureChanged(
+    mut env: JNIEnv,
+    _class: JClass,
+    activity_id: JString,
+    captured: bool,
+    event_time: i64,
+) {
+    let activity_id = jstring_to_id(&mut env, activity_id);
+    let time = event_time as u32;
+    host::send_surface_event(SurfaceEvent::PointerCaptureChanged { activity_id, captured, time });
 }
 
 /// Android told us whether any mouse-class `InputDevice` is attached. Drives
@@ -948,6 +967,37 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnHardwar
 // ---------------------------------------------------------------------------
 // JNI: Text input events from Android InputConnection
 // ---------------------------------------------------------------------------
+
+/// An IBus client's call, from the app's IBus service (`IbusPortal.kt`,
+/// notes/text-input.md "IBus"). `kind`: 0 created (`a` = pid), 1
+/// destroyed, 2 bus gone (`ctx` unused), 3 focus (`a` = 1 in, 0 out), 4
+/// reset, 5 capabilities (`a`), 6 content type (`a` = purpose, `b` =
+/// hints). Goes on the text input channel, so it stays in order with the
+/// IME's own calls.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeIbusEvent(
+    _env: JNIEnv,
+    _class: JClass,
+    kind: jint,
+    bus: jint,
+    ctx: jint,
+    a: jint,
+    b: jint,
+) {
+    use text_input::{IbusEvent, IbusId};
+    let id = IbusId { bus, ctx };
+    let event = match kind {
+        0 => IbusEvent::Created { id, pid: a.max(0) as u32 },
+        1 => IbusEvent::Destroyed { id },
+        2 => IbusEvent::BusGone { bus },
+        3 => IbusEvent::Focus { id, focused: a != 0 },
+        4 => IbusEvent::Reset { id },
+        5 => IbusEvent::Capabilities { id, caps: a as u32 },
+        6 => IbusEvent::ContentType { id, purpose: a.max(0) as u32, hints: b as u32 },
+        _ => return,
+    };
+    text_input::send_text_input_event(text_input::TextInputEvent::Ibus(event));
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeCommitText(
@@ -1060,6 +1110,15 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetTintBu
     enabled: jboolean,
 ) {
     render::TINT_BUFFERS_BY_TYPE.store(enabled != 0, Ordering::Relaxed);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetWaitFrameFence(
+    _env: JNIEnv,
+    _class: JClass,
+    enabled: jboolean,
+) {
+    render::WAIT_FRAME_FENCE.store(enabled != 0, Ordering::Relaxed);
 }
 
 #[unsafe(no_mangle)]
@@ -1348,6 +1407,47 @@ pub fn update_editable_text(activity_id: &str, text: &str, sel_start: i32, sel_e
     });
 }
 
+/// Reverse-JNI: whether the keyboard button belongs over one compositor
+/// Activity (x11_text_input.rs `keyboard_button_wanted`).
+pub fn keyboard_button_from_native(activity_id: &str, wanted: bool) {
+    with_native_bridge("onKeyboardButton", |env, class| {
+        let activity_jstr = env.new_string(activity_id)?;
+        env.call_static_method(
+            class,
+            "onKeyboardButton",
+            "(Ljava/lang/String;Z)V",
+            &[(&activity_jstr).into(), JValue::Bool(wanted as u8)],
+        )?;
+        Ok(())
+    });
+}
+
+/// Reverse-JNI: text for an IBus client (`NativeBridge.onIbusSignal`).
+/// `kind`: 0 commit `text`, 1 preedit `text` with the caret at character
+/// `a`, shown if `b` is 1, 2 delete `b` characters from `a` (relative to
+/// the caret). Called on the compositor thread, which only queues the
+/// D-Bus signal, before it handles the next key: text typed before Enter
+/// reaches the client first.
+pub fn ibus_signal_from_native(kind: i32, id: text_input::IbusId, text: &str, a: i32, b: i32) {
+    with_native_bridge("onIbusSignal", |env, class| {
+        let text_jstr = env.new_string(text)?;
+        env.call_static_method(
+            class,
+            "onIbusSignal",
+            "(IIILjava/lang/String;II)V",
+            &[
+                JValue::Int(kind),
+                JValue::Int(id.bus),
+                JValue::Int(id.ctx),
+                (&text_jstr).into(),
+                JValue::Int(a),
+                JValue::Int(b),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
 /// Reverse-JNI: a text field of one compositor Activity wants the Android
 /// soft keyboard. `raise` says when it may come up (text_input.rs).
 pub fn show_keyboard_from_native(activity_id: &str, raise: i32) {
@@ -1530,6 +1630,21 @@ pub fn set_pointer_icon_from_native(activity_id: &str, shape: &str) {
             "setPointerIcon",
             "(Ljava/lang/String;Ljava/lang/String;)V",
             &[(&id_jstr).into(), (&shape_jstr).into()],
+        )?;
+        Ok(())
+    });
+}
+
+/// Reverse-JNI: capture (or release) the mouse in one compositor Activity,
+/// for a client's pointer lock (`pointer_capture.rs`).
+pub fn set_pointer_capture_from_native(activity_id: &str, capture: bool) {
+    with_native_bridge("setPointerCapture", |env, class| {
+        let id_jstr = env.new_string(activity_id)?;
+        env.call_static_method(
+            class,
+            "setPointerCapture",
+            "(Ljava/lang/String;Z)V",
+            &[(&id_jstr).into(), JValue::Bool(capture as u8)],
         )?;
         Ok(())
     });

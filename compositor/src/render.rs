@@ -60,6 +60,14 @@ const BACKGROUND_COLOR: Color32F = Color32F::new(0.1059, 0.1059, 0.1333, 1.0);
 /// behaviour before any setting has been pushed in.
 pub static TINT_BUFFERS_BY_TYPE: AtomicBool = AtomicBool::new(true);
 
+/// Wait after each swap until the frame's GPU work is done. Off until the
+/// first Zink GPU launch (`nativeSetWaitFrameFence`, notes/libhybris-zink.md
+/// "Compositor fence wait"): Zink/X11 Chromium reused a buffer whose
+/// `wl_buffer.release` went out while the GPU still sampled it. Releases are
+/// only sent from a later dispatch, so waiting here orders them after the
+/// reads.
+pub static WAIT_FRAME_FENCE: AtomicBool = AtomicBool::new(false);
+
 /// Width, as a fraction of the buffer, of the band along each buffer edge
 /// over which the buffer-type tint fades from full strength at the
 /// very edge to zero. Picked to be large enough to read the colour
@@ -515,7 +523,8 @@ impl RenderElement<GlesRenderer> for TawcWaylandRenderElement<'_> {
 
 fn surface_kind_for_buffer(buffer: &WlBuffer) -> (SurfaceKind, bool) {
     if let Some(data) = wlegl_buffer_data(buffer) {
-        return (SurfaceKind::Wlegl(data.origin), !data.has_alpha);
+        let opaque = !data.has_alpha || data.x11_opaque.load(std::sync::atomic::Ordering::Relaxed);
+        return (SurfaceKind::Wlegl(data.origin), opaque);
     }
     match buffer_type(buffer) {
         Some(BufferType::Shm) => {
@@ -846,7 +855,7 @@ pub fn render_frame(
 
     draw_elements(&elements, &mut frame, scale.fractional(), output_size)?;
 
-    let _ = frame.finish()?;
+    let sync = frame.finish()?;
     let drawn_ns = crate::frame_stats::monotonic_ns();
     for element in &elements {
         if let TawcRenderElement::Wayland(surface) = element {
@@ -866,6 +875,15 @@ pub fn render_frame(
     state.frame_stats.swapped(crate::frame_stats::monotonic_ns() - swap_start);
     state.frame_stats.after_swap(surface_raw, frame_id);
     state.frame_stats.poll_presents(display_raw);
+    if WAIT_FRAME_FENCE.load(Ordering::Relaxed) {
+        // `SyncPoint::wait` blocks on the CPU (`eglClientWaitSyncKHR`); a
+        // signaled point (the `glFinish` fallback) returns at once.
+        // `Interrupted` means try again; giving up only loses the
+        // ordering for this frame, the frame itself is on screen.
+        if (0..8).all(|_| sync.wait().is_err()) {
+            error!("frame fence wait kept failing");
+        }
+    }
     Ok(true)
 }
 

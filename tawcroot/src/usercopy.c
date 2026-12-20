@@ -5,6 +5,7 @@
 #include <sys/uio.h>
 
 #include "errno_neg.h"
+#include "loader_map.h"
 #include "tawc_string.h"
 #include "usercopy.h"
 #include "raw_sys.h"
@@ -12,12 +13,60 @@
 
 int tawc_usercopy_works = 0;
 
-/* The current task id, never cached: a fork child or new thread has a
- * different one, and the parent's would read the parent's memory. */
+#define TAWC_MADV_WIPEONFORK 18
+
+/* process_vm_* reach our VM through any task of our thread group, so
+ * the tgid serves every thread and saves a gettid per copy. It lives on
+ * a MADV_WIPEONFORK page: a fork child (new VM) reads 0 and falls back
+ * to gettid until child_reset refills it. A CLONE_VM child shares the
+ * page and the VM, so its parent's tgid addresses the right memory
+ * (the kernel skips the ptrace check for the caller's own mm). Never
+ * refill lazily on a 0 read: a vfork child would leave its own pid
+ * behind for the parent. */
+static volatile long *g_self_pid;
+
 static long current_task_id(void)
 {
 	long t = TAWC_RAW(TAWC_SYS_gettid, 0, 0, 0, 0, 0, 0);
 	return t > 0 ? t : 0;
+}
+
+void tawc_usercopy_refresh_pid(void)
+{
+	if (g_self_pid)
+		*g_self_pid = TAWC_RAW(TAWC_SYS_getpid, 0, 0, 0, 0, 0, 0);
+}
+
+static void pid_cache_init(void)
+{
+	if (g_self_pid) {
+		tawc_usercopy_refresh_pid();
+		return;
+	}
+	long m = tawc_mmap(0, 4096, TAWC_MM_PROT_READ | TAWC_MM_PROT_WRITE,
+			   TAWC_MM_MAP_PRIVATE | TAWC_MM_MAP_ANON, -1, 0);
+	if (m < 0 && m > -4096) return;
+	if (TAWC_RAW(TAWC_SYS_madvise, m, 4096, TAWC_MADV_WIPEONFORK,
+		     0, 0, 0) < 0) {
+		(void)tawc_munmap((void *)m, 4096);
+		return;
+	}
+	g_self_pid = (volatile long *)m;
+	tawc_usercopy_refresh_pid();
+}
+
+/* One process_vm_{read,write}v on our own VM. A tgid whose leader has
+ * exited (live siblings) has no mm: ESRCH, retried by tid. */
+static long vm_rw(long nr, const struct iovec *liov, const struct iovec *riov)
+{
+	long p = g_self_pid ? *g_self_pid : 0;
+	long rv = TAWC_ESRCH;
+	if (p > 0)
+		rv = TAWC_RAW(nr, p, (long)liov, 1, (long)riov, 1, 0);
+	if (rv == TAWC_ESRCH)
+		rv = TAWC_RAW(nr, current_task_id(), (long)liov, 1,
+			      (long)riov, 1, 0);
+	return rv;
 }
 
 long tawc_usercopy_init(void)
@@ -26,8 +75,8 @@ long tawc_usercopy_init(void)
 	char dst = 0;
 	struct iovec liov = { .iov_base = &dst, .iov_len = 1 };
 	struct iovec riov = { .iov_base = &src, .iov_len = 1 };
-	long rv = TAWC_RAW(TAWC_SYS_process_vm_readv, current_task_id(),
-			   (long)&liov, 1, (long)&riov, 1, 0);
+	pid_cache_init();
+	long rv = vm_rw(TAWC_SYS_process_vm_readv, &liov, &riov);
 	if (rv == 1 && dst == 'x') {
 		tawc_usercopy_works = 1;
 		return 0;
@@ -42,9 +91,7 @@ static long readv_guest(void *dst, size_t len, const void *src)
 	if (!tawc_usercopy_works) return TAWC_EFAULT;
 	struct iovec liov = { .iov_base = dst,        .iov_len = len };
 	struct iovec riov = { .iov_base = (void *)src, .iov_len = len };
-	long rv = TAWC_RAW(TAWC_SYS_process_vm_readv, current_task_id(),
-			   (long)&liov, 1, (long)&riov, 1, 0);
-	return rv;
+	return vm_rw(TAWC_SYS_process_vm_readv, &liov, &riov);
 }
 
 /* Bytes from `p` to the end of its 4 KiB page. A readable byte means a
@@ -171,8 +218,7 @@ long tawc_copy_to_guest(void *guest_dst, const void *src, size_t n)
 	if (!tawc_usercopy_works) return TAWC_EFAULT;
 	struct iovec liov = { .iov_base = (void *)src,    .iov_len = n };
 	struct iovec riov = { .iov_base = guest_dst,      .iov_len = n };
-	long rv = TAWC_RAW(TAWC_SYS_process_vm_writev, current_task_id(),
-			   (long)&liov, 1, (long)&riov, 1, 0);
+	long rv = vm_rw(TAWC_SYS_process_vm_writev, &liov, &riov);
 	if (rv < 0)        return TAWC_EFAULT;
 	if ((size_t)rv != n) return TAWC_EFAULT;
 	return 0;

@@ -1,0 +1,8 @@
+{
+  "name": "LibreOffice Writer",
+  "description": "Write documents and letters",
+  "category": "office",
+  "needs": ["extra-fonts"],
+  "installed": {"debian": ["/etc/tawc/libreoffice/writer"], "arch": ["/etc/tawc/libreoffice/writer"]},
+  "size": {"debian": 500, "arch": 990}
+}

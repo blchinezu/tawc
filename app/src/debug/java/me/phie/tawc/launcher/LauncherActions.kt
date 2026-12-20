@@ -72,7 +72,6 @@ internal object LauncherActions {
                 method,
                 rootfs,
                 entry,
-                EntryLauncher.graphicsFor(entry),
                 timeoutMs,
                 EntryLauncher.pointerEmulationFor(entry),
                 EntryLauncher.startFullscreenFor(entry),
@@ -163,6 +162,7 @@ internal object LauncherActions {
                     put("pointer", e.pointer ?: "")
                     put("fullscreen", e.fullscreen ?: "")
                     put("keepScreenOn", e.keepScreenOn)
+                    put("zinkGpu", e.zinkGpu ?: JSONObject.NULL)
                     put("browser", e.browser)
                     put("hidden", e.hidden)
                     put("builtin", e.builtin != null)
@@ -198,7 +198,8 @@ internal object LauncherActions {
             val raw = args["value"]
             val value: Any? = when {
                 raw == null -> null
-                field == "terminal" || field == "hidden" || field == "keepScreenOn" -> raw.toBooleanStrictOrNull()
+                field == "terminal" || field == "hidden" || field == "keepScreenOn" || field == "zinkGpu" ->
+                    raw.toBooleanStrictOrNull()
                     ?: return ctx.fail("set-entry-override: invalid boolean '$raw'")
                 field == "env" -> runCatching { JSONObject(raw) }.getOrNull()
                     ?.let { o -> buildMap { for (k in o.keys()) put(k, o.get(k)) } }

@@ -8,6 +8,8 @@ import me.phie.tawc.install.MirrorProxy
 import me.phie.tawc.install.distro.BootstrapFlavor
 import me.phie.tawc.install.distro.Distro
 import me.phie.tawc.install.distro.DistroBootstrap
+import me.phie.tawc.install.distro.MirrorRegion
+import me.phie.tawc.install.distro.MirrorRegions
 import me.phie.tawc.install.distro.PackageBootstrap
 import me.phie.tawc.install.distro.TarballBootstrap
 import me.phie.tawc.install.distro.apt.AptCommon
@@ -83,8 +85,34 @@ internal sealed class DebianSid(
     ) = AptCommon.configure(
         method = method,
         rootfs = rootfs,
-        suite = SUITE,
+        suites = SUITES,
+        components = COMPONENTS,
         repoUrl = REPO_URL,
+        signedBy = DEBIAN_ARCHIVE_KEYRING,
+        distroSources = "debian.sources",
+        mirrorProxy = mirrorProxy,
+        log = log,
+    )
+
+    final override val mirrorRegions: List<MirrorRegion> = MirrorRegions.debian
+
+    final override val mirrorConfigFile: String = AptCommon.SOURCES_FILE
+
+    /** Archive root for [region]; null is the default `deb.debian.org`. */
+    internal fun mirrorConfig(region: MirrorRegion?): String = region?.servers?.first() ?: REPO_URL
+
+    final override fun configureMirrors(
+        method: InstallationMethod,
+        rootfs: String,
+        mirrorRegion: String?,
+        mirrorProxy: MirrorProxy?,
+        log: (String) -> Unit,
+    ) = AptCommon.configureMirrors(
+        method = method,
+        rootfs = rootfs,
+        repoUrl = mirrorConfig(resolveMirrorRegion(mirrorRegion)),
+        suites = SUITES,
+        components = COMPONENTS,
         signedBy = DEBIAN_ARCHIVE_KEYRING,
         mirrorProxy = mirrorProxy,
         log = log,
@@ -102,6 +130,8 @@ internal sealed class DebianSid(
 
     companion object {
         private const val SUITE = "sid"
+        private val SUITES = listOf(SUITE)
+        private val COMPONENTS = listOf("main")
         private const val REPO_URL = "http://deb.debian.org/debian"
         private const val DEBIAN_ARCHIVE_KEYRING = "/usr/share/keyrings/debian-archive-keyring.pgp"
     }

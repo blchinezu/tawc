@@ -4,5 +4,6 @@
   "category": "browsers",
   "needs": ["extra-fonts"],
   "installed": {"debian": ["/usr/bin/chromium"], "arch": ["/usr/bin/chromium"]},
+  "skip": ["ubuntu"],
   "size": {"debian": 690, "arch": 790}
 }

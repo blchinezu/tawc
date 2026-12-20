@@ -15,7 +15,7 @@
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::ptr;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::{ExternalBuffer, ExternalBufferData, ExternalBufferImportError};
@@ -140,6 +140,10 @@ pub struct WleglBufferData {
     pub width: i32,
     pub height: i32,
     pub has_alpha: bool,
+    /// Shown by an X11 window without an alpha channel (depth 24): its
+    /// alpha bytes are undefined, so it is drawn opaque whatever its
+    /// format says (`mark_x11_opaque`).
+    pub x11_opaque: AtomicBool,
     pub origin: BufferOrigin,
     importer: AhbTextureImporter,
     /// Imported on first render; reused thereafter.
@@ -186,6 +190,7 @@ impl WleglBufferData {
             origin: BufferOrigin::Gfxstream,
             importer,
             texture: Mutex::new(None),
+            x11_opaque: AtomicBool::new(false),
             acquire_fence: Mutex::new(None),
         }
     }
@@ -312,6 +317,28 @@ pub fn block_until_drawn(state: &mut TawcState, surface: &WlSurface) {
 }
 
 /// Look up the WleglBufferData user-data attached to a wl_buffer, if any.
+/// On the wl_surface of an X11 window without an alpha channel.
+pub struct X11NoAlpha;
+
+/// Called on commit, before the renderer takes the buffer: a GPU buffer
+/// attached to an X11 window without alpha is drawn opaque. Apps there
+/// (Chromium and glmark2 on Zink) leave alpha 0 or junk, which TAWC's
+/// background otherwise shows through.
+pub fn mark_x11_opaque(surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
+    use smithay::wayland::compositor::{with_states, BufferAssignment, SurfaceAttributes};
+    with_states(surface, |states| {
+        if states.data_map.get::<X11NoAlpha>().is_none() {
+            return;
+        }
+        let mut attrs = states.cached_state.get::<SurfaceAttributes>();
+        if let Some(BufferAssignment::NewBuffer(buffer)) = &attrs.current().buffer {
+            if let Some(data) = wlegl_buffer_data(buffer) {
+                data.x11_opaque.store(true, Ordering::Relaxed);
+            }
+        }
+    });
+}
+
 pub fn wlegl_buffer_data(buffer: &WlBuffer) -> Option<&WleglBufferData> {
     buffer
         .data::<ExternalBufferData>()
@@ -453,6 +480,7 @@ impl Dispatch<AndroidWlegl, ()> for TawcState {
                     origin: BufferOrigin::Hybris,
                     importer,
                     texture: Mutex::new(None),
+                    x11_opaque: AtomicBool::new(false),
                     acquire_fence: Mutex::new(None),
                 };
                 data_init.init(id, ExternalBufferData::new(data));

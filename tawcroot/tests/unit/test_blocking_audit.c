@@ -29,6 +29,11 @@ static const struct {
 	int count;
 	const char *why;
 } ALLOWED[] = {
+	{ "gamepad.c", "connect", 1, "non-blocking, abstract socket" },
+	{ "gamepad.c", "ppoll", 2, "gamepad broker, STALL_MS timeout; "
+				   "a zero-timeout hangup check" },
+	{ "gamepad.c", "recvfrom", 1, "MSG_DONTWAIT" },
+	{ "gamepad.c", "sendto", 1, "MSG_DONTWAIT" },
 	{ "handler.c", "write", 1, "TAWCROOT_TRACE line to stderr" },
 	/* The broker is its own process, never a handler. */
 	{ "ipc_broker.c", "accept4", 1, "broker" },

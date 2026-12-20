@@ -32,7 +32,7 @@ data class EntryFields(
     val iconFile: String? = null,
     /** Exported before `exec` at launch. */
     val env: Map<String, String>? = null,
-    /** [me.phie.tawc.GraphicsBackend.key]. */
+    /** The Graphics choice ([GraphicsChoice.key]). */
     val graphics: String? = null,
     /** [me.phie.tawc.PointerEmulation.key]. */
     val pointer: String? = null,
@@ -40,6 +40,10 @@ data class EntryFields(
     val fullscreen: String? = null,
     /** The screen stays on while the app's window is visible. */
     val keepScreenOn: Boolean? = null,
+    /** The old "GPU (trial)" checkbox ([GraphicsChoice.of]); no longer written. */
+    val zinkGpu: Boolean? = null,
+    /** The floating keyboard button ([KeyboardButtonMode.key]); unset is automatic. */
+    val keyboardButton: String? = null,
     val hidden: Boolean? = null,
     val extra: Map<String, String> = emptyMap(),
 ) {
@@ -67,6 +71,8 @@ data class EntryFields(
             "pointer" -> copy(pointer = str())
             "fullscreen" -> copy(fullscreen = str())
             "keepScreenOn" -> copy(keepScreenOn = bool())
+            "zinkGpu" -> copy(zinkGpu = bool())
+            "keyboardButton" -> copy(keyboardButton = str())
             "hidden" -> copy(hidden = bool())
             else -> throw IllegalArgumentException("unknown entry field '$field'")
         }
@@ -85,13 +91,15 @@ data class EntryFields(
         pointer?.let { put("pointer", it) }
         fullscreen?.let { put("fullscreen", it) }
         keepScreenOn?.let { put("keepScreenOn", it) }
+        zinkGpu?.let { put("zinkGpu", it) }
+        keyboardButton?.let { put("keyboardButton", it) }
         hidden?.let { put("hidden", it) }
     }
 
     companion object {
         val FIELDS = listOf(
             "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "fullscreen",
-            "keepScreenOn", "hidden",
+            "keepScreenOn", "zinkGpu", "keyboardButton", "hidden",
         )
 
         private fun bad(field: String, value: Any?): Nothing =
@@ -115,6 +123,8 @@ data class EntryFields(
                 pointer = str("pointer"),
                 fullscreen = str("fullscreen"),
                 keepScreenOn = bool("keepScreenOn"),
+                zinkGpu = bool("zinkGpu"),
+                keyboardButton = str("keyboardButton"),
                 hidden = bool("hidden"),
                 extra = buildMap { for (k in o.keys()) if (k !in FIELDS) put(k, jsonText(o.get(k))) },
             )
@@ -178,6 +188,10 @@ data class LauncherEntries(
     fun isHidden(id: String): Boolean = (shortcuts[id] ?: overrides[id])?.hidden == true
 
     fun keepsScreenOn(id: String): Boolean = (shortcuts[id] ?: overrides[id])?.keepScreenOn == true
+
+    /** [id]'s keyboard button setting; null is automatic. */
+    fun keyboardButton(id: String): KeyboardButtonMode? =
+        KeyboardButtonMode.fromKeyOrNull((shortcuts[id] ?: overrides[id])?.keyboardButton)
 
     /** `iconFile` names some entry uses. */
     fun referencedIcons(): Set<String> =

@@ -32,7 +32,7 @@ typedef struct {
 	uint64_t lo, hi;
 } tawcroot_trap_pred;
 
-#define TAWCROOT_TRAP_PREDS 12
+#define TAWCROOT_TRAP_PREDS 16
 
 /* One trapped syscall: TRAP when any predicate holds, or always when
  * there are none. */

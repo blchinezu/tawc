@@ -29,8 +29,12 @@ data class CatalogApp(
     /** Guest paths of desktop files the app's scripts write themselves
      *  (not a package's); uninstalling one of those runs `remove.sh`. */
     val desktop: List<String> = emptyList(),
+    /** Distro keys (`Distro.key`) the family script can't serve, e.g. no such package in Ubuntu. */
+    val skip: Set<String> = emptySet(),
 ) {
-    fun supports(family: String): Boolean = family in scripts && !installed[family].isNullOrEmpty()
+    /** Offered for [family]; with [distroKey], not when that distro is in [skip]. */
+    fun supports(family: String, distroKey: String? = null): Boolean =
+        family in scripts && !installed[family].isNullOrEmpty() && distroKey !in skip
 
     /** Has a `remove.sh` for what it installs outside the package manager. */
     val removable: Boolean get() = "remove" in scripts
@@ -98,6 +102,7 @@ object AppCatalog {
             }.orEmpty(),
             scripts = files.filter { it.endsWith(".sh") }.map { it.removeSuffix(".sh") }.toSet(),
             desktop = o.optJSONArray("desktop")?.strings().orEmpty(),
+            skip = o.optJSONArray("skip")?.strings().orEmpty().toSet(),
         )
     }
 

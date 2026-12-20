@@ -25,6 +25,7 @@
 #include "syscalls_fs.h"
 #include "syscalls_socket.h"
 #include "usercopy.h"
+#include "gamepad.h"
 #include "v4l2_emu.h"
 
 #ifndef TAWCROOT_TEST_TMPDIR
@@ -159,6 +160,7 @@ void th_view_teardown_impl(TestCtx *test_ctx, th_view *v)
 		tawcroot_reserved_fds[i] = TAWCROOT_RESERVED_FD_NONE;
 	tawcroot_n_reserved_fds = 0;
 	tawcroot_n_binds = 0;
+	tawcroot_gamepad_on = 0;
 	tawcroot_rootfs_fd = -1;
 	tawcroot_root_ro = 0;
 	tawcroot_rootfs_host_path[0] = 0;

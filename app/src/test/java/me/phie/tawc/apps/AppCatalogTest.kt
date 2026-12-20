@@ -39,6 +39,16 @@ class AppCatalogTest {
     }
 
     @Test
+    fun skipHidesAnAppOnTheNamedDistroOnly() {
+        val json = """{"name": "Chromium", "installed": {"debian": ["/usr/bin/chromium"]}, "skip": ["ubuntu"]}"""
+        val a = AppCatalog.parse("chromium", json, setOf("app.json", "debian.sh"))!!
+        assertEquals(setOf("ubuntu"), a.skip)
+        assertTrue(a.supports("debian"))
+        assertTrue(a.supports("debian", "debian-sid"))
+        assertFalse(a.supports("debian", "ubuntu"))
+    }
+
+    @Test
     fun parsesOwnDesktopFilesAndRemoveScript() {
         val json = """{"name": "Zen", "desktop": ["/usr/local/share/applications/zen.desktop"]}"""
         val a = AppCatalog.parse("zen", json, setOf("app.json", "debian.sh", "remove.sh"))!!

@@ -24,12 +24,14 @@ internal data class EntryForm(
     val terminal: Boolean = false,
     /** Rows as typed, names trimmed; blank rows dropped. */
     val env: List<Pair<String, String>> = emptyList(),
-    /** Override of the global setting, or null for none. */
-    val graphics: GraphicsBackend? = null,
+    /** The Graphics choice, or null for Default ([GraphicsChoice]). */
+    val graphics: GraphicsChoice? = null,
     val pointer: PointerEmulation? = null,
     /** Null: a normal window. */
     val fullscreen: StartFullscreen? = null,
     val keepScreenOn: Boolean = false,
+    /** Null: automatic. */
+    val keyboardButton: KeyboardButtonMode? = null,
 ) {
     val hasImage: Boolean get() = iconFile != null || pendingIcon != null
 
@@ -53,6 +55,9 @@ internal data class EntryForm(
             pointer = pointer?.key,
             fullscreen = fullscreen?.key,
             keepScreenOn = keepScreenOn.takeIf { it },
+            // The old GPU checkbox lives on in [graphics] ([GraphicsChoice.of]).
+            zinkGpu = null,
+            keyboardButton = keyboardButton?.key,
         )
     }
 
@@ -71,6 +76,9 @@ internal data class EntryForm(
             pointer = pointer?.key,
             fullscreen = fullscreen?.key,
             keepScreenOn = keepScreenOn.takeIf { it },
+            // The old GPU checkbox lives on in [graphics] ([GraphicsChoice.of]).
+            zinkGpu = null,
+            keyboardButton = keyboardButton?.key,
         )
     }
 
@@ -84,35 +92,43 @@ internal data class EntryForm(
     private fun envMap(): Map<String, String>? = env.toMap().takeIf { it.isNotEmpty() }
 
     companion object {
-        /** The form showing a scanned [entry]'s effective values. */
-        fun of(entry: LauncherEntry) = EntryForm(
+        /** The form showing a scanned [entry]'s effective values; [chromium]
+         *  and [settings] read its old GPU checkbox ([GraphicsChoice.of]). */
+        fun of(entry: LauncherEntry, chromium: Boolean = false, settings: GraphicsBackend? = null) = EntryForm(
             exec = entry.exec,
             name = entry.name,
             icon = if (entry.iconFile.isNotEmpty()) "" else entry.icon,
             iconFile = entry.iconFile.ifEmpty { null },
             terminal = entry.terminal,
             env = entry.env.toList(),
-            graphics = GraphicsBackend.fromKeyOrNull(entry.graphics),
+            graphics = GraphicsChoice.of(entry.graphics, entry.zinkGpu, chromium, settings),
             pointer = PointerEmulation.fromKeyOrNull(entry.pointer),
             fullscreen = StartFullscreen.fromKeyOrNull(entry.fullscreen),
             keepScreenOn = entry.keepScreenOn,
+            keyboardButton = KeyboardButtonMode.fromKeyOrNull(entry.keyboardButton),
         )
 
         /** The form for a shortcut's store [fields]. Terminal is
          *  [terminalDefault] when unset: a launch treats that as false,
          *  but a new shortcut starts checked (hand-made entries are
          *  usually CLI programs). */
-        fun of(fields: EntryFields, terminalDefault: Boolean) = EntryForm(
+        fun of(
+            fields: EntryFields,
+            terminalDefault: Boolean,
+            chromium: Boolean = false,
+            settings: GraphicsBackend? = null,
+        ) = EntryForm(
             exec = fields.exec.orEmpty(),
             name = fields.name.orEmpty(),
             icon = if (fields.iconFile != null) "" else fields.icon.orEmpty(),
             iconFile = fields.iconFile,
             terminal = fields.terminal ?: terminalDefault,
             env = fields.env.orEmpty().toList(),
-            graphics = GraphicsBackend.fromKeyOrNull(fields.graphics),
+            graphics = GraphicsChoice.of(fields.graphics, fields.zinkGpu, chromium, settings),
             pointer = PointerEmulation.fromKeyOrNull(fields.pointer),
             fullscreen = StartFullscreen.fromKeyOrNull(fields.fullscreen),
             keepScreenOn = fields.keepScreenOn == true,
+            keyboardButton = KeyboardButtonMode.fromKeyOrNull(fields.keyboardButton),
         )
 
         /** [value] as an override of [packaged]: null when blank or the same. */

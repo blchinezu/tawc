@@ -66,6 +66,9 @@ pub enum TextInputEvent {
     /// delivers a modified key (e.g. Ctrl+C): the modifier must remain
     /// pressed while the main key's press+release is emitted.
     KeyState { keycode: u32, pressed: bool },
+    /// An IBus client's call, from the app's IBus service
+    /// ([`IbusEvent`], notes/text-input.md "IBus").
+    Ibus(IbusEvent),
 }
 
 /// Global sender for text input events from JNI. Replaced on compositor restart.
@@ -154,6 +157,156 @@ fn push_input_type_to_android(activity_id: &str, input_type: i32, ime_flags: i32
 /// Marker data stored on the ZwpTextInputV3 wayland-server resource.
 pub struct TextInputData;
 
+/// An IBus input context the app serves on a distro's session bus
+/// (`IbusPortal.kt`, notes/text-input.md "IBus"): `bus` names that bus,
+/// `ctx` the context on it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct IbusId {
+    pub bus: i32,
+    pub ctx: i32,
+}
+
+/// An IBus client's call, as the app hands it over. IBus has no commit
+/// request: each call takes effect at once.
+pub enum IbusEvent {
+    Created { id: IbusId, pid: u32 },
+    Destroyed { id: IbusId },
+    /// The bus closed: all its contexts are gone.
+    BusGone { bus: i32 },
+    Focus { id: IbusId, focused: bool },
+    /// The client dropped its composition (a click, a changed field).
+    Reset { id: IbusId },
+    Capabilities { id: IbusId, caps: u32 },
+    /// GTK's purpose and hint numbers, which IBus uses.
+    ContentType { id: IbusId, purpose: u32, hints: u32 },
+}
+
+/// `IBUS_CAP_PREEDIT_TEXT`: the client shows the preedit itself.
+const IBUS_CAP_PREEDIT_TEXT: u32 = 1 << 0;
+/// `IBUS_CAP_FOCUS`.
+const IBUS_CAP_FOCUS: u32 = 1 << 3;
+
+/// A text input: a Wayland `zwp_text_input_v3`, or an IBus input context
+/// of the process `pid`. Both take the same state and Android side; only
+/// what goes back to the client differs.
+#[derive(Clone)]
+enum Instance {
+    Wayland(ZwpTextInputV3),
+    Ibus { id: IbusId, pid: u32 },
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum InstanceId {
+    Wayland(ObjectId),
+    Ibus(IbusId),
+}
+
+/// What text-input focus names: a surface, whose client's Wayland text
+/// inputs take input, or the IBus contexts of the process `pid` while its
+/// `window` has keyboard focus (x11_text_input.rs `target_for`).
+#[derive(Clone, PartialEq, Debug)]
+pub enum Target {
+    Surface(WlSurface),
+    Ibus { pid: u32, window: WlSurface },
+}
+
+impl Instance {
+    fn id(&self) -> InstanceId {
+        match self {
+            Instance::Wayland(ti) => InstanceId::Wayland(ti.id()),
+            Instance::Ibus { id, .. } => InstanceId::Ibus(*id),
+        }
+    }
+
+    /// The text-input version; IBus says nothing about taps, like version 1.
+    fn version(&self) -> u32 {
+        match self {
+            Instance::Wayland(ti) => ti.version(),
+            Instance::Ibus { .. } => 1,
+        }
+    }
+
+    fn is_alive(&self) -> bool {
+        match self {
+            Instance::Wayland(ti) => ti.is_alive(),
+            Instance::Ibus { .. } => true,
+        }
+    }
+
+    /// Whether this instance takes input while `target` has text-input focus.
+    fn serves(&self, target: &Target) -> bool {
+        match (self, target) {
+            (Instance::Wayland(ti), Target::Surface(s)) => ti.id().same_client_as(&s.id()),
+            (Instance::Ibus { pid, .. }, Target::Ibus { pid: p, .. }) => pid == p,
+            _ => false,
+        }
+    }
+
+    fn enter(&self, target: &Target) {
+        if let (Instance::Wayland(ti), Target::Surface(s)) = (self, target) {
+            ti.enter(s);
+        }
+    }
+
+    fn leave(&self, target: &Target) {
+        if let (Instance::Wayland(ti), Target::Surface(s)) = (self, target) {
+            ti.leave(s);
+        }
+    }
+
+    /// `cursor_begin`/`cursor_end` are byte offsets in `text`. An IBus
+    /// client that doesn't show preedit (`shows`) gets the text when it
+    /// is committed.
+    fn preedit_string(&self, text: Option<String>, cursor_begin: i32, cursor_end: i32, shows: bool) {
+        match self {
+            Instance::Wayland(ti) => ti.preedit_string(text, cursor_begin, cursor_end),
+            Instance::Ibus { id, .. } => {
+                if shows {
+                    let text = text.unwrap_or_default();
+                    let cursor = text
+                        .get(..cursor_begin.max(0) as usize)
+                        .map_or(0, |t| t.chars().count()) as i32;
+                    crate::ibus_signal_from_native(IBUS_PREEDIT, *id, &text, cursor, !text.is_empty() as i32);
+                }
+            }
+        }
+    }
+
+    fn commit_string(&self, text: Option<String>) {
+        match self {
+            Instance::Wayland(ti) => ti.commit_string(text),
+            Instance::Ibus { id, .. } => {
+                if let Some(text) = text.filter(|t| !t.is_empty()) {
+                    crate::ibus_signal_from_native(IBUS_COMMIT, *id, &text, 0, 0);
+                }
+            }
+        }
+    }
+
+    /// `before`/`after` are bytes; IBus contexts report no surrounding
+    /// text, so they only come from an IME replacing text it typed: ASCII
+    /// counts, which are characters too.
+    fn delete_surrounding_text(&self, before: u32, after: u32) {
+        match self {
+            Instance::Wayland(ti) => ti.delete_surrounding_text(before, after),
+            Instance::Ibus { id, .. } => {
+                crate::ibus_signal_from_native(IBUS_DELETE, *id, "", -(before as i32), (before + after) as i32);
+            }
+        }
+    }
+
+    fn done(&self, serial: u32) {
+        if let Instance::Wayland(ti) = self {
+            ti.done(serial);
+        }
+    }
+}
+
+/// Kinds of [`crate::ibus_signal_from_native`] (`NativeBridge.onIbusSignal`).
+const IBUS_COMMIT: i32 = 0;
+const IBUS_PREEDIT: i32 = 1;
+const IBUS_DELETE: i32 = 2;
+
 /// Surrounding text reported by a Wayland client via set_surrounding_text.
 /// All offsets are UTF-8 byte positions within `text`.
 ///
@@ -221,16 +374,40 @@ struct InstanceState {
     /// Last preedit text we sent to this client. Needed so finishComposingText
     /// can commit the composing text rather than discarding it.
     current_preedit: Option<String>,
+
+    /// An IBus context's capabilities (`SetCapabilities`); None for a
+    /// Wayland text input.
+    ibus_caps: Option<u32>,
+    /// An IBus context's content type as text-input v3 (hint, purpose):
+    /// set once by the client, applied on every commit.
+    ibus_content: (u32, u32),
+}
+
+impl InstanceState {
+    /// The client draws the preedit itself.
+    fn shows_preedit(&self) -> bool {
+        self.ibus_caps.is_none_or(|caps| caps & IBUS_CAP_PREEDIT_TEXT != 0)
+    }
 }
 
 /// Global text input state, stored in TawcState.
 pub struct TextInputState {
     /// All active text input instances.
-    instances: Vec<ZwpTextInputV3>,
-    /// Per-instance mutable state, keyed by resource ObjectId.
-    instance_state: HashMap<ObjectId, InstanceState>,
-    /// The surface that currently has text input focus.
+    instances: Vec<Instance>,
+    /// Per-instance mutable state.
+    instance_state: HashMap<InstanceId, InstanceState>,
+    /// The surface that has keyboard focus; its host is the Activity the
+    /// keyboard shows on.
     pub focused_surface: Option<WlSurface>,
+    /// When `focused_surface` got keyboard focus.
+    pub focus_since: Option<std::time::Instant>,
+    /// What each Activity was last told about the keyboard button
+    /// (x11_text_input.rs `refresh`).
+    pub keyboard_button: HashMap<ActivityId, bool>,
+    /// What text-input focus names: `focused_surface`, for an X11 window
+    /// the stand-in of its program's input-method module, or the IBus
+    /// contexts of its process (x11_text_input.rs `target_for`).
+    target: Option<Target>,
     /// Activity whose Android keyboard is currently requested visible, and
     /// when it may come up. Tracked by target rather than a boolean so focus
     /// retargets from one Android task to another still produce a
@@ -248,6 +425,9 @@ impl TextInputState {
             instances: Vec::new(),
             instance_state: HashMap::new(),
             focused_surface: None,
+            focus_since: None,
+            keyboard_button: HashMap::new(),
+            target: None,
             keyboard_target: None,
             last_pushed_input_type: None,
         }
@@ -255,17 +435,26 @@ impl TextInputState {
 
     // --- Instance management ---
 
-    pub fn add_instance(&mut self, ti: ZwpTextInputV3) {
-        if let Some(ref surface) = self.focused_surface {
-            if ti.id().same_client_as(&surface.id()) {
-                ti.enter(surface);
+    pub fn target(&self) -> Option<&Target> {
+        self.target.as_ref()
+    }
+
+    fn add_instance(&mut self, ti: Instance) {
+        if let Some(target) = &self.target {
+            if ti.serves(target) {
+                ti.enter(target);
             }
         }
-        self.instance_state.insert(ti.id(), InstanceState::default());
+        let mut state = InstanceState::default();
+        if let Instance::Ibus { .. } = ti {
+            // Until the client says otherwise.
+            state.ibus_caps = Some(IBUS_CAP_PREEDIT_TEXT | IBUS_CAP_FOCUS);
+        }
+        self.instance_state.insert(ti.id(), state);
         self.instances.push(ti);
     }
 
-    pub fn remove_instance(&mut self, id: &ObjectId, focused_activity_id: Option<&ActivityId>) {
+    fn remove_instance(&mut self, id: &InstanceId, focused_activity_id: Option<&ActivityId>) {
         self.instances.retain(|ti| ti.id() != *id);
         self.instance_state.remove(id);
         self.sync_keyboard_target(focused_activity_id);
@@ -273,19 +462,19 @@ impl TextInputState {
 
     // --- Client request handlers (called from protocol dispatch) ---
 
-    pub fn set_pending_enable(&mut self, id: &ObjectId) {
+    pub fn set_pending_enable(&mut self, id: &InstanceId) {
         if let Some(state) = self.instance_state.get_mut(id) {
             state.pending_enable = true;
         }
     }
 
-    pub fn set_pending_disable(&mut self, id: &ObjectId) {
+    pub fn set_pending_disable(&mut self, id: &InstanceId) {
         if let Some(state) = self.instance_state.get_mut(id) {
             state.pending_disable = true;
         }
     }
 
-    pub fn set_pending_surrounding(&mut self, id: &ObjectId, text: String, cursor: i32, anchor: i32) {
+    pub fn set_pending_surrounding(&mut self, id: &InstanceId, text: String, cursor: i32, anchor: i32) {
         if let Some(state) = self.instance_state.get_mut(id) {
             state.pending_surrounding = Some(SurroundingText {
                 text,
@@ -295,14 +484,14 @@ impl TextInputState {
         }
     }
 
-    pub fn set_pending_content_type(&mut self, id: &ObjectId, hint: u32, purpose: u32) {
+    pub fn set_pending_content_type(&mut self, id: &InstanceId, hint: u32, purpose: u32) {
         if let Some(state) = self.instance_state.get_mut(id) {
             state.pending_content_hint = hint;
             state.pending_content_purpose = purpose;
         }
     }
 
-    pub fn set_pending_change_cause(&mut self, id: &ObjectId, cause: u32) {
+    pub fn set_pending_change_cause(&mut self, id: &InstanceId, cause: u32) {
         if let Some(state) = self.instance_state.get_mut(id) {
             // Protocol enum: 0 = input_method, 1 = other
             state.pending_change_cause = if cause == 1 {
@@ -313,7 +502,7 @@ impl TextInputState {
         }
     }
 
-    pub fn set_pending_caret(&mut self, id: &ObjectId, rect: CaretRect) {
+    pub fn set_pending_caret(&mut self, id: &InstanceId, rect: CaretRect) {
         if let Some(state) = self.instance_state.get_mut(id) {
             state.pending_caret = Some(rect);
         }
@@ -321,7 +510,7 @@ impl TextInputState {
 
     /// The client asks for the keyboard (`show_input_panel`, not
     /// double-buffered): the user tapped a text field or opened a search.
-    pub fn show_input_panel(&mut self, id: &ObjectId, focused_activity_id: Option<&ActivityId>) {
+    pub fn show_input_panel(&mut self, id: &InstanceId, focused_activity_id: Option<&ActivityId>) {
         if let Some(state) = self.instance_state.get_mut(id) {
             state.asks = true;
             state.moment = Some(KeyboardRaise::Asked);
@@ -330,15 +519,15 @@ impl TextInputState {
     }
 
     /// Process a commit from the client. Atomically applies all pending state.
-    pub fn commit(&mut self, id: &ObjectId, focused_activity_id: Option<&ActivityId>) {
+    pub fn commit(&mut self, id: &InstanceId, focused_activity_id: Option<&ActivityId>) {
         // Look up the resource up-front so we can emit events outside the
         // mutable borrow on `instance_state` below. Cloning a resource is
         // cheap (refcounted handle).
         let ti = self.instances.iter().find(|t| t.id() == *id).cloned();
         let is_focused_instance = ti
             .as_ref()
-            .zip(self.focused_surface.as_ref())
-            .is_some_and(|(ti, surface)| ti.id().same_client_as(&surface.id()));
+            .zip(self.target.as_ref())
+            .is_some_and(|(ti, target)| ti.serves(target));
 
         let version2 = ti.as_ref().is_some_and(|ti| ti.version() >= 2);
 
@@ -427,6 +616,7 @@ impl TextInputState {
         state.pending_content_purpose = 0;
         let enabled_now = state.enabled;
         let commit_count = state.commit_count;
+        let shows_preedit = state.shows_preedit();
 
         // End of borrow on `state`; do JNI calls outside the &mut.
         if enabled_now && is_focused_instance {
@@ -467,7 +657,7 @@ impl TextInputState {
         // state change.
         if clear_client_preedit {
             if let Some(ti) = ti {
-                ti.preedit_string(None, 0, 0);
+                ti.preedit_string(None, 0, 0, shows_preedit);
                 ti.done(commit_count);
             }
         }
@@ -484,12 +674,11 @@ impl TextInputState {
         let Some(activity_id) = focused_activity_id else {
             return;
         };
-        let focused_client = match &self.focused_surface {
-            Some(s) => s.id(),
-            None => return,
+        let Some(target) = &self.target else {
+            return;
         };
         let resolved = self.instances.iter().find_map(|ti| {
-            if !ti.id().same_client_as(&focused_client) {
+            if !ti.serves(target) {
                 return None;
             }
             let inst = self.instance_state.get(&ti.id())?;
@@ -508,10 +697,10 @@ impl TextInputState {
     }
 
     /// The focused client's enabled text input, if it wants a keyboard.
-    fn focused_enabled_instance(&self) -> Option<&ZwpTextInputV3> {
-        let focused_client = self.focused_surface.as_ref()?.id();
+    fn focused_enabled_instance(&self) -> Option<&Instance> {
+        let target = self.target.as_ref()?;
         self.instances.iter().find(|ti| {
-            ti.id().same_client_as(&focused_client)
+            ti.serves(target)
                 && self.instance_state.get(&ti.id()).is_some_and(|inst| {
                     inst.enabled
                         && inst.content_hint & wayland_content::HINT_ON_SCREEN_INPUT_PROVIDED == 0
@@ -524,7 +713,7 @@ impl TextInputState {
     /// client can, and GTK 4 depends on it: an app with type-to-search
     /// enables text input for its whole window, with an empty caret
     /// rectangle until the search field was used and a stale one after.
-    fn keyboard_raise(&self, ti: &ZwpTextInputV3) -> KeyboardRaise {
+    fn keyboard_raise(&self, ti: &Instance) -> KeyboardRaise {
         if ti.version() < 2 {
             return KeyboardRaise::Tap;
         }
@@ -567,11 +756,11 @@ impl TextInputState {
 
     // --- Focus management ---
 
-    fn enter(&mut self, surface: &WlSurface) {
-        self.focused_surface = Some(surface.clone());
+    fn enter(&mut self, target: &Target) {
+        self.target = Some(target.clone());
         for ti in &self.instances {
-            if ti.id().same_client_as(&surface.id()) {
-                ti.enter(surface);
+            if ti.serves(target) {
+                ti.enter(target);
             }
         }
         // No content-type push here: the protocol requires the client to
@@ -580,9 +769,9 @@ impl TextInputState {
         // on the freshly-enabled instance does the push.
     }
 
-    fn leave(&mut self, surface: &WlSurface) {
+    fn leave(&mut self, target: &Target) {
         for ti in &self.instances {
-            if !ti.id().same_client_as(&surface.id()) {
+            if !ti.serves(target) {
                 continue;
             }
             // Spec: leave invalidates per-instance state. Mirror that
@@ -592,7 +781,7 @@ impl TextInputState {
             // `done(serial)` source, not per-cycle state.
             if let Some(inst) = self.instance_state.get_mut(&ti.id()) {
                 if inst.current_preedit.take().is_some() {
-                    ti.preedit_string(None, 0, 0);
+                    ti.preedit_string(None, 0, 0, inst.shows_preedit());
                     ti.done(inst.commit_count);
                 }
                 inst.enabled = false;
@@ -609,23 +798,39 @@ impl TextInputState {
                 inst.caret = false;
                 inst.moment = None;
             }
-            ti.leave(surface);
+            ti.leave(target);
         }
-        if self.focused_surface.as_ref() == Some(surface) {
-            self.focused_surface = None;
+        if self.target.as_ref() == Some(target) {
+            self.target = None;
         }
     }
 
-    pub fn update_focus(&mut self, new_focus: Option<&WlSurface>, focused_activity_id: Option<&ActivityId>) {
-        if self.focused_surface.as_ref() == new_focus {
-            self.sync_keyboard_target(focused_activity_id);
-            return;
+    /// Keyboard focus moved to `new_focus`, and text-input focus to
+    /// `new_target` (the same surface, an X11 window's stand-in, or its
+    /// process's IBus contexts). Two X11 windows of one program share the
+    /// stand-in, so moving between them leaves the module's text input
+    /// alone: GTK focus inside the program says which field takes input.
+    /// IBus targets name the window too, so moving to another window of
+    /// the process drops IBus focus until the client sends `FocusIn` for
+    /// it: Qt sends no `FocusOut` when focus moves to a widget without
+    /// text input.
+    pub fn update_focus(
+        &mut self,
+        new_focus: Option<&WlSurface>,
+        new_target: Option<&Target>,
+        focused_activity_id: Option<&ActivityId>,
+    ) {
+        if self.focused_surface.as_ref() != new_focus {
+            self.focus_since = new_focus.map(|_| std::time::Instant::now());
         }
-        if let Some(old) = self.focused_surface.clone() {
-            self.leave(&old);
-        }
-        if let Some(new) = new_focus {
-            self.enter(new);
+        self.focused_surface = new_focus.cloned();
+        if self.target.as_ref() != new_target {
+            if let Some(old) = self.target.clone() {
+                self.leave(&old);
+            }
+            if let Some(new) = new_target {
+                self.enter(new);
+            }
         }
         self.sync_keyboard_target(focused_activity_id);
     }
@@ -635,13 +840,13 @@ impl TextInputState {
     /// Handle an incoming text input event from Android and send protocol
     /// events to the focused Wayland client.
     pub fn handle_android_event(&mut self, event: TextInputEvent) {
-        let surface = match &self.focused_surface {
-            Some(s) => s,
+        let target = match &self.target {
+            Some(t) => t,
             None => return,
         };
 
         for ti in &self.instances {
-            if !ti.id().same_client_as(&surface.id()) {
+            if !ti.serves(target) {
                 continue;
             }
 
@@ -683,7 +888,7 @@ impl TextInputState {
                     // inserted (step 3). Sending preedit_string(None) is
                     // explicit and idempotent — clients that miss the
                     // automatic step-1 still get the right outcome.
-                    ti.preedit_string(None, 0, 0);
+                    ti.preedit_string(None, 0, 0, inst.shows_preedit() && inst.current_preedit.is_some());
                     ti.commit_string(Some(text.clone()));
                     inst.current_preedit = None;
                 }
@@ -702,12 +907,12 @@ impl TextInputState {
                     if text.is_empty() {
                         // Empty composing text means "clear preedit" in the
                         // Android model. Map it to preedit_string(None).
-                        ti.preedit_string(None, 0, 0);
+                        ti.preedit_string(None, 0, 0, inst.shows_preedit());
                         inst.current_preedit = None;
                     } else {
                         // Caret at end of preedit (cursor_begin == cursor_end == byte_len).
                         let len = text.len() as i32;
-                        ti.preedit_string(Some(text.clone()), len, len);
+                        ti.preedit_string(Some(text.clone()), len, len, inst.shows_preedit());
                         inst.current_preedit = Some(text.clone());
                     }
                 }
@@ -725,13 +930,21 @@ impl TextInputState {
                     let Some(preedit) = inst.current_preedit.take() else {
                         continue;
                     };
+                    // IBus takes the preedit away before the commit, as an
+                    // engine does; a client that doesn't show preedit gets
+                    // the word only now.
+                    if let Instance::Ibus { .. } = ti {
+                        ti.preedit_string(None, 0, 0, inst.shows_preedit());
+                    }
                     if !preedit.is_empty() {
                         ti.commit_string(Some(preedit));
                     }
-                    ti.preedit_string(None, 0, 0);
+                    if let Instance::Wayland(_) = ti {
+                        ti.preedit_string(None, 0, 0, true);
+                    }
                 }
-                TextInputEvent::KeyPress { .. } | TextInputEvent::KeyState { .. } => {
-                    unreachable!("keyboard events handled in event_loop.rs")
+                TextInputEvent::KeyPress { .. } | TextInputEvent::KeyState { .. } | TextInputEvent::Ibus(_) => {
+                    unreachable!("keyboard and IBus events handled in event_loop.rs")
                 }
             }
 
@@ -754,6 +967,155 @@ impl TextInputState {
         self.instances.retain(|ti| ti.is_alive());
         self.sync_keyboard_target(focused_activity_id);
     }
+
+    // --- Wayland and IBus clients ---
+
+    pub fn add_wayland_instance(&mut self, ti: ZwpTextInputV3) {
+        self.add_instance(Instance::Wayland(ti));
+    }
+
+    pub fn remove_wayland_instance(&mut self, id: ObjectId, focused_activity_id: Option<&ActivityId>) {
+        self.remove_instance(&InstanceId::Wayland(id), focused_activity_id);
+    }
+
+    /// The process `pid` talks to us through IBus.
+    pub fn has_ibus(&self, pid: u32) -> bool {
+        self.instances.iter().any(|ti| matches!(ti, Instance::Ibus { pid: p, .. } if *p == pid))
+    }
+
+    /// `surface`'s client has a Wayland text input.
+    pub fn has_wayland_instance(&self, surface: &WlSurface) -> bool {
+        let target = Target::Surface(surface.clone());
+        self.instances.iter().any(|ti| matches!(ti, Instance::Wayland(_)) && ti.serves(&target))
+    }
+
+    /// An IBus client's call. Each call is a commit of its own, with the
+    /// content type the client set last.
+    pub fn ibus_event(&mut self, event: IbusEvent, focused_activity_id: Option<&ActivityId>) {
+        match event {
+            IbusEvent::Created { id, pid } => self.add_instance(Instance::Ibus { id, pid }),
+            IbusEvent::Destroyed { id } => self.remove_instance(&InstanceId::Ibus(id), focused_activity_id),
+            IbusEvent::BusGone { bus } => {
+                let gone: Vec<_> = self
+                    .instances
+                    .iter()
+                    .filter_map(|ti| match ti {
+                        Instance::Ibus { id, .. } if id.bus == bus => Some(ti.id()),
+                        _ => None,
+                    })
+                    .collect();
+                for id in gone {
+                    self.remove_instance(&id, focused_activity_id);
+                }
+            }
+            IbusEvent::Focus { id, focused } => {
+                let key = InstanceId::Ibus(id);
+                if focused {
+                    // One context of a process has focus at a time, as in IBus.
+                    let pid = self.instances.iter().find_map(|ti| match ti {
+                        Instance::Ibus { id: i, pid } if *i == id => Some(*pid),
+                        _ => None,
+                    });
+                    let others: Vec<_> = self
+                        .instances
+                        .iter()
+                        .filter(|ti| matches!(ti, Instance::Ibus { id: i, pid: p } if *i != id && Some(*p) == pid))
+                        .map(|ti| ti.id())
+                        .filter(|k| self.instance_state.get(k).is_some_and(|s| s.enabled))
+                        .collect();
+                    for other in others {
+                        self.set_pending_disable(&other);
+                        self.ibus_commit(&other, focused_activity_id);
+                    }
+                    // FocusIn again in a focused context is a new field:
+                    // enable resets the state, as for a Wayland client.
+                    self.set_pending_enable(&key);
+                } else {
+                    self.set_pending_disable(&key);
+                }
+                self.ibus_commit(&key, focused_activity_id);
+            }
+            IbusEvent::Reset { id } => {
+                // Like the user moving the caret: ends Android's
+                // composition. IBus contexts report no surrounding text, so
+                // the editor mirror is empty.
+                let key = InstanceId::Ibus(id);
+                if self.instance_state.get(&key).is_some_and(|s| s.enabled) {
+                    self.set_pending_surrounding(&key, String::new(), 0, 0);
+                    self.set_pending_change_cause(&key, 1);
+                    self.ibus_commit(&key, focused_activity_id);
+                }
+            }
+            IbusEvent::Capabilities { id, caps } => {
+                if let Some(state) = self.instance_state.get_mut(&InstanceId::Ibus(id)) {
+                    state.ibus_caps = Some(caps);
+                }
+            }
+            IbusEvent::ContentType { id, purpose, hints } => {
+                let key = InstanceId::Ibus(id);
+                let Some(state) = self.instance_state.get_mut(&key) else {
+                    return;
+                };
+                state.ibus_content = ibus_content_to_wayland(purpose, hints);
+                if state.enabled {
+                    self.ibus_commit(&key, focused_activity_id);
+                }
+            }
+        }
+    }
+
+    fn ibus_commit(&mut self, key: &InstanceId, focused_activity_id: Option<&ActivityId>) {
+        if let Some(state) = self.instance_state.get_mut(key) {
+            (state.pending_content_hint, state.pending_content_purpose) = state.ibus_content;
+        }
+        self.commit(key, focused_activity_id);
+    }
+}
+
+/// IBus's content type (GTK's `GtkInputPurpose` and `GtkInputHints`
+/// numbers) as text-input v3 `(hint, purpose)`, as GTK's own Wayland
+/// module translates them.
+fn ibus_content_to_wayland(purpose: u32, hints: u32) -> (u32, u32) {
+    use wayland_content::*;
+    // GTK: SPELLCHECK 1, NO_SPELLCHECK 2, WORD_COMPLETION 4, LOWERCASE 8,
+    // UPPERCASE_CHARS 16, UPPERCASE_WORDS 32, UPPERCASE_SENTENCES 64,
+    // INHIBIT_OSK 128, ..., PRIVATE 2048.
+    let mut hint = 0;
+    if hints & 1 != 0 {
+        hint |= HINT_SPELLCHECK;
+    }
+    if hints & 4 != 0 {
+        hint |= HINT_COMPLETION;
+    }
+    if hints & 8 != 0 {
+        hint |= HINT_LOWERCASE;
+    }
+    if hints & 16 != 0 {
+        hint |= HINT_UPPERCASE;
+    }
+    if hints & 32 != 0 {
+        hint |= HINT_TITLECASE;
+    }
+    if hints & 64 != 0 {
+        hint |= HINT_AUTO_CAPITALIZATION;
+    }
+    if hints & 128 != 0 {
+        hint |= HINT_ON_SCREEN_INPUT_PROVIDED;
+    }
+    if hints & 2048 != 0 {
+        hint |= HINT_SENSITIVE_DATA;
+    }
+    // GTK's purposes match text-input v3's up to PIN (9); its TERMINAL
+    // (10) is v3's 13.
+    let purpose = match purpose {
+        0..=9 => purpose,
+        10 => P_TERMINAL,
+        _ => 0,
+    };
+    if purpose == P_PASSWORD || purpose == P_PIN {
+        hint |= HINT_HIDDEN_TEXT | HINT_SENSITIVE_DATA;
+    }
+    (hint, purpose)
 }
 
 // ---------------------------------------------------------------------------
@@ -875,6 +1237,7 @@ mod wayland_content {
     pub const HINT_COMPLETION: u32          = 0x001;
     pub const HINT_SPELLCHECK: u32          = 0x002;
     pub const HINT_AUTO_CAPITALIZATION: u32 = 0x004;
+    pub const HINT_LOWERCASE: u32           = 0x008;
     pub const HINT_UPPERCASE: u32           = 0x010;
     pub const HINT_TITLECASE: u32           = 0x020;
     pub const HINT_HIDDEN_TEXT: u32         = 0x040;
@@ -998,7 +1361,7 @@ impl Dispatch<ZwpTextInputManagerV3, ()> for TawcState {
         match request {
             zwp_text_input_manager_v3::Request::GetTextInput { id, seat: _ } => {
                 let ti = data_init.init(id, TextInputData);
-                state.text_input_state.add_instance(ti);
+                state.text_input_state.add_wayland_instance(ti);
             }
             zwp_text_input_manager_v3::Request::Destroy => {}
         }
@@ -1019,7 +1382,7 @@ impl Dispatch<ZwpTextInputV3, TextInputData> for TawcState {
         _dhandle: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
-        let id = resource.id();
+        let id = InstanceId::Wayland(resource.id());
         match request {
             zwp_text_input_v3::Request::Enable => {
                 state.text_input_state.set_pending_enable(&id);
@@ -1064,7 +1427,7 @@ impl Dispatch<ZwpTextInputV3, TextInputData> for TawcState {
                     .focused_surface
                     .as_ref()
                     .and_then(|surface| state.desktop.host_for_surface(surface));
-                state.text_input_state.remove_instance(&id, focused_activity_id.as_ref());
+                state.text_input_state.remove_wayland_instance(resource.id(), focused_activity_id.as_ref());
             }
             _ => {}
         }

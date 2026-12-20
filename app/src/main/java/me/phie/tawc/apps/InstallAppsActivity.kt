@@ -41,6 +41,7 @@ class InstallAppsActivity : AppCompatActivity() {
 
     private lateinit var installId: String
     private lateinit var family: String
+    private lateinit var distroKey: String
     private lateinit var list: LinearLayout
     private lateinit var installButton: MaterialButton
 
@@ -64,6 +65,7 @@ class InstallAppsActivity : AppCompatActivity() {
         }
         installId = inst.id
         family = fam
+        distroKey = inst.distro
         savedInstanceState?.getStringArrayList(STATE_SELECTED)?.let { selected += it }
 
         val scaffold = buildChildScreen(getString(R.string.install_apps_title))
@@ -100,7 +102,7 @@ class InstallAppsActivity : AppCompatActivity() {
             val rootfs = InstallationStore(this@InstallAppsActivity).rootfsDir(installId)
             val offered = withContext(Dispatchers.IO) {
                 AppCatalog.load(this@InstallAppsActivity)
-                    .filter { it.supports(family) && !it.isInstalledIn(rootfs, family) }
+                    .filter { it.supports(family, distroKey) && !it.isInstalledIn(rootfs, family) }
             }
             apps = offered
             selected.retainAll(offered.map { it.id }.toSet())

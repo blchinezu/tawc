@@ -8,6 +8,8 @@ import me.phie.tawc.install.MirrorProxy
 import me.phie.tawc.install.distro.BootstrapFlavor
 import me.phie.tawc.install.distro.Distro
 import me.phie.tawc.install.distro.DistroBootstrap
+import me.phie.tawc.install.distro.MirrorRegion
+import me.phie.tawc.install.distro.MirrorRegions
 import me.phie.tawc.install.distro.TarballBootstrap
 
 /**
@@ -64,6 +66,22 @@ internal sealed class VoidLinux(
         mirrorProxy: MirrorProxy?,
         log: (String) -> Unit,
     ) = VoidCommon.configure(method, rootfs, linuxArch, mirrorProxy, log)
+
+    final override val mirrorRegions: List<MirrorRegion> = MirrorRegions.voidLinux
+
+    final override val mirrorConfigFile: String = VoidCommon.REPOSITORY_CONF
+
+    /** xbps repository URLs for [region]; null is the default Fastly CDN. */
+    internal fun mirrorConfig(region: MirrorRegion?): List<String> =
+        (region?.servers ?: listOf(VoidCommon.DEFAULT_MIRROR_BASE)).map { VoidCommon.repositoryUrl(it, linuxArch) }
+
+    final override fun configureMirrors(
+        method: InstallationMethod,
+        rootfs: String,
+        mirrorRegion: String?,
+        mirrorProxy: MirrorProxy?,
+        log: (String) -> Unit,
+    ) = VoidCommon.configureMirrors(method, rootfs, mirrorConfig(resolveMirrorRegion(mirrorRegion)), mirrorProxy, log)
 
     final override fun initPackageManager(method: InstallationMethod, rootfs: String, log: (String) -> Unit) =
         VoidCommon.initPackageManager(method, rootfs, log)

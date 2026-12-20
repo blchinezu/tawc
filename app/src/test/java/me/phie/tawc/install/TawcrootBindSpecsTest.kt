@@ -5,9 +5,10 @@ import org.junit.Test
 
 /**
  * RO/RW split of [TawcrootMethod.bindSpecs]: the system-partition
- * (libhybris dlopen) binds, the app-shipped asset dirs, and read-only
- * external binds emit tawcroot's 3-field `:ro` form; every other
- * built-in and writable external binds keep the 2-field RW form.
+ * (libhybris dlopen) binds, the app-shipped asset dirs, the game
+ * controller dir and read-only external binds emit tawcroot's 3-field
+ * `:ro` form; every other built-in and writable external binds keep
+ * the 2-field RW form.
  * Exact-list assertions also pin bind order (asset dirs grouped with
  * the other RO dlopen sources, all built-ins before external so user
  * binds can't shadow the system/share/asset set).
@@ -15,6 +16,7 @@ import org.junit.Test
 class TawcrootBindSpecsTest {
     private val files = "/data/data/me.phie.tawc/files"
     private val share = "$files/share"
+    private val input = "/data/data/me.phie.tawc/input"
     private val hybrisDirs =
         listOf("/apex", "/vendor", "/system", "/system_ext")
     private val assetBinds = listOf(
@@ -27,6 +29,7 @@ class TawcrootBindSpecsTest {
     fun systemBindsRoOthersRw() {
         val args = TawcrootMethod.bindSpecs(
             tawcShare = share,
+            gamepadDir = input,
             libhybrisDirs = hybrisDirs,
             assetBinds = assetBinds,
             externalBinds = listOf(
@@ -38,6 +41,7 @@ class TawcrootBindSpecsTest {
         assertEquals(
             listOf(
                 "/dev:/dev",
+                "$input:/dev/input:ro",
                 "/proc:/proc",
                 "/sys:/sys",
                 "/apex:/apex:ro",
@@ -63,11 +67,12 @@ class TawcrootBindSpecsTest {
      *  `exit(93)`s on a bind src that doesn't exist. */
     @Test
     fun noAssetsAndNoAndoOmitsThoseBinds() {
-        val args = TawcrootMethod.bindSpecs(share, hybrisDirs, emptyList(), emptyList(), null)
+        val args = TawcrootMethod.bindSpecs(share, input, hybrisDirs, emptyList(), emptyList(), null)
             .map { it.arg() }
         assertEquals(
             listOf(
                 "/dev:/dev",
+                "$input:/dev/input:ro",
                 "/proc:/proc",
                 "/sys:/sys",
                 "/apex:/apex:ro",

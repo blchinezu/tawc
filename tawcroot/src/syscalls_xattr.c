@@ -34,14 +34,33 @@ static int xattr_writes(long nr)
 	       nr == TAWC_SYS_removexattr || nr == TAWC_SYS_lremovexattr;
 }
 
+/* Under the rootfs the root's kernel-canonical host path reaches the
+ * same inode with plain dcache lookups; /proc/self/fd/<fd>/... costs a
+ * procfs walk and a magic-link jump per call (ls -l makes one per
+ * file). Binds, the store and the root itself keep the /proc form. */
 static long xattr_at(const tawcroot_syscall_args *args,
 		     struct tawcroot_path_scratch *scratch, int fd,
 		     const char *suffix)
 {
-	long e = tawcroot_fs_proc_path(scratch, fd, suffix);
-	if (e) return e;
-	return TAWC_RAW(args->nr, (long)scratch->buf[2], args->b, args->c,
-			args->d, args->e, 0);
+	char *p = scratch->buf[2];
+	long e = -1;
+	if (suffix[0] && !(suffix[0] == '.' && !suffix[1]) &&
+	    fd == tawcroot_view_rootfs_fd()) {
+		long n = tawcroot_view_fd_host_path(fd, p,
+						    TAWCROOT_PATH_SCRATCH_SIZE);
+		size_t pos = n > 0 ? (size_t)n : 0;
+		e = n > 0 && p[pos - 1] != '/'
+			? tawc_str_append(p, TAWCROOT_PATH_SCRATCH_SIZE, &pos, "/")
+			: (n > 0 ? 0 : -1);
+		if (!e) e = tawc_str_append(p, TAWCROOT_PATH_SCRATCH_SIZE,
+					    &pos, suffix);
+	}
+	if (e) {
+		e = tawcroot_fs_proc_path(scratch, fd, suffix);
+		if (e) return e;
+	}
+	return TAWC_RAW(args->nr, (long)p, args->b, args->c, args->d,
+			args->e, 0);
 }
 
 static long handle_path_xattr(const tawcroot_syscall_args *args,

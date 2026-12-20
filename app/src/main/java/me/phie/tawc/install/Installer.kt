@@ -37,8 +37,8 @@ import java.io.InterruptedIOException
  *                             [BootstrapVerification] policy (PGP
  *                             detached signature for both Arch
  *                             flavours, resolved SHA-256 digest for
- *                             Manjaro/Void/Debian). On mismatch the
- *                             install fails before any byte hits the
+ *                             Manjaro/Void/Debian/Ubuntu). On mismatch
+ *                             the install fails before any byte hits the
  *                             rootfs.
  *   4. EXTRACTING           — [InstallationMethod.extractBootstrap]
  *                             (chroot → toybox tar via su; proot →

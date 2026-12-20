@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="tawc_x11_text_input_v1">
+
+  <copyright>
+    Copyright (c) TAWC authors.
+
+    SPDX-License-Identifier: MIT
+  </copyright>
+
+  <description summary="text input for X11 programs">
+    An X11 window's wl_surface belongs to Xwayland's connection, so the
+    window's program can't take zwp_text_input_v3 focus for it. This lets
+    an input-method module inside that program (TAWC's GTK 3 module, see
+    notes/text-input.md "X11 programs") stand in for its windows.
+  </description>
+
+  <interface name="tawc_x11_text_input_v1" version="1">
+    <description summary="singleton global">
+      While an X11 window whose _NET_WM_PID is the client's process has
+      keyboard focus, the compositor sends the client's text-input objects
+      enter and leave on the client's stand-in surface instead of the
+      window's, and shows the on-screen keyboard as it would for that
+      window.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="set_surface">
+      <description summary="name the stand-in surface">
+        A surface with no role that is never committed. It replaces an
+        earlier one of the same process, and stops standing in when it is
+        destroyed.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+</protocol>

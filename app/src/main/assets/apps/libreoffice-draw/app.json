@@ -1,0 +1,8 @@
+{
+  "name": "LibreOffice Draw",
+  "description": "Diagrams, drawings and PDF editing",
+  "category": "office",
+  "needs": ["extra-fonts"],
+  "installed": {"debian": ["/etc/tawc/libreoffice/draw"], "arch": ["/etc/tawc/libreoffice/draw"]},
+  "size": {"debian": 470, "arch": 990}
+}

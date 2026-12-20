@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
@@ -20,6 +21,7 @@ import android.os.IBinder
 import android.util.Log
 import android.view.Display
 import android.view.InputDevice
+import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
@@ -50,10 +52,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.RefreshRate
 import me.phie.tawc.Settings
+import me.phie.tawc.gamepad.Gamepads
 import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.launcher.Launch
 import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.LaunchState
+import me.phie.tawc.launcher.KeyboardButtonMode
 import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.launcher.StartFullscreen
 import java.io.File
@@ -80,6 +84,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      *  reports a bitmask rather than per-button actions, so press/release
      *  events come from diffing this. */
     private var mouseButtonState = 0
+    /** A client holds a pointer lock on this window (pointer_capture.rs):
+     *  capture the mouse while the window has focus. */
+    private var captureWanted = false
+    /** Ctrl+Alt gave the mouse back; a click in the window takes it again. */
+    private var captureReleasedByUser = false
     private val keyboardGate = KeyboardGate()
     /** Where the gesture in progress went down, while it can still be a tap. */
     private var tapDownX = 0f
@@ -122,6 +131,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     /** The app in this window (install id, entry id), for its "Keep screen
      *  on" option; null while no window of it is up, or it is unknown. */
     private val windowApp = MutableStateFlow<Pair<String, String>?>(null)
+
+    /** The floating keyboard button ([KeyboardButton]) and the program's
+     *  setting for it (Edit program; null is automatic). */
+    private lateinit var keyboardButton: KeyboardButton
+    private var keyboardButtonMode: KeyboardButtonMode? = null
 
     private var compositorService: CompositorService? = null
     /** The surface was created while no compositor ran; [registerSurface] is owed. */
@@ -187,15 +201,25 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
                 val bars = surfaceInsets(insets)
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                if (::keyboardButton.isInitialized) {
+                    val ime = insets.isVisible(WindowInsetsCompat.Type.ime())
+                    keyboardButton.imeVisible = ime
+                    // Key mode lasts while the keyboard it raised is up.
+                    if (!ime) NativeBridge.setKeyMode(activityId, false)
+                }
                 insets
             }
         }
+        // Under the launch splash, which is added later.
+        keyboardButton = KeyboardButton(this, rootView) { onKeyboardButtonTap() }
+        keyboardButton.physicalKeyboard = physicalKeyboardConnected()
         setContentView(rootView)
         surfaceView.holder.addCallback(this)
         surfaceView.isFocusable = true
         surfaceView.isFocusableInTouchMode = true
         surfaceView.requestFocus()
         surfaceView.setOnTouchListener { _, event -> dispatchTouchToCompositor(event) }
+        surfaceView.setOnCapturedPointerListener { _, event -> dispatchCapturedPointer(event) }
         hideBars = launch?.fullscreen == StartFullscreen.BARS
         applyCompositorFullscreen(NativeBridge.fullscreenForActivity(activityId))
         registerBackCallback()
@@ -205,6 +229,73 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         initialized = true
         if (launch != null) showLaunchSplash(launch)
         followKeepScreenOn()
+        followKeyboardButton()
+    }
+
+    /** The keyboard button's program, place and setting follow the window
+     *  and edits made while it runs. */
+    private fun followKeyboardButton() {
+        metadataScope.launch {
+            combine(windowApp, LauncherStore.writes) { app, _ -> app }.collectLatest { app ->
+                keyboardButton.setProgram(app?.let { "${it.first}/${it.second}" } ?: "")
+                keyboardButtonMode = app?.let {
+                    withContext(Dispatchers.IO) { LauncherStore(applicationContext).load(it.first)?.keyboardButton(it.second) }
+                        ?: KeyboardButtonMode.defaultFor(it.second, launchedChromium(it.second))
+                }
+                keyboardButtonWantedChanged()
+            }
+        }
+    }
+
+    /** The launcher took this window's program for Chromium-family ([Launch.chromium]). */
+    private fun launchedChromium(desktopId: String): Boolean =
+        launchId?.let { LaunchRegistry.get(it) }?.takeIf { it.desktopId == desktopId }?.chromium == true
+
+    /** The program's setting, else the compositor's view ([NativeBridge.onKeyboardButton]). */
+    fun keyboardButtonWantedChanged() {
+        if (!initialized) return
+        keyboardButton.wanted = when (keyboardButtonMode) {
+            KeyboardButtonMode.ALWAYS -> true
+            KeyboardButtonMode.NEVER -> false
+            null -> NativeBridge.keyboardButtonWanted(activityId)
+        }
+    }
+
+    /**
+     * Raise the keyboard by hand. With no text field to take it, typed
+     * text goes to the window as key presses (key mode, [KeyPresses]): a
+     * password field Qt keeps from IBus, or a program with no input method
+     * TAWC can reach.
+     */
+    private fun onKeyboardButtonTap() {
+        if (!NativeBridge.textFieldActive(activityId)) NativeBridge.setKeyMode(activityId, true)
+        surfaceView.requestFocus()
+        NativeBridge.imeOutput.restartInput(surfaceView)
+        NativeBridge.imeOutput.showSoftInput(surfaceView)
+    }
+
+    /**
+     * A physical keyboard types into every program, so the button hides
+     * while one is connected: the test Android's keyboards use to stay
+     * away (`InputMethodService.onEvaluateInputViewShown`), unless Android
+     * is set to show the on-screen keyboard anyway.
+     */
+    private fun physicalKeyboardConnected(): Boolean {
+        val c = resources.configuration
+        if (c.keyboard == Configuration.KEYBOARD_NOKEYS || c.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_YES) {
+            return false
+        }
+        val showAnyway = runCatching {
+            android.provider.Settings.Secure.getInt(contentResolver, "show_ime_with_hard_keyboard", 0) == 1
+        }.getOrDefault(false)
+        return !showAnyway
+    }
+
+    /** A keyboard cover folded or unfolded (`keyboardHidden`); plugging a
+     *  keyboard in recreates the Activity instead. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::keyboardButton.isInitialized) keyboardButton.physicalKeyboard = physicalKeyboardConnected()
     }
 
     /** Keep the screen on while this window is visible, if the app's entry
@@ -401,8 +492,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         super.onWindowFocusChanged(hasFocus)
         if (!initialized) return
         if (hasFocus) {
+            // Settings may have changed the opacity meanwhile.
+            keyboardButton.opacity = Settings.keyboardButtonOpacity / 100f
             surfaceView.requestFocus()
             applyCompositorFullscreen(compositorFullscreen)
+            if (captureWanted && !captureReleasedByUser) surfaceView.requestPointerCapture()
             // Copies made in other apps don't fire the clip-changed
             // listener while we're backgrounded (Android 10+); catch up.
             ClipboardBridge.syncOnWindowFocusGained()
@@ -499,6 +593,13 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         val event = KeyEvent(now, now, action, keycode, repeatCount.coerceAtLeast(0), 0)
         // Mirror ViewRootImpl: pre-IME stage first, then normal dispatch.
         return window.decorView.dispatchKeyEventPreIme(event) || dispatchKeyEvent(event)
+    }
+
+    /** A debug-hook controller event, down the path real ones take. */
+    internal fun dispatchGamepadEventForDev(event: InputEvent): Boolean = when (event) {
+        is KeyEvent -> window.decorView.dispatchKeyEventPreIme(event) || dispatchKeyEvent(event)
+        is MotionEvent -> dispatchGenericMotionEvent(event)
+        else -> false
     }
 
     fun setFullscreenFromCompositor(fullscreen: Boolean) {
@@ -618,6 +719,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
          *  commits as text), leaving keys stuck down in the client. Keys
          *  the IME itself sends skip this stage and land in [onKeyDown]. */
         override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+            // Controller buttons and D-pad go to /dev/input, not the keyboard.
+            if (Gamepads.onKeyEvent(event)) {
+                return true
+            }
+            releaseCaptureOnCtrlAlt(event)
             if (dispatchHardwareKeyToCompositor(event)) {
                 return true
             }
@@ -657,6 +763,10 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         /** Wheel (`ACTION_SCROLL`) and mouse button press/release actions
          *  arrive here rather than through the touch listener. */
         override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+            // Taken here, Android doesn't turn sticks and hats into D-pad keys.
+            if (Gamepads.onMotionEvent(event)) {
+                return true
+            }
             if (event.isFromSource(InputDevice.SOURCE_MOUSE) &&
                 dispatchPointerToCompositor(event)
             ) {
@@ -684,7 +794,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             outAttrs.inputType = inputType
             outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or
                 EditorInfo.IME_ACTION_NONE or extraFlags
-            return TawcInputConnection(this)
+            return TawcInputConnection(this) { NativeBridge.inKeyMode(activityId) }
         }
 
         private fun dispatchHardwareKeyToCompositor(event: KeyEvent): Boolean {
@@ -758,6 +868,66 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         return true
     }
 
+    /** A client locked the pointer (or let it go): capture the mouse.
+     *  Android then draws no cursor and sends raw relative motion. */
+    fun setPointerCaptureFromCompositor(capture: Boolean) {
+        if (!initialized) return
+        captureWanted = capture
+        captureReleasedByUser = false
+        if (capture) {
+            if (hasWindowFocus()) surfaceView.requestPointerCapture()
+        } else if (surfaceView.hasPointerCapture()) {
+            surfaceView.releasePointerCapture()
+        }
+    }
+
+    override fun onPointerCaptureChanged(hasCapture: Boolean) {
+        super.onPointerCaptureChanged(hasCapture)
+        if (!initialized) return
+        NativeBridge.nativeOnPointerCaptureChanged(activityId, hasCapture, SystemClock.uptimeMillis())
+    }
+
+    /** Ctrl+Alt gives a captured mouse back, as in VM viewers. */
+    private fun releaseCaptureOnCtrlAlt(event: KeyEvent) {
+        if (event.action != KeyEvent.ACTION_DOWN || !surfaceView.hasPointerCapture()) return
+        val ctrlAlt = when (event.keyCode) {
+            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> event.isAltPressed
+            KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> event.isCtrlPressed
+            else -> false
+        }
+        if (ctrlAlt) {
+            captureReleasedByUser = true
+            surfaceView.releasePointerCapture()
+        }
+    }
+
+    /**
+     * Mouse events while captured: raw relative motion (summed over the
+     * batch) goes out as relative motion only, buttons and wheel as usual.
+     * Touchpads report absolute fingers when captured; they are dropped.
+     */
+    private fun dispatchCapturedPointer(event: MotionEvent): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) return false
+        var dx = event.x
+        var dy = event.y
+        for (i in 0 until event.historySize) {
+            dx += event.getHistoricalX(i)
+            dy += event.getHistoricalY(i)
+        }
+        if (dx != 0f || dy != 0f) {
+            NativeBridge.nativeOnPointerEvent(
+                activityId, POINTER_KIND_RELATIVE, dx, dy,
+                0, false, 0f, 0f, false, false, event.eventTime,
+            )
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_SCROLL -> sendPointerScroll(event)
+            MotionEvent.ACTION_CANCEL -> syncMouseButtons(event, 0)
+            else -> syncMouseButtons(event, event.buttonState)
+        }
+        return true
+    }
+
     /** Apply a cursor the compositor derived from the client's cursor
      *  request. Android draws the sprite; TAWC never renders one itself. */
     fun setPointerIconFromCompositor(icon: PointerIcon) {
@@ -785,6 +955,12 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private fun dispatchPointerToCompositor(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                // A click takes back a mouse given up with Ctrl+Alt.
+                if (captureWanted && !surfaceView.hasPointerCapture()) {
+                    captureReleasedByUser = false
+                    surfaceView.requestPointerCapture()
+                    return true
+                }
                 // A primary click is a tap (0: producers that leave the mask empty).
                 if (event.buttonState == 0 || event.buttonState and MotionEvent.BUTTON_PRIMARY != 0) {
                     keyboardTapDown(event.x, event.y, mouse = true)
@@ -1176,6 +1352,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         private const val POINTER_KIND_BUTTON = 1
         private const val POINTER_KIND_AXIS = 2
         private const val POINTER_KIND_CANCEL = 3
+        private const val POINTER_KIND_RELATIVE = 4
 
         /** The five mouse buttons the compositor maps to evdev `BTN_*`. */
         private const val MOUSE_BUTTON_MASK =

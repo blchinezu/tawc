@@ -47,6 +47,7 @@ class TawcrootMethod(context: Context) : InstallationMethod {
     private val appContext = context.applicationContext
     private val appPaths = AppPaths.from(context)
     private val tawcShare: String = appPaths.shareDir.absolutePath
+    private val gamepadDir: String = appPaths.gamepadDir.absolutePath
     private val store = InstallationStore(context)
 
     /** Absolute path to the tawcroot binary on disk. */
@@ -79,7 +80,8 @@ class TawcrootMethod(context: Context) : InstallationMethod {
      * Argv shape:
      *
      *   <tawcroot> -s -r <rootfs> \
-     *       -b /dev:/dev -b /proc:/proc -b /sys:/sys \
+     *       -b /dev:/dev -b <appData>/input:/dev/input:ro \
+     *       -b /proc:/proc -b /sys:/sys \
      *       -b /apex:/apex:ro [-b /vendor:/vendor:ro ...] \
      *       [-b <filesDir>/libhybris:/usr/lib/hybris:ro ...] \
      *       -b <appData>/share:/usr/share/tawc \
@@ -298,8 +300,13 @@ class TawcrootMethod(context: Context) : InstallationMethod {
         for (bind in externalBinds) {
             File(rootfs, bind.guestPath.removePrefix("/")).mkdirs()
         }
+        // After the mkdirs, so bound standard folders count as present.
+        runCatching {
+            UserDirs.apply(File(rootfs), externalBinds, android.os.Environment.getExternalStorageDirectory().absolutePath)
+        }.onFailure { android.util.Log.w("tawc", "user dirs: $rootfs failed", it) }
         File(tawcShare).mkdirs()
         File("$tawcShare/xtmp/.X11-unix").mkdirs()
+        File(gamepadDir).mkdirs()
         val tmpdir = "$rootfs/tmp"
         File(tmpdir).mkdirs()
         return tmpdir
@@ -477,7 +484,7 @@ class TawcrootMethod(context: Context) : InstallationMethod {
         externalBinds: List<ExternalBind>,
         andoHostDir: String?,
     ): List<BindSpec> =
-        bindSpecs(tawcShare, LIBHYBRIS_BIND_DIRS, assetBinds, externalBinds, andoHostDir)
+        bindSpecs(tawcShare, gamepadDir, LIBHYBRIS_BIND_DIRS, assetBinds, externalBinds, andoHostDir)
 
     companion object {
         const val KEY = "tawcroot"
@@ -508,8 +515,14 @@ class TawcrootMethod(context: Context) : InstallationMethod {
 
         /** The full bind list, in declared order.
          *
-         * Order: /dev → /proc → /sys → libhybris dirs → app asset dirs
-         * → TAWC share → ando → X11 → external.
+         * Order: /dev → /dev/input → /proc → /sys → libhybris dirs → app
+         * asset dirs → TAWC share → ando → X11 → external.
+         *
+         * `/dev/input` is the game controllers' marker dir, read-only:
+         * its own bind turns tawcroot's evdev emulation on
+         * (notes/gamepads.md). Android's own `/dev/input` is out of an
+         * app's reach anyway.
+         *
          * No `/dev/shm` bind: tawcroot's SIGSYS handler emulates POSIX
          * shm in-process via memfd_create (`tawcroot/src/shm.c`).
          *
@@ -545,12 +558,14 @@ class TawcrootMethod(context: Context) : InstallationMethod {
          * unit tests can pin the RO/RW split without a [Context]. */
         internal fun bindSpecs(
             tawcShare: String,
+            gamepadDir: String,
             libhybrisDirs: List<String>,
             assetBinds: List<BindSpec>,
             externalBinds: List<ExternalBind>,
             andoHostDir: String?,
         ): List<BindSpec> = buildList {
             add(BindSpec("/dev", "/dev"))
+            add(BindSpec(gamepadDir, "/dev/input", ro = true))
             add(BindSpec("/proc", "/proc"))
             add(BindSpec("/sys", "/sys"))
             for (dir in libhybrisDirs) add(BindSpec(dir, dir, ro = true))

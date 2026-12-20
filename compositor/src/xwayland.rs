@@ -39,8 +39,8 @@ use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, Regist
 use smithay::utils::{Logical, Rectangle, Size};
 use smithay::wayland::xwayland_shell::{XWaylandShellHandler, XWaylandShellState};
 use smithay::xwayland::{
-    xwm::{Reorder, ResizeEdge, WmInputModel, WmWindowProperty, XwmId},
-    X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
+    xwm::{settings::Value as XSettingValue, Reorder, ResizeEdge, WmInputModel, WmWindowProperty, XwmId},
+    X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylandEvent, XwmHandler,
 };
 use smithay::reexports::wayland_server::{
     protocol::wl_surface::WlSurface,
@@ -78,7 +78,12 @@ fn configure_x11_toplevel_for_host(
         return None;
     }
 
-    let (w, h) = state.host_logical_size(host_id)?;
+    // A window can map before its host registers: take the output size
+    // for now, so the first frame isn't drawn at the app's own size.
+    let (w, h) = state.host_logical_size(host_id).or_else(|| {
+        let (w, h) = state.output_logical_size;
+        (w > 0 && h > 0).then_some((w, h))
+    })?;
     let mut geo = surface.geometry();
     geo.loc = (0, 0).into();
     geo.size = if surface.is_transient_for().is_some() {
@@ -430,6 +435,14 @@ fn start_xwayland(
         }
     };
 
+    // Give Xwayland the GUI scale before it binds the outputs (a later
+    // dispatch): its X screen is then the physical size, X11 windows are
+    // configured in physical pixels and draw sharp.
+    if let Some(data) = client.get_data::<XWaylandClientData>() {
+        data.compositor_state.set_client_scale(state.output_scale.fractional());
+    }
+    state.xwayland_client = Some(client.clone());
+
     info!("xwayland: spawned Xwayland; waiting for Ready");
 
     let xwayland_client_for_handler = client.clone();
@@ -444,6 +457,7 @@ fn start_xwayland(
                 xwayland_client_for_handler.clone(),
             ) {
                 Ok(mut wm) => {
+                    advertise_dpi(&mut wm, data.output_scale.fractional());
                     let android_clipboard_active = current_data_device_selection_userdata(&data.seat)
                         .as_deref()
                         .is_some_and(|user_data| {
@@ -501,8 +515,31 @@ fn stop_xwayland(
     cleanup_xwayland_runtime_state(state);
 }
 
+/// Tell X11 apps the GUI scale: XSETTINGS for GTK, the root Xft.dpi
+/// resource for Xft, Qt and Chromium. The trio matches what GNOME's
+/// xsettings daemon sets, so GTK doesn't scale fonts twice.
+pub(crate) fn advertise_dpi(wm: &mut X11Wm, scale: f64) {
+    let dpi = (96.0 * scale).round().max(1.0);
+    let window_scale = scale.round().max(1.0) as i32;
+    let settings = vec![
+        ("Xft/DPI".to_string(), XSettingValue::Integer((dpi * 1024.0).round() as i32)),
+        ("Gdk/WindowScalingFactor".to_string(), XSettingValue::Integer(window_scale)),
+        (
+            "Gdk/UnscaledDPI".to_string(),
+            XSettingValue::Integer((dpi / window_scale as f64 * 1024.0).round() as i32),
+        ),
+    ];
+    if let Err(e) = wm.set_xsettings(settings.into_iter()) {
+        warn!("xwayland: set_xsettings failed: {e}");
+    }
+    if let Err(e) = wm.set_resource_manager(&format!("Xft.dpi:\t{}\n", dpi as i64)) {
+        warn!("xwayland: set_resource_manager failed: {e}");
+    }
+}
+
 fn cleanup_xwayland_runtime_state(state: &mut TawcState) {
     state.xdisplay = None;
+    state.xwayland_client = None;
 
     let clear_x11_clipboard = current_data_device_selection_userdata(&state.seat)
         .as_deref()
@@ -1074,6 +1111,12 @@ fn associate_x11_surface(state: &mut TawcState, surface: X11Surface) -> bool {
             (assignment.host, assignment.spawn_activity)
         }
     };
+    // Depth 24 has no alpha channel: draw its GPU buffers opaque.
+    if surface.depth() == 24 {
+        smithay::wayland::compositor::with_states(&wl, |states| {
+            states.data_map.insert_if_missing(|| crate::wlegl::X11NoAlpha);
+        });
+    }
     state.desktop.assign_surface_to_host(wl.clone(), host.clone());
     state.desktop.ensure_x11_window(wl, surface.clone());
     // It wasn't in the host's stack until now, so a raise since it mapped put

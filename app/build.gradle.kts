@@ -823,6 +823,35 @@ if ("arm64-v8a" in tawcAbis) {
         dependsOn(buildShareHelperTask)
     }
 
+    // libtawc-vkredirect.so (vkredirect/): LD_AUDIT library that sends a
+    // program's own libvulkan.so.1 to libhybris's, for the per-program GPU
+    // option on Chromium-family apps (notes/gpu-programs.md).
+    val vkRedirectFile = "src/main/assets/vkredirect/$libhybrisAbi/libtawc-vkredirect.so"
+    val buildVkRedirectTask = tasks.register<Exec>("buildVkRedirect") {
+        workingDir = tawcRoot
+        commandLine("vkredirect/build.sh", "${project.projectDir}/$vkRedirectFile")
+        inputs.dir("$tawcRoot/vkredirect")
+        outputs.file(vkRedirectFile)
+    }
+    tasks.named("preBuild") {
+        dependsOn(buildVkRedirectTask)
+    }
+
+    // im-tawc.so (imtawc/): GTK 3 input-method module that gives X11
+    // programs the on-screen keyboard (notes/text-input.md "X11 programs").
+    val imTawcFile = "src/main/assets/imtawc/$libhybrisAbi/im-tawc.so"
+    val buildImTawcTask = tasks.register<Exec>("buildImTawc") {
+        workingDir = tawcRoot
+        commandLine("imtawc/build.sh", "${project.projectDir}/$imTawcFile")
+        inputs.dir("$tawcRoot/imtawc")
+        inputs.file("$tawcRoot/compositor/protocols/text-input-unstable-v3.xml")
+        inputs.file("$tawcRoot/compositor/protocols/tawc_x11_text_input_v1.xml")
+        outputs.file(imTawcFile)
+    }
+    tasks.named("preBuild") {
+        dependsOn(buildImTawcTask)
+    }
+
     val packLibhybrisTask = tasks.register<Exec>("packLibhybris") {
         dependsOn(buildLibhybrisTask)
         // Use tar(1) on the host because the Android packager strips

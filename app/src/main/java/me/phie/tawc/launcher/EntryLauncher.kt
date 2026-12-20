@@ -9,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.GraphicsBackend
+import me.phie.tawc.Settings
 import me.phie.tawc.MainActivity
 import me.phie.tawc.PointerEmulation
 import me.phie.tawc.R
@@ -17,11 +18,13 @@ import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationMethod
 import me.phie.tawc.install.InstallationStore
+import me.phie.tawc.install.LibhybrisInstallProvider
 import me.phie.tawc.install.MethodRunHelper
 import me.phie.tawc.install.Sh
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.install.UserRootfsSession
 import me.phie.tawc.install.distro.DistroRegistry
+import java.io.File
 
 /**
  * Shared fire-and-forget dispatch of a launcher entry into its rootfs —
@@ -159,7 +162,7 @@ object EntryLauncher {
         }
         val rootfs = InstallationStore(appContext).rootfsDir(inst.id).absolutePath
         if (running && link != null) {
-            passLink(appContext, method, rootfs, entry, graphics, link)
+            passLink(appContext, method, rootfs, entry, link)
             return
         }
         launchGui(
@@ -168,7 +171,6 @@ object EntryLauncher {
             method,
             rootfs,
             entry,
-            graphics,
             pointerEmulation = pointerEmulationFor(entry),
             fullscreen = startFullscreenFor(entry),
             link = link,
@@ -186,14 +188,15 @@ object EntryLauncher {
         method: InstallationMethod,
         rootfs: String,
         entry: LauncherEntry,
-        graphics: GraphicsBackend?,
         link: String,
     ) {
         LAUNCH_SCOPE.launch {
             try {
                 val token = NativeBridge.nativeNotificationToken(0)
+                val gpu = gpuRouteFor(appContext, entry, rootfs)
                 val proc = UserRootfsSession.startInside(
-                    appContext, method, rootfs, guiCommand(entry.exec, token, entry.env, link), graphics,
+                    appContext, method, rootfs, guiCommand(entry.exec, token, entry.env, link, gpu),
+                    backendFor(gpu, entry),
                 )
                 MethodRunHelper.collectProcess(proc, onLine = null, keepOutput = false)
             } catch (e: Exception) {
@@ -226,10 +229,11 @@ object EntryLauncher {
 
     /**
      * Relaunch a failed [launch]'s entry from its splash, first storing
-     * [graphics] as the entry's override (null clears it). Errors open
-     * [LaunchErrorActivity], like a stale pin.
+     * [graphics] as the entry's Graphics choice (null clears it, and the
+     * old GPU checkbox with it). Errors open [LaunchErrorActivity], like a
+     * stale pin.
      */
-    fun relaunch(appContext: Context, launch: Launch, graphics: GraphicsBackend?) {
+    fun relaunch(appContext: Context, launch: Launch, graphics: GraphicsChoice?) {
         LAUNCH_SCOPE.launch {
             val error = runCatching {
                 val inst = InstallationStore(appContext).load(launch.installId)
@@ -237,6 +241,7 @@ object EntryLauncher {
                 if (graphics != launch.graphics) {
                     LauncherStore(appContext).update(inst.id) { store, _ ->
                         store.withField(launch.desktopId, "graphics", graphics?.key)
+                            .withField(launch.desktopId, "zinkGpu", null)
                     }
                 }
                 val entry = LauncherEntry.find(appContext, inst, launch.desktopId)
@@ -264,16 +269,16 @@ object EntryLauncher {
         method: InstallationMethod,
         rootfs: String,
         entry: LauncherEntry,
-        graphics: GraphicsBackend?,
         timeoutMs: Long = LaunchRegistry.DEFAULT_TIMEOUT_MS,
         pointerEmulation: PointerEmulation? = null,
         fullscreen: StartFullscreen? = null,
         link: String? = null,
     ): Launch {
         val name = entry.name.ifEmpty { entry.id }
+        val chromium = !entry.terminal && ChromiumVulkan.isChromiumFamily(File(rootfs), entry.exec)
         val launch = LaunchRegistry.create(
-            installId, entry.id, name, entry.iconPath, entry.terminal, graphics, timeoutMs, pointerEmulation,
-            fullscreen, link,
+            installId, entry.id, name, entry.iconPath, entry.terminal, choiceFor(entry, chromium), chromium,
+            timeoutMs, pointerEmulation, fullscreen, link,
         )
         // The splash starts fullscreen too; the compositor hears it from
         // the reservation, before the window can map.
@@ -285,9 +290,13 @@ object EntryLauncher {
         LAUNCH_SCOPE.launch {
             val token = if (splash) LaunchRegistry.reserve(appContext, launch) else null
             if (token == null) LaunchRegistry.dispatch(launch.id, LaunchEvent.Detached)
+            val gpu = gpuRouteFor(appContext, entry, rootfs, chromium)
+            // Stays on for the process: see render.rs WAIT_FRAME_FENCE.
+            if (gpu == GpuRoute.ZINK) NativeBridge.nativeSetWaitFrameFence(true)
             val proc = try {
                 UserRootfsSession.startInside(
-                    appContext, method, rootfs, guiCommand(entry.exec, token, entry.env, link), graphics,
+                    appContext, method, rootfs, guiCommand(entry.exec, token, entry.env, link, gpu),
+                    backendFor(gpu, entry),
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "launch ${entry.id}: $e")
@@ -323,31 +332,137 @@ object EntryLauncher {
      * Chrome, ChatGPT, Electron) refuse to run as root without
      * `--no-sandbox`, and their sandbox can't come up here anyway; only
      * Electron reads `ELECTRON_DISABLE_SANDBOX`. So resolve argv0 in the
-     * guest and append the flag when the real binary sits next to
+     * guest and append the flag ([NO_SANDBOX]) when the real binary sits next to
      * `chrome_100_percent.pak`, or `/usr/lib/<name>/` holds one (distro
      * chromium wrappers). The entry's [vars] are exported first; [link]
      * goes last, where browsers' own Exec lines have `%u`.
+     *
+     * [gpu] is the program's per-program GPU route ([gpuRouteFor]).
+     * [GpuRoute.CHROMIUM_VULKAN] puts a Chromium-family app on ANGLE over
+     * Vulkan with Vulkan compositing ([CHROMIUM_VULKAN_FLAGS]) on X11
+     * ozone, with libhybris's X11 Vulkan platform and the LD_AUDIT library
+     * that hands it libhybris's libvulkan instead of its own
+     * ([ChromiumVulkan]); when either is missing in the guest, or Exec
+     * picks another ozone platform, it starts as before. On X11 its text
+     * fields get the on-screen keyboard through TAWC's GTK module
+     * (`GTK_IM_MODULE=tawc` for every program, [X11InputMethod]). That route skips the
+     * guest probe: [gpuRouteFor] already found the program Chromium-family,
+     * or the user picked Vulkan for it ([GraphicsChoice.Vulkan]), which
+     * also covers programs the probe misses (a shared Electron started by
+     * a script, as Arch's `code-oss`).
+     * [GpuRoute.ZINK] selects libhybris's X11-capable Vulkan platform when
+     * this libhybris has it (notes/gpu-programs.md).
      */
     internal fun guiCommand(
         exec: String,
         activationToken: String? = null,
         vars: Map<String, String> = emptyMap(),
         link: String? = null,
+        gpu: GpuRoute = GpuRoute.NONE,
     ): String {
         val tail = "${linkArg(link)} </dev/null 2>&1"
-        val env = envPrefix(vars) + (activationToken?.let {
+        val gpuEnv = when (gpu) {
+            GpuRoute.ZINK -> "_tawc_vkx=; if [ -e $X11_VK_PLATFORM ]; then _tawc_vkx=1; export HYBRIS_VULKANPLATFORM=x11; fi; "
+            GpuRoute.CHROMIUM_VULKAN ->
+                "_tawc_vkx=; if [ -e $X11_VK_PLATFORM ] && [ -e ${ChromiumVulkan.GUEST_AUDIT} ]; then _tawc_vkx=1; fi; "
+            GpuRoute.NONE -> ""
+        }
+        val env = envPrefix(vars) + gpuEnv + (activationToken?.let {
             val t = Sh.quote(it)
             "export XDG_ACTIVATION_TOKEN=$t DESKTOP_STARTUP_ID=$t; "
         } ?: "")
         // Probe the program, not a leading `env K=V` in a packaged Exec.
         val argv0 = execArgv0(DesktopEntryFile.splitExec(exec).command) ?: return "$env$exec$tail"
         val pak = "chrome_100_percent.pak"
-        val probe = "_tawc_ns=; if _p=$(command -v -- ${Sh.quote(argv0)}) && " +
-            "_p=$(readlink -f -- \"\$_p\") && " +
-            "{ [ -e \"\${_p%/*}/$pak\" ] || [ -e \"/usr/lib/\${_p##*/}/$pak\" ]; }; " +
-            "then _tawc_ns=--no-sandbox; fi; "
+        val ozone = Regex("--ozone-platform(?:-hint)?=(\\S+)", RegexOption.IGNORE_CASE).find(exec)?.groupValues?.get(1)
+        val gpuChromium = if (gpu == GpuRoute.CHROMIUM_VULKAN && (ozone == null || ozone.equals("x11", true))) {
+            val x11 = (if (ozone == null) " --ozone-platform=x11" else "") +
+                if (exec.contains("disable-high-precision-scrolling")) "" else " --disable-high-precision-scrolling"
+            " [ -n \"\$_tawc_vkx\" ] && { export HYBRIS_VULKANPLATFORM=x11 LD_AUDIT=${ChromiumVulkan.GUEST_AUDIT};" +
+                " _tawc_ns=\"\$_tawc_ns $CHROMIUM_VULKAN_FLAGS$x11\"; };"
+        } else {
+            ""
+        }
+        val chromium = if (gpu == GpuRoute.CHROMIUM_VULKAN) {
+            ":"
+        } else {
+            "_p=$(command -v -- ${Sh.quote(argv0)}) && " +
+                "_p=$(readlink -f -- \"\$_p\") && " +
+                "{ [ -e \"\${_p%/*}/$pak\" ] || [ -e \"/usr/lib/\${_p##*/}/$pak\" ]; }"
+        }
+        val probe = "_tawc_ns=; if $chromium; then _tawc_ns=\"$NO_SANDBOX\";$gpuChromium fi; "
         return "$env$probe$exec \$_tawc_ns$tail"
     }
+
+    /** `--no-sandbox`, and `--test-type`, which keeps Chromium from
+     *  warning about it in an infobar ("unsupported command-line flag").
+     *  It also skips its other startup infobars (default browser, API
+     *  keys, session restore); Electron ignores it. */
+    internal const val NO_SANDBOX = "--no-sandbox --test-type"
+
+    /** How a launch draws beyond its backend ([gpuRouteFor]). */
+    internal enum class GpuRoute { NONE, CHROMIUM_VULKAN, ZINK }
+
+    /** Chromium-family flags on [GpuRoute.CHROMIUM_VULKAN]: ANGLE on Vulkan,
+     *  and Vulkan compositing, whose X11 swapchain needs no EGL config.
+     *  ANGLE's own X11 window configs carry only the root visual, which
+     *  never matches the ARGB visual Chromium picks under TAWC's
+     *  compositing window manager, so GL compositing falls back to software. */
+    internal const val CHROMIUM_VULKAN_FLAGS =
+        "--use-gl=angle --use-angle=vulkan --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan --touch-events=enabled"
+
+    /** libhybris's Vulkan platform with XCB/Xlib surfaces (Wayland too). */
+    private const val X11_VK_PLATFORM = "${LibhybrisInstallProvider.GUEST_PLUGIN_DIR}/vulkanplatform_x11.so"
+
+    /** [entry]'s Graphics choice ([GraphicsChoice.of]); [chromium] is
+     *  [ChromiumVulkan.isChromiumFamily] for its program. */
+    internal fun choiceFor(entry: LauncherEntry, chromium: Boolean): GraphicsChoice? =
+        GraphicsChoice.of(entry.graphics, entry.zinkGpu, chromium, Settings.graphicsBackend)
+
+    /**
+     * The route of [entry]'s launch (Edit program's "Graphics"). Vulkan,
+     * picked or (no choice, [ChromiumVulkan.ON_BY_DEFAULT]) the default of
+     * a Chromium-family program, takes [GpuRoute.CHROMIUM_VULKAN] where the
+     * GPU has Vulkan 1.1. libhybris+zink takes [GpuRoute.ZINK] when
+     * [ZinkGpu] says this APK, device and distro can; Zink is never a
+     * default. Never for terminal entries. Otherwise the program launches
+     * on its backend ([backendFor]).
+     */
+    internal fun gpuRouteFor(
+        appContext: Context,
+        entry: LauncherEntry,
+        rootfs: String,
+        chromium: Boolean = ChromiumVulkan.isChromiumFamily(File(rootfs), entry.exec),
+    ): GpuRoute {
+        if (entry.terminal) return GpuRoute.NONE
+        val choice = choiceFor(entry, chromium)
+        if (choice == GraphicsChoice.Vulkan || (choice == null && chromium && ChromiumVulkan.ON_BY_DEFAULT)) {
+            // X11 ozone: the on-screen keyboard comes through TAWC's GTK
+            // module, which SessionBus.ensure keeps installed.
+            if (ChromiumVulkan.supported(appContext) && ChromiumVulkan.install(appContext)) {
+                return GpuRoute.CHROMIUM_VULKAN
+            }
+            if (choice != null) Log.w(TAG, "gpu: ${entry.id} runs without Vulkan (the GPU has no Vulkan 1.1)")
+            return GpuRoute.NONE
+        }
+        if (choice == GraphicsChoice.Backend(GraphicsBackend.LIBHYBRIS_ZINK)) {
+            if (ZinkGpu.supported(appContext) && ZinkGpu.ready(File(rootfs))) return GpuRoute.ZINK
+            Log.w(TAG, "gpu: ${entry.id} runs without Zink (no Vulkan 1.3, Zink build or distro Mesa EGL)")
+        }
+        return GpuRoute.NONE
+    }
+
+    /**
+     * The backend a launch of [entry] on [gpu] spawns with: Zink on its
+     * route; the Settings driver (null) for a Zink choice that can't run
+     * here or for Vulkan; else [entry]'s backend choice.
+     */
+    internal fun backendFor(gpu: GpuRoute, entry: LauncherEntry): GraphicsBackend? =
+        if (gpu == GpuRoute.ZINK) {
+            GraphicsBackend.LIBHYBRIS_ZINK
+        } else {
+            graphicsFor(entry)?.takeIf { it != GraphicsBackend.LIBHYBRIS_ZINK }
+        }
 
     private fun linkArg(link: String?): String = link?.let { " " + Sh.quote(it) } ?: ""
 

@@ -52,6 +52,15 @@ object NativeBridge {
      *  Activity-side IC creation can happen on different threads. */
     private val imeEditorInfoByActivity = mutableMapOf<String, Pair<Int, Int>>()
 
+    /** Activities whose keyboard the keyboard button raised with no text
+     *  field to take it: typed text goes out as key presses ([KeyPresses]).
+     *  Ends when the keyboard goes down or a field takes over. */
+    private val keyModeActivities = mutableSetOf<String>()
+
+    /** The compositor's view of who wants the keyboard button
+     *  ([onKeyboardButton]), kept for Activities that register later. */
+    private val keyboardButtonByActivity = mutableMapOf<String, Boolean>()
+
     /** Application context, captured by CompositorService.onCreate so the
      *  reverse-JNI `spawnActivity` callback can `startActivity(...)` even
      *  when no Activity is currently in the foreground. */
@@ -82,6 +91,10 @@ object NativeBridge {
         }
         synchronized(imeEditorInfoByActivity) {
             imeEditorInfoByActivity.clear()
+            keyModeActivities.clear()
+        }
+        synchronized(keyboardButtonByActivity) {
+            keyboardButtonByActivity.clear()
         }
     }
 
@@ -100,8 +113,32 @@ object NativeBridge {
 
     fun imeEditorInfoForActivity(activityId: String): Pair<Int, Int> =
         synchronized(imeEditorInfoByActivity) {
-            imeEditorInfoByActivity[activityId] ?: (EditorInfo.TYPE_CLASS_TEXT to 0)
+            if (activityId in keyModeActivities) {
+                // Key presses: no suggestions, a letter as it's typed, nothing
+                // learned (it may be a password).
+                (EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+                    EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS) to EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            } else {
+                imeEditorInfoByActivity[activityId] ?: (EditorInfo.TYPE_CLASS_TEXT to 0)
+            }
         }
+
+    /** A text field of [activityId]'s window takes the keyboard's text. */
+    fun textFieldActive(activityId: String): Boolean =
+        synchronized(pendingKeyboardByActivity) { activityId in pendingKeyboardByActivity }
+
+    fun inKeyMode(activityId: String): Boolean =
+        synchronized(imeEditorInfoByActivity) { activityId in keyModeActivities }
+
+    fun setKeyMode(activityId: String, on: Boolean) {
+        synchronized(imeEditorInfoByActivity) {
+            if (on) keyModeActivities += activityId else keyModeActivities -= activityId
+        }
+    }
+
+    /** Whether the compositor wants the keyboard button over [activityId]. */
+    fun keyboardButtonWanted(activityId: String): Boolean =
+        synchronized(keyboardButtonByActivity) { keyboardButtonByActivity[activityId] == true }
 
     fun replayPendingKeyboardForActivity(activityId: String, activity: CompositorActivity) {
         val raise = synchronized(pendingKeyboardByActivity) { pendingKeyboardByActivity[activityId] }
@@ -116,6 +153,10 @@ object NativeBridge {
         }
         synchronized(imeEditorInfoByActivity) {
             imeEditorInfoByActivity.remove(activityId)
+            keyModeActivities -= activityId
+        }
+        synchronized(keyboardButtonByActivity) {
+            keyboardButtonByActivity.remove(activityId)
         }
     }
 
@@ -281,6 +322,9 @@ object NativeBridge {
      *  xdg-shell handling and come back through [setActivityFullscreen]. */
     external fun nativeOnActivityFullscreenChanged(activityId: String, fullscreen: Boolean)
 
+    /** Android granted or ended the Activity's pointer capture. */
+    external fun nativeOnPointerCaptureChanged(activityId: String, captured: Boolean, eventTime: Long)
+
     /** Let the compositor consume Android Back using Wayland window state. */
     external fun nativeOnBackPressed(activityId: String)
 
@@ -337,6 +381,11 @@ object NativeBridge {
      *  the modifier has to stay down while the main key is delivered. */
     external fun nativeSendKeyState(keycode: Int, pressed: Boolean)
 
+    /** An IBus client's call ([me.phie.tawc.notify.IbusPortal]); `kind`
+     *  and `a`/`b` as in lib.rs `nativeIbusEvent`. Queued with the IME's
+     *  own calls on the compositor's text input channel. */
+    external fun nativeIbusEvent(kind: Int, bus: Int, ctx: Int, a: Int, b: Int)
+
     /** Query compositor state on the compositor event loop. */
     external fun nativeQueryState(): String?
 
@@ -344,6 +393,12 @@ object NativeBridge {
      *  wash). Read live by every frame, so the change is visible on the
      *  next paint. */
     external fun nativeSetTintBuffersByType(enabled: Boolean)
+
+    /** Make every frame wait for its GPU work after the swap, so a
+     *  `wl_buffer.release` can't race the GPU's reads. Off by default;
+     *  [me.phie.tawc.launcher.EntryLauncher] turns it on for good at the
+     *  first Zink GPU launch (notes/libhybris-zink.md). */
+    external fun nativeSetWaitFrameFence(enabled: Boolean)
 
     /** Update the compositor output scale live. The compositor propagates
      *  this through wl_output, fractional-scale, and xdg configure events. */
@@ -434,11 +489,32 @@ object NativeBridge {
         if (raise < KeyboardGate.ASKED) synchronized(pendingKeyboardByActivity) {
             pendingKeyboardByActivity[activityId] = raise
         }
+        // A text field takes the keyboard's text from now on.
+        setKeyMode(activityId, false)
         mainHandler.post {
             serviceRef?.get()
                 ?.getActivity(activityId)
                 ?.showKeyboardFromCompositor(raise)
         }
+    }
+
+    /** The compositor's take on the keyboard button over [activityId]
+     *  (text_input.rs): wanted where it can't see that window's text
+     *  fields, or not all of them. Edit program can override it. */
+    @JvmStatic
+    fun onKeyboardButton(activityId: String, wanted: Boolean) {
+        synchronized(keyboardButtonByActivity) { keyboardButtonByActivity[activityId] = wanted }
+        mainHandler.post {
+            serviceRef?.get()?.getActivity(activityId)?.keyboardButtonWantedChanged()
+        }
+    }
+
+    /** Text for an IBus client (lib.rs `ibus_signal_from_native`). Only
+     *  queues the D-Bus signal: the compositor thread must not wait on a
+     *  socket, and the order against later keys is kept by the queue. */
+    @JvmStatic
+    fun onIbusSignal(kind: Int, bus: Int, ctx: Int, text: String, a: Int, b: Int) {
+        me.phie.tawc.notify.IbusPortal.signal(kind, bus, ctx, text, a, b)
     }
 
     /** Called from native when a Wayland client disables text input. */
@@ -563,6 +639,16 @@ object NativeBridge {
             val service = serviceRef?.get() ?: return@post
             service.setWindowFullscreen(activityId, fullscreen)
             service.getActivity(activityId)?.setFullscreenFromCompositor(fullscreen)
+        }
+    }
+
+    /** Called from native when a client locks the pointer, or ends that:
+     *  the Activity captures the mouse (pointer_capture.rs). */
+    @JvmStatic
+    fun setPointerCapture(activityId: String, capture: Boolean) {
+        mainHandler.post {
+            val activity = serviceRef?.get()?.getActivity(activityId) ?: return@post
+            activity.setPointerCaptureFromCompositor(capture)
         }
     }
 

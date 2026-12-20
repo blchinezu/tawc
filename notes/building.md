@@ -30,9 +30,9 @@ and launch as documented in AGENTS.md's Common Commands.
 
 ## Docker build
 
-`scripts/docker/build-apk.sh [build-app.sh args]` builds the debug APK in a Debian trixie container instead of on the host; the host needs only Docker. Without arguments it passes `--abi=arm64-v8a --no-mesa` (the release graphics set, no Mesa/gfxstream sysroots). The image (`scripts/docker/Dockerfile`, ~1.6 GB) holds just the "Host packages" apt set below, minus `rustup`. On first run `scripts/docker/inside.sh` installs Android cmdline-tools, the SDK platform, build-tools and the pinned NDK (accepting the SDK licenses), rustup with the `rust-toolchain.toml` toolchain, and cargo-ndk into the container's `$HOME`, bind-mounted from `tmp/docker-home/`; later runs reuse them. The repo is mounted at its host path and the container runs as the host uid, so outputs and deps land in the repo owned by the host user, exactly as a host build would leave them. The debug signing key lives in `tmp/docker-home/.android/`; keep it so later builds install over earlier ones. Reclaim the space with `rm -rf tmp/docker-home && docker rmi tawc-build`.
+`scripts/docker/build-apk.sh [build-app.sh args]` builds the debug APK in a Debian trixie container instead of on the host; the host needs only Docker. Without arguments it passes `--abi=arm64-v8a --no-mesa` (the release graphics set, no Mesa/gfxstream sysroots). The image (`scripts/docker/Dockerfile`, ~1.6 GB) holds just the "Host packages" apt set below, minus `rustup`. On first run `scripts/docker/inside.sh` installs Android cmdline-tools, the SDK platform, build-tools and the pinned NDK (accepting the SDK licenses), rustup with the `rust-toolchain.toml` toolchain, and cargo-ndk into the container's `$HOME`, bind-mounted from `tmp/docker-home/`; later runs reuse them. The repo is mounted at its host path and the container runs as the host uid, so outputs and deps land in the repo owned by the host user, exactly as a host build would leave them. The debug signing key lives in `tmp/docker-home/.android/`; keep it so later builds install over earlier ones. Reclaim the space with `rm -rf tmp/docker-home && docker rmi tawc-build`. For a debug APK with the `libhybris-zink` backend (the per-program Zink trial, notes/libhybris-zink.md) pass `--abi=arm64-v8a --no-gfxstream`; the image also carries Mesa's build tools (`flex`, Python `mako`, `yaml`, `packaging`) for that.
 
-`scripts/docker/build-apk.sh --release --version X.Y.Z --name some-feature [build-release-apk.sh args]` runs `scripts/build-release-apk.sh` in the same container instead: a `me.phie.tawc` release APK signed with a locally held key, for a personal build that replaces the official app (it can't update a maintainer-signed install; uninstall that first, which deletes its distros). Create the key once with `scripts/docker/new-release-key.sh`: `signing/tawc-release.jks` plus its generated password in `signing/tawc-release.pass` (both mode 600, gitignored; back them up, every later build must use the same key). The wrapper reads the password file unless `KEYSTORE_PASS` is set, and `KEYSTORE_PATH` overrides the key (it must be inside the repo, the only host dir the container sees). Every such release takes its own version, above all of those recorded in `signing/releases.txt` (the wrapper refuses anything else and appends the new one after a successful build). `TAWC_LOCAL_VERSION` (`X.Y.Z-some-feature`) makes the app's `versionName` `X.Y.Z-some-feature-v<upstream>` (shown in Settings, About and in Android's app info), while `versionCode` stays upstream's, so these builds install over each other. Output: `app/build/outputs/apk/release/tawc-vX.Y.Z-some-feature-v<upstream>.apk`, copied to the repo root. This is not the release process in [release.md](release.md), whose APKs come from the F-Droid rig.
+`scripts/docker/build-apk.sh --release --version X.Y.Z --name some-feature [build-release-apk.sh args]` runs `scripts/build-release-apk.sh` in the same container instead: a `me.phie.tawc` release APK signed with a locally held key, for a personal build that replaces the official app (it can't update a maintainer-signed install; uninstall that first, which deletes its distros). Create the key once with `scripts/docker/new-release-key.sh`: `signing/tawc-release.jks` plus its generated password in `signing/tawc-release.pass` (both mode 600, gitignored; back them up, every later build must use the same key). The wrapper reads the password file unless `KEYSTORE_PASS` is set, and `KEYSTORE_PATH` overrides the key (it must be inside the repo, the only host dir the container sees). Every such release takes its own version, above all of those recorded in `signing/releases.txt` (the wrapper refuses anything else and appends the new one after a successful build). `TAWC_LOCAL_VERSION` (`X.Y.Z-some-feature`) makes the app's `versionName` `X.Y.Z-some-feature-v<upstream>` (shown in Settings, About and in Android's app info), while `versionCode` stays upstream's, so these builds install over each other. Output: `app/build/outputs/apk/release/tawc-vX.Y.Z-some-feature-v<upstream>.apk`, copied to the repo root. This is not the release process in [release.md](release.md), whose APKs come from the F-Droid rig. `TAWC_RELEASE_GRAPHICS=libhybris,libhybris-zink,cpu` in front of the command adds the Zink backend (see [libhybris-zink.md](libhybris-zink.md) "Release builds" before handing such a build out).
 
 tawcroot's tests run in the same image when the host compiler is too old for `-std=c23`: `docker run --rm --init -i --ulimit nofile=65536:524288 -v "$PWD:$PWD" -v "$PWD/tmp/docker-home:/home/builder" -w "$PWD" tawc-build tawcroot/test.sh --host`. The `--ulimit` matters: Docker's default soft limit of 1024 open files is below `TAWCROOT_RESERVED_FD_BASE` + 128, and eleven fd tests fail under it. For the device run, build there (`tawcroot/build.sh --abi=aarch64 --testhost --tests`) and run `tawcroot/test.sh --device --no-build` on the host, where adb is.
 
@@ -59,6 +59,7 @@ tawcroot's tests run in the same image when the host compiler is too old for `-s
 | Vulkan headers (libhybris cross-build) | `vulkan-headers`        | `libvulkan-dev`                                      |
 | PipeWire headers (`tawc-share`, screen sharing) | `libpipewire` | `libpipewire-0.3-dev` (headers and pkg-config files only; `screenshare/build.sh` links against a stub) |
 | X11/xcb headers (libhybris's X11 EGL platform, `eglplatform_x11.so`) | `libx11 libxcb`   | `libx11-dev libx11-xcb-dev libxcb1-dev`              |
+| GTK 3 headers (`im-tawc.so`, the X11 on-screen keyboard) | `gtk3` | `libgtk-3-dev` (headers and pkg-config files only; `imtawc/build.sh` links against stubs) |
 | `patchelf` (libhybris GL shims) | `patchelf`                  | `patchelf`                                           |
 | `file` (libhybris build verify step) | `file`                 | `file`                                               |
 | nginx (dev-time mirror cache, optional) | `nginx`                       | `nginx`                                              |
@@ -75,7 +76,7 @@ apt install git openjdk-21-jdk rustup build-essential make pkg-config curl gawk 
     libtool-bin libltdl-dev perl python3 python3-libxml2 xsltproc libexpat1-dev \
     libwayland-dev libwayland-bin libwayland-egl-backend-dev wayland-protocols \
     libpipewire-0.3-dev libvulkan-dev patchelf libx11-dev libx11-xcb-dev libxcb1-dev \
-    gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+    libgtk-3-dev gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
     binutils-aarch64-linux-gnu libc6-arm64-cross linux-libc-dev-arm64-cross
 cargo install cargo-ndk --version 4.1.2 --locked
 ```
@@ -87,9 +88,7 @@ and each one fails deep into a cross-build rather than up front:
 `wayland` and `libtool`), and the `-dev` split for X11/xcb, which Arch
 does not have at all.
 
-That line covers the `libhybris,cpu` graphics set. The gfxstream and
-libhybris-zink backends additionally need `bindgen` and the Mesa/sysroot
-tooling described below; `proot` builds its own talloc.
+That line covers the `libhybris,cpu` graphics set. The gfxstream and libhybris-zink backends additionally need the Mesa/sysroot tooling described below, and Mesa itself wants `flex` and Python's `mako`, `yaml` and `packaging` (Debian `flex python3-mako python3-yaml python3-packaging`, Arch `flex python-mako python-yaml python-packaging`; the Docker image has them); gfxstream also needs `bindgen`. `proot` builds its own talloc.
 
 JDK 26 is **not** supported for running this Gradle build — Gradle 8.12's
 embedded Kotlin stack crashes while parsing Java version `26.0.1`. The repo
@@ -107,6 +106,8 @@ dev builds. Release signing also needs build-tools 35 or newer, for
 `apksigner --alignment-preserved`.
 
 ### aarch64 glibc cross-toolchain (libhybris)
+
+Also builds the guest helpers `screenshare/build.sh` (`tawc-share`), `vkredirect/build.sh` (`libtawc-vkredirect.so`, the Gradle task `buildVkRedirect`; libc only) and `imtawc/build.sh` (`im-tawc.so`, the Gradle task `buildImTawc`; the host GTK 3 and Wayland headers plus `wayland-scanner`, linked against stubs).
 
 | Distro | Packages |
 |--------|----------|
@@ -461,6 +462,10 @@ Mesa's `wayland-protocols` XML comes from the pinned
 `deps/xwayland-src/wayland-protocols` checkout, not the host sysroot.
 That keeps Mesa's generated protocol inputs in sync with the Mesa
 source even when distro sysroot packages lag.
+
+### Mesa-Zink (libhybris-zink asset)
+
+Same script, second meson build (`build-<abi>-mesa-zink/`): Zink as the only Gallium driver, EGL/GLES/GL via glvnd, no LLVM or GLX, `-Dplatforms=x11,wayland -Degl-native-platform=x11 -Dxlib-lease=disabled`. Patches `06` to `10` in `deps/mesa-patches/mesa/` make it work without `/dev/dri` on Android (notes/libhybris-zink.md "Mesa patches"). The X11 EGL platform links libX11, libX11-xcb, libxcb, the xcb RandR/XFixes/SHM/DRI3/Present/Sync libs and libxshmfence: the script copies them from the prod sysroot for the link (with synthetic `.pc` files), so `build-host-sysroot.sh --profile=prod` now also installs `libx11 libxcb libxshmfence` (Arch; the Void set gets the `-devel` packages), and the script rebuilds a sysroot lacking `xcb/xcb.h`, `X11/Xlib-xcb.h` or `X11/xshmfence.h`, and reconfigures a Mesa-Zink builddir without `platform_x11.c`. At runtime the guest's own Mesa EGL packages provide those libs. Output: `build/mesa-<arch>/install/usr/lib/mesa-zink-<cpu>.tar`, packed by Gradle's `packMesaZink<Abi>` when `libhybris-zink` is in `-PtawcGraphics`.
 
 ### Xwayland (binary + libs → ships in APK as asset)
 

@@ -214,6 +214,8 @@ the already-released AHB could be mid-write on the client side while
 we sampled it again. See the git history around "Remove early-release
 flicker race for wlegl buffers" for the prior scheme.
 
+The release at the replacing commit can still arrive while the GPU is reading the old buffer for the frame just swapped, since `render_frame` doesn't wait for its fence. misiku saw that corrupt Zink clients over X11; `render::WAIT_FRAME_FENCE` makes the compositor wait after each swap, and only turns on once a program has been launched on the Zink trial ([libhybris-zink.md](libhybris-zink.md) "Compositor fence wait").
+
 ## `EGL_BUFFER_AGE_EXT` and partial-present clients
 
 Upstream libhybris hardcoded `NATIVE_WINDOW_BUFFER_AGE` to `2` (in

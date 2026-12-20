@@ -59,6 +59,58 @@ class EntryFormTest {
     }
 
     @Test
+    fun graphicsRoundTrips() {
+        val f = EntryForm.of(firefox.copy(graphics = "vulkan"))
+        assertEquals(GraphicsChoice.Vulkan, f.graphics)
+        assertEquals("vulkan", f.overrides(firefox, EntryFields()).graphics)
+        assertEquals("vulkan", f.shortcut(EntryFields()).graphics)
+        assertEquals(GraphicsChoice.Backend(GraphicsBackend.CPU), EntryForm.of(firefox.copy(graphics = "cpu")).graphics)
+        // Default clears a stored choice.
+        assertNull(f.copy(graphics = null).overrides(firefox, EntryFields(graphics = "cpu")).graphics)
+        // Saving drops the old GPU checkbox: its meaning is in graphics now.
+        assertNull(f.overrides(firefox, EntryFields(zinkGpu = true)).zinkGpu)
+        assertNull(f.shortcut(EntryFields(zinkGpu = false)).zinkGpu)
+    }
+
+    @Test
+    fun oldGpuCheckboxReadsAsAChoice() {
+        val cpu = GraphicsChoice.Backend(GraphicsBackend.CPU)
+        assertEquals(GraphicsChoice.Backend(GraphicsBackend.LIBHYBRIS_ZINK), EntryForm.of(firefox.copy(zinkGpu = true)).graphics)
+        assertEquals(GraphicsChoice.Vulkan, EntryForm.of(firefox.copy(zinkGpu = true), chromium = true).graphics)
+        // Unticked meant the Settings driver for Chromium, the default for others.
+        assertEquals(cpu, EntryForm.of(firefox.copy(zinkGpu = false), chromium = true, settings = GraphicsBackend.CPU).graphics)
+        assertNull(EntryForm.of(firefox.copy(zinkGpu = false)).graphics)
+        // A stored choice wins over the old checkbox.
+        assertEquals(cpu, EntryForm.of(firefox.copy(graphics = "cpu", zinkGpu = true), chromium = true).graphics)
+        assertEquals(GraphicsChoice.Vulkan, EntryForm.of(EntryFields(zinkGpu = true), false, chromium = true).graphics)
+        assertNull(EntryForm.of(EntryFields(), false).graphics)
+    }
+
+    @Test
+    fun keyboardButtonRoundTrips() {
+        val f = EntryForm.of(firefox.copy(keyboardButton = "never"))
+        assertEquals(KeyboardButtonMode.NEVER, f.keyboardButton)
+        assertEquals("never", f.overrides(firefox, EntryFields()).keyboardButton)
+        assertEquals("always", f.copy(keyboardButton = KeyboardButtonMode.ALWAYS).shortcut(EntryFields()).keyboardButton)
+        // Automatic clears a stored setting.
+        assertNull(f.copy(keyboardButton = null).overrides(firefox, EntryFields(keyboardButton = "always")).keyboardButton)
+        assertNull(EntryForm.of(EntryFields(keyboardButton = "nonsense"), false).keyboardButton)
+        assertEquals(KeyboardButtonMode.ALWAYS, KeyboardButtonMode.defaultFor("org.remmina.Remmina.desktop", false))
+        assertNull(KeyboardButtonMode.defaultFor("firefox.desktop", false))
+        // The GTK module serves Chromium; it just connects late.
+        assertEquals(KeyboardButtonMode.NEVER, KeyboardButtonMode.defaultFor("chromium.desktop", true))
+    }
+
+    @Test
+    fun graphicsChoiceKeys() {
+        assertEquals(GraphicsChoice.Vulkan, GraphicsChoice.fromKeyOrNull("vulkan"))
+        assertEquals("vulkan", GraphicsChoice.Vulkan.key)
+        assertEquals("cpu", GraphicsChoice.Backend(GraphicsBackend.CPU).key)
+        assertNull(GraphicsChoice.fromKeyOrNull(null))
+        assertNull(GraphicsChoice.fromKeyOrNull("no-such-backend"))
+    }
+
+    @Test
     fun startFullscreenRoundTrips() {
         val e = firefox.copy(fullscreen = "app")
         val f = EntryForm.of(e)
@@ -105,7 +157,7 @@ class EntryFormTest {
             EntryFields(exec = "htop", terminal = true, icon = "utilities-system-monitor"),
             f.shortcut(EntryFields()),
         )
-        val g = f.copy(name = "Top", icon = "", iconFile = "top.png", env = listOf("A" to "1"), graphics = GraphicsBackend.LIBHYBRIS)
+        val g = f.copy(name = "Top", icon = "", iconFile = "top.png", env = listOf("A" to "1"), graphics = GraphicsChoice.Backend(GraphicsBackend.LIBHYBRIS))
         assertEquals(
             EntryFields(
                 name = "Top", exec = "htop", terminal = true, iconFile = "top.png",

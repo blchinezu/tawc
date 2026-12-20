@@ -51,7 +51,7 @@ data class LauncherEntry(
     val hidden: Boolean = false,
     /** Exported before [exec] at launch. */
     val env: Map<String, String> = emptyMap(),
-    /** [me.phie.tawc.GraphicsBackend.key] override, or null. */
+    /** The Graphics choice's [GraphicsChoice.key], or null for Default. */
     val graphics: String? = null,
     /** [me.phie.tawc.PointerEmulation.key] override, or null. */
     val pointer: String? = null,
@@ -59,6 +59,11 @@ data class LauncherEntry(
     val fullscreen: String? = null,
     /** The screen stays on while the app's window is visible. */
     val keepScreenOn: Boolean = false,
+    /** The old "GPU (trial)" checkbox (1.33 to 1.37), read into the
+     *  Graphics choice ([GraphicsChoice.of]) and dropped on the next save. */
+    val zinkGpu: Boolean? = null,
+    /** The floating keyboard button ([KeyboardButtonMode.key]); null is automatic. */
+    val keyboardButton: String? = null,
     /** The `.desktop` file says it is a web browser ([DefaultBrowser]). */
     val browser: Boolean = false,
     /** The `.desktop` file's `Categories=` and `MimeType=` ([FileDefaults]). */
@@ -234,6 +239,8 @@ data class LauncherEntry(
                                 pointer = o.optString("pointer").ifEmpty { null },
                                 fullscreen = o.optString("fullscreen").ifEmpty { null },
                                 keepScreenOn = o.optBoolean("keepScreenOn", false),
+                                zinkGpu = if (o.isNull("zinkGpu")) null else o.optBoolean("zinkGpu"),
+                                keyboardButton = o.optString("keyboardButton").ifEmpty { null },
                                 browser = o.optBoolean("browser", false),
                                 categories = list(o.optJSONArray("categories")),
                                 mimeTypes = list(o.optJSONArray("mimeTypes")),

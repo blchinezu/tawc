@@ -175,6 +175,12 @@ pub struct Entry {
     pub fullscreen: String,
     /// The screen stays on while the app's window is visible.
     pub keep_screen_on: bool,
+    /// The old "GPU (trial)" checkbox (1.33 to 1.37); Kotlin reads it into
+    /// the Graphics choice (`GraphicsChoice.of`, notes/gpu-programs.md).
+    pub zink_gpu: Option<bool>,
+    /// The floating keyboard button: `always`, `never`, or empty for
+    /// automatic (notes/text-input.md "Keyboard button").
+    pub keyboard_button: String,
     /// A web browser ([is_browser]); false for shortcuts.
     pub browser: bool,
     /// `Categories=` and `MimeType=`, for the default apps per file type
@@ -205,6 +211,8 @@ impl Entry {
             pointer: String::new(),
             fullscreen: String::new(),
             keep_screen_on: false,
+            zink_gpu: None,
+            keyboard_button: String::new(),
             browser: false,
             categories: Vec::new(),
             mime_types: Vec::new(),
@@ -256,12 +264,13 @@ impl Entry {
                 self.overridden.push("env".into());
             }
         }
-        for key in ["graphics", "pointer", "fullscreen"] {
+        for key in ["graphics", "pointer", "fullscreen", "keyboardButton"] {
             let Some(v) = str_field(fields, key) else { continue };
             let slot = match key {
                 "graphics" => &mut self.graphics,
                 "pointer" => &mut self.pointer,
-                _ => &mut self.fullscreen,
+                "fullscreen" => &mut self.fullscreen,
+                _ => &mut self.keyboard_button,
             };
             *slot = v.to_string();
             if record {
@@ -272,6 +281,12 @@ impl Entry {
             self.keep_screen_on = *k;
             if record {
                 self.overridden.push("keepScreenOn".into());
+            }
+        }
+        if let Some(Value::Bool(z)) = fields.get("zinkGpu") {
+            self.zink_gpu = Some(*z);
+            if record {
+                self.overridden.push("zinkGpu".into());
             }
         }
         if let Some(Value::Bool(h)) = fields.get("hidden") {
@@ -364,6 +379,12 @@ fn scan_entries(rootfs: &Path, launchable_only: bool) -> Vec<Entry> {
     let rootfs = rootfs.canonicalize().unwrap_or_else(|_| rootfs.to_path_buf());
     let mut entries: Vec<Entry> = Vec::new();
     let locales = current_locales();
+    // De-dup by id in walk order: [desktop_files] walks the dirs in
+    // APPS_SUBDIRS order, which is user-first, so the first copy of an
+    // id is the one XDG lookup uses, even when it is dropped below: a
+    // `NoDisplay` or `Hidden` copy in `/usr/local` or `~/.local` hides
+    // the packaged one. A kept winner remembers the next copy it hid.
+    let mut claimed: HashMap<String, Option<usize>> = HashMap::new();
     for (path, real) in desktop_files(&rootfs) {
         let Ok(text) = std::fs::read_to_string(&real) else { continue };
         // Parse under the walked path, not the target: the desktop id
@@ -372,13 +393,26 @@ fn scan_entries(rootfs: &Path, launchable_only: bool) -> Vec<Entry> {
             Ok(de) => de,
             Err(_) => continue,
         };
-        if !is_relevant(&de, launchable_only) || de.appid.starts_with(TAWC_ID_PREFIX) {
+        if let Some(winner) = claimed.get(&de.appid) {
+            if let Some(i) = *winner {
+                if entries[i].shadows.is_empty() {
+                    entries[i].shadows = de.path.to_string_lossy().into_owned();
+                }
+            }
             continue;
         }
         let exec = match de.exec() {
-            Some(e) if !e.trim().is_empty() => strip_field_codes(e),
-            _ => continue,
+            Some(e) if !e.trim().is_empty() => Some(strip_field_codes(e)),
+            _ => None,
         };
+        let exec = match exec {
+            Some(e) if is_relevant(&de, launchable_only) && !de.appid.starts_with(TAWC_ID_PREFIX) => e,
+            _ => {
+                claimed.insert(de.appid.clone(), None);
+                continue;
+            }
+        };
+        claimed.insert(de.appid.clone(), Some(entries.len()));
         let name = de
             .name(&locales)
             .map(|s| s.into_owned())
@@ -406,32 +440,14 @@ fn scan_entries(rootfs: &Path, launchable_only: bool) -> Vec<Entry> {
             pointer: String::new(),
             fullscreen: String::new(),
             keep_screen_on: false,
+            zink_gpu: None,
+            keyboard_button: String::new(),
             browser: is_browser(&de),
             categories: list_field(de.categories()),
             mime_types: list_field(de.mime_type()),
         });
     }
 
-    // De-dup by id in walk order *before* sorting: [desktop_files] walks the dirs
-    // in APPS_SUBDIRS order, which is user-first, so the first
-    // occurrence is the highest-priority copy. The winner remembers the
-    // next copy it hid.
-    let mut winners: HashMap<String, usize> = HashMap::new();
-    let mut kept: Vec<Entry> = Vec::with_capacity(entries.len());
-    for e in entries {
-        match winners.get(&e.id) {
-            Some(&i) => {
-                if kept[i].shadows.is_empty() {
-                    kept[i].shadows = e.path;
-                }
-            }
-            None => {
-                winners.insert(e.id.clone(), kept.len());
-                kept.push(e);
-            }
-        }
-    }
-    let mut entries = kept;
     merge_store(&mut entries, &Store::load(&rootfs));
     entries.sort_by(|a, b| {
         a.name
@@ -522,7 +538,7 @@ fn normalize_desktop_id(value: &str) -> String {
 /// JSON-encode the scan result for the JNI boundary. Each element is an
 /// object: `{id, name, comment, exec, terminal, icon, iconFile, iconPath,
 /// path, shadows, source, overridden, packaged, hidden, env, graphics,
-/// pointer, fullscreen, keepScreenOn, browser, categories, mimeTypes}` (merged; see [merge_store]).
+/// pointer, fullscreen, keepScreenOn, zinkGpu, keyboardButton, browser, categories, mimeTypes}` (merged; see [merge_store]).
 /// Always returns a valid JSON array (empty `[]` if the rootfs has no apps).
 ///
 /// This is where icons get resolved for the launcher list — Kotlin calls
@@ -557,6 +573,8 @@ pub fn scan_json(rootfs: &Path) -> String {
                 "pointer": e.pointer,
                 "fullscreen": e.fullscreen,
                 "keepScreenOn": e.keep_screen_on,
+                "zinkGpu": e.zink_gpu,
+                "keyboardButton": e.keyboard_button,
                 "browser": e.browser,
                 "categories": e.categories,
                 "mimeTypes": e.mime_types,

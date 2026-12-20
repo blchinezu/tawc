@@ -665,6 +665,8 @@ The frame tick (`render_shown_hosts`) renders every shown host when the composit
 
 Checked with Firefox drawing a 60 or 120 fps page in the unfocused window. Lenovo tablet, split screen (set up with `dumpsys activity service SystemUIService WMShell splitscreen moveToSideStage <taskId> 1`): 0 frames in 10 s before this design, 603 after; 607 with another TAWC window focused. S23 (One UI 8.5), 5 s each: split screen next to TAWC's terminal 600 frames, next to Android Settings 596 (Android composited 605), pop-up view over Settings 600 (615). On both the first tap on the unfocused window reaches the app.
 
+Split screen from the Lenovo tablet's own menu (the "..." handle at the top center, Split Screen, then the other app; its picker won't pair TAWC with its own main window), 1.40.0, 2026-12-20, VLC next to Android's Calculator: VLC drawn to its half and redrawn at the new width while the divider was dragged, nothing stretched or stale; Ctrl+N's dialog inside its half; a tap on its field brought the keyboard up across both halves, VLC shrank above it, and typing reached the field; the keyboard button stayed in VLC's half, followed the divider, hid while the keyboard was up and its tap opened the keyboard in key mode; with Calculator focused, one tap on VLC's Media menu opened it; dragging the divider to the edge gave VLC the full screen again, drawn correctly.
+
 ### Resizes and Activity recreation
 
 Split screen and pop-up view resize a `CompositorActivity` while another window usually has focus (the recents screen, the other half). `Register` and `SurfaceChanged` therefore render the host whose surface changed right away, without waiting for a tick (`render_changed_host`), so a resized SurfaceView never stays black.

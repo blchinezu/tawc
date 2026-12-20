@@ -1,8 +1,0 @@
-{
-  "name": "LibreOffice",
-  "description": "Documents, spreadsheets and presentations",
-  "category": "office",
-  "needs": ["extra-fonts"],
-  "installed": {"debian": ["/usr/bin/libreoffice"], "arch": ["/usr/bin/libreoffice"]},
-  "size": {"debian": 570, "arch": 1010}
-}

@@ -18,6 +18,7 @@
 #include "dispatch.h"
 #include "errno_neg.h"
 #include "fdtab.h"
+#include "gamepad.h"
 #include "identity.h"
 #include "io.h"
 #include "linkstore.h"
@@ -138,6 +139,50 @@ static long deep_dirfd_check(int dirfd, char *rel, tawcroot_path_mode mode,
 	}
 }
 
+/* One plain name under an in-view dirfd. The lift named the dirfd's
+ * real directory, so for a read whose leaf is not followed (or is no
+ * symlink) and routes through no bind, (dirfd, name) is the lookup the
+ * full translation would make from the root, minus the readlink of
+ * every prefix and the kernel's re-walk. `abs` (length `al`) is the
+ * lift; it is restored on a miss. 1: `out` is filled. */
+static int dirfd_leaf_shortcut(int dirfd, char *abs, size_t al,
+			       const char *name, tawcroot_path_mode mode,
+			       tawcroot_path_intent intent, struct fs_path *out)
+{
+	if (intent != TAWCROOT_PATH_INTENT_READ ||
+	    (mode != TAWCROOT_PATH_FOLLOW && mode != TAWCROOT_PATH_NOFOLLOW))
+		return 0;
+	size_t nl = 0;
+	for (; name[nl]; nl++)
+		if (name[nl] == '/') return 0;
+	if (nl == 0 || nl >= TAWCROOT_PATH_SCRATCH_SIZE ||
+	    (name[0] == '.' && (nl == 1 || (nl == 2 && name[1] == '.'))))
+		return 0;
+	size_t pos = al;
+	int ro = 0;
+	int ok = (abs[pos - 1] == '/' ||
+		  !tawc_str_append(abs, TAWCROOT_PATH_SCRATCH_SIZE, &pos, "/")) &&
+		 !tawc_str_append(abs, TAWCROOT_PATH_SCRATCH_SIZE, &pos, name) &&
+		 tawcroot_view_key_unbound(abs + 1, pos - 1, &ro);
+	abs[al] = 0;
+	if (!ok) return 0;
+	if (mode == TAWCROOT_PATH_FOLLOW) {
+		/* A symlink leaf takes the full walk; a missing one is the
+		 * kernel's ENOENT either way. */
+		char c;
+		long n = TAWC_RAW(TAWC_SYS_readlinkat, dirfd, (long)name,
+				  (long)&c, 1, 0, 0);
+		if (n != TAWC_EINVAL && n != TAWC_ENOENT) return 0;
+	}
+	char *suffix = (char *)out->path;
+	memcpy(suffix, name, nl + 1);
+	out->fd      = dirfd;
+	out->is_root = 0;
+	out->ro      = ro;
+	tawcroot_rescue_note(dirfd, suffix);
+	return 1;
+}
+
 /* Relative paths off a real dirfd are lifted to guest-absolute through
  * the dirfd's /proc link and fully translated, so `..` clamps at the
  * view root and in-view absolute symlinks never resolve against the host
@@ -164,6 +209,9 @@ long tawcroot_fs_translate_local(struct tawcroot_path_scratch *scratch,
 		char *abs = lift->buf[0];
 		long al = tawcroot_fd_to_guest_abs(dirfd, abs,
 						   TAWCROOT_PATH_SCRATCH_SIZE);
+		if (al > 0 && dirfd_leaf_shortcut(dirfd, abs, (size_t)al,
+						  path_buf, mode, intent, out))
+			return 0;
 		if (al >= 0) {
 			size_t pos = (size_t)al;
 			long je = 0;
@@ -395,6 +443,21 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 		if (vidx >= 0) {
 			long v = tawcroot_v4l2_open(vidx, flags);
 			if (v != TAWC_ENOENT) return v;
+		}
+	}
+
+	/* /dev/input/event<N>: the app's game controllers (gamepad.h).
+	 * Looked up read-only: a device node on the RO bind still opens
+	 * for writing. Without a controller the path resolves as before. */
+	if (tawcroot_gamepad_candidate(path)) {
+		struct fs_path g;
+		e = tawcroot_fs_translate_local(scratch, 0, dirfd,
+						follow_mode(flags & O_NOFOLLOW),
+						TAWCROOT_PATH_INTENT_READ, &g);
+		int slot = e ? -1 : tawcroot_gamepad_slot_at(g.fd, g.path);
+		if (slot >= 0) {
+			long gp = tawcroot_gamepad_open(slot, flags);
+			if (gp != TAWC_ENOSYS) return gp;
 		}
 	}
 
@@ -637,12 +700,19 @@ static long handle_faccessat(const tawcroot_syscall_args *args, ucontext_t *uc)
 		return tawcroot_proc_shadow_access(kind, mode);
 
 	/* W_OK declares write intent: the kernel's access(W_OK) on a
-	 * read-only fs is EROFS too. */
+	 * read-only fs is EROFS too, except for device nodes such as the
+	 * game controllers on their RO bind (gamepad.h). */
+	int pad = (mode & 2 /*W_OK*/) &&
+		  tawcroot_gamepad_candidate(scratch->buf[0]);
 	struct fs_path t;
 	e = tawcroot_fs_translate_local(scratch, 0, dirfd, TAWCROOT_PATH_FOLLOW,
-					(mode & 2 /*W_OK*/)
+					(mode & 2) && !pad
 					? TAWCROOT_PATH_INTENT_WRITE
 					: TAWCROOT_PATH_INTENT_READ, &t);
+	if (!e && pad && tawcroot_gamepad_slot_at(t.fd, t.path) < 0)
+		e = tawcroot_fs_translate_local(scratch, 0, dirfd,
+						TAWCROOT_PATH_FOLLOW,
+						TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
 	return TAWC_RAW(TAWC_SYS_faccessat, t.fd, (long)tawcroot_fs_arg(&t),
 			mode, 0, 0, 0);

@@ -33,6 +33,54 @@ internal object ArchPacmanCommon {
      */
     private val SERVER_LINE_RE = Regex("""\s*Server\s*=\s*(\S+)\s*""")
 
+    /** [me.phie.tawc.install.distro.Distro.mirrorConfigFile]. */
+    const val MIRRORLIST_FILE = "etc/pacman.d/mirrorlist"
+
+    /**
+     * `Server = <base><suffix>` lines for [bases], in order. The flavours
+     * differ only in [suffix]: `/$arch/$repo` (ALARM), `/$repo/os/$arch`
+     * (Arch x86_64), `/$repo/$arch` (Manjaro ARM).
+     */
+    fun serverLines(bases: List<String>, suffix: String): String =
+        bases.joinToString("\n") { "Server = $it$suffix" }
+
+    /**
+     * [mirrorListBody] with every `Server = <url>` line routed through
+     * [mirrorProxy] (unchanged when null). Pacman substitutes `$repo` /
+     * `$arch` after URL composition, so they survive [MirrorProxy.wrap].
+     */
+    private fun proxied(mirrorListBody: String, mirrorProxy: MirrorProxy?): String =
+        if (mirrorProxy != null) {
+            mirrorListBody.lineSequence().joinToString("\n") { line ->
+                val m = SERVER_LINE_RE.matchEntire(line) ?: return@joinToString line
+                "Server = " + mirrorProxy.wrap(m.groupValues[1])
+            }
+        } else mirrorListBody
+
+    /**
+     * Rewrite just the mirrorlist of an installed rootfs (the Settings
+     * counterpart of [configure]): temp file + rename, so a failed write
+     * keeps the old list.
+     */
+    fun configureMirrors(
+        method: InstallationMethod,
+        rootfs: String,
+        mirrorListBody: String,
+        mirrorProxy: MirrorProxy?,
+        log: (String) -> Unit,
+    ) {
+        val script = buildString {
+            appendLine("set -eu")
+            appendLine("F='$rootfs/$MIRRORLIST_FILE'")
+            appendLine("cat > \"${'$'}F.tawc-new\" <<'MIRROR_EOF'")
+            appendLine(proxied(mirrorListBody, mirrorProxy))
+            appendLine("MIRROR_EOF")
+            appendLine("mv -f \"${'$'}F.tawc-new\" \"${'$'}F\"")
+        }
+        val r = method.runOutside(script) { log("conf: $it") }
+        if (!r.ok) throw IOException("mirrorlist write failed (exit ${r.exitCode}):\n${r.output}")
+    }
+
     /**
      * Paths under the rootfs to delete after the bootstrap tarball is
      * extracted. These are big standalone trees (kernel/firmware/locale
@@ -307,15 +355,7 @@ internal object ArchPacmanCommon {
         log: (String) -> Unit,
     ) {
         val ignoreLine = "IgnorePkg = " + ignoredPackages.joinToString(" ")
-        // Funnel every `Server = <url>` line through the proxy when set.
-        // Pacman's $repo/$arch substitution happens after URL composition,
-        // so the dollar signs survive verbatim through MirrorProxy.wrap.
-        val effectiveMirrorList = if (mirrorProxy != null) {
-            mirrorListBody.lineSequence().joinToString("\n") { line ->
-                val m = SERVER_LINE_RE.matchEntire(line) ?: return@joinToString line
-                "Server = " + mirrorProxy.wrap(m.groupValues[1])
-            }
-        } else mirrorListBody
+        val effectiveMirrorList = proxied(mirrorListBody, mirrorProxy)
         val noExtractLines = NO_EXTRACT_PATTERNS.joinToString("\n") { "NoExtract = $it" }
         val purgeList = POST_EXTRACT_PURGE_PATHS.joinToString(" ") { "\"\$ROOTFS$it\"" }
         // Globs are intentionally NOT quoted — the shell expands the

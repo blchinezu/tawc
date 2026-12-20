@@ -29,6 +29,7 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.ManageBindsActivity
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.install.buildAndoCommitRow
+import me.phie.tawc.install.buildMirrorRegionRow
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.licenses.LicensesActivity
 import me.phie.tawc.ui.buildChildScreen
@@ -57,7 +58,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private val store by lazy { InstallationStore(this) }
 
-    /** Serializes ando toggle commits so rapid taps land in click order. */
+    /** Serializes ando and mirror commits so rapid taps land in click order. */
     private val andoCommitExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     /** Holds the open-distro card; refilled in [onResume] so a distro
@@ -100,6 +101,10 @@ class SettingsActivity : AppCompatActivity() {
             verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
         )
         column.addView(buildScaleCard(), verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad))
+        column.addView(
+            buildSectionCard(getString(R.string.settings_keyboard_button), buildKeyboardButtonSettings()),
+            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
+        )
         // The magenta SHM tint ships in release on purpose: it's a
         // supported diagnostic for GPU-fallback issues on user devices,
         // not a debug-build-only tool. Only the default differs per
@@ -174,11 +179,12 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /**
-     * Settings stored on the open install: ando (all methods) and
-     * storage binds (tawcroot, when this build declares all-files
-     * access). Both gated to READY/FAILED so an edit can't race the
-     * service's own metadata writes; FAILED stays editable since a bad
-     * bind is one way a slot fails.
+     * Settings stored on the open install: ando (all methods), the
+     * package mirror (distros with presets) and storage binds
+     * (tawcroot, when this build declares all-files access). All gated
+     * to READY/FAILED so an edit can't race the service's own metadata
+     * writes; FAILED stays editable since a bad bind is one way a slot
+     * fails.
      */
     private fun buildDistroCard(inst: Installation): android.view.View {
         val pad = (12 * resources.displayMetrics.density).toInt()
@@ -208,6 +214,9 @@ class SettingsActivity : AppCompatActivity() {
                 buildAndoCommitRow(this, store, inst, andoCommitExecutor),
                 LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pad / 2 },
             )
+            buildMirrorRegionRow(this, store, inst, andoCommitExecutor)?.let {
+                body.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pad / 2 })
+            }
             if (inst.method == TawcrootMethod.KEY && AllFilesAccess.declared(this)) {
                 body.addView(
                     tonalButton(getString(R.string.distro_info_manage_binds)) {
@@ -566,6 +575,39 @@ class SettingsActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT),
         )
         return column
+    }
+
+    /** The floating keyboard button's opacity; open windows follow it at once. */
+    private fun buildKeyboardButtonSettings(): android.view.View {
+        val cardPad = (12 * resources.displayMetrics.density).toInt()
+        val min = Settings.MIN_KEYBOARD_BUTTON_OPACITY
+        val title = TextView(this).apply {
+            textSize = 15f
+            text = getString(R.string.settings_keyboard_button_opacity, Settings.keyboardButtonOpacity)
+        }
+        val slider = SeekBar(this).apply {
+            max = 100 - min
+            progress = Settings.keyboardButtonOpacity - min
+            setPadding(cardPad, cardPad / 2, cardPad, cardPad / 2)
+        }
+        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                title.text = getString(R.string.settings_keyboard_button_opacity, min + progress)
+                if (fromUser) Settings.keyboardButtonOpacity = min + progress
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+        })
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@SettingsActivity).apply {
+                textSize = 14f
+                text = getString(R.string.settings_keyboard_button_detail)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(title, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(slider, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
     }
 
     private fun buildScaleCard(): android.view.View {

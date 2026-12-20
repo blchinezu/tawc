@@ -105,6 +105,16 @@ are dropped (that build could never launch them and has no binds UI);
 otherwise they're kept even when they would currently fail closed, and
 the import form warns. See notes/installation.md "Export / import".
 
+## File managers
+
+`UserDirs.apply` (from `TawcrootMethod.prepareSpawn`, after the bind targets are made, so on every spawn; 1.40.0) makes folders show in Files (Nautilus) and GTK file dialogs:
+
+- `~/.config/user-dirs.dirs` gets `XDG_<NAME>_DIR="$HOME/<Name>"` for each of Documents, Downloads, Music, Pictures and Videos that exists in `/root`, bound or not. GLib reads it for `g_get_user_special_dir`; without it they are all unset, because nothing runs `xdg-user-dirs-update` here (it belongs to a desktop session; Debian's Nautilus pulls in `xdg-user-dirs` but it never runs).
+- `~/.config/gtk-3.0/bookmarks` (GTK 4 reads the same file) lists those folders, which the sidebars only show when bookmarked, then every other bind by guest path: shared storage labeled "Android storage", `/` "Android", the rest by folder name.
+- Folders that don't exist are left out. Only what TAWC added is removed later (`/etc/tawc/user-dirs` and `/etc/tawc/bookmarks` record it): the user's own lines stay, a key TAWC added goes when its folder is gone, a bookmark when its bind is removed, and a bookmark the user removed in Files is not added again.
+- Not covered: Qt/KDE file dialogs (`~/.local/share/user-places.xbel`).
+- Checked on the tablet (1.40.0, 2026-12-20, Nautilus 51 on Debian sid): with `~/Downloads`, a new `~/Documents` and the `/android` bind, Files' sidebar showed Downloads and Documents with their own icons and "Android", no duplicates; after removing the bind and the folder, the next spawn dropped both, and Downloads stayed.
+
 ## UI
 
 - `ManageBindsActivity` — add/edit/remove. Read-only binds show a

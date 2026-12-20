@@ -43,6 +43,7 @@ reserved (`include/fdtab.h`) so the guest can't close or reuse them.
   and any other lift failure on an in-view dirfd fails closed. The lift
   follows the dirfd's *current* path, so a renamed-away dirfd diverges
   from inode resolution (same trade as proot).
+- Leaf shortcut (`dirfd_leaf_shortcut`, syscalls_fs.c): when the lift succeeds and the path is one plain name (no `/`, not `.`/`..`), the intent is READ, the mode FOLLOW or NOFOLLOW, and no bind dst equals or lies above the leaf's guest path, the route is `(dirfd, name)`: the lifted directory is the dirfd's real, symlink-free location, so that is the lookup the full walk would make, minus a `readlinkat` per prefix and the kernel's re-walk from the root. FOLLOW first probes the leaf with one `readlinkat`; a symlink takes the full walk. The fts shape (`find`, `tar`, `du`, `grep -r`): `fstatat(dirfd, name)` went from 9 to 6 syscalls per call on the host. Writes keep the root-based route.
 - A dirfd too deep for `/proc` to name (host path ≥ 4095 bytes; fts
   walkers such as `rm -rf`, `find`, `cp -r` past PATH_MAX): its view
   owner comes from the nearest ancestor `/proc` can name, probed with
@@ -273,14 +274,7 @@ All go through the translation above.
   inside SIGSYS. Nonzero flags are `-ENOSYS` so libc runs its own
   `AT_EACCESS`/`AT_SYMLINK_NOFOLLOW` emulation. Both numbers must be
   trapped: glibc's `access()` issues 269.
-- No `*at` form → `/proc/self/fd/<base_fd>/<suffix>` (`/.` for a root,
-  so `l*xattr` and `IN_DONT_FOLLOW` act on the directory, not the magic
-  link): `truncate` (never open+ftruncate: a FIFO would block, a device
-  open has side effects), `statfs` (`fstatfs` on O_PATH EBADFs on 5.4
-  kernels), `inotify_add_watch` (else GIO watches host paths), path
-  xattrs. Fd-based `fstatfs` and xattr readers stay untrapped;
-  `fsetxattr`/`fremovexattr`, `fchmod`, `fchown` trap only for the RO
-  fd check.
+- No `*at` form → `/proc/self/fd/<base_fd>/<suffix>` (`/.` for a root, so `l*xattr` and `IN_DONT_FOLLOW` act on the directory, not the magic link): `truncate` (never open+ftruncate: a FIFO would block, a device open has side effects), `statfs` (`fstatfs` on O_PATH EBADFs on 5.4 kernels), `inotify_add_watch` (else GIO watches host paths), path xattrs. Path xattrs on a rootfs name (not the root, a bind or the store) use the root's kernel-canonical host path instead: plain dcache lookups rather than a procfs walk and a magic-link jump, which `ls -l` pays per file (host `llistxattr` 0.85x). Fd-based `fstatfs` and xattr readers stay untrapped; `fsetxattr`/`fremovexattr`, `fchmod`, `fchown` trap only for the RO fd check.
 - `linkat`: when the host refuses the hardlink (Android app-data
   SELinux), a full hardlink is emulated through the link store
   (link-emulation.md). Where the store can't be used (none, cross-fs

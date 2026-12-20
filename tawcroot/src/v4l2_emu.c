@@ -53,8 +53,6 @@
 #include "usercopy.h"
 #include "v4l2_emu.h"
 
-#define TAWC_ENOTTY (-25)
-
 #define AF_UNIX_FAM     1
 #define SOCK_STREAM_T   1
 #define MSG_DONTWAIT_F  0x40

@@ -174,9 +174,7 @@ form and keep behaving as plain symlinks; no migration.
 - Dangling token names (object lost: partial host copy, crashed-NEW
   window) behave as plain symlinks on NOFOLLOW surfaces — visible and
   unlinkable for cleanup — and ENOENT on FOLLOW/publish surfaces.
-- `d_ino` in directory entries is the name symlink's inode; `d_type`
-  for EVERY symlink in rootfs-view dirs is rewritten DT_LNK→DT_UNKNOWN
-  (forces type-trusting walkers to stat into the fixed-up handlers).
+- `d_ino` in directory entries is the name symlink's inode; `d_type` for EVERY symlink in rootfs-view dirs is rewritten DT_LNK→DT_UNKNOWN (forces type-trusting walkers to stat into the fixed-up handlers). Once the store is open, a listing on its filesystem is recognised by one `fstat` (`st_dev`), not a `/proc/self/fd` readlink (host `readdir_links` 0.85-0.9x); a same-fs directory outside the view gets the flip too, which only costs its walker an `lstat` per link. Other filesystems keep the readlink (procfs fd listings, cross-fs binds).
 - fd-path introspection (`readlink /proc/self/fd/N`, `/proc/self/maps`)
   of emulated hardlinks leaks raw store paths (the store is outside the
   reverse-translation prefixes). `/proc/self/exe` is unaffected.

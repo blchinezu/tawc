@@ -1,3 +1,16 @@
-# Firefox (rapid release) from Debian.
+# Firefox (rapid release) from Debian. Ubuntu's firefox package is a snap stub
+# (and snapd can't work here), so on Ubuntu it comes from Mozilla's apt repo,
+# pinned above Ubuntu's stub.
+if [ "$(tawc_os_id)" = ubuntu ]; then
+    tawc_write_file /etc/apt/preferences.d/mozilla <<'PIN'
+Package: firefox*
+Pin: origin packages.mozilla.org
+Pin-Priority: 1000
+PIN
+    tawc_apt_repo mozilla https://packages.mozilla.org/apt/repo-signing-key.gpg 'Types: deb
+URIs: https://packages.mozilla.org/apt
+Suites: mozilla
+Components: main'
+fi
 tawc_install firefox
 . ./prefs.sh

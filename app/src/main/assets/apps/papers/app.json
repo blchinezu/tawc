@@ -3,5 +3,6 @@
   "description": "Read PDF and other documents",
   "category": "office",
   "installed": {"debian": ["/usr/bin/papers"], "arch": ["/usr/bin/papers"]},
+  "skip": ["ubuntu"],
   "size": {"debian": 390, "arch": 430}
 }

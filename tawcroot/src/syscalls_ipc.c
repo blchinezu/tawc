@@ -523,6 +523,7 @@ static long handle_shmctl(const tawcroot_syscall_args *args, ucontext_t *uc)
 
 static void child_reset(int parent_tid, long flags)
 {
+	tawc_usercopy_refresh_pid();
 	tawcroot_handoff_fork_child(parent_tid);
 	tawcroot_socket_after_fork();
 	tawcroot_shm_after_fork();

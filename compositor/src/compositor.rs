@@ -190,6 +190,8 @@ pub struct TawcState {
     /// Cursor presentation state. Android draws the pointer sprite; this
     /// tracks what was last pushed to the Activity's `PointerIcon`.
     pub cursor: crate::cursor::State,
+    /// The surface holding a pointer lock and the Activity capturing for it.
+    pub pointer_capture: crate::pointer_capture::CaptureState,
 
     /// What touch does to `wl_pointer`: global mode, launch overrides and
     /// live gestures. See `pointer_emulation.rs`.
@@ -309,12 +311,18 @@ pub struct TawcState {
     /// gets a backing wl_surface it is mirrored into `desktop` as a Smithay
     /// `Window`; this list remains for XWM events and parent/selection policy.
     pub x11_surfaces: Vec<X11Surface>,
+    /// Stand-in surfaces of X11 programs' input-method modules
+    /// (x11_text_input.rs).
+    pub x11_stand_ins: Vec<crate::x11_text_input::StandIn>,
     /// The host whose windows are on top of the X server's stack, unless
     /// something changed since (`xwayland::raise_host`).
     pub x11_top_host: Option<ActivityId>,
     /// X display number Xwayland is listening on. None until the
     /// XWayland Ready event arrives.
     pub xdisplay: Option<u32>,
+    /// The running Xwayland's Wayland client, kept so a GUI scale change
+    /// can update its client scale.
+    pub xwayland_client: Option<Client>,
 
     pub render: crate::render::LazyRenderState,
     /// The single output object tracked today. Its `wl_output` global exists
@@ -427,9 +435,14 @@ impl TawcState {
         // returned state has no Drop impl — the global lives for the
         // lifetime of the Display.
         CursorShapeManagerState::new::<Self>(&dh);
+        // Pointer lock and relative motion for games, confinement
+        // (pointer_capture.rs).
+        smithay::wayland::pointer_constraints::PointerConstraintsState::new::<Self>(&dh);
+        smithay::wayland::relative_pointer::RelativePointerManagerState::new::<Self>(&dh);
 
         dh.create_global::<Self, AndroidWlegl, ()>(3, ());
         dh.create_global::<Self, ZwpTextInputManagerV3, ()>(2, ());
+        dh.create_global::<Self, crate::protocol::tawc_x11_text_input::server::tawc_x11_text_input_v1::TawcX11TextInputV1, ()>(1, ());
         // gfxstream-bridge custom Vulkan WSI. Disabled builds do not
         // advertise the protocol or link the gfxstream backend.
         #[cfg(feature = "gfxstream")]
@@ -459,6 +472,7 @@ impl TawcState {
             mouse_attached: false,
             dnd: None,
             cursor: crate::cursor::State::new(),
+            pointer_capture: Default::default(),
             pointer_location: Point::from((0.0, 0.0)),
             pointer_focus: None,
             pointer_screen_location: Point::from((0.0, 0.0)),
@@ -501,8 +515,10 @@ impl TawcState {
             xwayland_start_after: None,
             xwm: None,
             x11_surfaces: Vec::new(),
+            x11_stand_ins: Vec::new(),
             x11_top_host: None,
             xdisplay: None,
+            xwayland_client: None,
             render,
             output,
             advertised_output_host: None,
@@ -658,7 +674,9 @@ impl TawcState {
         if focus_moved {
             crate::clipboard::refresh_android_selection(self);
         }
-        self.text_input_state.update_focus(target, target_activity_id.as_ref());
+        let text_target = target.map(|surface| crate::x11_text_input::target_for(self, surface));
+        self.text_input_state
+            .update_focus(target, text_target.as_ref(), target_activity_id.as_ref());
     }
 
     /// Advertise the current scale to one surface through both scale paths:
@@ -678,6 +696,14 @@ impl TawcState {
                 fractional.set_preferred_scale(scale.fractional());
             });
         });
+    }
+
+    /// X11 windows are configured in client pixels (logical * scale) and
+    /// their buffers mapped back to logical by this scale.
+    pub fn set_xwayland_client_scale(&self, scale: f64) {
+        if let Some(data) = self.xwayland_client.as_ref().and_then(|c| c.get_data::<XWaylandClientData>()) {
+            data.compositor_state.set_client_scale(scale);
+        }
     }
 
     pub fn host_logical_size(&self, host_id: &ActivityId) -> Option<(i32, i32)> {
@@ -1232,6 +1258,7 @@ impl CompositorHandler for TawcState {
         // wl_surface. `after_dispatch` does the wider Xwayland race-closing
         // scan without making unrelated commits mutate other windows.
         crate::xwayland::associate_committed_x11_surface(self, surface);
+        crate::wlegl::mark_x11_opaque(surface);
         smithay::backend::renderer::utils::on_commit_buffer_handler::<TawcState>(surface);
         self.desktop.commit_surface(surface);
         self.refit_committed_toplevel(surface);

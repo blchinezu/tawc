@@ -51,6 +51,10 @@ int  tawcroot_view_rootfs_fd(void);
 int  tawcroot_host_path_under_rootfs(const char *host, size_t n);
 long tawcroot_view_fd_host_path(int fd, char *out, size_t out_cap);
 
+/* The src fd of the active bind mounted at exactly `dst` (folded, no
+ * leading '/'), or -1. */
+int  tawcroot_view_bind_src_fd(const char *dst);
+
 /* Translation result: pass base_fd as dirfd and the suffix as pathname.
  * An empty suffix means base_fd itself (the rootfs root or a bind dst;
  * use AT_EMPTY_PATH or "."). */
@@ -213,6 +217,11 @@ int tawcroot_host_path_in_ro_bind(const char *host, size_t n);
 
 /* Any RO surface in the view at all? Gates the per-call RO probes. */
 int tawcroot_view_has_ro(void);
+
+/* The dirfd leaf shortcut's view check: true iff guest path `key`
+ * (no leading '/', `n` bytes) routes through no bind, i.e. no active
+ * bind dst equals it or lies above it. *ro: the root view is RO. */
+int tawcroot_view_key_unbound(const char *key, size_t n, int *ro);
 
 /* Open a guest path O_RDONLY | O_CLOEXEC through the view (the host fs
  * when no rootfs is configured). -EISDIR when it names the rootfs or a

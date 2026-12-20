@@ -116,10 +116,22 @@ The workload creates files under:
 - `readdir_entries`: repeated directory scans.
 - `create_write_unlink`: create/write/delete cycle.
 - `fork_exec_wait`: small fork/exec/wait loop.
+- `getuid`: trapped, no path and no guest copy: the per-trap floor.
+- `fstat`: `fstat` of an open regular file (glibc issues `newfstatat(fd, "", AT_EMPTY_PATH)`).
+- `stat_deep`, `stat_relative`: an 8-directory path; a cwd-relative name.
+- `fstatat_dirfd`, `fstatat_dirfd_lib`, `openat_dirfd`: one name under an open directory, the find/tar/fts shape; `_lib` uses `lib*.so` names, whose first letter is also that of some `/proc` names.
+- `llistxattr`: path xattr listing, as `ls -l` does per file.
+- `readdir_links`: listing a directory of symlinks (DT_LNK records), ns per opendir/readdir/closedir pass.
 
 These are microbenchmarks, not application benchmarks. Use them to spot
 large syscall-path regressions, then validate with real workloads such
 as package manager operations or browser startup.
+
+## A/B of two tawcroot builds
+
+`--tawcroot-b PATH` adds the backend `tawcroot-b`, so two builds run in one session: `--modes tawcroot,tawcroot-b --tawcroot A --tawcroot-b B --interleave`. With `--interleave` even rounds run the backends in reverse order (A B, B A, ...). Pin the whole run to one CPU (`taskset -c N`) and keep the rootfs off slow filesystems (a virtiofs or 9p share costs ~100 µs per open, which hides everything); a tmpfs works. Run an A/A pass (the same binary twice) first: its spread is the noise floor. `--cpu-time` times workloads by process CPU time instead of wall time; on a busy host it drops time spent descheduled, though on the 2026-12 dev VM it did not shrink the spread much.
+
+The bench binary also takes `--workloads NAME,...` to run a subset, handy for counting syscalls per operation under `strace -f -c` at two iteration counts: the count is deterministic where host wall time is not, and each in-handler syscall is a fixed cost on the device.
 
 ## Reading results
 

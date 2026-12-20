@@ -75,3 +75,26 @@ test(exec_fds_not_inherited_by_sibling_fork)
 	rh_rmrf(dir);
 #endif
 }
+
+/* Guest copies target the cached tgid; with the leader gone they must
+ * fall back to the tid (usercopy.c). */
+test(leader_exit_copies_by_tid)
+{
+#if defined(__ANDROID__)
+	printf("    skipping (host-only: -r / with host binaries)\n");
+	return;
+#else
+	VecStr v = vec_str_init();
+	const char *cmd[] = { TAWCROOT_PROD_BIN, "-r", "/", "--",
+			      TAWCROOT_DYNAMIC_LEADER_EXIT_COPY_BIN,
+			      TAWCROOT_DYNAMIC_LEADER_EXIT_COPY_BIN };
+	for (size_t i = 0; i < sizeof cmd / sizeof cmd[0]; i++)
+		vec_str_push(&v, cmd[i]);
+	int rc = -1;
+	FailableResult res = run_subproc((SubprocArgs){
+		.vec_cmd = v, .exit_code = &rc,
+	});
+	failable_result_drop(&res);
+	test_int_eq(rc, 42);
+#endif
+}

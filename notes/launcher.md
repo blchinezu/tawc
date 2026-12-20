@@ -30,10 +30,7 @@ screen"), plus pinned shortcuts.
    non-Application / NoDisplay / Hidden / Exec-less entries, and (in
    `scan_json`, not the entry walk — see "Icon resolution") resolves
    `Icon=` to an on-device PNG path. Ids with the reserved `tawc:`
-   prefix are dropped. De-dup by id happens in walk
-   order *before* the name sort, and `APPS_SUBDIRS` is ordered
-   user-first, so a hand-made copy of an id in the guest's per-user
-   dir shadows the packaged one. Then the store is merged in (see
+   prefix are dropped. De-dup by id happens in walk order *before* the name sort and before those filters (1.40.0; before, a dropped copy let the next one through), and `APPS_SUBDIRS` is ordered user-first, so a hand-made copy of an id in the guest's per-user dir or `/usr/local` shadows the packaged one, and a `NoDisplay` or `Hidden` copy there hides it, as XDG lookup does (the LibreOffice apps hide the parts not picked this way, notes/app-installer.md). Then the store is merged in (see
    "Entry store") and the list sorted by (possibly overridden)
    localised name.
 4. **LauncherEntry.parseList** turns the JSON into Kotlin records: `id, name, comment, exec, terminal, icon, iconFile, iconPath, path, shadows, source, overridden, packaged, hidden, env, graphics, pointer, fullscreen`. `path` is the host path of the `.desktop` source (empty for shortcuts), `shadows` the lower-priority copy the de-dup dropped (informational), the rest as in "Entry store".
@@ -60,11 +57,7 @@ screen"), plus pinned shortcuts.
    `UserRootfsSession.startInside`, reading the merged output through
    `MethodRunHelper.collectProcess` for the program's whole lifetime (a
    full pipe would block it).
-   `EntryLauncher.guiCommand` prefixes a guest-side probe: if argv0
-   resolves (`command -v` + `readlink -f`) next to
-   `chrome_100_percent.pak`, or `/usr/lib/<name>/` has one, it appends
-   `--no-sandbox` — Chromium-family apps (Chromium, ChatGPT) refuse to
-   run as root without it and ignore `ELECTRON_DISABLE_SANDBOX`.
+   `EntryLauncher.guiCommand` prefixes a guest-side probe: if argv0 resolves (`command -v` + `readlink -f`) next to `chrome_100_percent.pak`, or `/usr/lib/<name>/` has one, it appends `--no-sandbox --test-type` (`NO_SANDBOX`). Chromium-family apps (Chromium, ChatGPT) refuse to run as root without `--no-sandbox` and ignore `ELECTRON_DISABLE_SANDBOX`; `--test-type` (1.40.0) stops Chromium's "You are using an unsupported command-line flag" infobar, and with it its other startup infobars (default browser, API keys, session restore). The other way, a `CommandLineFlagSecurityWarningsEnabled` policy in the guest, would hide only that one (not tried). Checked on the tablet (1.40.0, 2026-12-20): no infobar, and a page's "Leave site?" question still comes up on Ctrl+W; the "Restore pages?" bubble after a crash is not an infobar and still shows.
    `UserRootfsSession` holds a session reason while the process lives.
    The pane clears the query and drops the IME (a 500 ms debounce stops
    a hardware Enter's key event + editor action double-launching); the
@@ -242,6 +235,14 @@ Checked on the tablet 2026-12-18 (1.27.0) with Firefox, Zen, Chromium, Document 
 
 A checkbox in the entry editor (`keepScreenOn`): the screen stays on while a window of the app is visible. `CompositorActivity.followKeepScreenOn` sets `keepScreenOn` on its root view from the store, for the launched entry or else the window's own distro and desktop id, and follows store writes (`LauncherStore.writes`), so it applies to running apps at once. A splash or error log without a window doesn't hold the screen. Hidden for "Run in terminal" entries: a terminal tab always keeps the screen on (`TerminalPane`).
 
+## Graphics
+
+A dropdown in the entry editor and on the launch splash's Relaunch (`GraphicsDropdown`), stored as the entry's `graphics` key (`GraphicsChoice`): Default, Vulkan (the Chromium route), or a backend; it replaced "Override graphics" and the "GPU (trial)" checkbox in 1.38.0, whose `zinkGpu` is read as a choice and dropped on the next save. `EntryLauncher.gpuRouteFor` picks the route per launch and `guiCommand(gpu)` adds the flags. Details: [gpu-programs.md](gpu-programs.md).
+
+## Keyboard button
+
+Radio buttons in the entry editor (`keyboardButton`: unset is Automatic, `always`, `never`; hidden for "Run in terminal" entries): the floating keyboard button over the program's windows ([text-input.md](text-input.md) "Keyboard button"). Stored and merged like `fullscreen`; `CompositorActivity.followKeyboardButton` reads it from the store, like Keep screen on, and follows edits.
+
 ## Hide / unhide + per-entry menu
 
 Long-press on a row opens an action-list dialog (plain `AlertDialog.setItems`, no Menu resources) built from a per-entry `List<EntryAction>` (label + enabled + handler) in `AppsPane.entryActionsFor`: append there to grow the menu. Today's items, in this order: **New window** on GUI entries that are running (`EntryLauncher.isRunning`, see "Tap on a running app"), **Add to home screen** (see "Home-screen shortcuts"), **Set as default browser** / **Remove as default browser** on browsers (see "Default browser"), **Edit** on every scanned entry and shortcut (see "Entry editor"), **Hide** on visible entries, **Unhide** on hidden ones, **Uninstall** where the app can be removed.
@@ -333,7 +334,7 @@ The store is app-owned, so it works for every method (chroot too),
 travels with export/import (notes/installation.md "Export / import")
 and goes away on uninstall.
 
-- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
+- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `zinkGpu`, `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
 - **Overrides** apply field by field over the scanned entry; the rest
   still comes from the live file, so package upgrades reach it. An
   override whose entry is gone is kept and does nothing (it comes back
@@ -428,7 +429,7 @@ change (manifest, like the other activities), so the form survives it.
   re-enables it. New shortcuts default to Terminal checked (hand-made
   entries are usually CLI programs); an existing one with no `terminal`
   field shows unchecked, as it launches.
-- Form: Command, Name, Environment variables, Icon (below), Terminal, Override graphics, Override pointer emulation (checkbox + the shared radio group; the pick is kept while unchecked, so re-checking restores it), Start fullscreen, Keep screen on.
+- Form: Command, Name, Environment variables, Icon (below), Terminal, Graphics (dropdown), Override pointer emulation (checkbox + the shared radio group; the pick is kept while unchecked, so re-checking restores it), Start fullscreen, Keep screen on, Keyboard button.
 - **Environment variables** edit the store `env` directly. Rows are
   `[NAME] [value] ✕` plus a "+ Add" button; fully blank rows are
   ignored. An invalid name, or a name used in two rows (the store is a

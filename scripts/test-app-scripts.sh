@@ -415,7 +415,7 @@ ARCH_NOEXTRACT=$(kt_list "$PAC_KT" NO_EXTRACT_PATTERNS)
 ARCH_CRUFT=$(kt_list "$PAC_KT" SHARED_CRUFT_PACKAGES)
 ARCH_PURGE_PATHS=$(kt_list "$PAC_KT" POST_EXTRACT_PURGE_PATHS)
 ARCH_PURGE_GLOBS=$(kt_list "$PAC_KT" POST_EXTRACT_PURGE_GLOBS)
-ARCH_ALARM_MIRRORS=$(sed -n '/val MIRROR_LIST/,/joinToString/p' "$ALARM_KT" | grep -o '"Server = [^"]*"' | tr -d '"' | sed 's/\\\$/$/g' | paste -sd'|')
+ARCH_ALARM_MIRRORS=$(sed -n '/val DEFAULT_MIRROR_BASES\b[^=]*= listOf(/,/^ *)/p' "$ALARM_KT" | grep -o '"https\?://[^"]*"' | tr -d '"' | sed 's|^|Server = |; s|$|/$arch/$repo|' | paste -sd'|')
 for v in DEB_BASE_PKGS DEB_PATH_EXCLUDES ARCH_BASE_PKGS ARCH_NOEXTRACT ARCH_CRUFT ARCH_PURGE_PATHS ARCH_PURGE_GLOBS ARCH_ALARM_MIRRORS; do
     [ -n "${!v// /}" ] || die "could not read $v from the Kotlin installer sources"
 done

@@ -103,6 +103,86 @@ test(fsx_bind_dirfd_cannot_reach_host_sibling)
 	th_teardown(&v);
 }
 
+/* One name under a dirfd goes to the kernel as (dirfd, name) only off
+ * binds (syscalls_fs.c dirfd_leaf_shortcut): a leaf that is a bind dst
+ * still routes into the bind, in both follow modes, and a symlink leaf
+ * still takes the walk. */
+test(fsx_dirfd_leaf_bind_dst_routes_into_bind)
+{
+	th_view v;
+	th_setup(&v, "fsx-leafbind");
+	/* The rootfs's own mnt/host, shadowed by the bind. */
+	test_true(rh_mkdir_p(hp(&v, "/mnt/host"), 0755));
+	const char *src = th_add_bind(&v, "/mnt/host");
+	struct stat want;
+	test_int_eq(stat(src, &want), 0);
+	test_int_eq(symlink("host", hp(&v, "/mnt/alias")), 0);
+
+	long dfd = th_sys(TAWC_SYS_openat, AT_FDCWD, "/mnt",
+			  O_PATH | O_DIRECTORY | O_CLOEXEC, 0, 0, 0);
+	test_true(dfd >= 0);
+	struct stat st;
+	test_int_eq(th_sys(TAWC_SYS_fstatat, dfd, "host", &st,
+			   AT_SYMLINK_NOFOLLOW, 0, 0), 0);
+	test_true(st.st_ino == want.st_ino && st.st_dev == want.st_dev);
+	test_int_eq(th_sys(TAWC_SYS_fstatat, dfd, "host", &st, 0, 0, 0), 0);
+	test_true(st.st_ino == want.st_ino && st.st_dev == want.st_dev);
+	test_int_eq(th_sys(TAWC_SYS_fstatat, dfd, "alias", &st, 0, 0, 0), 0);
+	test_true(st.st_ino == want.st_ino && st.st_dev == want.st_dev);
+	test_int_eq(th_sys(TAWC_SYS_fstatat, dfd, "alias", &st,
+			   AT_SYMLINK_NOFOLLOW, 0, 0), 0);
+	test_true(S_ISLNK(st.st_mode));
+	test_int_eq(th_sys(TAWC_SYS_fstatat, dfd, "missing", &st, 0, 0, 0),
+		    TAWC_ENOENT);
+	test_int_eq(close((int)dfd), 0);
+	th_teardown(&v);
+}
+
+/* Path xattrs on rootfs names go to the kernel as the root's host path
+ * (syscalls_xattr.c); binds and the root keep the /proc/self/fd form. */
+static char xattr_seen[4400];
+static bool xattr_path_hook(long nr, const long args[6], long *ret)
+{
+	(void)ret;
+	if (nr == TAWC_SYS_llistxattr && args[0])
+		snprintf(xattr_seen, sizeof xattr_seen, "%s",
+			 (const char *)args[0]);
+	return false;
+}
+
+test(fsx_xattr_rootfs_by_host_path)
+{
+	th_view v;
+	th_setup(&v, "fsx-xattr");
+	th_add_bind(&v, "/mnt/host");
+	char list[256];
+	tawcroot_test_raw_hook = xattr_path_hook;
+
+	long rv = th_sys(TAWC_SYS_llistxattr, "/etc/probe", list, sizeof list,
+			 0, 0, 0);
+	test_true(rv >= 0 || rv == TAWC_EOPNOTSUPP);
+	char want[4400];
+	snprintf(want, sizeof want, "%s/etc/probe", tawcroot_rootfs_host_path);
+	test_str_eq(xattr_seen, want);
+
+	/* The leaf is not followed: /lib is the symlink itself. */
+	rv = th_sys(TAWC_SYS_llistxattr, "/lib", list, sizeof list, 0, 0, 0);
+	test_true(rv >= 0 || rv == TAWC_EOPNOTSUPP);
+	snprintf(want, sizeof want, "%s/lib", tawcroot_rootfs_host_path);
+	test_str_eq(xattr_seen, want);
+
+	rv = th_sys(TAWC_SYS_llistxattr, "/mnt/host/probe.txt", list,
+		    sizeof list, 0, 0, 0);
+	test_true(rv >= 0 || rv == TAWC_EOPNOTSUPP);
+	test_true(strncmp(xattr_seen, "/proc/self/fd/", 14) == 0);
+	rv = th_sys(TAWC_SYS_llistxattr, "/", list, sizeof list, 0, 0, 0);
+	test_true(rv >= 0 || rv == TAWC_EOPNOTSUPP);
+	test_true(strncmp(xattr_seen, "/proc/self/fd/", 14) == 0);
+
+	tawcroot_test_raw_hook = NULL;
+	th_teardown(&v);
+}
+
 /* `cd` into a bind dst leaves the kernel cwd at the bind src: getcwd
  * and relative paths must map back through the bind table. */
 test(fsx_cwd_inside_bind)

@@ -116,7 +116,7 @@ before doing anything else:
   touch; a real `zwp_tablet_v2` path is out of scope.
 - `SOURCE_MOUSE` (which is also what Android reports for a touchpad driving a
   cursor) -> `wl_pointer`.
-- Anything else (rotary encoders, gamepads) is ignored.
+- Anything else (rotary encoders, gamepads) is ignored here; game controllers have their own path, below.
 
 Without the split a single click delivers both a `wl_touch.down` and a
 `wl_pointer.button` and clients double-handle it.
@@ -224,14 +224,19 @@ The broker `query-state` action reports the live pointer and cursor —
 Note a client's `set_cursor` is only honoured with the serial of a live
 `wl_pointer.enter` (smithay's `allow_setting_cursor`).
 
+## Pointer Lock and Confinement
+
+`compositor/src/pointer_capture.rs` advertises `zwp_pointer_constraints_v1` and `zwp_relative_pointer_v1` (since 1.28.0; confinement through capture came from zizka2022's fork, the lock path is ours).
+
+- A lock (SDL's relative mouse mode, Xwayland's warp emulation for X11 games) makes the surface's Activity call `View.requestPointerCapture()`. The lock is activated only once Android grants the capture (`onPointerCaptureChanged`), and deactivated when it ends. While captured, `setOnCapturedPointerListener` gets raw `SOURCE_MOUSE_RELATIVE` motion, summed over the batch and sent as pointer kind 4 (relative): Smithay's `relative_motion` to the pointer focus, with no absolute motion. Buttons and wheel go the usual way.
+- The user always gets the mouse back: Ctrl+Alt releases the capture, and so does leaving the window. A click in the window, or coming back to it, captures again while the client keeps a persistent lock; a oneshot lock ends with the first release.
+- A confinement is activated at once without capture: TAWC windows fill their Activity, and a captured mouse has no Android cursor, which ordinary apps don't draw themselves.
+- Captured touchpads report absolute fingers, not relative motion; they are dropped while captured.
+
 ## Pointer Work Not Done
 
 Deliberately out of scope so far, in rough order of usefulness:
 
-- `zwp_relative_pointer_v1` + `zwp_pointer_constraints_v1` for games and 3D
-  apps. Android's `View.requestPointerCapture()` is the matching side;
-  locked-pointer without capture would let the system cursor drift out of the
-  window.
 - `pointer_gestures` (pinch/swipe) from Android touchpad gestures.
 - Xwayland move/resize grabs, still stubbed with an explicit "we don't have an
   X11-aware seat path yet" (`compositor/src/xwayland.rs`). X11 clients get
@@ -339,3 +344,8 @@ falls through to that host's later steps. `CompositorActivity`
 uses a default-priority `OnBackInvokedCallback` on API 33+ so transient Android
 UI such as the IME can consume Back first, and the legacy `onBackPressed`
 override on older supported Android versions.
+
+## Game Controllers
+
+Controller input never reaches Wayland: it goes to Linux apps as evdev joysticks at `/dev/input/event0..3` ([gamepads.md](gamepads.md)). `TawcSurfaceView.dispatchKeyEventPreIme` and `onGenericMotionEvent` offer every event to `me.phie.tawc.gamepad.Gamepads` before the hardware-key and pointer paths. It takes gamepad buttons and D-pad keys from a controller device and that device's joystick MotionEvents, and nothing else, so keyboards (arrows included), mice and Android Back behave as above. Taking the events also keeps Android from synthesizing D-pad keys from sticks and hats, and from its `BUTTON_B` -> Back fallback.
+

@@ -4,6 +4,8 @@
 //!   * `tawc_gfxstream` — optional gfxstream-bridge custom Vulkan WSI (chroot
 //!     hands the compositor a colorbuffer_id; compositor looks up the
 //!     backing AHardwareBuffer in its in-process gfxstream FrameBuffer).
+//!   * `tawc_x11_text_input_v1` — the X11 input-method module's stand-in
+//!     surface (x11_text_input.rs).
 
 pub mod android_wlegl {
     pub mod server {
@@ -35,6 +37,23 @@ pub mod text_input {
         use self::__interfaces::*;
 
         wayland_scanner::generate_server_code!("protocols/text-input-unstable-v3.xml");
+    }
+}
+
+/// `tawc_x11_text_input_v1`: the stand-in surface of an X11 program's
+/// input-method module (x11_text_input.rs).
+pub mod tawc_x11_text_input {
+    pub mod server {
+        use wayland_server;
+        use wayland_server::protocol::*;
+        pub mod __interfaces {
+            use wayland_server::backend as wayland_backend;
+            use wayland_server::protocol::__interfaces::*;
+            wayland_scanner::generate_interfaces!("protocols/tawc_x11_text_input_v1.xml");
+        }
+        use self::__interfaces::*;
+
+        wayland_scanner::generate_server_code!("protocols/tawc_x11_text_input_v1.xml");
     }
 }
 

@@ -10,6 +10,7 @@
 #include "dispatch.h"
 #include "errno_neg.h"
 #include "fdtab.h"
+#include "gamepad.h"
 #include "io.h"
 #include "linkstore.h"
 #include "path_scratch.h"
@@ -207,7 +208,10 @@ static long stat_fd(int fd, const char *p, int flags, unsigned int mask,
 	long rv = stat_raw(fd, p, flags, mask, sx, sx_mode);
 	if (rv) return rv;
 	char tok[TAWCROOT_LINK_TOKEN_MAX];
-	if (tawcroot_store_link_fd >= 0 && sx->stx_nlink == 1 &&
+	/* A game controller (a socket, or an fd on its marker) is a char
+	 * device; only sockets and marker-sized files pay a syscall. */
+	if (!tawcroot_gamepad_statx_fd(fd, sx) &&
+	    tawcroot_store_link_fd >= 0 && sx->stx_nlink == 1 &&
 	    TAWC_MKDEV(sx->stx_dev_major, sx->stx_dev_minor) ==
 		    tawcroot_store_dev &&
 	    (S_ISREG(sx->stx_mode) || S_ISLNK(sx->stx_mode))) {
@@ -274,6 +278,11 @@ static long stat_core(int dirfd, const char *gpath, int flags,
 	if (t.is_root) flags |= AT_EMPTY_PATH;
 	e = stat_raw(t.fd, p, flags, mask, sx, sx_mode);
 	if (e) return e;
+	/* A game controller's marker reads as its char device. */
+	if (tawcroot_gamepad_statx_at(t.fd, p, sx)) {
+		tawcroot_statx_fill_mnt_id(t.fd, p, mask, sx);
+		return 0;
+	}
 
 	char tok[TAWCROOT_LINK_TOKEN_MAX];
 	struct statx ox;

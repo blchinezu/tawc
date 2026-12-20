@@ -328,6 +328,18 @@ static long handle_getdents64(const tawcroot_syscall_args *args,
 	    !tawcroot_dirent_filter_may_filter(buf, n))
 		return n;
 
+	/* Listings on the store's filesystem (the rootfs, same-fs binds)
+	 * take the DT_LNK flip on one fstat; the readlink below is left to
+	 * procfs fd listings and other filesystems. A same-fs directory
+	 * outside the view gets it too, which only costs its walker an
+	 * lstat per link. */
+	if (tawcroot_store_dev) {
+		struct stat dst;
+		if (TAWC_RAW(TAWC_SYS_fstat, fd, (long)&dst, 0, 0, 0, 0) == 0 &&
+		    (unsigned long)dst.st_dev == tawcroot_store_dev)
+			return tawcroot_dirent_filter_delink_types(buf, n);
+	}
+
 	char self_path[32];
 	if (tawc_proc_fd_path(self_path, sizeof self_path, fd, 0) < 0)
 		return n;

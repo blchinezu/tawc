@@ -8,6 +8,8 @@ fall back to SHM (no `zwp_linux_dmabuf_v1` support yet in this compositor).
 
 **Defaults TAWC adds.** Turning OpenH264 back on (see "OpenH264" below), and the shader cache (2026-12-15): the app installer's Firefox scripts write `/usr/lib/firefox/browser/defaults/preferences/tawc.js` with `pref("gfx.webrender.program-binary-disk", true);` (`apps/firefox/prefs.sh`; `cleanup.sh` removes it once Firefox is gone). Firefox keeps compiled shaders on disk by default only on Windows and Android; turning it on here brought a warm start's first paint about 0.3 s sooner on the Lenovo Tab P11 Pro Gen 2. It is a default, so about:config still overrides it. A Firefox installed by hand (pacman, apt) does not get it.
 
+**Ubuntu 24.04:** its own `firefox` package is a snap stub (and `snapd` is pinned out, notes/distro-options.md "Ubuntu"), so Install apps installs Mozilla's build from `packages.mozilla.org` there (notes/app-installer.md "Ubuntu"). Lyornzen's fork ran Mozilla's tarball on a Galaxy Tab S9 (2026-10-01) with WebRender and libhybris EGL working, same as elsewhere.
+
 ## Launching
 
 ```bash

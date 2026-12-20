@@ -89,6 +89,17 @@ internal object RootfsEnv {
         // writes, notes/appearance.md) through Qt's GTK 3 theme plugin.
         // Without the plugin Qt warns once and uses its default theme.
         put("QT_QPA_PLATFORMTHEME", "gtk3")
+        // The on-screen keyboard where TAWC can't see text fields itself
+        // (notes/text-input.md "IBus", "X11 programs"). Qt's and libibus's
+        // IBus clients find TAWC's IBus as IBus's portal on the session
+        // bus. Qt 6.8+ tries Wayland's text input first and takes IBus on
+        // X11; Qt 5 and older Qt 6 read only QT_IM_MODULE. GTK 3 takes
+        // TAWC's module, which on a Wayland display is GTK's own Wayland
+        // module; GTK 2 and 4 don't know it and keep their usual pick.
+        put("IBUS_USE_PORTAL", "1")
+        put("QT_IM_MODULES", "wayland;ibus")
+        put("QT_IM_MODULE", "ibus")
+        put("GTK_IM_MODULE", "tawc")
         when (backend) {
             GraphicsBackend.LIBHYBRIS -> {
                 // libhybris is laid down by [TawcInstaller] /
@@ -170,6 +181,17 @@ internal object RootfsEnv {
                 // dispatches EGL straight to libhybris's GLES-only libEGL,
                 // bypassing Zink. Pin the vendor list to Mesa's entry.
                 put("__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/share/glvnd/egl_vendor.d/50_mesa.json")
+                // Read only by our Mesa patches (deps/mesa-patches/mesa/06-10):
+                // the vendor WSI makes every AHB RGBA_8888, and a BGRA
+                // swapchain over one hangs Adreno, so window configs are
+                // RGBA-ordered (06, 07, 10).
+                put("TAWC_ZINK_RGBA_WINDOW", "1")
+                // X11 EGL goes Kopper-Zink without DRI3 or /dev/dri; X11
+                // windows present through libhybris's XCB surface (07, 09).
+                put("LIBGL_KOPPER_DRI2", "1")
+                // Chromium's Wayland GPU process asks for GBM with no
+                // display; take it as surfaceless (08).
+                put("TAWC_ZINK_SURFACELESS_GBM", "1")
             }
         }
         put("DISPLAY", ":0")
@@ -177,6 +199,10 @@ internal object RootfsEnv {
         // GLAMOR-disabled — SDL apps that probe X11 die on createWindow.
         // Force Wayland-first.
         put("SDL_VIDEODRIVER", "wayland,x11")
+        // No udev runs in a rootfs: SDL finds game controllers by
+        // scanning and inotify-watching /dev/input itself, where
+        // tawcroot serves TAWC's (notes/gamepads.md).
+        put("SDL_JOYSTICK_DISABLE_UDEV", "1")
         // Chromium/Electron's ozone auto-pick keys off this; unset they
         // fall back to X11 via Xwayland.
         put("XDG_SESSION_TYPE", "wayland")

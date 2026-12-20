@@ -278,6 +278,46 @@ test(hosted_proc_shadow_metadata_fd_relative)
 	th_teardown(&v);
 }
 
+/* Every shadow is reached from a /proc dirfd too: the fd-relative
+ * prefilter (could_be_proc_relative) must let each spelling through to
+ * the compose. A miss stats the real /proc inode instead. */
+test(hosted_proc_shadow_fd_relative_every_kind)
+{
+	th_view v;
+	th_setup(&v, "proc-relkinds");
+	int pfd = open("/proc", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	test_true(pfd >= 0);
+	for (int i = 0; i < N_SHADOW_PATHS; i++) {
+		const char *path = shadow_paths[i].path;
+		struct stat abs_st, rel_st;
+		test_int_eq(th_sys(TAWC_SYS_fstatat, AT_FDCWD, path,
+				   &abs_st, 0, 0, 0), 0);
+		test_int_eq(th_sys(TAWC_SYS_fstatat, pfd, path + 6,
+				   &rel_st, 0, 0, 0), 0);
+		test_int_eq((long)rel_st.st_ino, (long)abs_st.st_ino);
+		test_int_eq((long)rel_st.st_size, (long)abs_st.st_size);
+	}
+	test_int_eq(close(pfd), 0);
+	th_teardown(&v);
+}
+
+/* The prefilter itself: the last component decides. */
+test(proc_relative_prefilter_leaf)
+{
+	static const char *const yes[] = {
+		"version", "self/maps", "sys/kernel/overflowuid", "fd/3", "42",
+		"self/exe", "cwd", "version/", "x/..", ".", "a//mountinfo",
+	};
+	static const char *const no[] = {
+		"", "libc.so.6", "lib/x86_64-linux-gnu", "systemd", "etc/passwd",
+		"stats", "maps.bak", "3a",
+	};
+	for (size_t i = 0; i < sizeof yes / sizeof *yes; i++)
+		test_int_eq(tawcroot_could_be_proc_relative(yes[i]), 1);
+	for (size_t i = 0; i < sizeof no / sizeof *no; i++)
+		test_int_eq(tawcroot_could_be_proc_relative(no[i]), 0);
+}
+
 test(hosted_proc_shadow_open_stat_lockstep)
 {
 	th_view v;

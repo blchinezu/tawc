@@ -165,6 +165,10 @@ internal object SessionBus {
     }
 
     private fun start(distroId: String, method: InstallationMethod, rootfs: String) {
+        // Every program start passes here: keep TAWC's GTK module in the
+        // distro's GTK 3 module cache, which GTK updates rewrite
+        // (GTK_IM_MODULE=tawc, notes/text-input.md "X11 programs").
+        me.phie.tawc.launcher.X11InputMethod.install(app, File(rootfs))
         if (!Settings.sessionBus) return
         buses[distroId]?.let { b ->
             if (b.proc.isAlive && b.server?.isOpen == true) {
@@ -229,17 +233,21 @@ internal object SessionBus {
                     conn.onError = { Log.w(TAG, "dbus: ${bus.distroId}: ${it.message}") }
                     val screenCast = ScreenCastPortal(conn, ScreenShares.forDistro(bus.distroId, bus.rootfs))
                     val portal = SettingsPortal(conn, screenCast) { LinuxAppearance.portalValues(app) }
+                    val ibus = IbusPortal(conn)
                     val server = NotificationServer(
                         conn, LinuxNotifications.sinkFor(bus.distroId, bus.generation), BuildConfig.VERSION_NAME,
-                        portal::handle,
-                        screenCast::senderGone,
+                        { ibus.handle(it) || portal.handle(it) },
+                        { screenCast.senderGone(it); ibus.senderGone(it) },
                     )
                     if (!server.register(ownName = Settings.linuxNotifications)) {
                         Log.w(TAG, "dbus: another notification service runs in ${bus.distroId}")
                     }
                     if (!portal.register()) Log.w(TAG, "dbus: another portal runs in ${bus.distroId}")
+                    // Before the program starts: Qt looks for IBus once, at startup.
+                    if (!ibus.register()) Log.w(TAG, "dbus: another IBus portal runs in ${bus.distroId}")
                     conn.onClosed = {
                         screenCast.closeAll()
+                        ibus.close()
                         executor.execute { onServerClosed(bus) }
                     }
                     bus.server = server

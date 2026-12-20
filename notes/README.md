@@ -37,7 +37,8 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [gpu-strategy.md](gpu-strategy.md) - overall GPU strategy and buffer-sharing background; libhybris is the working production default.
 - [wsi-layer.md](wsi-layer.md) - libhybris Wayland EGL/Vulkan WSI details.
 - [gfxstream-bridge.md](gfxstream-bridge.md) - experimental gfxstream/kumquat backend; Vulkan via AHB works on physical hardware, but it is partial and not production-ready.
-- [libhybris-zink.md](libhybris-zink.md) - implemented libhybris+Zink backend; blocked on currently available Vulkan 1.1 hardware.
+- [gpu-programs.md](gpu-programs.md) - the per-program "Graphics" dropdown: Vulkan (Chromium-family apps on ANGLE over Vulkan, LD_AUDIT redirect, Vulkan compositing on X11, the default for them), the backends, libhybris+zink (unstable).
+- [libhybris-zink.md](libhybris-zink.md) - libhybris+Zink backend (desktop GL over Vulkan 1.3), the "libhybris+zink (unstable)" Graphics choice; Mesa patches, X11 route, device gate, the Adreno render-to-texture fault.
 - [xwayland.md](xwayland.md) - bionic-built Xwayland, TAWC-DRI, and X11 client support.
 
 ## Input And Apps
@@ -48,6 +49,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [clipboard.md](clipboard.md) - Android/Wayland clipboard bridge: announce-only syncs, paste-time fetch, eager client mirror.
 - [audio.md](audio.md) - PipeWire in the rootfs bridged to AudioTrack/AudioRecord over FIFOs: lifetime, microphone gating, device picks.
 - [camera.md](camera.md) - virtual `/dev/video*` webcams: tawcroot's V4L2 emulation and the app's camera server protocol.
+- [gamepads.md](gamepads.md) - Android game controllers as `/dev/input/event*` joysticks: capture, the broker protocol, tawcroot's evdev emulation, the debug `gamepad` action.
 - [screen-sharing.md](screen-sharing.md) - sharing a Linux window or the Android screen from Firefox, Chromium, OBS: the ScreenCast portal, the picker, capture, `tawc-share` and PipeWire.
 - [notifications.md](notifications.md) - Linux app notifications as Android ones: per-distro session bus, the Kotlin notification server, taps raising the app's window.
 - [appearance.md](appearance.md) - light / dark for TAWC and its Linux apps: the Settings portal on the session bus, GTK 3 fallback, accent colour.

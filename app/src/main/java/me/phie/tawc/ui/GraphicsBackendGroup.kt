@@ -12,12 +12,12 @@ import androidx.core.text.inSpans
 import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.R
 import me.phie.tawc.install.EnabledGraphicsBackends
+import me.phie.tawc.launcher.ZinkGpu
 
 /**
- * Radio group over [EnabledGraphicsBackends.enabled], shared by
- * Settings (the global pick) and the `.desktop` editor (a per-entry
- * override). Each row is the backend's name over a one-line
- * description.
+ * Radio group over [EnabledGraphicsBackends.enabled] for Settings' global
+ * pick (programs choose theirs with [GraphicsDropdown]). Each row is the
+ * backend's name over a one-line description.
  */
 fun Context.graphicsBackendGroup(
     current: GraphicsBackend,
@@ -26,19 +26,16 @@ fun Context.graphicsBackendGroup(
     val rowPad = (6 * resources.displayMetrics.density).toInt()
     val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
     for (backend in EnabledGraphicsBackends.enabled) {
-        val detail = when (backend) {
-            GraphicsBackend.LIBHYBRIS -> R.string.graphics_backend_libhybris_detail
-            GraphicsBackend.LIBHYBRIS_ZINK -> R.string.graphics_backend_libhybris_zink_detail
-            GraphicsBackend.GFXSTREAM -> R.string.graphics_backend_gfxstream_detail
-            GraphicsBackend.CPU -> R.string.graphics_backend_cpu_detail
-        }
+        // Zink only where it can run, unless it's the current pick.
+        if (backend == GraphicsBackend.LIBHYBRIS_ZINK && backend != current && !ZinkGpu.supported(this)) continue
+        val detail = graphicsBackendDetail(backend)
         group.addView(
             RadioButton(this).apply {
                 // Ids are ordinal+1 — RadioGroup reports 0 for "nothing
                 // checked" and View.NO_ID is -1.
                 id = backend.ordinal + 1
                 text = SpannableStringBuilder()
-                    .append(backend.displayName)
+                    .append(graphicsBackendLabel(backend))
                     .append('\n')
                     .inSpans(RelativeSizeSpan(0.85f)) { append(getString(detail)) }
                 textSize = 15f

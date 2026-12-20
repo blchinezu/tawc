@@ -71,6 +71,8 @@ pub enum PointerAxisSource {
 /// downward and `v120_*` is in 1/120ths of a detent.
 pub enum PointerEvent {
     Motion { x: f32, y: f32, time: u32, activity_id: ActivityId },
+    /// Raw motion of a mouse the Activity captured (pointer lock).
+    Relative { dx: f64, dy: f64, time: u32, activity_id: ActivityId },
     Button { code: u32, pressed: bool, time: u32, activity_id: ActivityId },
     Axis {
         dx: f64,

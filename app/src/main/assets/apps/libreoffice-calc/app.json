@@ -1,0 +1,8 @@
+{
+  "name": "LibreOffice Calc",
+  "description": "Spreadsheets and charts",
+  "category": "office",
+  "needs": ["extra-fonts"],
+  "installed": {"debian": ["/etc/tawc/libreoffice/calc"], "arch": ["/etc/tawc/libreoffice/calc"]},
+  "size": {"debian": 510, "arch": 990}
+}

@@ -11,6 +11,7 @@ Real gaps, not deliberate choices. The bigger ones have issue files:
   of a name, read-only opens of shared segments on Android) are listed
   in [bootstrap-and-modules.md](bootstrap-and-modules.md) §"`/dev/shm`
   emulation".
+- **Game controller gaps** (no rumble, `DT_REG` in listings, EOF instead of `ENODEV` after unplug) are listed in [../gamepads.md](../gamepads.md) §"Gaps".
 - **cwd-relative `/proc` spellings miss the shadows.** The classifier
   matches absolute guest paths (after a lexical fold) and dirfd-relative
   ones it can compose, so `cd /proc; cat version` still reaches the
@@ -245,12 +246,10 @@ profiled win.
   has asked: `cmdline`, `filesystems`, `sys/kernel/osrelease`,
   `kallsyms`, `modules`, `vmstat`.
   The mount list (`tawcroot_proc_mounts_rewrite`, 2026-12-17): `/` is the mount the rootfs lies on, then the mounts in view at their guest paths; a bind that is no mount of its own isn't listed. Before, a guest saw Android's table, whose `/` is a read-only system partition. GIO looks up a file's mount where `st_dev` changes going up, so it called everything outside the external binds read-only: Files refused every copy, move and new file in `~/` ("The destination is read-only"), while `~/Downloads`, a bind with a device of its own and no entry, worked. The result is a memfd, so a program that polls the file for changes never sees one.
-- **Path-component negative cache** (perf; profile first): remember
-  recent "not a symlink" prefixes so the walk skips repeated
-  `readlinkat`s; invalidate on root-view changes and `symlinkat`.
-- **fd-provenance table** (perf; profile first): track fd →
-  rootfs/bind/host at fd-creation sites to avoid `/proc/self/fd/<n>`
-  readlinks on fd-relative operations.
+- **Path-component negative cache** (perf): remember "not a symlink" prefixes so the walk skips its `readlinkat` per prefix (3-9 per path trap on the host bench). The yoro1836 fork has one (a4a9abcc, f6d9e00d): a `MAP_SHARED` table beside the link store keyed by host-path hashes, every namespace mutation stamping the name, a flush at each top-level start; 17-40% on filesystem-heavy work on an S24. Open before porting: changes the app's own code makes in a running distro (they would resolve a stale prefix on the host), and every mutation path stamping.
+- **fd-provenance table** (perf): avoid the `/proc/self/fd/<n>` readlink of each dirfd lift (one per fd-relative call since the leaf shortcut). The fork's 3488d3d6 caches fd → guest path, revalidated by `fstat` dev/ino and the negative cache's stamps, so it comes after that.
+- **Link-object inode set** (perf): fd stats of an nlink-1 regular file on the store's fs readlink `/proc/self/fd` to spot emulated-hardlink objects (`stat_fd`), so every `fstat` in `tar`/`grep -r` pays it once the store exists. The fork's c871b921 keeps a shared set of object inodes (filled before `link_new`'s rename, seeded by one scan of `link/`) and skips the readlink for inodes outside it.
+- **aarch64 syscall-site rewriting** (perf, risky): the fork (fc102ca6, 2573c40b, 1e0aff46) patches hot `mov x8, #nr; svc #0` sites in file-backed text into branches to a stub that calls the dispatcher directly, skipping signal delivery (0.82-0.88x on find/ls/stat/tar). It rewrites guest code at run time: execmem/execmod and W^X, signal masking around the direct call, sites shared by JIT or self-modifying code, and debuggers or unwinders meeting a `b` where an `svc` was.
 
 Considered and rejected — don't re-propose without new evidence:
 

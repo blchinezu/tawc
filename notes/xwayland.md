@@ -901,6 +901,10 @@ Our own test only used `eglGetPlatformDisplay(EGL_PLATFORM_X11_KHR)` plus `eglCr
 
 With all of it, VLC plays 1080p30 H.264 on the tablet through `gles2` + `egl_x11` with no late frames and Xwayland at 4% CPU. Its fallback `xcb_x11` (pixels through the socket) was late 65 times in 8 s. A legacy client that only knows `eglGetDisplay(Display *)` still crashes; `HYBRIS_EGLPLATFORM=x11` is the way around.
 
+## Vulkan and Zink on X11
+
+libhybris's Vulkan has no XCB/Xlib surfaces in our pinned fork. misiku's fork adds them over the same TAWC-DRI `X11NativeWindow`, which is what Mesa's Zink needs to present X11 GL windows (and so GPU-composited Chromium over X11 ozone). The port keeps them in an opt-in `vulkanplatform_x11.so`; see [libhybris-zink.md](libhybris-zink.md) "EGL on X11 (Kopper)".
+
 ## Idle termination
 
 Xwayland runs with `-terminate 5`. In the xserver, that timer is only
@@ -1256,3 +1260,7 @@ The parked glibc-built Xwayland approach was dropped; see "Why bionic" above.
   OnePlus 9. Server-side only (no protocol or libhybris change), in
   `02-tawc-step3-ahb-present.patch`. Design in "TAWC-DRI frame
   pacing" above.
+
+### X11 client scale (HiDPI)
+
+Since 1.28.0 (from misiku's fork) Xwayland's Wayland client scale is the GUI scale (`Settings.outputScale`), set in `start_xwayland` before Xwayland binds the outputs and again on every scale change (`apply_output_scale`). Its X screen is then the physical size, the XWM configures X windows in physical pixels (logical times the scale) and Smithay maps their buffers and input back to logical, so X11 apps draw sharp instead of being scaled up. `advertise_dpi` tells the apps the scale: XSETTINGS `Xft/DPI`, `Gdk/WindowScalingFactor` (rounded) and `Gdk/UnscaledDPI` for GTK, and the root `RESOURCE_MANAGER` `Xft.dpi` for Xft, Qt and Chromium. Setting `RESOURCE_MANAGER` needs `X11Wm::set_resource_manager`, a small smithay addition (misiku's smithay commit acee12a). Before the host registers, a mapped toplevel is configured to the output's logical size instead of its own (misiku 7efb7da6), so its first frame isn't drawn at the app's chosen size.

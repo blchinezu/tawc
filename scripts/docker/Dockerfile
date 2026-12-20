@@ -1,7 +1,8 @@
 # Build environment for TAWC APKs; see notes/building.md "Docker build".
 #
 # The image holds only Debian packages (the set from notes/building.md
-# "Host packages", minus rustup). The Android SDK/NDK, the Rust
+# "Host packages", minus rustup, plus flex and Python's mako, yaml and
+# packaging for Mesa-Zink builds). The Android SDK/NDK, the Rust
 # toolchain, cargo-ndk and the Gradle/cargo caches live in the container
 # user's home, which scripts/docker/build-apk.sh bind-mounts from
 # tmp/docker-home/, so the image stays small and the bulk stays on the
@@ -21,6 +22,13 @@ RUN apt-get update \
         libpipewire-0.3-dev libvulkan-dev patchelf libx11-dev libx11-xcb-dev libxcb1-dev \
         gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
         binutils-aarch64-linux-gnu libc6-arm64-cross linux-libc-dev-arm64-cross \
+        flex python3-mako python3-yaml python3-packaging \
+    && rm -rf /var/lib/apt/lists/*
+
+# GTK 3 headers for imtawc/ (its own layer, so adding it didn't refetch
+# the one above).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgtk-3-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Same uid/gid as the host user: files written into the bind-mounted

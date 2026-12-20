@@ -45,8 +45,17 @@
     <string name="install_state_corrupt">metadata corrupt</string>
 
     <string name="settings_graphics_driver">Graphics driver</string>
+    <string name="settings_keyboard_button">Keyboard button</string>
+    <string name="settings_keyboard_button_detail">A floating button over apps where the keyboard doesn\'t come up by itself. Drag it anywhere; each app keeps its place. Edit an app to always show it or never.</string>
+    <string name="settings_keyboard_button_opacity">Opacity: %1$d%%</string>
     <string name="graphics_backend_libhybris_detail">Best performance, some apps may not work</string>
-    <string name="graphics_backend_libhybris_zink_detail">(currently unsupported)</string>
+    <string name="graphics_backend_libhybris_zink_detail">Desktop OpenGL</string>
+    <string name="graphics_unstable">%1$s (unstable)</string>
+    <string name="graphics_default">Default (%1$s)</string>
+    <string name="graphics_default_chromium_detail">Recognized as Chromium-based</string>
+    <string name="graphics_default_settings_detail">The graphics driver from Settings</string>
+    <string name="graphics_vulkan">Vulkan</string>
+    <string name="graphics_vulkan_detail">For Chromium, Chrome and Electron programs</string>
     <string name="graphics_backend_gfxstream_detail">(currently unsupported)</string>
     <string name="graphics_backend_cpu_detail">Slower, better compatibility</string>
     <string name="settings_notifications">Notifications</string>
@@ -177,6 +186,21 @@
     <string name="distro_info_row_external_binds">Storage binds:</string>
     <string name="distro_info_manage_binds">Manage binds</string>
     <string name="settings_distro_unavailable">Not available while the distro is installing, uninstalling or broken.</string>
+    <string name="settings_mirror_region">Package mirror: %1$s</string>
+    <string name="settings_mirror_region_title">Package mirror</string>
+    <string name="settings_mirror_region_default">Default</string>
+    <string name="settings_mirror_region_detail">Where this distro downloads packages from. A mirror near you can be faster, or reachable when the default is not.</string>
+    <string name="settings_mirror_region_failed">Could not change the package mirror: %1$s</string>
+    <string name="settings_mirror_region_busy">the distro is installing or uninstalling</string>
+    <string name="settings_mirror_region_missing">no distro %1$s</string>
+    <string name="settings_mirror_region_unsupported">this distro has no mirror choices</string>
+    <string name="settings_mirror_region_unknown">unknown mirror %1$s (choices: %2$s)</string>
+    <string name="settings_mirror_region_no_method">the %1$s install method is not in this build</string>
+    <string name="settings_cjk_title">Chinese text</string>
+    <string name="settings_cjk_message">The mirror only changes where packages come from. To show Chinese text, install a CJK font:</string>
+    <string name="settings_cjk_message_apps">The mirror only changes where packages come from. To show Chinese text, install World fonts from Install apps, or run:</string>
+    <string name="settings_cjk_copy">Copy command</string>
+    <string name="settings_cjk_copied">Command copied</string>
 
     <!-- ando toggle (notes/ando.md): shared across the install form and
          distro settings. -->
@@ -247,7 +271,8 @@
     <string name="editor_delete_confirm">Delete \'%1$s\'?</string>
     <string name="editor_reset">Reset</string>
     <string name="editor_reset_confirm">Reset \'%1$s\' to default? Your edits are discarded.</string>
-    <string name="editor_override_graphics">Override graphics</string>
+    <string name="editor_graphics">Graphics</string>
+    <string name="editor_graphics_zink_no_mesa">This distro has no Mesa EGL, so the program starts with the driver from Settings instead</string>
     <string name="editor_override_pointer_emulation">Override pointer emulation</string>
     <string name="editor_start_fullscreen">Start fullscreen</string>
     <string name="start_fullscreen_off">Off</string>
@@ -256,6 +281,14 @@
     <string name="start_fullscreen_bars_detail">The app fills the screen and keeps its toolbars</string>
     <string name="start_fullscreen_app">Like F11</string>
     <string name="start_fullscreen_app_detail">The app\'s own fullscreen mode too; Back leaves it</string>
+    <string name="editor_keyboard_button">Keyboard button</string>
+    <string name="keyboard_button_auto">Automatic</string>
+    <string name="keyboard_button_auto_detail">Shown where TAWC can\'t see the app\'s text fields</string>
+    <string name="keyboard_button_always">Always</string>
+    <string name="keyboard_button_always_detail">A floating button that brings up the keyboard</string>
+    <string name="keyboard_button_never">Never</string>
+    <string name="keyboard_button_never_detail">No button</string>
+    <string name="keyboard_button_description">Show keyboard</string>
     <string name="editor_keep_screen_on">Keep screen on</string>
     <string name="editor_keep_screen_on_detail">While this app is on screen</string>
     <string name="editor_field_env">Environment variables</string>

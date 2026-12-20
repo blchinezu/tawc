@@ -60,4 +60,9 @@ const unsigned char *tawc_guest_peek(struct tawc_guest_reader *r,
  * filter. Returns 0 on success / -errno. */
 long tawc_usercopy_init(void);
 
+/* Re-cache our pid in a fork child that owns a fresh VM (the trapped
+ * fork-like clone). Without it the child still works, one gettid per
+ * copy slower. */
+void tawc_usercopy_refresh_pid(void);
+
 extern int tawc_usercopy_works;

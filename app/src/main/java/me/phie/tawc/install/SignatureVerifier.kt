@@ -3,6 +3,7 @@ package me.phie.tawc.install
 import android.content.Context
 import android.util.Log
 import org.bouncycastle.bcpg.ArmoredInputStream
+import org.bouncycastle.bcpg.HashAlgorithmTags
 import org.bouncycastle.openpgp.PGPCompressedData
 import org.bouncycastle.openpgp.PGPPublicKey
 import org.bouncycastle.openpgp.PGPPublicKeyRing
@@ -41,6 +42,9 @@ import me.phie.tawc.R
  *    signed by the ALARM build system key (fingerprint
  *    `68B3 537F 39A3 13B3 E574  D067 7719 3F15 2BDB E6A6`, shipped at
  *    `res/raw/archlinuxarm_signing_key.asc`).
+ *
+ * [verifyDetached] also checks Ubuntu's signed `SHA256SUMS` at resolve
+ * time ([me.phie.tawc.install.distro.ubuntu.UbuntuSha256Resolver]).
  *
  * The remaining distros use [BootstrapVerification.Sha256] — see
  * notes/installation.md "Bootstrap integrity" for who declares what.
@@ -134,12 +138,44 @@ object SignatureVerifier {
     ) {
         Log.d(TAG, "Verifying PGP signature for ${tarball.name}")
         val sigBytes = fetchSignature(mirrorProxy?.wrap(v.signatureUrl) ?: v.signatureUrl)
-        val signature = parseDetachedSignature(sigBytes)
         val keys = loadKeyRing(context, v.keyResource)
-        val key = resolveSigningKey(keys, signature, v.keyResource)
+        val signature = verifyDetached(keys, sigBytes, v.keyResource, "Bootstrap ${tarball.name}") {
+            tarball.inputStream()
+        }
+        Log.i(
+            TAG,
+            "Bootstrap PGP signature verified: ${tarball.name} signed by " +
+                "0x${java.lang.Long.toHexString(signature.keyID).uppercase()}",
+        )
+    }
 
+    /** Hash algorithms [verifyDetached] accepts when asked for SHA-2. */
+    private val SHA2_HASHES = setOf(HashAlgorithmTags.SHA256, HashAlgorithmTags.SHA384, HashAlgorithmTags.SHA512)
+
+    /**
+     * Verify the detached signature [signatureBytes] over [openData]
+     * against [keys]; throws [IOException] on a malformed signature, a
+     * signer not in [keys], a weak hash when [requireSha2], or a bad
+     * signature. The one PGP check both the tarball path ([verifyPgp])
+     * and resolve-time manifest checks (Ubuntu's `SHA256SUMS`) use, so
+     * they can't drift apart. [keyLabel] and [what] only name things in
+     * errors.
+     */
+    internal fun verifyDetached(
+        keys: PGPPublicKeyRingCollection,
+        signatureBytes: ByteArray,
+        keyLabel: String,
+        what: String,
+        requireSha2: Boolean = false,
+        openData: () -> InputStream,
+    ): PGPSignature {
+        val signature = parseDetachedSignature(signatureBytes)
+        val key = resolveSigningKey(keys, signature, keyLabel)
+        if (requireSha2 && signature.hashAlgorithm !in SHA2_HASHES) {
+            throw IOException("$what: signature uses hash algorithm ${signature.hashAlgorithm}, not SHA-2")
+        }
         signature.init(BcPGPContentVerifierBuilderProvider(), key)
-        tarball.inputStream().use { input ->
+        openData().use { input ->
             val buf = ByteArray(64 * 1024)
             while (true) {
                 if (Thread.interrupted()) throw InterruptedIOException("verify cancelled")
@@ -149,16 +185,9 @@ object SignatureVerifier {
             }
         }
         if (!signature.verify()) {
-            throw IOException(
-                "Bootstrap signature verification FAILED for ${tarball.name}. " +
-                    "Tarball is corrupt or tampered with.",
-            )
+            throw IOException("$what: signature verification FAILED. It is corrupt or tampered with.")
         }
-        Log.i(
-            TAG,
-            "Bootstrap PGP signature verified: ${tarball.name} signed by " +
-                "0x${java.lang.Long.toHexString(signature.keyID).uppercase()}",
-        )
+        return signature
     }
 
     /**

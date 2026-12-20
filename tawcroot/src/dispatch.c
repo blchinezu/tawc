@@ -13,6 +13,7 @@
 #include "dispatch.h"
 #include "errno_neg.h"
 #include "fdtab.h"
+#include "gamepad.h"
 #include "identity.h"
 #include "io.h"
 #include "raw_sys.h"
@@ -138,6 +139,7 @@ void tawcroot_dispatch_init(void)
 	tawcroot_fs_register();
 	tawcroot_fd_register();
 	tawcroot_v4l2_register();   /* after the ioctl handler */
+	tawcroot_gamepad_register();
 	tawcroot_control_register();
 	tawcroot_exec_register();
 	tawcroot_socket_register();

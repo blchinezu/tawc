@@ -19,19 +19,22 @@ ROUNDS=3
 CC_BIN="${CC:-}"
 BENCH_BIN=""
 TAWCROOT_BIN="${TAWCROOT_BIN:-}"
+TAWCROOT_B_BIN=""
 PROOT_BIN="${PROOT_BIN:-}"
 RUNSC_BIN="${RUNSC_BIN:-}"
 CHROOT_USE_SUDO=0
 KEEP_WORK=0
 INTERLEAVE=0
+BENCH_EXTRA=()
 
 usage() {
     cat <<'EOF'
 usage: tawcroot/perf/run-perf.sh --rootfs PATH [options]
 
 Options:
-  --modes LIST          Comma list: native,tawcroot,proot,chroot,gvisor
+  --modes LIST          Comma list: native,tawcroot,tawcroot-b,proot,chroot,gvisor
   --tawcroot PATH       tawcroot binary (default: build a host one without UBSan)
+  --tawcroot-b PATH     second tawcroot binary, mode tawcroot-b (A/B runs)
   --proot PATH          proot binary (default: PATH lookup)
   --runsc PATH          runsc binary (default: PATH lookup)
   --bench-bin PATH      prebuilt tawcroot-perf binary for this architecture
@@ -40,9 +43,13 @@ Options:
   --files N             Files in the benchmark work dir (default: 256)
   --rounds N            Repetitions per backend (default: 3)
   --out PATH            TSV output path (default: build/tawcroot-perf/results-*.tsv)
-  --interleave          Run each round across all backends before the next round
+  --interleave          Run each round across all backends before the next round,
+                        reversing the backend order on even rounds
   --sudo-chroot         Run chroot mode through sudo when not root
   --keep-work           Keep temporary bundle/build files
+  --cpu-time            Time workloads by process CPU time, not wall time
+                        (steadier on a busy host; fork_exec_wait then
+                        counts the parent only)
 
 Output columns:
   backend round benchmark elapsed_ns ops ns_per_op
@@ -82,6 +89,7 @@ while [[ $# -gt 0 ]]; do
         --rootfs) ROOTFS="${2:?}"; shift 2 ;;
         --modes) MODES="${2:?}"; shift 2 ;;
         --tawcroot) TAWCROOT_BIN="${2:?}"; shift 2 ;;
+        --tawcroot-b) TAWCROOT_B_BIN="${2:?}"; shift 2 ;;
         --proot) PROOT_BIN="${2:?}"; shift 2 ;;
         --runsc) RUNSC_BIN="${2:?}"; shift 2 ;;
         --bench-bin) BENCH_BIN="${2:?}"; shift 2 ;;
@@ -93,6 +101,7 @@ while [[ $# -gt 0 ]]; do
         --interleave) INTERLEAVE=1; shift ;;
         --sudo-chroot) CHROOT_USE_SUDO=1; shift ;;
         --keep-work) KEEP_WORK=1; shift ;;
+        --cpu-time) BENCH_EXTRA+=(--cpu-time); shift ;;
         --help|-h) usage; exit 0 ;;
         *) echo "ERROR: unknown arg: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -173,7 +182,7 @@ run_native() {
         --self "$ROOTFS/tmp/tawcroot-perf/tawcroot-perf" \
         --iterations "$ITERATIONS" \
         --files "$FILES" \
-        --setup
+        --setup ${BENCH_EXTRA[@]+"${BENCH_EXTRA[@]}"}
 }
 
 run_tawcroot() {
@@ -182,7 +191,16 @@ run_tawcroot() {
         --self /tmp/tawcroot-perf/tawcroot-perf \
         --iterations "$ITERATIONS" \
         --files "$FILES" \
-        --setup
+        --setup ${BENCH_EXTRA[@]+"${BENCH_EXTRA[@]}"}
+}
+
+run_tawcroot_b() {
+    "$TAWCROOT_B_BIN" -r "$ROOTFS" -- \
+        /tmp/tawcroot-perf/tawcroot-perf \
+        --self /tmp/tawcroot-perf/tawcroot-perf \
+        --iterations "$ITERATIONS" \
+        --files "$FILES" \
+        --setup ${BENCH_EXTRA[@]+"${BENCH_EXTRA[@]}"}
 }
 
 run_proot() {
@@ -191,7 +209,7 @@ run_proot() {
         --self /tmp/tawcroot-perf/tawcroot-perf \
         --iterations "$ITERATIONS" \
         --files "$FILES" \
-        --setup
+        --setup ${BENCH_EXTRA[@]+"${BENCH_EXTRA[@]}"}
 }
 
 run_chroot() {
@@ -201,7 +219,7 @@ run_chroot() {
         --self /tmp/tawcroot-perf/tawcroot-perf
         --iterations "$ITERATIONS"
         --files "$FILES"
-        --setup
+        --setup ${BENCH_EXTRA[@]+"${BENCH_EXTRA[@]}"}
     )
     if [[ "$(id -u)" = "0" ]]; then
         "${argv[@]}"
@@ -268,6 +286,7 @@ run_backend() {
     case "$backend" in
         native) run_native ;;
         tawcroot) run_tawcroot ;;
+        tawcroot-b) run_tawcroot_b ;;
         proot) run_proot ;;
         chroot) run_chroot ;;
         gvisor) run_gvisor ;;
@@ -290,6 +309,13 @@ validate_backend() {
                 echo "SKIP: tawcroot binary not executable: $TAWCROOT_BIN" >&2
                 return 1
             fi
+            ;;
+        tawcroot-b)
+            if [[ -z "$TAWCROOT_B_BIN" || ! -x "$TAWCROOT_B_BIN" ]]; then
+                echo "SKIP: tawcroot-b needs --tawcroot-b PATH" >&2
+                return 1
+            fi
+            TAWCROOT_B_BIN="$(abs_path "$TAWCROOT_B_BIN")"
             ;;
         proot)
             if [[ -z "$PROOT_BIN" || ! -x "$PROOT_BIN" ]]; then
@@ -359,7 +385,14 @@ done
 if [[ "$INTERLEAVE" = "1" ]]; then
     for ((round = 1; round <= ROUNDS; round++)); do
         echo "== round $round =="
-        for backend in "${MODE_ARR[@]}"; do
+        # Even rounds run the backends in reverse (A B, B A, ...), so
+        # neither side always goes first.
+        order=("${MODE_ARR[@]}")
+        if ((round % 2 == 0)); then
+            order=()
+            for ((i = ${#MODE_ARR[@]} - 1; i >= 0; i--)); do order+=("${MODE_ARR[i]}"); done
+        fi
+        for backend in "${order[@]}"; do
             echo "-- $backend --"
             status=0
             run_backend_round "$backend" "$round" || status=$?

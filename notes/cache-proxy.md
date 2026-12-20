@@ -146,9 +146,9 @@ same path with the standard local URL.
      suffix happen after URL composition, so dollar signs survive
      verbatim through `MirrorProxy.wrap`.
 
-The `mirrorProxy` value is **not** persisted in `metadata.json` —
-this is dev-only and we don't want a release APK to accidentally
-respect a stale field.
+The `mirrorProxy` value is **not** persisted in `metadata.json`: this is dev-only and we don't want a release APK to accidentally respect a stale field.
+
+A package mirror preset picked later in Settings (notes/installation.md "Package mirror presets") composes with the proxy: in debug builds `applyMirrorRegion` reads the proxy base back out of the mirror file the install wrote (`MirrorProxy.detect`) and wraps the preset's URLs through it, so the rootfs keeps going through the cache, now to the preset host. Release builds skip the detection.
 
 `InstallationService` gates `mirrorProxy` on `BuildConfig.DEBUG`
 (set in `app/build.gradle.kts` via `buildFeatures { buildConfig = true }`),

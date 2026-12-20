@@ -14,9 +14,10 @@ import java.io.IOException
  * (`download → extract → configure → init pkgmgr → install pkgs`)
  * and one `Distro` per (distro family × Linux arch) plugs in here.
  *
- * Today's set includes Arch, Manjaro ARM, Void glibc, and Debian sid.
- * Adding e.g. Ubuntu is a fresh file in `distro/ubuntu/` plus shared
- * apt-family helpers; nothing in `Installer` / `InstallationService`
+ * Today's set includes Arch, Manjaro ARM, Void glibc, Debian sid and
+ * Ubuntu 24.04. Adding another is a fresh directory under `distro/`
+ * plus its package manager's shared helpers (`distro/ubuntu/` is the
+ * smallest example); nothing in `Installer` / `InstallationService`
  * cares.
  */
 interface Distro {
@@ -34,8 +35,8 @@ interface Distro {
 
     /**
      * Whether this distro is one we actually support for users.
-     * Supported distros are Arch Linux ARM and Debian sid (plus Arch
-     * Linux x86_64, the emulator-only stand-in for ALARM); everything
+     * Supported distros are Arch Linux ARM, Debian sid and Ubuntu 24.04
+     * (plus Arch Linux x86_64, the emulator-only stand-in for ALARM); everything
      * else ships but is dev/experimental and hides behind the install
      * form's "Other distros" expander. Purely a UI/policy label — the
      * install pipeline treats every distro identically. See
@@ -175,6 +176,40 @@ interface Distro {
         mirrorProxy: MirrorProxy?,
         log: (String) -> Unit,
     )
+
+    /**
+     * Package-mirror presets the Settings distro card offers, in display
+     * order. Empty hides the row.
+     */
+    val mirrorRegions: List<MirrorRegion> get() = emptyList()
+
+    /**
+     * The preset a persisted `Installation.mirrorRegion` names. Null (no
+     * pick) and ids this build doesn't know both mean the built-in
+     * default, so metadata from a newer build can't break an older one.
+     */
+    fun resolveMirrorRegion(id: String?): MirrorRegion? =
+        id?.let { wanted -> mirrorRegions.firstOrNull { it.id == wanted } }
+
+    /** Rootfs-relative file [configureMirrors] rewrites; null without presets. */
+    val mirrorConfigFile: String? get() = null
+
+    /**
+     * Rewrite the package-mirror config of an installed [rootfs] for the
+     * preset [mirrorRegion] names (null: the built-in default [configure]
+     * writes), through [mirrorProxy] when set. [configure] runs only
+     * during an install (notes/installation.md "Upgrade policy"), so this
+     * is how a pick in Settings takes effect. Writes a temp file and
+     * renames it, so a failure keeps the old config. Throws on failure.
+     */
+    fun configureMirrors(
+        method: InstallationMethod,
+        rootfs: String,
+        mirrorRegion: String?,
+        mirrorProxy: MirrorProxy?,
+        log: (String) -> Unit,
+    ) {
+    }
 
     /**
      * Bootstrap the package manager inside the chroot at [rootfs]

@@ -44,9 +44,9 @@ kernel's `-EFAULT`/`-ENAMETOOLONG`, not crash tawcroot inside the
 handler. So every guest access goes through `tawc_copy_from_guest`,
 `tawc_copy_string_from_guest` and `tawc_copy_to_guest`
 (`src/usercopy.c`), which issue `process_vm_readv`/`process_vm_writev`
-against the current tid: the kernel validates the address and returns
+against our own VM: the kernel validates the address and returns
 `-EFAULT` without a SIGSEGV. Never `memcpy`/`strlen` a guest pointer.
-The tid is re-read per call (a fork child or new thread has its own).
+The pid they address is the tgid, cached on a `MADV_WIPEONFORK` page so a copy costs no `gettid`: a fork child reads 0 and uses `gettid` until the trapped fork-like `clone` refills it (`child_reset`), a `CLONE_VM` child shares the page and the VM (the kernel skips the ptrace check for the caller's own mm), and a tgid whose leader has exited answers `ESRCH`, retried by tid (`leader_exit_copies_by_tid`).
 
 `process_vm_*` against self always passes the ptrace access check
 (same thread group) and Android's app policy allows it, so there is no

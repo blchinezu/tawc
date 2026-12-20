@@ -1,0 +1,8 @@
+{
+  "name": "LibreOffice Impress",
+  "description": "Slide shows and presentations",
+  "category": "office",
+  "needs": ["extra-fonts"],
+  "installed": {"debian": ["/etc/tawc/libreoffice/impress"], "arch": ["/etc/tawc/libreoffice/impress"]},
+  "size": {"debian": 480, "arch": 990}
+}

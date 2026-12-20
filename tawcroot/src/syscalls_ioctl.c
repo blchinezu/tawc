@@ -1,6 +1,6 @@
 /* ioctl: the termios2 and netdevice fallbacks for Android's ioctl
- * allowlist, and the virtual V4L2 devices (v4l2_emu.c). Everything
- * else passes through. */
+ * allowlist, the virtual V4L2 devices (v4l2_emu.c) and game
+ * controllers (gamepad.c). Everything else passes through. */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -8,6 +8,7 @@
 #include "dispatch.h"
 #include "errno_neg.h"
 #include "fdtab.h"
+#include "gamepad.h"
 #include "ioctl_cmds.h"
 #include "io.h"
 #include "raw_sys.h"
@@ -119,6 +120,9 @@ static long handle_ioctl(const tawcroot_syscall_args *args, ucontext_t *uc)
 	long rv;
 	if ((cmd & 0xff00U) == 'V' << 8 &&
 	    tawcroot_v4l2_ioctl((int)fd, cmd, arg, uc, &rv))
+		return rv;
+	if (((cmd & 0xff00U) == 'E' << 8 || (cmd & 0xff00U) == 'j' << 8) &&
+	    tawcroot_gamepad_ioctl((int)fd, cmd, arg, &rv))
 		return rv;
 
 	const struct ioctl_cmd *ent = find_cmd(cmd);

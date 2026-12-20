@@ -25,6 +25,10 @@ object Settings {
     private const val KEY_OUTPUT_SCALE = "output_scale"
     private const val KEY_OUTPUT_REFRESH_MHZ = "output_refresh_mhz"
     private const val KEY_TERMINAL_SCALE = "terminal_scale"
+    private const val KEY_KEYBOARD_BUTTON_OPACITY = "keyboard_button_opacity"
+    /** The floating keyboard button's opacity, in percent. */
+    const val DEFAULT_KEYBOARD_BUTTON_OPACITY = 75
+    const val MIN_KEYBOARD_BUTTON_OPACITY = 20
     private const val KEY_XWAYLAND = "xwayland"
     private const val KEY_POINTER_EMULATION = "pointer_emulation"
     private const val KEY_OPEN_DISTRO = "open_distro"
@@ -68,6 +72,7 @@ object Settings {
         var outputScale: Float
         var outputRefreshMhz: Int
         var terminalScale: Float
+        var keyboardButtonOpacity: Int
         var xwayland: Boolean
         var pointerEmulation: PointerEmulation
         var openDistroId: String?
@@ -121,6 +126,11 @@ object Settings {
             get() = snapTerminalScale(prefs.getFloat(KEY_TERMINAL_SCALE, DEFAULT_TERMINAL_SCALE))
             set(value) {
                 prefs.edit { putFloat(KEY_TERMINAL_SCALE, snapTerminalScale(value)) }
+            }
+        override var keyboardButtonOpacity: Int
+            get() = prefs.getInt(KEY_KEYBOARD_BUTTON_OPACITY, DEFAULT_KEYBOARD_BUTTON_OPACITY)
+            set(value) {
+                prefs.edit { putInt(KEY_KEYBOARD_BUTTON_OPACITY, value) }
             }
 
         override var xwayland: Boolean
@@ -255,6 +265,7 @@ object Settings {
         @Volatile override var outputRefreshMhz: Int = 0
         @Volatile override var terminalScale: Float = DEFAULT_TERMINAL_SCALE
             set(value) { field = snapTerminalScale(value) }
+        @Volatile override var keyboardButtonOpacity: Int = DEFAULT_KEYBOARD_BUTTON_OPACITY
         @Volatile override var xwayland: Boolean = true
         @Volatile override var pointerEmulation: PointerEmulation = PointerEmulation.DEFAULT
         @Volatile override var openDistroId: String? = null
@@ -345,6 +356,11 @@ object Settings {
     var terminalScale: Float
         get() = requireStore().terminalScale
         set(value) { requireStore().terminalScale = snapTerminalScale(value) }
+
+    /** The floating keyboard button's opacity in percent ([MIN_KEYBOARD_BUTTON_OPACITY] to 100). */
+    var keyboardButtonOpacity: Int
+        get() = requireStore().keyboardButtonOpacity.coerceIn(MIN_KEYBOARD_BUTTON_OPACITY, 100)
+        set(value) { requireStore().keyboardButtonOpacity = value.coerceIn(MIN_KEYBOARD_BUTTON_OPACITY, 100) }
 
     /**
      * Enable the compositor-owned Xwayland server for X11 applications.

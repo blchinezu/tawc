@@ -103,6 +103,13 @@ data class Installation(
     val osName: String? = null,
     val osId: String? = null,
     val libc: String? = null,
+    /**
+     * Package-mirror preset picked in Settings, an id from the distro's
+     * `mirrorRegions`. Null (the default, and what older records parse
+     * as) means the distro's built-in mirrors. Unknown ids resolve to
+     * the default too (`Distro.resolveMirrorRegion`).
+     */
+    val mirrorRegion: String? = null,
 ) {
     fun rootfsDir(store: InstallationStore): File = store.rootfsDir(id)
     fun metadataFile(store: InstallationStore): File = store.metadataFile(id)
@@ -144,6 +151,7 @@ data class Installation(
         if (osName != null) put("osName", osName)
         if (osId != null) put("osId", osId)
         if (libc != null) put("libc", libc)
+        if (mirrorRegion != null) put("mirrorRegion", mirrorRegion)
     }.toString(2)
 
     /**
@@ -165,6 +173,7 @@ data class Installation(
         const val DISTRO_MANJARO = "manjaro"
         const val DISTRO_VOID = "void"
         const val DISTRO_DEBIAN_SID = "debian-sid"
+        const val DISTRO_UBUNTU = "ubuntu"
         /** An imported rootfs of any other distro ([DistroImporter]);
          *  never in [me.phie.tawc.install.distro.DistroRegistry]. */
         const val DISTRO_CUSTOM = "custom"
@@ -307,6 +316,7 @@ data class Installation(
                 osName = optStringOrNull(obj, "osName"),
                 osId = optStringOrNull(obj, "osId"),
                 libc = optStringOrNull(obj, "libc"),
+                mirrorRegion = optStringOrNull(obj, "mirrorRegion"),
             )
         }
 

@@ -88,7 +88,6 @@
 #define IF_OPER_UP_S      6
 
 #define TAWC_ENOBUFS  (-105)
-#define TAWC_ENODEV   (-19)
 #define TAWC_EMSGSIZE (-90)
 
 /* Scratch: guest request, kernel reply, outgoing datagram. Mapped per

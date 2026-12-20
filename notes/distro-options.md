@@ -4,19 +4,15 @@ Survey of Linux distros for the in-app chroot, with tradeoffs.
 Companion to [distro-abstraction.md](distro-abstraction.md), which
 documents the code-level abstraction that lets us add new families.
 
-We currently ship **Arch Linux ARM** (aarch64), **Arch Linux**
-(x86_64, for the emulator), **Manjaro ARM** (aarch64), **Void
-Linux** glibc (x86_64 and aarch64), and **Debian sid** (x86_64 and
-aarch64). This note exists because ALARM is
-under-maintained and somewhat bloated for our needs, and we keep
-getting asked "what about $distro?".
+We currently ship **Arch Linux ARM** (aarch64), **Arch Linux** (x86_64, for the emulator), **Manjaro ARM** (aarch64), **Void Linux** glibc (x86_64 and aarch64), **Debian sid** (x86_64 and aarch64), and **Ubuntu 24.04 LTS** (x86_64 and aarch64). This note exists because ALARM is under-maintained and somewhat bloated for our needs, and we keep getting asked "what about $distro?".
 
 ## Which distros are supported
 
-Only two, for users:
+Three, for users:
 
 - **Arch Linux ARM** (aarch64)
 - **Debian sid** (aarch64, and x86_64 for the emulator)
+- **Ubuntu 24.04 LTS** (aarch64, and x86_64 for the emulator)
 
 Everything else — Manjaro ARM, Void Linux, and Arch Linux x86_64 —
 still ships in every build (release included) but is dev /
@@ -32,9 +28,7 @@ the rest behind an "Other distros" expander (see
 [distro-abstraction.md](distro-abstraction.md) → *Supported vs
 other*). The install pipeline itself treats all distros identically.
 
-Practical consequence: new work — testing, GPU/browser bring-up,
-issue triage — targets ALARM and Debian sid first. A bug that only
-reproduces on Void or Manjaro is not release-blocking.
+Practical consequence: new work (testing, GPU/browser bring-up, issue triage) targets ALARM, Debian sid and Ubuntu first. A bug that only reproduces on Void or Manjaro is not release-blocking.
 
 **Manjaro ARM** is the most recent addition — also pacman-based, so
 it reuses ~all of `ArchPacmanCommon` (mirrorlist + keyring set are
@@ -176,19 +170,13 @@ Void glibc.
 
 ### Ubuntu
 
-Technically viable, practically a worse Debian for this:
+**Shipped and supported** since 2026-12 (`install/distro/ubuntu/`, ported from Lyornzen's fork, where an install was verified end to end on a Galaxy Tab S9 on 2026-10-01: trust chain, ports sources, `apt-get update`, base packages, GUI apps from the launcher). It is in the install form's main list next to Debian sid. Debian underneath, so it adds no capability sid lacks; it is there because many users ask for it by name and prefer an LTS. `Ubuntu2404` is a thin data object over `AptCommon`.
 
-- It's Debian underneath — same `debootstrap`, same `apt`, same arm64
-  story. No technical advantage over Debian.
-- Larger and more opinionated base (snapd hooks, netplan, cloud-init
-  bits, ESM/livepatch noise in apt config). You'd spend time stripping
-  it down to match a Debian minbase.
-- **Snap is hostile to chroots.** Default-repo Firefox is a snap and
-  needs systemd + snapd + loop mounts. You end up using the Mozilla
-  PPA or Debian's `.deb` — at which point you're using Debian with
-  extra friction.
-- None of Ubuntu's value-adds (HWE kernels, cloud images, LTS support,
-  Pro) apply to us.
+- **Bootstrap:** the ~30 MB non-snap `ubuntu-base` tarball from cdimage, verified through its PGP-signed `SHA256SUMS` (notes/installation.md "Ubuntu: signed checksum manifest").
+- **arm64 is on `ports`, not `archive`:** `Ubuntu2404Aarch64` uses `ports.ubuntu.com/ubuntu-ports`, `Ubuntu2404X86_64` `archive.ubuntu.com/ubuntu`; the image's own `ubuntu.sources` (archive host) is deleted. Suites `noble noble-updates noble-security` (no backports), components `main universe` (`systemd-standalone-*` are universe-only). Every `AptCommon.DEFAULT_BASE_PACKAGES` entry exists in noble arm64 (checked 2026-12-19).
+- **Snap is hostile to this rootfs, so `snapd` is pinned out** (`Pin-Priority: -1`, `/etc/apt/preferences.d/00-tawc-blocked`). Its postinst needs `CAP_SETFCAP`, tawcroot is fake root, and the failed postinst leaves dpkg half-configured so every later apt run fails; snaps also need systemd and loop mounts. The pin makes Ubuntu's snap stubs (`firefox`, `chromium-browser`, which pre-depend on snapd) fail up front with "no installation candidate" instead.
+- **Browsers:** Install apps' Firefox comes from Mozilla's apt repo on Ubuntu (notes/app-installer.md); Chromium has no non-snap package in noble, so it is not offered there. Zen works as on Debian.
+- None of Ubuntu's other value-adds (HWE kernels, cloud images, Pro) apply to us.
 
 ### Pop!_OS / Mint / Zorin / elementary
 

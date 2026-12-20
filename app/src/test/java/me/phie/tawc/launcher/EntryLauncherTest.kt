@@ -22,29 +22,108 @@ class EntryLauncherTest {
         assertNull(EntryLauncher.execArgv0("\"unterminated"))
     }
 
-    /** Runs [guiCommand] for `app` through bash; returns the args `app` saw. */
-    private fun argsSeen(chromium: Boolean, exec: String = "app --x", link: String? = null): String {
+    /** Runs [guiCommand] for `app` through bash; returns the args `app`
+     *  saw, then ` preload=<LD_PRELOAD>` when that is set. */
+    private fun argsSeen(
+        chromium: Boolean,
+        exec: String = "app --x",
+        link: String? = null,
+        gpu: EntryLauncher.GpuRoute = EntryLauncher.GpuRoute.NONE,
+    ): String {
         val root = tmp.newFolder()
         val out = File(root, "args")
         val real = File(root, "opt/app/app").apply {
             parentFile!!.mkdirs()
-            writeText("#!/bin/sh\necho \"${'$'}{TAWC_T:+${'$'}TAWC_T }$*\" > '${out.path}'\n")
+            writeText(
+                "#!/bin/sh\necho \"${'$'}{TAWC_T:+${'$'}TAWC_T }$*${'$'}{LD_PRELOAD:+ preload=${'$'}LD_PRELOAD}\" > '${out.path}'\n",
+            )
             setExecutable(true)
         }
         if (chromium) File(real.parentFile, "chrome_100_percent.pak").writeText("")
         val bin = File(root, "bin").apply { mkdirs() }
         Files.createSymbolicLink(File(bin, "app").toPath(), real.toPath())
-        val script = "PATH=${bin.path}:/usr/bin:/bin; " + EntryLauncher.guiCommand(exec, link = link)
+        val script = "PATH=${bin.path}:/usr/bin:/bin; " + EntryLauncher.guiCommand(exec, link = link, gpu = gpu)
         val proc = ProcessBuilder("bash", "-c", script).start()
         assertEquals(0, proc.waitFor())
         return out.readText().trim()
     }
 
     @Test
-    fun chromiumGetsNoSandbox() = assertEquals("--x --no-sandbox", argsSeen(chromium = true))
+    fun chromiumGetsNoSandbox() = assertEquals("--x --no-sandbox --test-type", argsSeen(chromium = true))
 
     @Test
     fun otherAppsUntouched() = assertEquals("--x", argsSeen(chromium = false))
+
+    @Test
+    fun zinkOtherAppsUntouched() = assertEquals("--x", argsSeen(chromium = false, gpu = EntryLauncher.GpuRoute.ZINK))
+
+    /** No libhybris X11 Vulkan platform or redirect library on the test
+     *  host: Chromium starts as before. */
+    @Test
+    fun chromiumVulkanNeedsItsGuestPieces() =
+        assertEquals("--x --no-sandbox --test-type", argsSeen(chromium = true, gpu = EntryLauncher.GpuRoute.CHROMIUM_VULKAN))
+
+    /** Vulkan picked for a program the probe misses (a shared Electron
+     *  behind a script): the route still adds `--no-sandbox`. */
+    @Test
+    fun chromiumVulkanSkipsTheProbe() =
+        assertEquals("--x --no-sandbox --test-type", argsSeen(chromium = false, gpu = EntryLauncher.GpuRoute.CHROMIUM_VULKAN))
+
+    @Test
+    fun chromiumVulkanRules() {
+        val route = EntryLauncher.GpuRoute.CHROMIUM_VULKAN
+        val auto = EntryLauncher.guiCommand("app --x", gpu = route)
+        assertEquals(true, auto.contains("export HYBRIS_VULKANPLATFORM=x11 LD_AUDIT=${ChromiumVulkan.GUEST_AUDIT};"))
+        // The GTK module comes from RootfsEnv for every program now.
+        assertEquals(false, auto.contains("GTK_IM_MODULE"))
+        assertEquals(true, auto.contains("${EntryLauncher.CHROMIUM_VULKAN_FLAGS} --ozone-platform=x11 --disable-high-precision-scrolling"))
+        // Another ozone platform can't present through Vulkan here.
+        assertEquals(false, EntryLauncher.guiCommand("app --ozone-platform=wayland", gpu = route).contains("LD_AUDIT"))
+        // An Exec's own x11 pick is kept, not repeated.
+        val x11 = EntryLauncher.guiCommand("app --ozone-platform=x11", gpu = route)
+        assertEquals(true, x11.contains("LD_AUDIT"))
+        assertEquals(false, x11.contains("--ozone-platform=x11 --"))
+    }
+
+    @Test
+    fun zinkX11Platform() {
+        assertEquals(true, EntryLauncher.guiCommand("app --x", gpu = EntryLauncher.GpuRoute.ZINK).contains("export HYBRIS_VULKANPLATFORM=x11"))
+        assertEquals(false, EntryLauncher.guiCommand("app --x").contains("HYBRIS_VULKANPLATFORM"))
+    }
+
+    @Test
+    fun x11InputMethodCacheEntry() {
+        val rootfs = tmp.newFolder()
+        assertEquals(null, X11InputMethod.moduleCache(rootfs))
+        // Debian keeps it under the multiarch dir.
+        val cache = File(rootfs, "usr/lib/aarch64-linux-gnu/gtk-3.0/3.0.0/immodules.cache")
+        cache.parentFile!!.mkdirs()
+        cache.writeText("# GTK+ Input Method Modules file\n\"/usr/lib/x/im-xim.so\" \n\"xim\" \"X Input Method\" \"gtk30\" \"/usr/share/locale\" \"ko:ja:th:zh\" \n\n")
+        assertEquals(cache, X11InputMethod.moduleCache(rootfs))
+        val listed = X11InputMethod.withEntry(cache.readText())!!
+        assertEquals(true, listed.startsWith(cache.readText().trimEnd('\n')))
+        assertEquals(true, listed.endsWith("\n\"${X11InputMethod.GUEST_MODULE}\" \n\"tawc\" \"TAWC\" \"gtk30\" \"\" \"\" \n"))
+        assertEquals(null, X11InputMethod.withEntry(listed))
+    }
+
+    @Test
+    fun chromiumFamilyInRootfs() {
+        val rootfs = tmp.newFolder()
+        fun file(path: String, text: String = "") = File(rootfs, path).apply { parentFile!!.mkdirs(); writeText(text) }
+        // Debian: /usr/bin/chromium is a script, the pak is in /usr/lib/chromium/.
+        file("usr/bin/chromium", "#!/bin/sh\n")
+        file("usr/lib/chromium/chrome_100_percent.pak")
+        // A symlink to a binary next to its pak, reached through merged /bin.
+        file("opt/app/app")
+        file("opt/app/chrome_100_percent.pak")
+        Files.createSymbolicLink(File(rootfs, "usr/bin/app").toPath(), File("/opt/app/app").toPath())
+        Files.createSymbolicLink(File(rootfs, "bin").toPath(), File("usr/bin").toPath())
+        file("usr/bin/plain")
+        assertEquals(true, ChromiumVulkan.isChromiumFamily(rootfs, "chromium %U"))
+        assertEquals(true, ChromiumVulkan.isChromiumFamily(rootfs, "/bin/app --x"))
+        assertEquals(false, ChromiumVulkan.isChromiumFamily(rootfs, "plain"))
+        assertEquals(false, ChromiumVulkan.isChromiumFamily(rootfs, "missing"))
+    }
 
     /** A link is the last argument, as it is, whatever shell syntax it holds. */
     @Test
@@ -52,7 +131,7 @@ class EntryLauncherTest {
         val root = tmp.newFolder()
         val link = "https://a.b/it's \"q\" ${'$'}(touch ${root.path}/pwned) `touch ${root.path}/pwned`;&|?x=%20#y"
         assertEquals("--x $link", argsSeen(chromium = false, link = link))
-        assertEquals("--x --no-sandbox $link", argsSeen(chromium = true, link = link))
+        assertEquals("--x --no-sandbox --test-type $link", argsSeen(chromium = true, link = link))
         val out = File(root, "n")
         val exec = "sh -c 'echo ${'$'}# > ${out.path}' sh"
         assertEquals(0, ProcessBuilder("bash", "-c", EntryLauncher.guiCommand(exec, link = link)).start().waitFor())
@@ -73,7 +152,7 @@ class EntryLauncherTest {
     /** The probe looks past an `env K=V` prefix in a packaged Exec. */
     @Test
     fun chromiumBehindEnvGetsNoSandbox() =
-        assertEquals("v --x --no-sandbox", argsSeen(chromium = true, exec = "env TAWC_T=v app --x"))
+        assertEquals("v --x --no-sandbox --test-type", argsSeen(chromium = true, exec = "env TAWC_T=v app --x"))
 
     /** Store `env` is exported before Exec, quoted; bad names are skipped. */
     @Test
@@ -94,6 +173,8 @@ class EntryLauncherTest {
         assertEquals("cpu", EntryLauncher.graphicsFor(e)?.key)
         assertNull(EntryLauncher.pointerEmulationFor(e))
         assertNull(EntryLauncher.graphicsFor(e.copy(graphics = null)))
+        // Vulkan is a route, not a backend: the Settings driver.
+        assertNull(EntryLauncher.graphicsFor(e.copy(graphics = "vulkan")))
         assertNull(EntryLauncher.startFullscreenFor(e))
         assertEquals(StartFullscreen.APP, EntryLauncher.startFullscreenFor(e.copy(fullscreen = "app")))
         assertNull(EntryLauncher.startFullscreenFor(e.copy(fullscreen = "nonsense")))

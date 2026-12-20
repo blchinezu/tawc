@@ -47,4 +47,18 @@ class MirrorProxy(baseUrl: String) {
         val pathAndQuery = u.file.removePrefix("/")
         return "$base$scheme/$authority/$pathAndQuery"
     }
+
+    companion object {
+        /** A URL as [wrap] writes it: `<base>` then `http/` or `https/` and a host. */
+        private val WRAPPED = Regex("""(https?://\S+?/)https?/[^/\s]+/""")
+
+        /**
+         * The proxy whose wrapped URLs [config] (a mirror config file) holds,
+         * or null. The proxy is never persisted in metadata, so a Settings
+         * mirror pick reads it back from the config an install wrote, to
+         * keep a proxied dev install proxied. Debug builds only (callers gate).
+         */
+        fun detect(config: String): MirrorProxy? =
+            WRAPPED.find(config)?.let { MirrorProxy(it.groupValues[1]) }
+    }
 }

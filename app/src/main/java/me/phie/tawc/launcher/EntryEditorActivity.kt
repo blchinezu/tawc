@@ -41,16 +41,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.PointerEmulation
 import me.phie.tawc.R
+import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.Settings
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.ui.Scaffold
 import me.phie.tawc.ui.buildChildScreen
-import me.phie.tawc.ui.GraphicsOverride
+import me.phie.tawc.ui.GraphicsDropdown
 import me.phie.tawc.ui.OverrideBlock
 import me.phie.tawc.ui.plainIconButton
 import me.phie.tawc.ui.pointerEmulationGroup
+import me.phie.tawc.ui.keyboardButtonGroup
 import me.phie.tawc.ui.startFullscreenGroup
 import me.phie.tawc.ui.primaryButton
 import me.phie.tawc.ui.tonalButton
@@ -106,7 +108,9 @@ class EntryEditorActivity : AppCompatActivity() {
     private lateinit var iconField: EditText
     private lateinit var iconPreview: ImageView
     private lateinit var terminalCheckbox: CheckBox
-    private lateinit var graphicsOverride: GraphicsOverride
+    private lateinit var graphicsDropdown: GraphicsDropdown
+    /** Shown while libhybris+zink is picked and the distro has no Mesa EGL. */
+    private lateinit var zinkWarning: TextView
     private lateinit var pointerOverride: CheckBox
     private lateinit var envRows: LinearLayout
     private val envFields = ArrayList<Pair<EditText, EditText>>()
@@ -126,6 +130,13 @@ class EntryEditorActivity : AppCompatActivity() {
     /** Null: a normal window. */
     private var fullscreenChoice: StartFullscreen? = null
     private lateinit var keepScreenOn: CheckBox
+    /** Null: automatic. */
+    private var keyboardButtonChoice: KeyboardButtonMode? = null
+    /** The Keyboard button label and choices, hidden for terminal entries. */
+    private lateinit var keyboardButtonBlock: View
+    /** The program is Chromium-family ([ChromiumVulkan.isChromiumFamily]),
+     *  for Graphics' Default and the old GPU checkbox. */
+    private var chromium = false
 
     /** The form as loaded; the dirty check compares against it. */
     private var initial: EntryForm? = null
@@ -188,9 +199,16 @@ class EntryEditorActivity : AppCompatActivity() {
     }
 
     private fun buildForm(t: Target) {
+        chromium = ChromiumVulkan.isChromiumFamily(
+            rootfs,
+            when (t) {
+                is Target.Scanned -> t.entry.exec
+                is Target.Shortcut -> t.fields.exec.orEmpty()
+            },
+        )
         val initial = when (t) {
-            is Target.Scanned -> EntryForm.of(t.entry)
-            is Target.Shortcut -> EntryForm.of(t.fields, terminalDefault = t.id == null)
+            is Target.Scanned -> EntryForm.of(t.entry, chromium, Settings.graphicsBackend)
+            is Target.Shortcut -> EntryForm.of(t.fields, terminalDefault = t.id == null, chromium, Settings.graphicsBackend)
         }
         iconFile = initial.iconFile
         val pad = (16 * resources.displayMetrics.density).toInt()
@@ -207,14 +225,28 @@ class EntryEditorActivity : AppCompatActivity() {
         terminalCheckbox = CheckBox(this).apply {
             text = getString(R.string.editor_field_terminal)
             isChecked = initial.terminal
-            // The fallback glyph follows Terminal.
-            setOnCheckedChangeListener { _, _ -> refreshPreview(debounce = false); revalidate() }
+            // The fallback glyph and Graphics' Default follow Terminal.
+            setOnCheckedChangeListener { _, on ->
+                if (::graphicsDropdown.isInitialized) graphicsDropdown.setDefault(graphicsDefault(on))
+                refreshPreview(debounce = false)
+                revalidate()
+            }
         }
         terminalRow.addView(terminalCheckbox, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         addReset(terminalRow, "terminal") { terminalCheckbox.isChecked = scannedEntry!!.packagedTerminal }
         form.addView(terminalRow, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
-        graphicsOverride = GraphicsOverride(this, initial.graphics) { revalidate() }
-        form.addView(graphicsOverride.view, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        label(form, R.string.editor_graphics)
+        graphicsDropdown = GraphicsDropdown(this, initial.graphics, graphicsDefault(initial.terminal)) {
+            refreshZinkWarning()
+            revalidate()
+        }
+        form.addView(graphicsDropdown.view, verticalLp(MATCH_PARENT, WRAP_CONTENT))
+        zinkWarning = TextView(this).apply {
+            text = getString(R.string.editor_graphics_zink_no_mesa)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        }
+        form.addView(zinkWarning, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        refreshZinkWarning()
         // Unchecked = the global setting; checking starts from it.
         pointerChoice = initial.pointer ?: Settings.pointerEmulation
         pointerOverride = addOverrideBlock(
@@ -236,6 +268,16 @@ class EntryEditorActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, _ -> revalidate() }
         }
         form.addView(keepScreenOn, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        keyboardButtonChoice = initial.keyboardButton
+        keyboardButtonBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            label(this, R.string.editor_keyboard_button)
+            addView(
+                keyboardButtonGroup(keyboardButtonChoice) { keyboardButtonChoice = it; revalidate() },
+                verticalLp(MATCH_PARENT, WRAP_CONTENT),
+            )
+        }
+        form.addView(keyboardButtonBlock, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
 
         saveButton = primaryButton(getString(R.string.editor_save)) { save() }
         form.addView(saveButton, verticalLp(MATCH_PARENT, WRAP_CONTENT))
@@ -274,11 +316,22 @@ class EntryEditorActivity : AppCompatActivity() {
         terminal = terminalCheckbox.isChecked,
         env = envFields.map { (k, v) -> k.text.toString().trim() to v.text.toString() }
             .filter { (k, v) -> k.isNotEmpty() || v.isNotEmpty() },
-        graphics = graphicsOverride.value,
+        graphics = graphicsDropdown.value,
         pointer = pointerChoice.takeIf { pointerOverride.isChecked },
         fullscreen = fullscreenChoice,
         keepScreenOn = keepScreenOn.isChecked,
+        keyboardButton = keyboardButtonChoice,
     )
+
+    /** What Graphics' Default is for this program; a terminal tab never
+     *  takes the Chromium route. */
+    private fun graphicsDefault(terminal: Boolean) =
+        GraphicsDropdown.defaultFor(this, chromium && !terminal, Settings.graphicsBackend)
+
+    private fun refreshZinkWarning() {
+        val zink = graphicsDropdown.value == GraphicsChoice.Backend(GraphicsBackend.LIBHYBRIS_ZINK)
+        zinkWarning.visibility = if (zink && !ZinkGpu.ready(rootfs)) View.VISIBLE else View.GONE
+    }
 
     private fun isDirty() = initial.let { it != null && it != form() }
 
@@ -549,6 +602,8 @@ class EntryEditorActivity : AppCompatActivity() {
         }
         // A terminal tab always keeps the screen on (TerminalPane).
         keepScreenOn.visibility = if (form.terminal) View.GONE else View.VISIBLE
+        // A terminal tab has its own keyboard.
+        keyboardButtonBlock.visibility = if (form.terminal) View.GONE else View.VISIBLE
         val envOk = validateEnv(form)
         saveButton.isEnabled = (form.exec.isNotBlank() || target is Target.Scanned) && envOk
         discardGuard.isEnabled = isDirty()

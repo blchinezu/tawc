@@ -73,14 +73,48 @@ internal object AptCommon {
         "xdg-utils",
     )
 
+    /** Rootfs-relative deb822 source TAWC owns ([configureMirrors] rewrites it). */
+    const val SOURCES_FILE = "etc/apt/sources.list.d/tawc.sources"
+
+    /** Rootfs-relative apt pin file for `blockedPackages`. */
+    private const val BLOCKED_FILE = "etc/apt/preferences.d/00-tawc-blocked"
+
+    /** The deb822 stanza [configure] and [configureMirrors] write. */
+    fun sourcesBody(repoUrl: String, suites: List<String>, components: List<String>, signedBy: String): String =
+        listOf(
+            "Types: deb",
+            "URIs: $repoUrl",
+            "Suites: ${suites.joinToString(" ")}",
+            "Components: ${components.joinToString(" ")}",
+            "Signed-By: $signedBy",
+        ).joinToString("\n")
+
+    /**
+     * apt preferences that make [packages] uninstallable
+     * (`Pin-Priority: -1` from every origin): for packages whose
+     * maintainer scripts can't run here and leave dpkg half-configured,
+     * which breaks every later apt run (Ubuntu's `snapd`).
+     */
+    fun blockedPackagesBody(packages: List<String>): String =
+        packages.joinToString("\n\n") { "Package: $it\nPin: release *\nPin-Priority: -1" }
+
+    /**
+     * @param distroSources the image's own file in `sources.list.d`
+     *   (`debian.sources`, `ubuntu.sources`), removed so apt reads only
+     *   [SOURCES_FILE].
+     * @param blockedPackages see [blockedPackagesBody]; empty writes no pin file.
+     */
     fun configure(
         method: InstallationMethod,
         rootfs: String,
-        suite: String,
+        suites: List<String>,
+        components: List<String>,
         repoUrl: String,
         signedBy: String,
+        distroSources: String,
         mirrorProxy: MirrorProxy?,
         log: (String) -> Unit,
+        blockedPackages: List<String> = emptyList(),
     ) {
         val effectiveRepoUrl = mirrorProxy?.wrap(repoUrl) ?: repoUrl
         val pathExcludeLines = PATH_EXCLUDES.joinToString("\n") { "path-exclude=$it" }
@@ -92,14 +126,17 @@ internal object AptCommon {
             appendLine("echo nameserver 8.8.8.8 > \"\$ROOTFS/etc/resolv.conf\"")
             appendLine("rm -f \"\$ROOTFS/etc/apt/sources.list\"")
             appendLine("mkdir -p \"\$ROOTFS/etc/apt/sources.list.d\" \"\$ROOTFS/etc/apt/apt.conf.d\" \"\$ROOTFS/etc/dpkg/dpkg.cfg.d\" \"\$ROOTFS/etc/profile.d\"")
-            appendLine("cat > \"\$ROOTFS/etc/apt/sources.list.d/tawc.sources\" <<'SRC_EOF'")
-            appendLine("Types: deb")
-            appendLine("URIs: $effectiveRepoUrl")
-            appendLine("Suites: $suite")
-            appendLine("Components: main")
-            appendLine("Signed-By: $signedBy")
+            appendLine("cat > \"\$ROOTFS/$SOURCES_FILE\" <<'SRC_EOF'")
+            appendLine(sourcesBody(effectiveRepoUrl, suites, components, signedBy))
             appendLine("SRC_EOF")
-            appendLine("rm -f \"\$ROOTFS/etc/apt/sources.list.d/debian.sources\"")
+            appendLine("rm -f \"\$ROOTFS/etc/apt/sources.list.d/$distroSources\"")
+            if (blockedPackages.isNotEmpty()) {
+                appendLine("mkdir -p \"\$ROOTFS/etc/apt/preferences.d\"")
+                appendLine("cat > \"\$ROOTFS/$BLOCKED_FILE\" <<'PREF_EOF'")
+                appendLine("# TAWC: these packages can't work in this rootfs.")
+                appendLine(blockedPackagesBody(blockedPackages))
+                appendLine("PREF_EOF")
+            }
             appendLine("cat > \"\$ROOTFS/etc/apt/apt.conf.d/90tawc\" <<'APT_EOF'")
             appendLine("APT::Install-Recommends \"0\";")
             appendLine("APT::Install-Suggests \"0\";")
@@ -131,6 +168,33 @@ internal object AptCommon {
         if (!r.ok) {
             throw IOException("Configure failed:\n${r.output}")
         }
+    }
+
+    /**
+     * Rewrite just [SOURCES_FILE] of an installed rootfs (the Settings
+     * counterpart of [configure]). The temp file sits outside
+     * `sources.list.d`, so a failed run leaves nothing apt would read.
+     */
+    fun configureMirrors(
+        method: InstallationMethod,
+        rootfs: String,
+        repoUrl: String,
+        suites: List<String>,
+        components: List<String>,
+        signedBy: String,
+        mirrorProxy: MirrorProxy?,
+        log: (String) -> Unit,
+    ) {
+        val script = buildString {
+            appendLine("set -eu")
+            appendLine("TMP='$rootfs/etc/apt/tawc.sources.tawc-new'")
+            appendLine("cat > \"\$TMP\" <<'SRC_EOF'")
+            appendLine(sourcesBody(mirrorProxy?.wrap(repoUrl) ?: repoUrl, suites, components, signedBy))
+            appendLine("SRC_EOF")
+            appendLine("mv -f \"\$TMP\" '$rootfs/$SOURCES_FILE'")
+        }
+        val r = method.runOutside(script) { log("conf: $it") }
+        if (!r.ok) throw IOException("apt sources write failed (exit ${r.exitCode}):\n${r.output}")
     }
 
     fun initPackageManager(

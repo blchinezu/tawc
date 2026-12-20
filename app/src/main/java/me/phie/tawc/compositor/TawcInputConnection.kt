@@ -92,7 +92,15 @@ import android.view.inputmethod.TextAttribute
  * `mFallbackMode=false`, so `sendCurrentText()` is a no-op — calling
  * `super` does NOT cause duplicate input via key events.
  */
-class TawcInputConnection(private val targetView: View) : BaseInputConnection(targetView, true) {
+class TawcInputConnection(
+    private val targetView: View,
+    /** The keyboard button raised the keyboard and no text field takes it:
+     *  text goes out as key presses ([KeyPresses]). */
+    private val keyMode: () -> Boolean = { false },
+) : BaseInputConnection(targetView, true) {
+
+    /** Key mode's word being composed, sent as keys once it is final. */
+    private var keyModeComposing = ""
 
     /**
      * Tracks the Editable's current composing region's *origin*:
@@ -166,6 +174,11 @@ class TawcInputConnection(private val targetView: View) : BaseInputConnection(ta
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
         val str = text?.toString() ?: return false
+        if (keyMode()) {
+            keyModeComposing = ""
+            KeyPresses.type(str)
+            return true
+        }
         // OpenBoard's per-Enter handler — after the user types <word><space>
         // <backspace><enter> — fires `setComposingRegion(0, len(word))` then
         // `commitText(word, 1)` then `commitText("\n", 1)` for every later
@@ -270,6 +283,10 @@ class TawcInputConnection(private val targetView: View) : BaseInputConnection(ta
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
         val str = text?.toString() ?: ""
+        if (keyMode()) {
+            keyModeComposing = str
+            return true
+        }
         if (newCursorPosition != 1) return false
         val deltas = computeReplaceDeltas() ?: return false
         val (before, after) = deltas
@@ -303,6 +320,11 @@ class TawcInputConnection(private val targetView: View) : BaseInputConnection(ta
         setComposingRegion(start, end)
 
     override fun finishComposingText(): Boolean {
+        if (keyMode()) {
+            KeyPresses.type(keyModeComposing)
+            keyModeComposing = ""
+            return true
+        }
         super.finishComposingText()
         NativeBridge.nativeFinishComposingText()
         wireCursor += activePreeditUtf16Length

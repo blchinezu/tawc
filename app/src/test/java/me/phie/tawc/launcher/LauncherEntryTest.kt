@@ -1,6 +1,7 @@
 package me.phie.tawc.launcher
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,7 +39,7 @@ class LauncherEntryTest {
               "overridden": ["name", "iconFile", "graphics"],
               "packaged": {"name": "Firefox", "terminal": false},
               "hidden": true, "env": {"A": "1"}, "graphics": "cpu", "pointer": "",
-              "fullscreen": "bars", "keepScreenOn": true, "browser": true
+              "fullscreen": "bars", "keepScreenOn": true, "zinkGpu": true, "browser": true
             }, {"id": "tawc:app:htop", "exec": "htop", "source": "shortcut"}]
         """.trimIndent()
         val (e, s) = LauncherEntry.parseList(json)
@@ -55,6 +56,8 @@ class LauncherEntryTest {
         assertEquals("bars", e.fullscreen)
         assertEquals(null, s.fullscreen)
         assertTrue(e.keepScreenOn)
+        assertEquals(true, e.zinkGpu)
+        assertNull(s.zinkGpu)
         assertTrue(e.browser)
         assertEquals(false, s.keepScreenOn)
         assertEquals(false, s.browser)

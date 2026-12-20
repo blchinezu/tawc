@@ -1,7 +1,7 @@
 # Shared helpers for TAWC's app install scripts, sourced by run.sh.
 # App scripts run in a subshell with `set -eE -o pipefail`; a helper that
-# fails makes the app fail. TAWC_FAMILY is debian or arch.
-# See notes/app-installer.md.
+# fails makes the app fail. TAWC_FAMILY is debian (Debian sid, Ubuntu) or
+# arch. See notes/app-installer.md.
 
 tawc_err() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; }
 tawc_note() { printf '\033[1m%s\033[0m\n' "$*"; }
@@ -12,6 +12,10 @@ tawc_arch() { uname -m; }    # aarch64 or x86_64
 tawc_debarch() {             # arm64 or amd64
     case $(uname -m) in aarch64) echo arm64 ;; x86_64) echo amd64 ;; *) uname -m ;; esac
 }
+
+# os-release ID (debian, ubuntu, arch, ...), for the few steps that differ
+# between the distros of one family.
+tawc_os_id() { if [ -r /etc/os-release ]; then (. /etc/os-release && echo "${ID:-}"); fi; }
 
 # The name field of an app's app.json (one key per line; no jq in the guest).
 tawc_app_name() {
@@ -48,7 +52,7 @@ tawc_wait_for() {
 # --- installing packages -----------------------------------------------------
 TAWC_APT_OPTS=(-o DPkg::Lock::Timeout=600)
 
-# Debian: install packages. Answers apt's question itself unless the install
+# apt family: install packages. Answers apt's question itself unless the install
 # would remove packages; then the user sees the list and decides.
 tawc_apt_install() {
     local sim

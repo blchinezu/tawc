@@ -25,6 +25,10 @@ data class AppPaths(
     /** Camera server for tawcroot's /dev/video* (notes/camera.md). */
     val cameraSocket: File get() = File(shareDir, "camera.sock")
 
+    /** Game controller markers, bound read-only at /dev/input
+     *  (notes/gamepads.md). */
+    val gamepadDir: File get() = File(dataDir, "input")
+
     /** Legacy single shared ando socket node (pre per-distro ando,
      *  notes/ando.md). No longer bound; app startup unlinks any stale
      *  node left by an older version. */

@@ -730,7 +730,7 @@ fn clear_pointer_focus_for_host(data: &mut TawcState, activity_id: &ActivityId) 
     }
 }
 
-fn host_for_surface(data: &TawcState, surface: &WlSurface) -> Option<ActivityId> {
+pub(crate) fn host_for_surface(data: &TawcState, surface: &WlSurface) -> Option<ActivityId> {
     if let Some(host) = data.desktop.host_for_surface(surface) {
         return Some(host);
     }
@@ -1028,6 +1028,7 @@ pub fn run(
 
         let activity_id = match &evt {
             PointerEvent::Motion { activity_id, .. }
+            | PointerEvent::Relative { activity_id, .. }
             | PointerEvent::Button { activity_id, .. }
             | PointerEvent::Axis { activity_id, .. } => activity_id.clone(),
             PointerEvent::Cancel { time } => return crate::dnd::cancel(data, *time),
@@ -1047,6 +1048,9 @@ pub fn run(
             }
             PointerEvent::Button { code, pressed, time, .. } => {
                 pointer_button(data, &activity_id, code, pressed, time);
+            }
+            PointerEvent::Relative { dx, dy, time, .. } => {
+                crate::pointer_capture::relative_motion(data, dx, dy, time);
             }
             PointerEvent::Axis { dx, dy, v120_x, v120_y, source, stop, time, .. } => {
                 let mut frame = AxisFrame::new(time).source(match source {
@@ -1191,6 +1195,16 @@ pub fn run(
             }
             TextInputEvent::KeyState { keycode, pressed } => {
                 send_keyboard_key_state(data, keycode, pressed);
+            }
+            TextInputEvent::Ibus(event) => {
+                let activity = data
+                    .text_input_state
+                    .focused_surface
+                    .as_ref()
+                    .and_then(|surface| data.desktop.host_for_surface(surface));
+                data.text_input_state.ibus_event(event, activity.as_ref());
+                // A new or gone context can change who takes text input.
+                crate::x11_text_input::refresh(data);
             }
             _ => {
                 data.text_input_state.handle_android_event(evt);
@@ -1457,6 +1471,7 @@ fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
         .as_ref()
         .and_then(|surface| data.desktop.host_for_surface(surface));
     data.text_input_state.cleanup(focused_activity_id.as_ref());
+    crate::x11_text_input::refresh(data);
 
     // New or dead toplevels need a repaint and a focus update. Both
     // focuses move together: a dead focused surface would otherwise leave
@@ -1841,6 +1856,9 @@ fn handle_surface_event(
                 data.sync_pointer_capability();
             }
         }
+        SurfaceEvent::PointerCaptureChanged { activity_id, captured, time } => {
+            crate::pointer_capture::capture_changed(data, &activity_id, captured, time);
+        }
         SurfaceEvent::FullscreenChanged { activity_id, fullscreen } => {
             data.set_host_fullscreen(&activity_id, fullscreen);
             data.needs_render = true;
@@ -1891,6 +1909,10 @@ fn apply_output_scale(state: &mut TawcState, scale: OutputScale) {
     }
 
     state.output_scale = scale;
+    state.set_xwayland_client_scale(scale.fractional());
+    if let Some(wm) = state.xwm.as_mut() {
+        crate::xwayland::advertise_dpi(wm, scale.fractional());
+    }
     for host in state.hosts.values_mut() {
         host.update_scale(scale);
     }
@@ -1905,6 +1927,11 @@ fn apply_output_scale(state: &mut TawcState, scale: OutputScale) {
     } else {
         // No host yet: keep the provisional startup mode, re-derived at
         // the new scale.
+        state.set_output_mode(state.output_physical_size);
+    }
+    // Xwayland's xdg-output size is physical / scale * client scale: send
+    // it again even if the mode itself didn't change.
+    if state.xwayland_client.is_some() {
         state.set_output_mode(state.output_physical_size);
     }
     state.sync_desktop_hosts();

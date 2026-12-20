@@ -357,6 +357,29 @@ long tawcroot_view_fd_host_path(int fd, char *out, size_t out_cap)
 	return rv;
 }
 
+static int view_bind_src_fd_once(const char *dst)
+{
+	size_t n = 0;
+	while (dst[n]) n++;
+	for (size_t i = 0; i < tawcroot_n_binds; i++) {
+		const struct tawcroot_bind *b = &tawcroot_binds[i];
+		if (b->active && b->dst_len == n && !memcmp(b->dst, dst, n))
+			return b->src_fd;
+	}
+	return -1;
+}
+
+int tawcroot_view_bind_src_fd(const char *dst)
+{
+	int fd;
+	uint32_t s;
+	do {
+		s = view_read_begin();
+		fd = view_bind_src_fd_once(dst);
+	} while (view_read_retry(s));
+	return fd;
+}
+
 static void view_snapshot_once(struct tawcroot_view_snap *out)
 {
 	out->host_len = tawcroot_rootfs_fd >= 0
@@ -382,6 +405,26 @@ void tawcroot_view_snapshot(struct tawcroot_view_snap *out)
 		s = view_read_begin();
 		view_snapshot_once(out);
 	} while (view_read_retry(s));
+}
+
+int tawcroot_view_key_unbound(const char *key, size_t n, int *ro)
+{
+	int unbound;
+	uint32_t s;
+	do {
+		s = view_read_begin();
+		unbound = 1;
+		for (size_t i = 0; unbound && i < tawcroot_n_binds; i++) {
+			const struct tawcroot_bind *b = &tawcroot_binds[i];
+			if (!b->active) continue;
+			size_t dl = b->dst_len;
+			if (dl == 0 || (dl <= n && memcmp(key, b->dst, dl) == 0 &&
+					(dl == n || key[dl] == '/')))
+				unbound = 0;
+		}
+		*ro = tawcroot_root_ro;
+	} while (view_read_retry(s));
+	return unbound;
 }
 
 int tawcroot_host_path_in_ro_bind(const char *host, size_t n)

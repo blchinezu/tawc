@@ -130,11 +130,43 @@ internal object VoidCommon {
     // tarball mirror lives separately at `live/current/` (see
     // VoidSha256Resolver). The aarch64 binpkg tree is namespaced under
     // `current/aarch64/`; x86_64 sits at `current/` directly.
-    private const val MIRROR_BASE = "https://repo-fastly.voidlinux.org/current"
+    const val DEFAULT_MIRROR_BASE = "https://repo-fastly.voidlinux.org"
 
-    private fun mirrorFor(linuxArch: String): String = when (linuxArch) {
-        "x86_64" -> MIRROR_BASE
-        else -> "$MIRROR_BASE/$linuxArch"
+    /** Rootfs-relative xbps repository conf ([configureMirrors] rewrites it). */
+    const val REPOSITORY_CONF = "etc/xbps.d/00-repository-main.conf"
+
+    /** xbps repository URL under mirror root [mirrorBase] (no `/current`). */
+    fun repositoryUrl(mirrorBase: String, linuxArch: String): String = when (linuxArch) {
+        "x86_64" -> "$mirrorBase/current"
+        else -> "$mirrorBase/current/$linuxArch"
+    }
+
+    /** One `repository=` line per URL; xbps tries them in order. */
+    fun repositoryConf(urls: List<String>, mirrorProxy: MirrorProxy?): String =
+        urls.joinToString("\n") { "repository=" + (mirrorProxy?.wrap(it) ?: it) }
+
+    /**
+     * Rewrite just [REPOSITORY_CONF] of an installed rootfs (the Settings
+     * counterpart of [configure]): temp file + rename.
+     */
+    fun configureMirrors(
+        method: InstallationMethod,
+        rootfs: String,
+        urls: List<String>,
+        mirrorProxy: MirrorProxy?,
+        log: (String) -> Unit,
+    ) {
+        val script = buildString {
+            appendLine("set -eu")
+            appendLine("F='$rootfs/$REPOSITORY_CONF'")
+            appendLine("cat > \"\$F.tawc-new\" <<'REPO_EOF'")
+            appendLine(repositoryConf(urls, mirrorProxy))
+            appendLine("REPO_EOF")
+            appendLine("chmod 644 \"\$F.tawc-new\"")
+            appendLine("mv -f \"\$F.tawc-new\" \"\$F\"")
+        }
+        val r = method.runOutside(script) { log("conf: $it") }
+        if (!r.ok) throw IOException("xbps repository write failed (exit ${r.exitCode}):\n${r.output}")
     }
 
     /**
@@ -155,7 +187,7 @@ internal object VoidCommon {
         mirrorProxy: MirrorProxy?,
         log: (String) -> Unit,
     ) {
-        val mirror = mirrorFor(linuxArch).let { mirrorProxy?.wrap(it) ?: it }
+        val repositories = repositoryConf(listOf(repositoryUrl(DEFAULT_MIRROR_BASE, linuxArch)), mirrorProxy)
         // Heredoc terminators MUST be at column 0 (per shell `<<EOF`
         // semantics); we build the script line-by-line rather than
         // using `"""...""".trimIndent()`, because the interpolated
@@ -168,8 +200,8 @@ internal object VoidCommon {
             appendLine("echo nameserver 8.8.8.8 > \"\$ROOTFS/etc/resolv.conf\"")
             appendLine("mkdir -p \"\$ROOTFS/etc/xbps.d\"")
 
-            appendLine("cat > \"\$ROOTFS/etc/xbps.d/00-repository-main.conf\" <<'REPO_EOF'")
-            appendLine("repository=$mirror")
+            appendLine("cat > \"\$ROOTFS/$REPOSITORY_CONF\" <<'REPO_EOF'")
+            appendLine(repositories)
             appendLine("REPO_EOF")
 
             appendLine("cat > \"\$ROOTFS/etc/xbps.d/00-noextract.conf\" <<'NOEX_EOF'")

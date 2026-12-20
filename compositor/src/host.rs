@@ -207,6 +207,8 @@ pub enum SurfaceEvent {
     MouseAttachedChanged { attached: bool },
     /// Android-side fullscreen state changed outside an xdg request.
     FullscreenChanged { activity_id: ActivityId, fullscreen: bool },
+    /// Android granted or ended this Activity's pointer capture.
+    PointerCaptureChanged { activity_id: ActivityId, captured: bool, time: u32 },
     /// Android Back was pressed while this host's Activity was active.
     BackPressed { activity_id: ActivityId },
     /// Hardware key event from this host's Activity. The keycode is already

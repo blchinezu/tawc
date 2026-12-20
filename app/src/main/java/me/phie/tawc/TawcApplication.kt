@@ -114,6 +114,12 @@ class TawcApplication : Application() {
             } catch (t: Throwable) {
                 Log.w(TAG, "camera server start failed", t)
             }
+            // Game controllers for Linux apps (notes/gamepads.md).
+            try {
+                me.phie.tawc.gamepad.Gamepads.start(this)
+            } catch (t: Throwable) {
+                Log.w(TAG, "gamepad broker start failed", t)
+            }
             try {
                 val n = BootstrapCache(this).sweepStale()
                 if (n > 0) Log.i(TAG, "Bootstrap cache: evicted $n stale entries")

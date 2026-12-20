@@ -22,12 +22,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.R
+import me.phie.tawc.Settings
+import me.phie.tawc.launcher.GraphicsChoice
 import me.phie.tawc.launcher.IconLoader
 import me.phie.tawc.launcher.Launch
 import me.phie.tawc.launcher.LaunchState
-import me.phie.tawc.ui.GraphicsOverride
+import me.phie.tawc.ui.GraphicsDropdown
 import me.phie.tawc.ui.tonalButton
 
 /**
@@ -35,7 +36,7 @@ import me.phie.tawc.ui.tonalButton
  * icon and name while the program starts, its output log with a Close
  * button if it fails, gone once its window renders. A program that
  * exited or couldn't start also gets Relaunch, under the entry's graphics
- * override ([GraphicsOverride], as in the editor). It comes back if that
+ * choice ([GraphicsDropdown], as in the editor). It comes back if that
  * window closes again at once ([LaunchState.Closing]). A plain Android view,
  * so the compositor never draws it. White on light mode, black on dark;
  * [backdrop] (behind the system bars) matches it while the splash is up.
@@ -46,7 +47,7 @@ internal class LaunchSplash(
     private val backdrop: ViewGroup,
     private val launch: Launch,
     private val close: () -> Unit,
-    private val relaunch: (GraphicsBackend?) -> Unit,
+    private val relaunch: (GraphicsChoice?) -> Unit,
 ) {
     val view: FrameLayout
     private val splash: LinearLayout
@@ -104,7 +105,11 @@ internal class LaunchSplash(
         }
         // The compositor theme isn't Material; the widgets need it.
         val themed = ContextThemeWrapper(activity, R.style.Theme_Tawc)
-        val graphics = GraphicsOverride(themed, launch.graphics)
+        val graphics = GraphicsDropdown(
+            themed,
+            launch.graphics,
+            GraphicsDropdown.defaultFor(themed, launch.chromium && !launch.terminal, Settings.graphicsBackend),
+        )
         relaunchControls = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE

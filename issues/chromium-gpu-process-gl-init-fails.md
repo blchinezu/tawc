@@ -85,6 +85,10 @@ A crash found on the way is fixed separately in the fork (window teardown, see `
 `zwp_linux_dmabuf_v1` is not an option: stock drivers can't import
 dmabufs (notes/gpu-strategy.md).
 
+## Option 3: Zink (misiku's route). Ported as a per-program trial 2026-12-19, untested here
+
+ANGLE on Mesa EGL with Zink over libhybris's Vulkan instead of libhybris GLES. X11 ozone gets GPU compositing (the X11 window presents AHBs through TAWC-DRI), Wayland ozone only GPU raster/WebGL. Needs Vulkan 1.3, our Mesa patches 06 to 10 and libhybris XCB surfaces (pending in the fork). Opt in per program with Edit program's "GPU through Zink (trial)". It doesn't use `GLSurfaceWayland`, so the idle loop above shouldn't apply; to be measured. See notes/libhybris-zink.md "Chromium-family apps".
+
 ## ANGLE Vulkan (`--use-angle=vulkan`)
 
 Fails with `VK_ERROR_INCOMPATIBLE_DRIVER` (-9) even though `vulkaninfo`

@@ -57,12 +57,12 @@ Everything lives under the app's private data dir:
     /data/data/me.phie.tawc/
       cache/install/                 # owned by BootstrapCache (see below):
       cache/install/bootstrap-<cacheKey>.tar.zst    # canonical Arch x86_64 bootstrap (7-day TTL); cacheKey="arch-x86_64"
-      cache/install/bootstrap-<cacheKey>.tar.gz     # canonical ALARM / Manjaro / Debian bootstrap (7-day TTL); cacheKey="arch-aarch64" / "manjaro-aarch64" / "debian-sid-aarch64"
+      cache/install/bootstrap-<cacheKey>.tar.gz     # canonical ALARM / Manjaro / Debian / Ubuntu bootstrap (7-day TTL); cacheKey="arch-aarch64" / "manjaro-aarch64" / "debian-sid-aarch64" / "ubuntu-aarch64"
       cache/install/bootstrap-<cacheKey>.tar.fifo                 # transient zstd→tar streaming pipe (Archive owns lifecycle; sweep evicts unconditionally)
       cache/install/bootstrap-<cacheKey>.tar.{zst,gz}.part        # transient Downloader in-flight file (sweep evicts unconditionally)
       distros/
         <id>/
-          metadata.json              # JSON: schemaVersion, id, label?, distro, arch, method, installedAtMillis, installedAtAppVersionCode, sourceUrl, state, failure?, tawcStamp?, tawcInstalls?, externalBinds? (notes/external-binds.md), importedAtMillis?/importedFromPackage? (imports)
+          metadata.json              # JSON: schemaVersion, id, label?, distro, arch, method, installedAtMillis, installedAtAppVersionCode, sourceUrl, state, failure?, tawcStamp?, tawcInstalls?, externalBinds? (notes/external-binds.md), importedAtMillis?/importedFromPackage? (imports), mirrorRegion? (Settings package mirror)
           rootfs/                    # the chroot itself (what `arch-chroot` would chroot into)
           launcher/                  # launcher store: entries.json + icons/ (notes/launcher.md "Entry store")
           icon-cache/                # SVG icon renders (notes/launcher.md "SVG cache")
@@ -242,7 +242,10 @@ The package is split into three layers:
 | `RootfsTmpSweeper.kt`          | Age-based sweep (3 days, lstat mtimes, never follows symlinks, skips `/tmp/.X11-unix`) of every install's `<rootfs>/tmp`, run from `TawcApplication`'s startup thread — see *Rootfs /tmp sweep* below. |
 | `ChrootMounter.kt`             | Builds the bind-mount shell snippet (`mountScript`) used by [ChrootMethod.startInside], and provides defensive-cleanup `unmount` (used by [RootfsCleaner]). Mounts live inside a single `su` invocation's private namespace, not globally. |
 | `Installer.kt`                 | Generic install/uninstall orchestrator. Drives `setState(INSTALLING) → BootstrapCache.download → Archive.extractAsRoot → distro.configure → distro.initPackageManager → distro.installBasePackages → setState(READY)`. Distro-agnostic; per-distro behaviour comes from the [Distro] passed in. |
-| `distro/Distro.kt`             | Interface for a (distro × Linux arch). Owns `bootstrap` (URL/format/stripPrefix/verification), `cacheKey`, `basePackages`, the three policy hooks (`configure`, `initPackageManager`, `installBasePackages`), and `resolveBootstrap()` for distros with install-time URL/digest lookup (Manjaro/Void/Debian). Also defines `DistroBootstrap`. |
+| `distro/Distro.kt`             | Interface for a (distro × Linux arch). Owns `bootstrap` (URL/format/stripPrefix/verification), `cacheKey`, `basePackages`, the three policy hooks (`configure`, `initPackageManager`, `installBasePackages`), `resolveBootstrap()` for distros with install-time URL/digest lookup (Manjaro/Void/Debian/Ubuntu), and the mirror preset hooks (`mirrorRegions`, `resolveMirrorRegion`, `mirrorConfigFile`, `configureMirrors`; see *Package mirror presets*). Also defines `DistroBootstrap`. |
+| `distro/MirrorRegion.kt`       | `MirrorRegion` (frozen id, label, ordered mirror bases) and the `MirrorRegions` preset tables, one per repository layout and architecture. |
+| `distro/CjkFont.kt`            | `cjkFontCommand` and `hasCjkFont` for the CJK font hint a China preset pick shows. |
+| `MirrorRegionRow.kt`           | The Settings distro card's Package mirror row, and `applyMirrorRegion`, the one write path for a pick (also behind the debug broker's `set-mirror-region`). |
 | `distro/DistroRegistry.kt`     | The only place that maps `(metadata.distro, metadata.arch)` → [Distro], `Build.SUPPORTED_ABIS` → installable [Distro] list, and the install activity's distro radio key → [Distro]. `availableForHost()` (supported-first) / `supportedForHost()` / `otherForHost()` / `defaultForHost()` / `forKey()`. |
 | `distro/arch/ArchPacmanCommon.kt` | Helpers shared by every Arch / Manjaro flavour: pacman.conf munging (SigLevel/DisableSandbox/CheckSpace/IgnorePkg), mirrorlist write, the `pacman-key --init` boilerplate, and `pacman -Syu` / `pacman -S --needed`. Also exports the canonical `DEFAULT_BASE_PACKAGES` list. |
 | `distro/arch/ArchLinuxX86_64.kt` | Arch Linux x86_64 (`pkgbuild.com` zstd bootstrap, `archlinux` keyring, geo-redirector mirrorlist). |
@@ -254,9 +257,12 @@ The package is split into three layers:
 | `distro/voidlinux/VoidReleaseKeys.kt` | Void's per-image-date minisign release public keys, bundled verbatim from `srcpkgs/void-release-keys/files/` in void-linux/void-packages, plus the `raw.githubusercontent.com` URL used to fetch a key for an image date newer than this APK. |
 | `distro/voidlinux/VoidLinuxX86_64.kt` | Void Linux x86_64 (glibc). Bootstrap is the dated `tar.xz` ROOTFS published under `live/current/`. |
 | `distro/voidlinux/VoidLinuxAarch64.kt` | Void Linux aarch64 (glibc). Same flow as the x86_64 flavour, different bootstrap URL and ABI. |
-| `distro/apt/AptCommon.kt`      | Shared apt-family helpers: deb822 sources, apt.conf, dpkg `path-exclude`, apt-family `/etc/profile.d/tawc.sh`, shell-default stubs, `apt-get update`, `apt-get dist-upgrade`, and base package install. |
+| `distro/apt/AptCommon.kt`      | Shared apt-family helpers: the deb822 source (`sourcesBody`: suites and components are per distro), removal of the image's own `sources.list` and `<distro>.sources`, an optional pin file for `blockedPackages`, apt.conf, dpkg `path-exclude`, apt-family `/etc/profile.d/tawc.sh`, shell-default stubs, `apt-get update`, `apt-get dist-upgrade`, base package install, and `configureMirrors`. |
 | `distro/debian/DebianDockerResolver.kt` | Pins the debuerreotype `dist-amd64` / `dist-arm64v8` branch tip to a commit SHA via the GitHub API, then fetches the OCI manifest at that commit and returns the `rootfs.tar.gz` URL plus layer SHA-256 — manifest and tarball are guaranteed to come from one tree state. |
 | `distro/debian/DebianSid.kt`   | Debian sid x86_64 / aarch64. Suite-driven apt-family implementation; future Debian suites should mostly be additional data objects. |
+| `distro/ubuntu/Ubuntu2404.kt`  | Ubuntu 24.04 LTS x86_64 / aarch64 over `AptCommon`: suites `noble noble-updates noble-security`, components `main universe`, keyring `/usr/share/keyrings/ubuntu-archive-keyring.gpg` from the image, `snapd` pinned out. arm64 uses `ports.ubuntu.com/ubuntu-ports`, x86_64 `archive.ubuntu.com/ubuntu`. |
+| `distro/ubuntu/UbuntuSha256Resolver.kt` | Fetches cdimage's `SHA256SUMS` and `SHA256SUMS.gpg`, verifies the signature against `UbuntuReleaseKeys` before reading any digest, then picks the newest 24.04.x `ubuntu-base` for the architecture (numeric order, floor `MIN_POINT_RELEASE`). Yields a `BootstrapVerification.Sha256`. |
+| `distro/ubuntu/UbuntuReleaseKeys.kt` | The *Ubuntu CD Image Automatic Signing Key (2012)* (`8439 38DF 228D 22F7 B374 2BC0 D94A A3F0 EFE2 1092`) as a Kotlin constant, since `resolveBootstrap` has no `Context`. |
 | `util/HostArch.kt`             | `primaryAbi()` and `linuxArchFor(abi)` — the only place that knows the Android ABI ↔ Linux `uname -m` mapping. |
 | `util/HumanSize.kt`            | Byte-count → "1.2 MiB" formatter for download progress. |
 | `util/AppOwnership.kt`         | `chownAppDirNonRecursive` — resets a freshly-mkdir'd dir to app uid:gid so subsequent app-uid writes succeed. |
@@ -968,6 +974,14 @@ scripts/tawc-exec.sh --foreground-app --action install \
     --arg bootstrap=packages \
     --arg mirrorProxy=http://127.0.0.1:8080/proxy/
 
+# Ubuntu 24.04, then switch its package mirror the way Settings does
+# (keeps the proxy; `value=default` goes back):
+scripts/tawc-exec.sh --foreground-app --action install \
+    --arg id=ubuntu \
+    --arg distro=ubuntu \
+    --arg mirrorProxy=http://127.0.0.1:8080/proxy/
+scripts/tawc-exec.sh --action set-mirror-region --arg installId=ubuntu --arg value=nl
+
 # Tear down. Same channel; the uninstall is also the only way to
 # clear a `FAILED` install before trying again.
 scripts/tawc-exec.sh --foreground-app --action uninstall \
@@ -1194,6 +1208,7 @@ Hard rules:
 | Arch x86_64 (`geo.mirror.pkgbuild.com`, HTTPS) | PGP detached signature `<tarball>.sig`, against Pierre Schmitz's Arch developer key (`3E80 CA1A 8B89 F69C BA57 D98A 76A5 EF90 5444 9A5C`) shipped at `res/raw/arch_signing_key.asc` | `BootstrapVerification.Pgp` in `ArchLinuxX86_64.kt` |
 | ALARM aarch64 (`fl.us.mirror.archlinuxarm.org`, HTTPS) | PGP detached signature `<tarball>.sig`, against the Arch Linux ARM Build System key (`68B3 537F 39A3 13B3 E574 D067 7719 3F15 2BDB E6A6`) shipped at `res/raw/archlinuxarm_signing_key.asc` — the same key `pacman-key --populate archlinuxarm` pins for packages | `BootstrapVerification.Pgp` in `ArchLinuxArm.kt` |
 | Manjaro ARM aarch64 (`github.com/manjaro-arm/rootfs/releases`, HTTPS) | SHA-256 from the GitHub Releases REST API: `api.github.com/repos/manjaro-arm/rootfs/releases/latest` returns the asset's server-computed `digest: sha256:<hex>`. We fetch that JSON over HTTPS in `ManjaroArm.resolveBootstrap`, then verify the downloaded tarball's SHA-256 matches before extract | `BootstrapVerification.Sha256` (Manjaro path) in `ManjaroArm.kt` |
+| Ubuntu 24.04 x86_64 / aarch64 (`cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/`, HTTPS) | SHA-256 from upstream `SHA256SUMS`, **and** the detached PGP signature `SHA256SUMS.gpg` over that manifest, checked against the *Ubuntu CD Image Automatic Signing Key (2012)* (`8439 38DF 228D 22F7 B374 2BC0 D94A A3F0 EFE2 1092`) shipped in the APK (`UbuntuReleaseKeys`). Signature first, SHA-2 hash required, newest 24.04.x not older than `MIN_POINT_RELEASE`; then the tarball's SHA-256 is checked before extract | `SignatureVerifier.verifyDetached` + `UbuntuSha256Resolver.kt`, yielding `BootstrapVerification.Sha256` in `Ubuntu2404.kt` |
 | Void Linux x86_64 / aarch64 glibc (`repo-default.voidlinux.org/live/current/`, HTTPS) | SHA-256 from upstream `sha256sum.txt`, **and** the minisign (Ed25519) signature `sha256sum.sig` over that manifest, checked against the per-image-date Void release key — bundled in `VoidReleaseKeys` from void-packages on GitHub, i.e. a second origin. `VoidSha256Resolver.resolveLatest` verifies the signature before trusting any digest from the manifest, then the tarball's SHA-256 is checked before extract | `Minisign.kt` + `VoidSha256Resolver.kt`, yielding `BootstrapVerification.Sha256` in `VoidLinux{X86_64,Aarch64}.kt` |
 | Debian sid packages flavor (`deb.debian.org`, debug-only) | Clearsigned `dists/sid/InRelease` verified against the Debian Archive Automatic Signing Keys 12/bookworm + 13/trixie shipped at `res/raw/debian_archive_keyring.asc`; `Valid-Until` enforced (replay defence); `Packages.xz` fetched by-hash and digest-checked against the verified body; every `.deb` SHA-256-checked against the index before debootstrap sees it | `Clearsign.kt` / `DebianRelease.kt` / `PackageBootstrapInstaller.kt`; see *Bootstrap flavors* |
 | Debian sid x86_64 / aarch64 (`raw.githubusercontent.com/debuerreotype/docker-debian-artifacts`, HTTPS) | SHA-256 from the official debuerreotype Docker artifact OCI manifest. We resolve the `dist-amd64` / `dist-arm64v8` branch tip to a commit SHA via the GitHub API, fetch `image-manifest.json` at that pinned commit, read the single gzip layer digest, then verify `rootfs.tar.gz` (fetched from the same commit) against it before extract. Commit-pinning closes the mutable-branch race; the trust profile is still a single HTTPS origin (digest and tarball from the same repo) plus OCI digest sanity check | `BootstrapVerification.Sha256` (Debian path) in `DebianSid.kt` / `DebianDockerResolver.kt` |
@@ -1300,6 +1315,17 @@ The upstream vectors (the real 20250202 `sha256sum.txt` +
 and exercised by `MinisignTest`, which also verifies every bundled key
 parses — a typo in `VoidReleaseKeys` fails the unit tests rather than
 an install.
+
+### Ubuntu: signed checksum manifest (PGP, key in the APK)
+
+`SHA256SUMS` and the `ubuntu-base` tarball both live on `cdimage.ubuntu.com`, so the digest alone would only catch corruption. The detached `SHA256SUMS.gpg` is what makes the origin untrusted: it is checked against the cdimage signing key shipped in the APK, the same tier as the Arch PGP paths (Void's key comes from a second origin at runtime; this one never does). Mechanics (`UbuntuSha256Resolver`, `UbuntuReleaseKeys`, `SignatureVerifier.verifyDetached`):
+
+- Order is fixed: fetch manifest and `.gpg` (no unsigned fallback) → verify the signature over the raw manifest bytes → only then parse. A signature by any other key fails at `resolveSigningKey`; one over a non-SHA-2 hash is refused (upstream uses SHA-512).
+- One manifest covers every point release and architecture, so a new 24.04.x needs no APK change: the resolver takes the newest by numeric order (`24.04.10` beats `24.04.9`).
+- **Rollback floor.** A genuinely signed but older manifest (an attacker with origin control replaying an image with known holes) is refused when its newest entry is below `MIN_POINT_RELEASE` (`24.04.5` when this shipped). Bump it with each new point release you test. The floor and the SHA-2 requirement are additions over Lyornzen's version. `apt-get dist-upgrade` during the install updates the rest.
+- The key is a Kotlin constant (minimal export) because `resolveBootstrap` runs before any `Context`. Checked 2026-12-19: byte-identical to the minimal export of the keyserver.ubuntu.com copy, and it verifies the live `SHA256SUMS.gpg`; Lyornzen also cross-checked keys.openpgp.org and the copy inside the image's `trusted.gpg.d`. If Canonical rotates the key, installs fail closed until a new APK ships; do not add a runtime key fetch.
+- A new LTS (26.04) is a deliberate change: directory, series regex, suites, floor, and a re-check of which key signs it.
+- Tests run on the real vectors in `app/src/test/resources/ubuntu-base/` (`UbuntuSha256ResolverTest`).
 
 ### ALARM bootstrap: from cross-mirror MD5 to PGP
 
@@ -1462,13 +1488,19 @@ transaction (e.g. `bubblewrap-0.11.2-1-aarch64.pkg.tar.xz`). With one
 Server line pacman has no fallback and the whole transaction aborts;
 with several explicit mirrors it skips past the stale one to the next.
 
-The list lives in `ArchLinuxArm.MIRROR_LIST` and is now HTTPS-first:
-`fl.us.` and `ca.us.` (the two ALARM mirrors with valid certs covering
-their own hostnames) come first, then the geo-redirector and a few
-regional HTTP mirrors as fallback. Pacman package signatures are
-verified against the populated keyring (no more `SigLevel = Never`),
-so HTTP for the fallback mirrors is defense-in-depth missing rather
-than a hole. See *Bootstrap integrity* for the load-bearing rules.
+The list lives in `ArchLinuxArm.DEFAULT_MIRROR_BASES` and is HTTPS-first: `fl.us.` and `ca.us.` (the two ALARM mirrors with valid certs covering their own hostnames) come first, then the geo-redirector and a few regional HTTP mirrors as fallback. Pacman package signatures are verified against the populated keyring (no more `SigLevel = Never`), so HTTP for the fallback mirrors is defense-in-depth missing rather than a hole. See *Bootstrap integrity* for the load-bearing rules. A user can replace the list with a preset (next section).
+
+## Package mirror presets
+
+Settings → distro card → *Package mirror* replaces a distro's built-in package mirrors with a preset (`MirrorRegions`), for networks where the default is slow or blocked. Ported from Lyornzen's fork (2026-10). Opt-in: an install whose user never picks one writes exactly the config it did before (`MirrorRegionTest.defaultsAreUnchanged`).
+
+- Every shipped distro has presets in its own format: pacman families render `Server = <base><suffix>` lines (pacman falls through on a 404), apt puts the first base in the deb822 `URIs:` (one URI per source, so apt presets have one server), xbps gets one `repository=` line per mirror. Manjaro's `arm-testing` channel is part of each base, so no preset leaves it. Ubuntu has separate tables for ports (arm64) and the main archive (amd64).
+- Presets list only hosts checked to serve the matching tree (last check 2026-12-19). A dead first entry costs every user a round trip per transaction.
+- The pick is per install (`Installation.mirrorRegion`, a frozen preset id; null and unknown ids mean the default). `Distro.configure` still writes the default during an install; the pick goes through `Distro.configureMirrors`, which rewrites only the mirror file (`mirrorConfigFile`: the pacman mirrorlist, `tawc.sources`, the xbps repository conf) via a temp file and rename through `runOutside`. `applyMirrorRegion` runs that inside the store's per-id lock with the READY/FAILED gate, and saves the pick only if the rewrite worked. This is a user-asked edit of a live rootfs, not an app update touching it (see *Upgrade policy*).
+- The install itself (and the bootstrap tarball) always uses the default mirrors; there is no pick on the install form. https presets on apt need `ca-certificates`, which is a base package, so they work once the install is done.
+- Dev cache proxy: never persisted, so in debug builds `applyMirrorRegion` reads it back from the current mirror file (`MirrorProxy.detect`) and wraps the preset's URLs through it. A proxied install stays proxied; requests still go to the preset host, through the cache.
+- Picking a China preset (`CHINA_MIRROR_REGION_ID`) shows a hint that Chinese text needs a CJK font (World fonts in Install apps, or `cjkFontCommand`), unless one is already installed.
+- Debug broker: `set-mirror-region --arg installId=<id> --arg value=<id>|default` uses the same write path; `get-mirror-region` prints the pick and the choices.
 
 ## Android 14 FGS rules and the broker action path
 
@@ -1574,11 +1606,8 @@ migration can fully repair it:
   Worst case of the lot: an unresolvable key makes launch silently
   no-op and makes uninstall fall back to `defaultForHost`, i.e.
   cleanup under the *wrong* method's assumptions.
-- **Distro keys** `"arch"` / `"manjaro"` / `"void"` / `"debian-sid"`
-  (`metadata.distro`, matched exactly in
-  [DistroRegistry.forInstallation] together with the ABI in
-  `metadata.arch`), plus `"custom"` for imported rootfses (never in
-  the registry) and the `"imported"` `bootstrapFlavor`.
+- **Distro keys** `"arch"` / `"manjaro"` / `"void"` / `"debian-sid"` / `"ubuntu"` (`metadata.distro`, matched exactly in [DistroRegistry.forInstallation] together with the ABI in `metadata.arch`), plus `"custom"` for imported rootfses (never in the registry) and the `"imported"` `bootstrapFlavor`.
+- **Mirror preset ids** (`metadata.mirrorRegion`, `MirrorRegion.id`). An unknown id falls back to the default mirrors, so a rename silently drops the user's pick.
 - **Pinned-shortcut format**: shortcut id `"<installId>/<desktopId>"`
   and the intent extras keys `"installId"` / `"desktopId"` /
   `"label"` ([EntryShortcuts], [ShortcutLaunchActivity]). Persisted

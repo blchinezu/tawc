@@ -109,6 +109,8 @@ and `pacman -Syu` command bodies. They differ in `bootstrap` (URL +
 format + stripPrefix), the keyring set (`archlinux` / `archlinuxarm` /
 `archlinuxarm manjaro manjaro-arm`), and the mirrorlist contents.
 
+Mirror presets (`mirrorRegions`, `configureMirrors`; notes/installation.md "Package mirror presets") are data per distro: the pacman distros keep their default bases plus a repository suffix and share `ArchPacmanCommon.serverLines`; the apt distros pass suites and components to `AptCommon`.
+
 `resolveBootstrap` is for distros whose URL or expected digest is
 only known at install time. `ManjaroArm` overrides it to fetch the
 latest [manjaro-arm/rootfs](https://github.com/manjaro-arm/rootfs/releases)
@@ -120,9 +122,7 @@ PGP verification.
 
 ## Supported vs other
 
-`Distro.supported` (default false) marks the distros we actually
-support for users: Arch Linux ARM, Debian sid (both arches), and Arch
-Linux x86_64 as the emulator stand-in for ALARM. See
+`Distro.supported` (default false) marks the distros we actually support for users: Arch Linux ARM, Debian sid and Ubuntu 24.04 (both arches each), and Arch Linux x86_64 as the emulator stand-in for ALARM. See
 [distro-options.md](distro-options.md) → *Which distros are
 supported* for the policy.
 

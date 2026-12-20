@@ -19,17 +19,43 @@
 #include "tawc_string.h"
 #include "tawc_uapi.h"
 
-/* Could a /proc-relative leaf name a shadow? First chars of bus/, cwd,
- * self/, stat, sys/, task/, maps, mounts, mountinfo, exe, loadavg, uptime, version, vmstat,
- * diskstats and <tid>/; everything else skips the dirfd readlink. */
+/* Could a /proc-relative path name a shadow or a rewritten link? Each
+ * one ends in one of these leaves (shadow_classify_rel's files and
+ * per-pid tails, tawcroot_proc_link_classify's exe and cwd) or in a
+ * number (fd/<n>), whatever the dirfd, so the last component decides;
+ * a "." or ".." leaf folds into an earlier one and stays a maybe.
+ * Everything else skips the dirfd readlink.
+ * hosted_proc_shadow_fd_relative_every_kind catches a missing leaf. */
+#define LEAF(s) { s, sizeof s - 1 }
+static const struct { const char *s; size_t n; } g_proc_leaves[] = {
+	LEAF("overflowuid"), LEAF("overflowgid"), LEAF("devices"),
+	LEAF("stat"), LEAF("version"), LEAF("uptime"), LEAF("loadavg"),
+	LEAF("vmstat"), LEAF("diskstats"), LEAF("mounts"), LEAF("msg"),
+	LEAF("sem"), LEAF("shm"), LEAF("msgmax"), LEAF("msgmnb"),
+	LEAF("msgmni"), LEAF("shmmax"), LEAF("shmall"), LEAF("shmmni"),
+	LEAF("maps"), LEAF("mountinfo"), LEAF("exe"), LEAF("cwd"),
+};
+#undef LEAF
+
 int tawcroot_could_be_proc_relative(const char *p)
 {
-	char c = p[0];
-	return c == 'b' || c == 'c' || c == 's' || c == 't' || c == 'm' ||
-	       c == 'e' || c == 'l' || c == 'u' || c == 'v' || c == 'd' ||
-	       (c >= '0' && c <= '9');
+	const char *leaf = p;
+	for (const char *q = p; *q; q++)
+		if (*q == '/' && q[1] && q[1] != '/') leaf = q + 1;
+	size_t n = 0;
+	while (leaf[n] && leaf[n] != '/') n++;
+	if (n == 0) return 0;
+	if (leaf[0] == '.' && (n == 1 || (n == 2 && leaf[1] == '.')))
+		return 1;
+	size_t d = 0;
+	while (d < n && leaf[d] >= '0' && leaf[d] <= '9') d++;
+	if (d == n) return 1;
+	for (size_t i = 0; i < sizeof g_proc_leaves / sizeof *g_proc_leaves; i++)
+		if (g_proc_leaves[i].n == n &&
+		    memcmp(g_proc_leaves[i].s, leaf, n) == 0)
+			return 1;
+	return 0;
 }
-
 
 /* 1 iff `n` is our TGID or one of our TIDs (the `Tgid:` line of
  * /proc/<n>/status). Our TGID costs no syscall; not cached otherwise. */

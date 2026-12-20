@@ -443,6 +443,13 @@ test(filter_ioctl_traps_only_handled_cmds)
 		}
 		/* Every listed cmd below 0x8a00 was seen, high word 0 and 1. */
 		test_int_eq(hits, 2 * 7);
+		/* Without a /dev/input bind (none here) the evdev and
+		 * joydev types (gamepad.c) stay native. */
+		for (uint32_t c = 0x4400; c < 0x4700; c++) {
+			d.args[1] = (uint64_t)1 << 32 | 0x80000000U | c;
+			test_int_eq(run(g_prog, (size_t)len, &d, 0, 0),
+				    SECCOMP_RET_ALLOW);
+		}
 		d.instruction_pointer = STUB;
 		d.args[1] = cmds[0];
 		test_int_eq(run(g_prog, (size_t)len, &d, 0, 0),

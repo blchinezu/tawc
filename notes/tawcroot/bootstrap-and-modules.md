@@ -7,7 +7,7 @@ spawns, roughly:
 
 ```sh
 <nativeLibraryDir>/libtawcroot.so -s -r <appData>/distros/<id>/rootfs \
-    -b /dev:/dev -b /proc:/proc -b /sys:/sys \
+    -b /dev:/dev -b <appData>/input:/dev/input:ro -b /proc:/proc -b /sys:/sys \
     -b /apex:/apex:ro -b /vendor:/vendor:ro -b /system:/system:ro … \
     [-b <filesDir>/<asset>:/usr/lib/hybris:ro …] \
     -b <appData>/share:/usr/share/tawc [ando, X11, external binds] \
@@ -19,6 +19,7 @@ spawns, roughly:
   bound `:ro`; the app's GPU asset dirs are RO binds rather than copies
   (notes/installation.md "Copy vs bind"). Nothing is mounted: binds are
   bind-table entries (path-translation.md §"Translation rules").
+- `<appData>/input` holds the game controllers' marker files; a bind at `/dev/input` is what turns on the evdev emulation (../gamepads.md).
 - Android's `/linkerconfig` is not bound; the one file libhybris wants
   from it is copied into the rootfs per spawn (notes/installation.md
   "The bionic linker config").
@@ -145,15 +146,7 @@ unless noted.
   routing, symlink walk, memo), `path_scratch` (handler-safe PATH_MAX
   pool), `rescue` (DAC override), `chroot`, `proc_shadow` (`/proc`
   shadows, maps rewriter), `dirent_filter` (getdents filters, pure).
-- **Handlers:** `syscalls_fs` (open, access, cwd, mkdir, …) with
-  `syscalls_stat.c`, `syscalls_link.c`, `syscalls_xattr.c`,
-  `syscalls_legacy_x86.c` sharing `syscalls_fs_internal.h`;
-  `syscalls_fd.c` (implements `fdtab.h`) with `syscalls_ioctl.c`
-  (its trapped-cmd table in `ioctl_cmds.h`);
-  `syscalls_control` (signals, seccomp, prctl, misc); `syscalls_socket`
-  + `rtnl_emu` (AF_UNIX translation, netlink stubs); `identity` (fake
-  root); `signal_shadow` + `sigalt` (SIGSYS and altstack
-  virtualization); `shm` (`/dev/shm`); `linkstore` (link-emulation.md).
+- **Handlers:** `syscalls_fs` (open, access, cwd, mkdir, …) with `syscalls_stat.c`, `syscalls_link.c`, `syscalls_xattr.c`, `syscalls_legacy_x86.c` sharing `syscalls_fs_internal.h`; `syscalls_fd.c` (implements `fdtab.h`) with `syscalls_ioctl.c` (its trapped-cmd table in `ioctl_cmds.h`); `syscalls_control` (signals, seccomp, prctl, misc); `syscalls_socket` + `rtnl_emu` (AF_UNIX translation, netlink stubs); `identity` (fake root); `signal_shadow` + `sigalt` (SIGSYS and altstack virtualization); `shm` (`/dev/shm`); `linkstore` (link-emulation.md); `v4l2_emu` (`/dev/video*`, ../camera.md); `gamepad` (`/dev/input/event*`, ../gamepads.md).
 - **Exec and loader:** `exec_handler` (guest execve: probe, state,
   re-exec), `exec_state` (state format), `loader_exec` (`--exec-child`:
   load and jump), `loader_elf`, `loader_map`, `loader_stack`,
