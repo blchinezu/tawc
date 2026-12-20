@@ -13,10 +13,20 @@ import java.io.File
  * (notes/appearance.md). Modern toolkits read them from
  * [SettingsPortal] on each distro's session bus, live; GTK 3 apps get
  * `gtk-application-prefer-dark-theme` in the guest's
- * `~/.config/gtk-3.0/settings.ini`, read when they start.
+ * `~/.config/gtk-3.0/settings.ini`, read when they start. That file also
+ * gets [DOUBLE_CLICK_DISTANCE].
  */
 internal object LinuxAppearance {
     private const val TAG = "tawc"
+
+    /**
+     * GTK 3's `gtk-double-click-distance`: a second tap further than this
+     * many logical px from the first starts a new click. GTK's 5 is under
+     * a millimetre at TAWC's scale, so finger double taps (a folder in a
+     * file chooser) failed; 48 is about 6 mm at scale 2. GTK 4 already
+     * skips the check for touch. A value the user set stays.
+     */
+    const val DOUBLE_CLICK_DISTANCE = 48
 
     /** The portal's settings for the current [ThemeMode] and Android accent. */
     fun portalValues(context: Context): Map<String, Map<String, Variant>> =
@@ -62,7 +72,8 @@ internal object LinuxAppearance {
     }
 
     /**
-     * Set `gtk-application-prefer-dark-theme` in [rootfs]'s
+     * Set `gtk-application-prefer-dark-theme` (and, when missing,
+     * [DOUBLE_CLICK_DISTANCE]) in [rootfs]'s
      * `/root/.config/gtk-3.0/settings.ini`, keeping everything else.
      */
     fun writeGtk3(rootfs: File, dark: Boolean) {
@@ -70,7 +81,10 @@ internal object LinuxAppearance {
         val file = File(rootfs, "root/.config/gtk-3.0/settings.ini")
         try {
             val old = if (file.isFile) file.readText() else ""
-            val updated = withPreferDark(old, dark)
+            val updated = withSetting(
+                withPreferDark(old, dark),
+                "gtk-double-click-distance", DOUBLE_CLICK_DISTANCE.toString(), replace = false,
+            )
             if (updated == old) return
             file.parentFile?.mkdirs()
             file.writeText(updated)
@@ -80,8 +94,13 @@ internal object LinuxAppearance {
     }
 
     /** [ini] with `gtk-application-prefer-dark-theme` set in its `[Settings]` group. */
-    fun withPreferDark(ini: String, dark: Boolean): String {
-        val line = "gtk-application-prefer-dark-theme=${if (dark) 1 else 0}"
+    fun withPreferDark(ini: String, dark: Boolean): String =
+        withSetting(ini, "gtk-application-prefer-dark-theme", if (dark) "1" else "0", replace = true)
+
+    /** [ini] with [key] set to [value] in its `[Settings]` group; an
+     *  existing [key] keeps its value unless [replace]. */
+    fun withSetting(ini: String, key: String, value: String, replace: Boolean): String {
+        val line = "$key=$value"
         val lines = if (ini.isEmpty()) mutableListOf() else ini.trimEnd('\n').split('\n').toMutableList()
         var group = -1
         for ((i, l) in lines.withIndex()) {
@@ -98,9 +117,9 @@ internal object LinuxAppearance {
             if (lines[i].trim().startsWith("[")) { end = i; break }
         }
         val existing = (group + 1 until end).firstOrNull {
-            lines[it].substringBefore('=').trim() == "gtk-application-prefer-dark-theme"
+            lines[it].substringBefore('=').trim() == key
         }
-        if (existing != null) lines[existing] = line else lines.add(group + 1, line)
+        if (existing == null) lines.add(group + 1, line) else if (replace) lines[existing] = line
         return lines.joinToString("\n", postfix = "\n")
     }
 }

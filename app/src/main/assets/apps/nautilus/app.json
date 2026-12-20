@@ -2,6 +2,6 @@
   "name": "Files",
   "description": "Browse and manage files",
   "category": "utilities",
-  "installed": {"debian": ["/etc/tawc/allow-root/nautilus"], "arch": ["/etc/tawc/allow-root/nautilus"]},
+  "installed": {"debian": ["/usr/local/bin/nautilus"], "arch": ["/usr/local/bin/nautilus"]},
   "size": {"debian": 510, "arch": 880}
 }

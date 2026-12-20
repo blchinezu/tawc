@@ -31,6 +31,7 @@ object Settings {
     const val MIN_KEYBOARD_BUTTON_OPACITY = 20
     private const val KEY_XWAYLAND = "xwayland"
     private const val KEY_POINTER_EMULATION = "pointer_emulation"
+    private const val KEY_PEN_AS_MOUSE = "pen_as_mouse"
     private const val KEY_OPEN_DISTRO = "open_distro"
     private const val KEY_DEFAULT_BROWSER = "default_browser"
     private const val KEY_REMOTE_RELAY = "remote_relay"
@@ -75,6 +76,7 @@ object Settings {
         var keyboardButtonOpacity: Int
         var xwayland: Boolean
         var pointerEmulation: PointerEmulation
+        var penAsMouse: Boolean
         var openDistroId: String?
         var defaultBrowser: String?
         var remoteRelay: String
@@ -144,6 +146,12 @@ object Settings {
                 ?: PointerEmulation.DEFAULT
             set(value) {
                 prefs.edit { putString(KEY_POINTER_EMULATION, value.key) }
+            }
+
+        override var penAsMouse: Boolean
+            get() = prefs.getBoolean(KEY_PEN_AS_MOUSE, true)
+            set(value) {
+                prefs.edit { putBoolean(KEY_PEN_AS_MOUSE, value) }
             }
 
         override var openDistroId: String?
@@ -268,6 +276,7 @@ object Settings {
         @Volatile override var keyboardButtonOpacity: Int = DEFAULT_KEYBOARD_BUTTON_OPACITY
         @Volatile override var xwayland: Boolean = true
         @Volatile override var pointerEmulation: PointerEmulation = PointerEmulation.DEFAULT
+        @Volatile override var penAsMouse: Boolean = true
         @Volatile override var openDistroId: String? = null
         @Volatile override var defaultBrowser: String? = null
         @Volatile override var remoteRelay: String = DEFAULT_REMOTE_RELAY
@@ -375,6 +384,11 @@ object Settings {
     var pointerEmulation: PointerEmulation
         get() = requireStore().pointerEmulation
         set(value) { requireStore().pointerEmulation = value }
+
+    /** The pen drives the mouse pointer instead of touch (notes/input.md "Pen"). */
+    var penAsMouse: Boolean
+        get() = requireStore().penAsMouse
+        set(value) { requireStore().penAsMouse = value }
 
     /**
      * Install id the home screen shows. May be stale (uninstalled);

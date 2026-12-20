@@ -112,6 +112,9 @@
     <string name="pointer_emulation_hover_detail">Apps see touch, pointer follows. Hold, then move to drag</string>
     <string name="pointer_emulation_full">Full</string>
     <string name="pointer_emulation_full_detail">Touch converted to pointer</string>
+    <string name="settings_pen">Pen</string>
+    <string name="settings_pen_as_mouse">Use the pen as a mouse</string>
+    <string name="settings_pen_as_mouse_detail">Hovering moves the pointer and shows tooltips, the tip clicks, the side button with the tip right-clicks. Off: the pen works like a finger.</string>
     <string name="settings_terminal_scale">Terminal scale: %1$s</string>
     <string name="settings_gui_scale">GUI scale: %1$s</string>
     <string name="settings_about">About</string>

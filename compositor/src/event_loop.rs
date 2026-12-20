@@ -615,6 +615,20 @@ fn hover_down(data: &mut TawcState, hit: &Hit, screen: Point<f64, Logical>, time
         &PointerMotionEvent { location: hit.local, serial, time },
     );
     pointer.frame(data);
+    // GTK shows no tooltips for touch, but to it this pointer is a mouse
+    // resting on what the finger tapped: half a second later that
+    // widget's tooltip opened and took the next tap where it covered
+    // something. A scroll stop (how a touchpad scroll ends) cancels the
+    // pending tooltip in GTK 3 and 4. X11 windows get their pointer from
+    // Xwayland's own touch emulation.
+    if hit.window.x11_surface().is_none() {
+        let frame = AxisFrame::new(time)
+            .source(AxisSource::Finger)
+            .stop(Axis::Horizontal)
+            .stop(Axis::Vertical);
+        pointer.axis(data, frame);
+        pointer.frame(data);
+    }
 }
 
 fn hover_motion(data: &mut TawcState, screen: Point<f64, Logical>, time: u32) {

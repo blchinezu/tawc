@@ -52,6 +52,8 @@ pointer emulation primes that crossing state (see below). When debugging
 touch, check coordinates carefully — the GTK widget tree only routes events to children whose
 GdkWindow allocation contains the hit point.
 
+**Touch slop.** `CompositorActivity.dispatchTouchToCompositor` holds back a finger's moves until it leaves Android's touch slop (`ViewConfiguration.scaledTouchSlop`, 8 dp, physical px) around where it went down (`TouchSlop`, unit-tested); from then on every move goes out, the first one with the whole distance. A tap with finger jitter thus reaches clients as `wl_touch` down and up only. Android leaves the slop to each app, and GTK 3 lacks one where it matters, each case losing the click (seen as unreliable finger double taps on folders in Firefox's GTK 3 upload dialog, where the pen worked): `GtkTreeView` starts a rubber band (multiple selection, on a row not yet selected) on the first drag update of any size and claims the touch; it starts a row drag (the file chooser's list is a drag source) past `gtk-dnd-drag-threshold`, 8 logical px, about 1 mm at scale 2; and a `GtkScrolledWindow` that can scroll claims every touch in the capture phase and keeps it as a scroll once its long press is cancelled by the same threshold (`gtkscrolledwindow.c`, `scrolled_window_drag_begin_cb`). Moves held back also don't move the Hover pointer. The `Full` mode's own slop (`FULL_TOUCH_SLOP`, 8 logical px) and hold-drag's (`hold_drag.rs`) see the first move that gets through. GTK 3's double-click distance is raised separately (notes/appearance.md). Checked on the tablet (scale 2, slop 13 px) with injected double taps on a folder in Firefox's GTK 3 upload dialog, whose list did not scroll: touches drifting 5 or 10 px opened it 0 of 8 times on 1.41.0 and 8 of 8 on 1.43.1, still drifting ones 4 of 4 on 1.43.2; 17 px, past the slop, failed on both (Android calls that a drag too); in the multiple-file dialog, with the row selected or not, 9 of 9. A 600 px swipe still scrolls a Firefox page, and an 8 px drag doesn't.
+
 ## Pointer Emulation
 
 What touchscreen input does to `wl_pointer`: `compositor/src/pointer_emulation.rs`
@@ -84,6 +86,8 @@ like a mouse implicit grab, and rests there after the lift with no leave
   replaced a "GTK3 broken menus workaround" that entered/left each new
   toplevel's center.
 
+**Tooltips.** GTK 3 and 4 show no tooltips for touch (`tooltips_enabled` skips touchscreen events), but the Hover pointer is a mouse to them, resting where the finger tapped, so the tapped widget's tooltip opened half a second later and took the next tap where it covered something (the sidebar Home's "Open your personal folder" over the first file row in a GTK 3 file chooser: 0 of 3 double taps there opened the folder, 3 of 3 with no tooltip, on the tablet with 1.43.1; with the scroll stop, 1.43.2, no tooltip showed and 3 of 3 opened it). `hover_down` therefore follows its motion with a finger-source scroll stop on both axes (how a touchpad scroll ends), which hides and cancels the pending tooltip in both (`GDK_SCROLL` in `gtk_tooltip_handle_event_internal`); not for X11 windows. Only at the touch down: a scroll stop after a touch scroll could end a browser's fling.
+
 **Full.** Every press goes through the real-mouse `pointer_button` path
 (popup dismissal, keyboard focus). The left press waits until the finger
 leaves the slop or lifts, so a still finger can become a long press instead.
@@ -112,8 +116,7 @@ a click arrives at `OnTouchListener` as `ACTION_DOWN`/`MOVE`/`UP`. So
 `CompositorActivity.dispatchTouchToCompositor` splits on the event source
 before doing anything else:
 
-- `SOURCE_TOUCHSCREEN` and `SOURCE_STYLUS` -> `wl_touch`. Stylus stays on
-  touch; a real `zwp_tablet_v2` path is out of scope.
+- `SOURCE_TOUCHSCREEN` -> `wl_touch`. A pen (`SOURCE_STYLUS`) goes to `wl_pointer` while it is a mouse ("Pen" below, the default), else to `wl_touch` like a finger.
 - `SOURCE_MOUSE` (which is also what Android reports for a touchpad driving a
   cursor) -> `wl_pointer`.
 - Anything else (rotary encoders, gamepads) is ignored here; game controllers have their own path, below.
@@ -183,16 +186,22 @@ mouse hardware and pointer emulation other than None somewhere (global or a
 launch override). Neither may touch the seat
 directly — smithay's `Seat::add_pointer` on a seat that already has a pointer
 *replaces* the `PointerHandle`, dropping focus and any live grab. The owner
-acts only on the 0<->1 transition. Mouse presence comes from Android:
-`MouseWatcher` enumerates `InputDevice`s, filters to `SOURCE_MOUSE`, and
-follows `InputManager.InputDeviceListener`, sending the aggregate over the
-surface-event channel so it is ordered with focus changes like hardware keys.
+acts only on the 0<->1 transition. Mouse presence comes from Android: `MouseWatcher` enumerates `InputDevice`s, filters to `SOURCE_MOUSE` (and `SOURCE_STYLUS` while the pen is a mouse; Settings calls `MouseWatcher.refresh()` when that changes), and follows `InputManager.InputDeviceListener`, sending the aggregate over the surface-event channel so it is ordered with focus changes like hardware keys.
 
 With emulation at its default the capability is on regardless, so the
 owner only changes observable behaviour with emulation off. Capability
 *removal* on unplug is legal but rare in the wild; if real clients turn out to
 mishandle it, the fallback is to make the capability sticky for the session
 once a mouse has ever been seen.
+
+**Pen.** Settings' Pen card, "Use the pen as a mouse" (`Settings.penAsMouse`, on by default), makes `CompositorActivity.dispatchPenAsMouse` turn pen events (`SOURCE_STYLUS`, tool `STYLUS` or `ERASER`) into `wl_pointer` input, from the touch listener, `onHoverEvent` and `onGenericMotionEvent` alike:
+
+- Hovering moves the pointer, so tooltips and hover highlights work. `HOVER_EXIT` is dropped as for a mouse, and the pointer rests where the pen left.
+- The tip holds a button until it lifts: left, or right when the side button (`BUTTON_STYLUS_PRIMARY`) was down as it touched; a second pen button gives middle (`PenMouse.tipButton`, unit-tested). Some pens report their buttons as `BUTTON_SECONDARY`/`TERTIARY`; those map the same.
+- A left tap counts as a mouse click for the keyboard gate (notes/text-input.md).
+- The pen's other actions are swallowed, so Android runs no long press or context click of its own, and the surface's auto handwriting is off (API 33+) so a stroke stays a drag.
+
+Off, the pen is a finger on `wl_touch` and its hovers are dropped. No pressure or tilt: that needs `zwp_tablet_v2` ("Pointer Work Not Done"). Open on the S23: whether Samsung's Air command takes side-button clicks while hovering, and whether Android draws the client's cursor shapes for a hovering pen.
 
 ## Cursor
 
@@ -242,7 +251,7 @@ Deliberately out of scope so far, in rough order of usefulness:
   X11-aware seat path yet" (`compositor/src/xwayland.rs`). X11 clients get
   pointer events for free through Xwayland's own seat binding; only the
   WM-side grabs need work.
-- A real `zwp_tablet_v2` path for stylus input, which stays on `wl_touch`.
+- A real `zwp_tablet_v2` path for pen pressure, tilt and eraser (drawing apps); today the pen is a mouse or a finger ("Pen").
 
 Open question carried over from the design: whether removing the seat's
 pointer capability on unplug is safe in the wild, or whether it should become

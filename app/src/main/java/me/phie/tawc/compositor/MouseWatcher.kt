@@ -15,7 +15,8 @@ import android.view.InputDevice
  * compositor owns the capability itself. See notes/input.md.
  *
  * Touchpads that drive a cursor report `SOURCE_MOUSE` as well, which is what
- * we want — they produce pointer events, not touch.
+ * we want — they produce pointer events, not touch. A pen counts too while
+ * [me.phie.tawc.Settings.penAsMouse] is on.
  */
 class MouseWatcher(context: Context) : InputManager.InputDeviceListener {
     private val inputManager = context.getSystemService(InputManager::class.java)
@@ -25,11 +26,13 @@ class MouseWatcher(context: Context) : InputManager.InputDeviceListener {
     fun start() {
         val im = inputManager ?: return
         im.registerInputDeviceListener(this, handler)
+        active = this
         publish()
     }
 
     fun stop() {
         inputManager?.unregisterInputDeviceListener(this)
+        if (active === this) active = null
         lastReported = null
     }
 
@@ -48,9 +51,22 @@ class MouseWatcher(context: Context) : InputManager.InputDeviceListener {
 
     private fun anyMouseAttached(): Boolean {
         val im = inputManager ?: return false
+        val pen = me.phie.tawc.Settings.penAsMouse
         return im.inputDeviceIds.any { id ->
             val device = im.getInputDevice(id) ?: return@any false
-            !device.isVirtual && device.supportsSource(InputDevice.SOURCE_MOUSE)
+            !device.isVirtual && (
+                device.supportsSource(InputDevice.SOURCE_MOUSE) ||
+                    (pen && device.supportsSource(InputDevice.SOURCE_STYLUS))
+                )
+        }
+    }
+
+    companion object {
+        private var active: MouseWatcher? = null
+
+        /** Count again, for a changed [me.phie.tawc.Settings.penAsMouse]. Main thread. */
+        fun refresh() {
+            active?.publish()
         }
     }
 }

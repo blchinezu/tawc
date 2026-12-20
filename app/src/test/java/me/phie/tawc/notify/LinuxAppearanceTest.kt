@@ -33,4 +33,20 @@ class LinuxAppearanceTest {
             LinuxAppearance.withPreferDark("[Other]\ny=2\n", false),
         )
     }
+
+    @Test
+    fun keepsAUserValueWhenNotReplacing() {
+        val ini = "[Settings]\ngtk-double-click-distance=10\n"
+        assertEquals(ini, LinuxAppearance.withSetting(ini, "gtk-double-click-distance", "48", replace = false))
+    }
+
+    @Test
+    fun addsAMissingValueWhenNotReplacing() {
+        assertEquals(
+            "[Settings]\ngtk-double-click-distance=48\ngtk-application-prefer-dark-theme=1\n",
+            LinuxAppearance.withSetting(
+                "[Settings]\ngtk-application-prefer-dark-theme=1\n", "gtk-double-click-distance", "48", replace = false,
+            ),
+        )
+    }
 }

@@ -90,6 +90,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     /** Ctrl+Alt gave the mouse back; a click in the window takes it again. */
     private var captureReleasedByUser = false
     private val keyboardGate = KeyboardGate()
+    /** Finger moves inside Android's touch slop are held back. */
+    private val touchSlop by lazy { TouchSlop(ViewConfiguration.get(this).scaledTouchSlop.toFloat()) }
     /** Where the gesture in progress went down, while it can still be a tap. */
     private var tapDownX = 0f
     private var tapDownY = 0f
@@ -219,6 +221,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         surfaceView.isFocusableInTouchMode = true
         surfaceView.requestFocus()
         surfaceView.setOnTouchListener { _, event -> dispatchTouchToCompositor(event) }
+        applyPenHandwriting()
         surfaceView.setOnCapturedPointerListener { _, event -> dispatchCapturedPointer(event) }
         hideBars = launch?.fullscreen == StartFullscreen.BARS
         applyCompositorFullscreen(NativeBridge.fullscreenForActivity(activityId))
@@ -494,6 +497,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         if (hasFocus) {
             // Settings may have changed the opacity meanwhile.
             keyboardButton.opacity = Settings.keyboardButtonOpacity / 100f
+            applyPenHandwriting()
             surfaceView.requestFocus()
             applyCompositorFullscreen(compositorFullscreen)
             if (captureWanted && !captureReleasedByUser) surfaceView.requestPointerCapture()
@@ -767,6 +771,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             if (Gamepads.onMotionEvent(event)) {
                 return true
             }
+            if (isPenAsMouse(event)) {
+                return dispatchPenAsMouse(event)
+            }
             if (event.isFromSource(InputDevice.SOURCE_MOUSE) &&
                 dispatchPointerToCompositor(event)
             ) {
@@ -779,6 +786,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
          *  [onGenericMotionEvent] if this returns false, so hook it
          *  explicitly rather than relying on the fall-through. */
         override fun onHoverEvent(event: MotionEvent): Boolean {
+            if (isPenAsMouse(event)) {
+                return dispatchPenAsMouse(event)
+            }
             if (event.isFromSource(InputDevice.SOURCE_MOUSE) &&
                 dispatchPointerToCompositor(event)
             ) {
@@ -816,11 +826,14 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         // Source split. A mouse click reaches the touch listener as
         // ACTION_DOWN/MOVE/UP, so without this a single click would deliver
         // both a wl_touch.down and a wl_pointer.button and clients would
-        // double-handle it. Stylus deliberately stays on touch — a real
-        // zwp_tablet_v2 path is out of scope. Anything else (rotary
-        // encoders, gamepads) is not ours.
+        // double-handle it. A pen is a mouse while Settings.penAsMouse is
+        // on, else a finger; a real zwp_tablet_v2 path is out of scope.
+        // Anything else (rotary encoders, gamepads) is not ours.
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             return dispatchPointerToCompositor(event)
+        }
+        if (isPenAsMouse(event)) {
+            return dispatchPenAsMouse(event)
         }
         if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
             !event.isFromSource(InputDevice.SOURCE_STYLUS)
@@ -833,6 +846,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 val idx = event.actionIndex
                 // Only one finger taps.
                 if (actionMasked == MotionEvent.ACTION_DOWN) keyboardTapDown(event.x, event.y) else tapCandidate = false
+                touchSlop.down(event.getPointerId(idx), event.getX(idx), event.getY(idx))
                 NativeBridge.nativeOnTouchEvent(
                     activityId, actionMasked, event.getPointerId(idx),
                     event.getX(idx), event.getY(idx), event.eventTime
@@ -841,6 +855,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             MotionEvent.ACTION_MOVE -> {
                 keyboardTapMoved(event.x, event.y)
                 for (i in 0 until event.pointerCount) {
+                    if (!touchSlop.moved(event.getPointerId(i), event.getX(i), event.getY(i))) continue
                     NativeBridge.nativeOnTouchEvent(
                         activityId, actionMasked, event.getPointerId(i),
                         event.getX(i), event.getY(i), event.eventTime
@@ -850,6 +865,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val idx = event.actionIndex
                 if (actionMasked == MotionEvent.ACTION_UP) keyboardTapUp()
+                touchSlop.up(event.getPointerId(idx))
                 NativeBridge.nativeOnTouchEvent(
                     activityId, actionMasked, event.getPointerId(idx),
                     event.getX(idx), event.getY(idx), event.eventTime
@@ -857,6 +873,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             }
             MotionEvent.ACTION_CANCEL -> {
                 tapCandidate = false
+                touchSlop.clear()
                 for (i in 0 until event.pointerCount) {
                     NativeBridge.nativeOnTouchEvent(
                         activityId, actionMasked, event.getPointerId(i),
@@ -1008,6 +1025,60 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 sendPointerScroll(event)
             }
             else -> return false
+        }
+        return true
+    }
+
+    /** Android starts handwriting from a pen stroke over a text editor
+     *  view; while the pen is a mouse that stroke is a drag. */
+    private fun applyPenHandwriting() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            surfaceView.isAutoHandwritingEnabled = !Settings.penAsMouse
+        }
+    }
+
+    private fun isPenAsMouse(event: MotionEvent): Boolean =
+        event.isFromSource(InputDevice.SOURCE_STYLUS) &&
+            PenMouse.isPenTool(event.getToolType(event.actionIndex)) &&
+            Settings.penAsMouse
+
+    /**
+     * The pen as a mouse (notes/input.md "Pen"): hovering moves the
+     * pointer, the tip holds the button [PenMouse.tipButton] picks as it
+     * touches, until it lifts. HOVER_EXIT is dropped as for a mouse, so
+     * the pointer rests where the pen left. Everything else from the pen
+     * (button press actions, extra pointers) is swallowed, so Android
+     * runs no long-press or context-click of its own.
+     */
+    private fun dispatchPenAsMouse(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER,
+            MotionEvent.ACTION_HOVER_MOVE -> sendPointerMotion(event)
+            MotionEvent.ACTION_DOWN -> {
+                val button = PenMouse.tipButton(event.buttonState)
+                if (button == MotionEvent.BUTTON_PRIMARY) keyboardTapDown(event.x, event.y, mouse = true)
+                sendPointerMotion(event)
+                syncMouseButtons(event, button)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                keyboardTapMoved(event.x, event.y)
+                sendPointerMotion(event)
+            }
+            MotionEvent.ACTION_UP -> {
+                keyboardTapUp(mouse = true)
+                sendPointerMotion(event)
+                syncMouseButtons(event, 0)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                tapCandidate = false
+                if (mouseButtonState != 0) {
+                    NativeBridge.nativeOnPointerEvent(
+                        activityId, POINTER_KIND_CANCEL, event.x, event.y,
+                        0, false, 0f, 0f, false, false, event.eventTime,
+                    )
+                }
+                syncMouseButtons(event, 0)
+            }
         }
         return true
     }

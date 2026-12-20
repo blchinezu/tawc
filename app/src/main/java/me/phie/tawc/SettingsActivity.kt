@@ -22,6 +22,7 @@ import me.phie.tawc.audio.AudioBridge
 import me.phie.tawc.audio.AudioDevices
 import me.phie.tawc.audio.AudioStack
 import me.phie.tawc.camera.CameraServer
+import me.phie.tawc.compositor.MouseWatcher
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.AllFilesAccess
 import me.phie.tawc.install.Installation
@@ -122,6 +123,10 @@ class SettingsActivity : AppCompatActivity() {
                     NativeBridge.nativeSetPointerEmulation(it.ordinal)
                 },
             ),
+            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
+        )
+        column.addView(
+            buildSectionCard(getString(R.string.settings_pen), buildPenSettings()),
             verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
         )
         column.addView(
@@ -431,6 +436,35 @@ class SettingsActivity : AppCompatActivity() {
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName),
             )
         })
+        return column
+    }
+
+    /** The pen as a mouse or as a finger (notes/input.md "Pen"). */
+    private fun buildPenSettings(): android.view.View {
+        val cardPad = (12 * resources.displayMetrics.density).toInt()
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(
+            CheckBox(this).apply {
+                text = getString(R.string.settings_pen_as_mouse)
+                textSize = 15f
+                isChecked = Settings.penAsMouse
+                setPadding(0, cardPad / 2, 0, 0)
+                setOnCheckedChangeListener { _, checked ->
+                    Settings.penAsMouse = checked
+                    MouseWatcher.refresh()
+                }
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+        )
+        column.addView(
+            TextView(this).apply {
+                text = getString(R.string.settings_pen_as_mouse_detail)
+                textSize = 13f
+                alpha = 0.7f
+                setPadding(0, 0, 0, cardPad / 2)
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+        )
         return column
     }
 
