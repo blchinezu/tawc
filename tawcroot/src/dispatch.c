@@ -25,6 +25,7 @@
 #include "syscalls_wait.h"
 #include "ipc.h"
 #include "sysnr.h"
+#include "uts.h"
 #include "v4l2_emu.h"
 
 static tawcroot_handler_fn g_dispatch[TAWCROOT_DISPATCH_MAX];
@@ -146,6 +147,7 @@ void tawcroot_dispatch_init(void)
 	tawcroot_chroot_register();
 	tawcroot_wait_register();
 	tawcroot_ipc_register();
+	tawcroot_uts_register();
 
 	/* close traps only at or above the reserved floor (fdtab.h): the
 	 * closefrom loops of fork+exec callers stay off the handler, and

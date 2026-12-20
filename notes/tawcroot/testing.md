@@ -134,6 +134,14 @@ are the NDK fixtures above. It is the ground truth the synthesized
 production SELinux domain (hardlink denial, AF_UNIX bind in app data,
 dropped-identity EPERM).
 
+## Host runs on an older gcc
+
+The host build needs `-std=c23` (gcc 14+). On a host with an older gcc (Ubuntu 24.04 ships 13), run it in the APK build image, which has gcc 14, with the host's open-file limit (the reserved-fd and close_range tests need fds above `TAWCROOT_RESERVED_FD_BASE + 128`, which Docker's default limit refuses) and seccomp unconfined (the tests install their own filters):
+
+```bash
+R=$PWD; docker run --rm --init --ulimit nofile=524288:524288 --security-opt seccomp=unconfined --cap-add SYS_PTRACE -v "$R:$R" -v "$R/tmp/docker-home:/home/builder" -w "$R" tawc-build tawcroot/test.sh --host
+```
+
 ## Host vs device coverage
 
 - Host only: sanitizers, the gcc build, `-r /` host-binary diffs, FIFO

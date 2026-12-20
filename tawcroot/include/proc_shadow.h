@@ -23,7 +23,10 @@
 struct stat;
 struct statx;
 
-/* Which shadowed /proc file absolute `path` names, if any. One
+/* The classifiers here take a path relative to the guest's /proc, as
+ * tawcroot_view_below gives it for a translated route, or NULL. */
+
+/* Which shadowed /proc file `rel` names, if any. One
  * classifier feeds all four surfaces below (open, stat, statx, access)
  * so they cannot drift: a file that stats but won't open is a worse lie
  * than one that fails both ways. A new shadow is one kind, one open
@@ -48,13 +51,14 @@ struct statx;
 #define TAWCROOT_PROC_SHADOW_SHMMAX      16
 #define TAWCROOT_PROC_SHADOW_SHMALL      17
 #define TAWCROOT_PROC_SHADOW_SHMMNI      18
-#define TAWCROOT_PROC_SHADOW_VMSTAT      19 /* /proc/vmstat */
-#define TAWCROOT_PROC_SHADOW_DISKSTATS   20 /* /proc/diskstats */
-#define TAWCROOT_PROC_SHADOW_MOUNTINFO   21 /* /proc/<own>/mountinfo */
-#define TAWCROOT_PROC_SHADOW_MOUNTS      22 /* /proc/<own>/mounts */
-#define TAWCROOT_PROC_SHADOW_MOUNTS_LINK 23 /* /proc/mounts, a link to it */
-#define TAWCROOT_PROC_SHADOW_KIND_MAX    23
-int tawcroot_proc_shadow_classify(const char *path);
+#define TAWCROOT_PROC_SHADOW_HOSTNAME    19 /* /proc/sys/kernel/hostname (uts.h) */
+#define TAWCROOT_PROC_SHADOW_VMSTAT      20 /* /proc/vmstat */
+#define TAWCROOT_PROC_SHADOW_DISKSTATS   21 /* /proc/diskstats */
+#define TAWCROOT_PROC_SHADOW_MOUNTINFO   22 /* /proc/<own>/mountinfo */
+#define TAWCROOT_PROC_SHADOW_MOUNTS      23 /* /proc/<own>/mounts */
+#define TAWCROOT_PROC_SHADOW_MOUNTS_LINK 24 /* /proc/mounts, a link to it */
+#define TAWCROOT_PROC_SHADOW_KIND_MAX    24
+int tawcroot_proc_shadow_classify(const char *rel);
 
 /* Synthesize the shadow fd for a classified kind. Returns the new fd or
  * a synthesizer -errno; TAWCROOT_PROC_SHADOW_NONE is a caller bug and
@@ -108,14 +112,11 @@ long tawcroot_proc_shadow_access(int kind, int mode);
 #define TAWCROOT_PROC_LINK_EXE_OTHER 2  /* /proc/<other-pid>/exe */
 #define TAWCROOT_PROC_LINK_CWD       3  /* /proc/<own>/cwd */
 #define TAWCROOT_PROC_LINK_FD        4  /* /proc/<any-pid>/fd/<n> */
-int tawcroot_proc_link_classify(const char *path);
+int tawcroot_proc_link_classify(const char *rel);
 
-/* tawcroot_proc_link_classify(path) == TAWCROOT_PROC_LINK_EXE_SELF. */
-int tawcroot_is_proc_self_exe(const char *path);
-
-/* If `path` is /proc/(self|thread-self|<own pid/tid>)/[task/<tid>/]fd/<n>,
+/* If `rel` is (self|thread-self|<own pid/tid>)/[task/<tid>/]fd/<n>,
  * returns n; else -1. For triggers that act on the named fd itself. */
-int tawcroot_proc_self_fd_num(const char *path);
+int tawcroot_proc_self_fd_num(const char *rel);
 
 /* Byte length of the magic-link prefix of a /proc-RELATIVE suffix (no
  * leading "/proc/"), 0 if none:
@@ -161,16 +162,3 @@ int tawcroot_proc_self_fd_num(const char *path);
 #define TAWCROOT_PROC_MAGIC_ROOT_PEER 6
 size_t tawcroot_proc_magic_link_classify(const char *suf, int follow,
 					 int *kind);
-
-/* Fast-out for fd-relative accesses: can this relative path even
- * compose into a /proc path we shadow or rewrite? A last-component test
- * that skips the readlinkat for nearly all fd-relative opens and stats. */
-int tawcroot_could_be_proc_relative(const char *p);
-
-/* Compose `dirfd`'s host path (via /proc/self/fd/<n>) with a relative
- * guest path into `out`, for re-classifying fd-relative /proc accesses
- * (e.g. openat(proc_dir_fd, "self/maps", ...)). Returns the composed
- * length or -errno. `dirfd` must be a real fd (not AT_FDCWD); the
- * guest path must be relative. */
-long tawcroot_compose_fd_relative(int dirfd, const char *gpath_str,
-				  char *out, size_t cap);
