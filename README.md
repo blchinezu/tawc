@@ -1,63 +1,59 @@
-# Tess's Android Wayland Compositor
-TAWC runs CLI and graphical Linux programs on Android without root. Graphical apps get hardware acceleration with the phone's native graphics stack. The project consists of tawcroot (a performant alternative to PRoot), a Wayland compositor, and the UI to put it all together.
+# TAWC
 
-## Features
-- The app embeds Termux's widget for a familiar terminal UI (the Termux app itself is not required)
-- When graphical apps are installed they can be run from TAWC's launcher menu
-- Linux apps can be added to the phone's home screen and are presented alongside Android apps in the app switcher
-- XWayland is included and wired up for hardware accelerated X11 support
-- A built-in task manager lets you view and kill running Linux processes
-- The `ando` command and storage binds allow Linux programs to interact with Android data if desired
+Run desktop Linux programs on Android, without root, on the phone's own GPU drivers.
 
-## High-level design
-- A stock Linux distro, such as Arch Linux ARM or Debian, is downloaded and extracted
-- Linux programs, including the distro's native package manager, are run "inside" the distro's rootfs using `tawcroot`
-- `tawcroot` emulates chroot and other syscalls to overcome the limitations of rootless Android (it's similar to PRoot but faster because it uses a single process)
-- A Smithay-based Wayland compositor provides android integrations (like passing input from your normal Android keyboard)
-- `libhybris` allows glibc Linux programs to load the standard Android graphics drivers
-- Upstream `libhybris` doesn't work on stock Android, but [our fork](https://github.com/wmww/libhybris) does
+This is a fork of [wmww/tawc](https://github.com/wmww/tawc) (Tess's Android Wayland Compositor), with many additions for daily use on phones and tablets. It follows upstream and merges its changes.
+
+## What it does
+
+- Installs a normal Linux distro inside the app: Debian sid, Arch Linux ARM or Ubuntu 24.04 LTS.
+- Runs terminal and graphical programs (Wayland and X11), hardware accelerated through Android's graphics drivers.
+- Gives every Linux program its own Android window: in recent apps, in split screen, and on the home screen if you want.
+- Uses the Android keyboard, a mouse, a hardware keyboard and touch.
+- Includes a terminal (Termux's terminal widget; the Termux app isn't needed), a task manager, Android storage folders inside Linux, and ssh access to the distro.
+
+Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster), a Smithay-based Wayland compositor shows the windows, and a libhybris fork lets glibc programs load Android's GPU drivers. Internals are in [notes/](notes/README.md).
+
+## What this fork adds
+
+- **App catalog:** one-tap install and uninstall of Firefox, Chromium, Zen Browser, LibreOffice, Files, VLC, Audacity, KeePassXC, Remmina, Sublime Text and more, set up to work out of the box.
+- **Sound and camera:** Linux programs play and record sound through Android, and the phone's cameras show up as webcams.
+- **Notifications:** Linux notifications appear as Android notifications; tapping one opens the right window.
+- **Screen sharing:** share a Linux window or the Android screen from Firefox or Chromium.
+- **ZeroTier:** built-in ZeroTier networks, per distro.
+- **Keyboard everywhere:** the on-screen keyboard also works in X11, Qt, Chromium and Electron programs, plus a floating keyboard button for programs that never ask for it.
+- **Pen and touch:** a stylus works as a mouse (hover, tooltips, side button for right click); finger taps and double taps work reliably in GTK; drag and drop with a mouse or a finger; gamepads and pointer lock.
+- **Graphics:** a per-program choice (libhybris, Vulkan, Zink, CPU); Chromium-based programs run on the GPU through Vulkan; smoother frame pacing; in split screen, the window without focus keeps drawing.
+- **Files and defaults:** image thumbnails, storage folders in Files and file dialogs, a default program per file type, `xdg-open`, and a Linux browser for Android's links.
+- **Home screen:** app icons, light and dark mode for TAWC and Linux programs, distros follow Android's time zone; per program, start fullscreen or keep the screen on.
+- **Battery:** an idle Linux session no longer keeps the CPU awake.
+- **Distros:** Ubuntu 24.04 LTS is supported, and package mirrors can be picked by region.
+
+## Install
+
+Download the APK from [Releases](https://github.com/blchinezu/tawc/releases). It needs Android 10 or newer on an arm64 device.
+
+It's signed with a different key than upstream's builds, so it can't update them: uninstall those first (this deletes their distros).
+
+## Build
+
+The host only needs Docker:
+
+```sh
+scripts/docker/build-apk.sh                  # debug build, app ID me.phie.tawc.dev
+scripts/docker/new-release-key.sh            # once, before the first release build
+scripts/docker/build-apk.sh --release --version 1.2.3 --name my-build
+```
+
+Details in [notes/building.md](notes/building.md).
 
 ## Limitations
-- No real sandboxing of Linux apps beyond Android's own mechanisms. Due to its single-process design, tawcroot can be escaped
-- No desktop GL support, only the graphics APIs provided by the phone (generally GLES and Vulkan)
-- (Related) has not yet been tested or optimized for games
-- Perf is better than alternatives, but not native
-- Only arm64 official builds for now. Can be built for x86 but our libhybris tricks rely on arm.
-- Requires Android 10+
-- Android 12+ may kill rootfs processes past ~32 (the phantom process killer); heavy parallel jobs can fail. On Android 14+, enable Developer options → "Disable child process restrictions"
 
-See [AGENTS.md](AGENTS.md) for more details.
+- No sandbox beyond Android's own: a Linux program can escape tawcroot.
+- The phone's drivers offer OpenGL ES and Vulkan; desktop OpenGL only through Zink, which is unstable. Games are mostly untested.
+- Fast, but not native speed.
+- Android 12 and newer may kill processes past about 32 (the phantom process killer). On Android 14 and newer, turn on Developer options > "Disable child process restrictions".
 
-## Contributing
-Issues are preferred over PRs. I welcome bug reports and feature requests, but no guarantee they can be handled on any particular timeline. If your issue has LLM-written content, please clearly mark it (ideally with what LLM wrote it), and always include a human-written description. Please include your app version, phone, Android version and distro (if relevant).
+## License
 
-<details>
-<summary>TL;DR, good:</summary>
-
-> ## Issue title: program foo crashes
->
-> I'm using Arch on TAWC v1 on my Pixel 10 running stock Android 17.
->
-> I installed foo v1.2 with pacman but it crashes on launch. I asked fable about the problem, and it said:
->
-> [CLAUDESLOP]
-
-</details>
-
-<details>
-<summary>bad:</summary>
-
-> ## PR title: [CLAUDESLOP]
->
-> [CLAUDESLOP]
-
-Code:
-```
-UNEXPLAINED CLAUDESLOP
-```
-</details>
-
-## Licensing
-All code outside of `deps/` is MIT ([LICENSE.MIT](LICENSE.MIT)). There's some GPLv3 code in the vendored dependencies (termux-shared's extra-keys widget), so the project as a whole is GPLv3 ([LICENSE](LICENSE)).
-
-Per-component attribution for everything bundled in the app is in-app under Settings → About → Licenses.
+TAWC's own code is MIT ([LICENSE.MIT](LICENSE.MIT)), except `imtawc/`, which is LGPL-2.1-or-later (it's based on GTK's input method module). The release APK includes termux-shared's extra-keys widget, which is GPLv3-only, so the app as a whole is GPLv3 ([LICENSE](LICENSE)). Bundled third-party code keeps its own GPLv3-compatible license (for example the ZeroTier core, MPL-2.0). The full list is in the app under Settings > About > Licenses.
