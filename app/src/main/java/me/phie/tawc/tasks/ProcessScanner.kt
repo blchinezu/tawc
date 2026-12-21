@@ -191,6 +191,8 @@ object ProcessScanner {
         keepGoing: () -> Boolean = { true },
         log: (String) -> Unit,
     ): Int {
+        // Syncthing gets a moment to shut down cleanly first (notes/syncthing.md).
+        if (keepGoing()) me.phie.tawc.syncthing.Syncthing.stopForTeardown(installId)
         val pair = listOf(canonicalize(rootfsPath) to installId)
         var killedCount = 0
 

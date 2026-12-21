@@ -7,6 +7,12 @@
     <!-- Remote access local-network mode: tells cellular interfaces
          apart so it never listens on one (remote/LocalNetwork.kt). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- ZeroTier's Wi-Fi lists (notes/zerotier.md): Android shows the
+         Wi-Fi's name only with precise location; asked for only when a
+         Wi-Fi name is added. Never in the background. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Linux apps' microphone (notes/audio.md); asked for only when the
          user turns the microphone on in Settings. -->
@@ -124,6 +130,17 @@
                 android:value="linux_session" />
         </service>
 
+        <!-- Syncthing's own notification (notes/syncthing.md). Not dataSync:
+             Android 15+ allows that only 6 hours a day. -->
+        <service
+            android:name=".syncthing.SyncthingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="file_sync" />
+        </service>
+
         <activity
             android:name=".install.InstallActivity"
             android:exported="false"
@@ -166,6 +183,14 @@
              launcher without bringing TAWC's home forward. -->
         <activity
             android:name=".lock.UnlockActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
+
+        <activity
+            android:name=".syncthing.SyncthingActivity"
             android:exported="false"
             android:theme="@style/Theme.Tawc.DialogHost"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

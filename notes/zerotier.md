@@ -18,6 +18,7 @@ Status, 2026-12-10: release 3 (sharing with all apps) built, not yet checked on 
 | `ZtVpnService.kt` | The tunnel: `addAllowedApplication(own package)`, the networks' IPv4 addresses, subnets and managed routes (default routes left out for now), MTU from the networks (1280 to 2800). Protects the node's UDP sockets before establishing. |
 | `ZtGate.kt`, `ZtConnectActivity.kt` | The start gate and its dialog. |
 | `ZeroTierActivity.kt` | Settings → ZeroTier → Manage networks. |
+| `ZtWifi.kt` | The Wi-Fi the phone is on and its name, for the Wi-Fi lists. |
 
 State lives under `<filesDir>/zerotier/`: `networks.json`, `history.jsonl` (30 days), and `node/` for the node (`identity.public`, `identity.secret` 0600, `port`, `networks.d/`, `peers.d/`, `planet` once the roots send one).
 
@@ -61,6 +62,18 @@ A network with "Share with all apps" is reachable by every app on the phone, as 
 - **Policies**: distros not linked to a shared network reach it like any app (no `deny`), except route-all distros. Others go around the tunnel only while its default route is TAWC's alone (`tun <i> 1`), so with a shared route-all network every distro goes out through it like the rest of the phone. TAWC's own process stays in the tunnel then (no `bindProcessToNetwork`).
 - **Conflicts** (`ZtNetwork.incompatible`): a shared network with a route-all network that isn't shared, or two shared route-all networks. Connecting one (start gate or Connect) lists the connected networks in the way and the route-all distros that would shut down, and disconnects them only after the user agrees. A distro linked to two incompatible networks can't start.
 
+## Wi-Fi lists
+
+Each network has "Off on these Wi-Fi networks": Wi-Fi names, as typed, on which it stays off (`offOnWifi` in `networks.json`; the user's decisions of 2026-12-22).
+
+- **Matching**: case and outer spaces ignored (`ZtNetwork.wifiKey`); names up to 32 bytes. "Add Wi-Fi network" opens a dialog with the current Wi-Fi's name filled in.
+- **Reading the name**: Android shows it only with precise location allowed (asked when the first name is added), Location on, and TAWC on screen. No background location, by the user's choice. `ZtWifi` watches Wi-Fi connections with a plain `NetworkCallback` (no location needed); names come from `WifiManager.getConnectionInfo()` when a connection appears or a TAWC screen resumes (`TawcApplication` callbacks, again 1 s later), and on Android 12+ also from a short-lived `FLAG_INCLUDE_LOCATION_INFO` callback while on screen. A name seen once stays known for that connection (`Network`), so going to the background changes nothing.
+- **Name unknown** (no permission, Location off, or a new connection while TAWC was in the background): the network stays on, and its notification line says why ("Wi-Fi name unknown: open TAWC to check"). The screen shows a card to allow location or turn Location on.
+- **Off** (`State.wifiOff`): a wanted network matching the Wi-Fi stays wanted but out of the tunnel; history and the notification say "off on Wi-Fi X". The node stops when no wanted network is left on. When the Wi-Fi changes it comes back by itself (exit grace and idle rounds start over). Automatic disconnect still applies.
+- **Start gate**: a linked network that is wanted and off counts as ready, so programs start without it; the gate connects it first (VPN permission included), so it comes on when the phone leaves that Wi-Fi.
+- **Route all traffic**: while off, the network is left out of the policies (`writePolicies`), so its distros go out directly as if unlinked; running distros aren't shut down, nor when it's disconnected while off. Once off that Wi-Fi the policy refuses everything again until the network is in the tunnel; direct connections die with the Wi-Fi's address. ando stays blocked and Remote access relay stays refused (both follow the settings).
+- **Connect by hand** on a listed Wi-Fi ("Connect", or "Connect anyway" on an off network) overrides the list (`State.overrides`) until the set of Wi-Fi connections changes or the network disconnects.
+
 ## Known gaps
 
 - IPv6 inside networks isn't bridged; route-all distros have no IPv6.
@@ -69,3 +82,4 @@ A network with "Share with all apps" is reachable by every app on the phone, as 
 - While the tunnel covers every app, TAWC's own process (Remote access) can't reach TAWC-only networks; nor can other apps, by design.
 - Managed routes of a second shared network may get the wrong source address for other apps' traffic (Android VPNs have no per-route source).
 - Commands of other distros started with ando (plain Android processes) aren't protected from the VPN: while a route-all network is connected their internet traffic is dropped.
+- Wi-Fi lists: a Wi-Fi joined while TAWC is in the background isn't recognized until a TAWC screen opens; a route-all network connected by hand on a listed Wi-Fi leaves earlier direct connections open until they close. 1.46.0 is in use by the user, reported fine (2026-12-22); not every case above was run separately.

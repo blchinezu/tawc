@@ -204,6 +204,27 @@ class LauncherEntryTest {
     }
 
     @Test
+    fun syncthingTileOnlyWhereInstalledOnTawcroot() {
+        assertEquals(listOf(LauncherEntry.Builtin.TERM, LauncherEntry.Builtin.TASKS, LauncherEntry.Builtin.SYNCTHING), LauncherEntry.offeredBuiltins(tawcroot = true, syncthingInstalled = true))
+        assertEquals(listOf(LauncherEntry.Builtin.TERM, LauncherEntry.Builtin.TASKS), LauncherEntry.offeredBuiltins(tawcroot = true, syncthingInstalled = false))
+        assertEquals(listOf(LauncherEntry.Builtin.TASKS), LauncherEntry.offeredBuiltins(tawcroot = false, syncthingInstalled = true))
+        assertEquals(true, LauncherEntry.Builtin.SYNCTHING.pinnable)
+        assertEquals(false, LauncherEntry.Builtin.SYNCTHING.opensTerminal)
+        assertEquals(false, LauncherEntry.Builtin.TASKS.pinnable)
+    }
+
+    @Test
+    fun syncthingTileHidesThePackageLaunchers() {
+        val scanned = listOf(entry("firefox", "Firefox"), entry("syncthing-start", "Start Syncthing"), entry("syncthing-ui", "Syncthing Web UI"))
+        val withTile = builtins + builtin(LauncherEntry.Builtin.SYNCTHING, "Syncthing")
+        assertEquals(listOf("firefox"), LauncherEntry.withoutSyncthingLaunchers(scanned, withTile).map { it.id })
+        assertEquals(scanned, LauncherEntry.withoutSyncthingLaunchers(scanned, builtins))
+        // A shortcut the user made with that id stays.
+        val shortcut = entry("syncthing-ui", "Mine").copy(source = LauncherEntry.Source.SHORTCUT)
+        assertEquals(listOf(shortcut), LauncherEntry.withoutSyncthingLaunchers(listOf(shortcut), withTile))
+    }
+
+    @Test
     fun builtinIdsRoundTrip() {
         for (b in LauncherEntry.Builtin.entries) assertEquals(b, LauncherEntry.Builtin.fromId(b.id))
         assertEquals(null, LauncherEntry.Builtin.fromId("firefox"))

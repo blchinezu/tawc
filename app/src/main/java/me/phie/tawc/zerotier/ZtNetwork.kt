@@ -20,8 +20,21 @@ data class ZtNetwork(
     val blockAndo: Boolean = true,
     /** Linked distro (install) ids. */
     val distros: Set<String> = emptySet(),
+    /** Wi-Fi names, as typed, on which this network stays off. */
+    val offOnWifi: List<String> = emptyList(),
 ) {
     val label: String get() = name.ifEmpty { id }
+
+    /** The listed Wi-Fi name matching one of [wifiNames], if any. */
+    fun wifiMatch(wifiNames: Collection<String>): String? {
+        if (offOnWifi.isEmpty() || wifiNames.isEmpty()) return null
+        val keys = wifiNames.map { wifiKey(it) }.toSet()
+        return offOnWifi.firstOrNull { wifiKey(it) in keys }
+    }
+
+    /** With [wifiName] listed (once, whatever its case). */
+    fun withWifi(wifiName: String): ZtNetwork =
+        if (offOnWifi.any { wifiKey(it) == wifiKey(wifiName) }) this else copy(offOnWifi = offOnWifi + wifiName)
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -31,6 +44,7 @@ data class ZtNetwork(
         .put("autoDisconnect", autoDisconnect)
         .put("blockAndo", blockAndo)
         .put("distros", JSONArray(distros.sorted()))
+        .put("offOnWifi", JSONArray(offOnWifi))
 
     companion object {
         private val ID = Regex("[0-9a-f]{16}")
@@ -44,6 +58,17 @@ data class ZtNetwork(
         fun incompatible(aShared: Boolean, aAll: Boolean, bShared: Boolean, bAll: Boolean): Boolean =
             (aShared && bAll && !bShared) || (bShared && aAll && !aShared) || (aShared && aAll && bShared && bAll)
 
+        /** What Wi-Fi names are compared by: case and outer spaces ignored. */
+        fun wifiKey(name: String): String = name.trim().lowercase()
+
+        /** A Wi-Fi name as typed, or null when empty or longer than one can be (32 bytes). */
+        fun cleanWifiName(raw: String): String? =
+            raw.trim().takeIf { it.isNotEmpty() && it.toByteArray(Charsets.UTF_8).size <= 32 }
+
+        /** Networks whose Wi-Fi list names one of [wifiNames]: id to the listed name. */
+        fun wifiMatches(networks: List<ZtNetwork>, wifiNames: Collection<String>): Map<String, String> =
+            if (wifiNames.isEmpty()) emptyMap() else networks.mapNotNull { n -> n.wifiMatch(wifiNames)?.let { n.id to it } }.toMap()
+
         /** A network id as typed: 16 hex digits, any case, spaces ignored. */
         fun normalizeId(raw: String): String? =
             raw.filterNot { it.isWhitespace() }.lowercase().takeIf { ID.matches(it) }
@@ -51,6 +76,7 @@ data class ZtNetwork(
         fun fromJson(o: JSONObject): ZtNetwork? {
             val id = normalizeId(o.optString("id")) ?: return null
             val distros = o.optJSONArray("distros")
+            val wifi = o.optJSONArray("offOnWifi")
             return ZtNetwork(
                 id = id,
                 name = o.optString("name"),
@@ -60,6 +86,9 @@ data class ZtNetwork(
                 blockAndo = o.optBoolean("blockAndo", true),
                 distros = buildSet {
                     if (distros != null) for (i in 0 until distros.length()) distros.optString(i).takeIf { it.isNotEmpty() }?.let(::add)
+                },
+                offOnWifi = if (wifi == null) emptyList() else {
+                    (0 until wifi.length()).mapNotNull { cleanWifiName(wifi.optString(it)) }.distinctBy { wifiKey(it) }
                 },
             )
         }

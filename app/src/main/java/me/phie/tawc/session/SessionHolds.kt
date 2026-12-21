@@ -53,6 +53,15 @@ object SessionHolds {
     var acquisitions = 0L
         private set
 
+    /**
+     * Something that takes no hold started in a rootfs (Syncthing, with a
+     * service of its own): counts as an acquisition, so Exit's later kill
+     * passes leave it alone like any program started after Exit.
+     */
+    fun noteStart() {
+        synchronized(lock) { acquisitions++ }
+    }
+
     fun acquire(reason: Reason): Hold {
         val hold = HoldImpl()
         val start = synchronized(lock) {

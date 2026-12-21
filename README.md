@@ -20,8 +20,9 @@ Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster)
 - **Sound and camera:** Linux programs play and record sound through Android, and the phone's cameras show up as webcams.
 - **Notifications:** Linux notifications appear as Android notifications; tapping one opens the right window.
 - **Screen sharing:** share a Linux window or the Android screen from Firefox or Chromium.
-- **ZeroTier:** built-in ZeroTier networks, per distro.
+- **ZeroTier:** built-in ZeroTier networks, per distro. Each network can stay off on Wi-Fi networks you name (checked while TAWC is open; needs the location permission).
 - **Distro lock:** a distro can ask for your fingerprint or screen lock before it opens or one of its apps starts.
+- **Syncthing:** install it from the catalog and its tile starts it and opens its page in your browser, already logged in. It keeps syncing in the background with its own notification until you stop it.
 - **Keyboard everywhere:** the on-screen keyboard also works in X11, Qt, Chromium and Electron programs, plus a floating keyboard button for programs that never ask for it; per program, it can open at start when the program starts with a text field selected.
 - **Pen and touch:** a stylus works as a mouse (hover, tooltips, side button for right click); finger taps and double taps work reliably in GTK; drag and drop with a mouse or a finger; gamepads and pointer lock.
 - **Graphics:** a per-program choice (libhybris, Vulkan, Zink, CPU); Chromium-based programs run on the GPU through Vulkan; smoother frame pacing; in split screen, the window without focus keeps drawing.

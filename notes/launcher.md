@@ -299,9 +299,10 @@ like any entry. Edit is never offered.
 |---|---|---|---|---|
 | Terminal | `tawc:term` | new shell tab | tawcroot | yes |
 | Task manager | `tawc:tasks` | `TaskManagerActivity` on this distro (an "All distros" switch shows the rest and leftovers) | always | no |
+| Syncthing | `tawc:syncthing` | `SyncthingActivity`: start Syncthing, open its page logged in ([syncthing.md](syncthing.md)) | tawcroot, `/usr/bin/syncthing` exists | yes |
 | (Upgrade packages) | `tawc:update` | new command tab running `Distro.upgradeCommand` | not listed (`listed = false`) | old pins only |
 
-Both tiles sort by name with everything else. Upgrade packages is in the home `+` menu now; the enum entry stays so pins made when it was the Update packages tile still run it. Add entry (`tawc:add-entry`) is gone from the grid (`+` menu). `EntryShortcuts.refreshBuiltinPins` relabels old pins at startup (TAWC Term became Terminal). Terminal draws `ic_terminal` white on a round black `builtin_icon_bg` tile, the same circle as `ic_terminal_fallback`, in grid and pins alike; Task manager is a bare themed `ic_task_manager`. `launcher-list` includes them with `builtin: true` (`launcher::test_builtin_entries_listed_and_hideable`).
+The tiles sort by name with everything else. Upgrade packages is in the home `+` menu now; the enum entry stays so pins made when it was the Update packages tile still run it. Add entry (`tawc:add-entry`) is gone from the grid (`+` menu). `EntryShortcuts.refreshBuiltinPins` relabels old pins at startup (TAWC Term became Terminal). Terminal draws `ic_terminal` white on a round black `builtin_icon_bg` tile, the same circle as `ic_terminal_fallback`, in grid and pins alike; Task manager is a bare themed `ic_task_manager`; Syncthing shows its logo as is (`fullColorIcon`), on the neutral pin background when pinned. `launcher-list` includes them with `builtin: true` (`launcher::test_builtin_entries_listed_and_hideable`).
 
 ## Entry store
 

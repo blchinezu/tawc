@@ -261,6 +261,7 @@
     <string name="launcher_method_unavailable">Install method \'%1$s\' is not included in this build.</string>
     <string name="builtin_term">Terminal</string>
     <string name="builtin_tasks">Task manager</string>
+    <string name="builtin_syncthing">Syncthing</string>
     <string name="builtin_update">Upgrade packages</string>
     <string name="builtin_add_entry">Add entry</string>
     <string name="editor_title_new">Add entry</string>
@@ -649,6 +650,30 @@
     <string name="zt_err_not_authorized">%1$s: TAWC isn\'t authorized yet. Authorize node %2$s in ZeroTier Central.</string>
     <string name="zt_err_not_found">%1$s: no such network.</string>
     <string name="zt_err_status">%1$s: %2$s</string>
+    <string name="zt_history_wifi_off">%1$s off on Wi-Fi %2$s</string>
+    <string name="zt_line_wifi_off">%1$s: off on Wi-Fi %2$s</string>
+    <string name="zt_line_wifi_unknown">%1$s (Wi-Fi name unknown: %2$s)</string>
+    <string name="zt_wifi_why_permission">no precise location permission</string>
+    <string name="zt_wifi_why_location">Location is off</string>
+    <string name="zt_wifi_why_not_checked">open TAWC to check</string>
+    <string name="zt_state_wifi_off">Off on Wi-Fi %1$s</string>
+    <string name="zt_wifi_title">Off on these Wi-Fi networks</string>
+    <string name="zt_wifi_none">None.</string>
+    <string name="zt_wifi_add">Add Wi-Fi network</string>
+    <string name="zt_wifi_remove">Remove %1$s</string>
+    <string name="zt_wifi_hint">While the phone is on one of these, this network stays off: distros start without it, and route-all ones go out directly. TAWC sees the Wi-Fi name only while it\'s open, so after a Wi-Fi change in the background the network stays on until you open TAWC. Connecting by hand overrides the list until the Wi-Fi changes.</string>
+    <string name="zt_wifi_here_off">Off on Wi-Fi %1$s: distros start without it. Connect overrides this until the Wi-Fi changes.</string>
+    <string name="zt_wifi_here_override">Connected by hand on Wi-Fi %1$s, until the Wi-Fi changes.</string>
+    <string name="zt_connect_anyway">Connect anyway</string>
+    <string name="zt_wifi_add_title">Wi-Fi for %1$s</string>
+    <string name="zt_wifi_add_message">%1$s stays off while the phone is on this Wi-Fi.</string>
+    <string name="zt_wifi_add_field">Wi-Fi name</string>
+    <string name="zt_wifi_add_invalid">Type a Wi-Fi name (up to 32 bytes).</string>
+    <string name="zt_wifi_warn_title">Wi-Fi name</string>
+    <string name="zt_wifi_warn_permission">TAWC can\'t see the Wi-Fi name without precise location, so the Wi-Fi lists below don\'t apply.</string>
+    <string name="zt_wifi_warn_location">Location is off, so TAWC can\'t see the Wi-Fi name and the Wi-Fi lists below don\'t apply.</string>
+    <string name="zt_wifi_allow">Allow location</string>
+    <string name="zt_wifi_location_on">Turn on Location</string>
     <!-- Appearance (notes/appearance.md) -->
     <string name="settings_appearance">Appearance</string>
     <string name="appearance_follow">Follow Android</string>
@@ -676,4 +701,27 @@
     <string name="install_apps_cat_internet">Internet</string>
     <string name="install_apps_cat_utilities">Utilities</string>
     <string name="install_apps_cat_fonts">Fonts</string>
+
+    <!-- Syncthing (notes/syncthing.md) -->
+    <string name="syncthing_channel_name">Syncthing</string>
+    <string name="syncthing_channel_description">Shows while Syncthing runs in a distro.</string>
+    <string name="syncthing_notification_title">Syncthing</string>
+    <string name="syncthing_running_in">Running in %1$s</string>
+    <string name="syncthing_and">%1$s and %2$s</string>
+    <string name="syncthing_notification_stop">Stop</string>
+    <string name="syncthing_action_stop">Stop Syncthing</string>
+    <string name="syncthing_stopped">Syncthing stopped</string>
+    <string name="syncthing_choose">Open Syncthing in</string>
+    <string name="syncthing_starting">Starting Syncthing in %1$s</string>
+    <string name="syncthing_failed_title">Syncthing</string>
+    <string name="syncthing_not_installed">Syncthing isn\'t installed in %1$s. Install it from Install apps.</string>
+    <string name="syncthing_tawcroot_only">Syncthing runs only in distros installed the default way.</string>
+    <string name="syncthing_bad_config">Couldn\'t read Syncthing\'s settings (config.xml).</string>
+    <string name="syncthing_port_taken">Something else answers at Syncthing\'s address %1$s.</string>
+    <string name="syncthing_exited">Syncthing stopped while starting (exit code %1$d).</string>
+    <string name="syncthing_timeout">Syncthing didn\'t answer within %1$d seconds. It may still be starting.</string>
+    <string name="syncthing_setup_failed">Setting up Syncthing failed.</string>
+    <string name="syncthing_start_failed">Starting Syncthing failed.</string>
+    <string name="syncthing_no_port">No free port for Syncthing.</string>
+    <string name="syncthing_no_browser">No browser to open Syncthing\'s page in.</string>
 </resources>

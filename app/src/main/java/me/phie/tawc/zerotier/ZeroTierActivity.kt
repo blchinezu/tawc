@@ -1,11 +1,13 @@
 package me.phie.tawc.zerotier
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
+import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
 import android.text.InputType
@@ -32,6 +34,7 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.destructiveButton
+import me.phie.tawc.ui.plainIconButton
 import me.phie.tawc.ui.primaryButton
 import me.phie.tawc.ui.tawcCard
 import me.phie.tawc.ui.tonalButton
@@ -39,7 +42,7 @@ import me.phie.tawc.ui.verticalLp
 
 /**
  * Settings → ZeroTier: TAWC's node ID, the networks (add, link distros,
- * connect by hand, remove) and the history. See plans/zerotier.md.
+ * connect by hand, Wi-Fi lists, remove) and the history. See notes/zerotier.md.
  * While open, the node runs and every configured network is joined, so
  * authorization in ZeroTier Central shows up here.
  */
@@ -60,6 +63,16 @@ class ZeroTierActivity : AppCompatActivity() {
         } else if (id != null) {
             Toast.makeText(this, R.string.zt_err_permission, Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** Runs after the location dialog, whatever the answer. */
+    private var afterLocation: (() -> Unit)? = null
+
+    private val locationAsk = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        ZeroTier.checkWifi()
+        rerender()
+        afterLocation?.invoke()
+        afterLocation = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,6 +104,17 @@ class ZeroTierActivity : AppCompatActivity() {
         super.onStart()
         ZeroTier.acquireUi()
         uiJob = lifecycleScope.launch { ZeroTier.state.collect { render(it) } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // The location permission or switch may have changed meanwhile.
+        rerender()
+    }
+
+    private fun rerender() {
+        shown = null
+        render(ZeroTier.state.value)
     }
 
     override fun onStop() {
@@ -127,6 +151,9 @@ class ZeroTierActivity : AppCompatActivity() {
         shown = st
         body.removeAllViews()
         body.addView(nodeCard(st), verticalLp(MATCH_PARENT, WRAP_CONTENT, dp(12)))
+        if (st.networks.any { it.offOnWifi.isNotEmpty() }) {
+            ZtWifi.blocker(this)?.let { body.addView(wifiWarningCard(it), verticalLp(MATCH_PARENT, WRAP_CONTENT, dp(12))) }
+        }
         if (st.networks.isEmpty()) {
             body.addView(secondary(getString(R.string.zt_no_networks)), verticalLp(MATCH_PARENT, WRAP_CONTENT, dp(12)))
         }
@@ -177,6 +204,7 @@ class ZeroTierActivity : AppCompatActivity() {
         val wanted = n.id in st.wanted
         val down = st.exitDown[n.id]
         val state = when {
+            wanted && n.id in st.wifiOff -> getString(R.string.zt_state_wifi_off, st.wifiOff[n.id])
             connected && down != null -> getString(R.string.zt_state_exit_down, java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(java.util.Date(down)))
             connected && n.id in st.shared && n.id in st.routeAll -> getString(R.string.zt_state_shared_all)
             connected && n.id in st.shared -> getString(R.string.zt_state_shared)
@@ -191,6 +219,12 @@ class ZeroTierActivity : AppCompatActivity() {
             else -> getString(R.string.zt_state_not_connected)
         }
         addView(text(state), verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(4) })
+        st.wifiMatched[n.id]?.let { here ->
+            when {
+                !wanted -> addView(secondary(getString(R.string.zt_wifi_here_off, here)))
+                n.id in st.overrides -> addView(secondary(getString(R.string.zt_wifi_here_override, here)))
+            }
+        }
         node?.addresses?.takeIf { it.isNotEmpty() }?.let { addrs ->
             addView(secondary(getString(R.string.zt_addresses, addrs.joinToString())).apply { setTextIsSelectable(true) })
         }
@@ -261,6 +295,15 @@ class ZeroTierActivity : AppCompatActivity() {
             }
         }, verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(8) })
 
+        addView(secondary(getString(R.string.zt_wifi_title)), verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(12) })
+        if (n.offOnWifi.isEmpty()) addView(secondary(getString(R.string.zt_wifi_none)))
+        for (name in n.offOnWifi) addView(wifiRow(n.id, name), verticalLp(MATCH_PARENT, WRAP_CONTENT))
+        addView(tonalButton(getString(R.string.zt_wifi_add)) { addWifi(n.id) }, verticalLp(WRAP_CONTENT, WRAP_CONTENT).also { it.topMargin = dp(4) })
+        addView(secondary(getString(R.string.zt_wifi_hint)), verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(4) })
+
+        if (wanted && n.id in st.wifiOff) {
+            addView(primaryButton(getString(R.string.zt_connect_anyway)) { connectByHand(n.id) }, verticalLp(WRAP_CONTENT, WRAP_CONTENT).also { it.topMargin = dp(12) })
+        }
         val buttons = LinearLayout(this@ZeroTierActivity).apply { orientation = LinearLayout.HORIZONTAL }
         buttons.addView(
             if (wanted) {
@@ -274,6 +317,88 @@ class ZeroTierActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) },
         )
         addView(buttons, verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(12) })
+    }
+
+    private fun wifiRow(id: String, name: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(text(name), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(plainIconButton(R.drawable.ic_close, getString(R.string.zt_wifi_remove, name)) {
+            val cur = ZeroTier.state.value.networks.find { it.id == id } ?: return@plainIconButton
+            val key = ZtNetwork.wifiKey(name)
+            ZeroTier.updateNetwork(cur.copy(offOnWifi = cur.offOnWifi.filterNot { ZtNetwork.wifiKey(it) == key }))
+        })
+    }
+
+    /** Asks for location first (once), so the field can offer the current Wi-Fi. */
+    private fun addWifi(id: String) {
+        if (ZtWifi.blocker(this) == ZtWifiUnknown.NO_PERMISSION && !askedLocation()) return askLocation { showAddWifi(id) }
+        ZeroTier.checkWifi()
+        showAddWifi(id)
+    }
+
+    private fun showAddWifi(id: String) {
+        val net = ZeroTier.state.value.networks.find { it.id == id } ?: return
+        val current = ZeroTier.state.value.wifi.names.firstOrNull { net.wifiMatch(listOf(it)) == null }
+        val field = EditText(this).apply {
+            hint = getString(R.string.zt_wifi_add_field)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true
+            setText(current.orEmpty())
+            selectAll()
+        }
+        val box = FrameLayout(this).apply {
+            setPadding(dp(24), dp(8), dp(24), 0)
+            addView(field)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.zt_wifi_add_title, net.label))
+            .setMessage(getString(R.string.zt_wifi_add_message, net.label))
+            .setView(box)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.zt_add) { _, _ ->
+                val name = ZtNetwork.cleanWifiName(field.text.toString())
+                val cur = ZeroTier.state.value.networks.find { it.id == id }
+                if (name == null) {
+                    Toast.makeText(this, R.string.zt_wifi_add_invalid, Toast.LENGTH_LONG).show()
+                } else if (cur != null) {
+                    ZeroTier.updateNetwork(cur.withWifi(name))
+                }
+            }
+            .show()
+    }
+
+    private fun wifiWarningCard(why: ZtWifiUnknown) = card {
+        addView(title(getString(R.string.zt_wifi_warn_title)))
+        val permission = why == ZtWifiUnknown.NO_PERMISSION
+        addView(
+            text(getString(if (permission) R.string.zt_wifi_warn_permission else R.string.zt_wifi_warn_location)),
+            verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(4) },
+        )
+        addView(tonalButton(getString(if (permission) R.string.zt_wifi_allow else R.string.zt_wifi_location_on)) {
+            if (permission) {
+                askLocation(null)
+            } else {
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            }
+        }, verticalLp(WRAP_CONTENT, WRAP_CONTENT).also { it.topMargin = dp(8) })
+    }
+
+    private fun prefs() = getSharedPreferences(PREFS, MODE_PRIVATE)
+
+    private fun askedLocation() = prefs().getBoolean(KEY_ASKED_LOCATION, false)
+
+    /** Android's dialog; once refused for good, the app's settings page instead. */
+    private fun askLocation(then: (() -> Unit)?) {
+        if (askedLocation() && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            runCatching {
+                startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            }
+            return
+        }
+        prefs().edit().putBoolean(KEY_ASKED_LOCATION, true).apply()
+        afterLocation = then
+        locationAsk.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
     private fun historyCard() = card {
@@ -346,6 +471,8 @@ class ZeroTierActivity : AppCompatActivity() {
     companion object {
         private const val MAX_WIDTH_DP = 600
         private const val HISTORY_SHOWN = 50
+        private const val PREFS = "zerotier_ui"
+        private const val KEY_ASKED_LOCATION = "asked_location"
 
         fun intent(context: Context) = Intent(context, ZeroTierActivity::class.java)
     }

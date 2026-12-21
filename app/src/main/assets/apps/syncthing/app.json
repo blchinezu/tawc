@@ -1,0 +1,8 @@
+{
+  "name": "Syncthing",
+  "description": "Keeps folders in sync between devices",
+  "category": "internet",
+  "installed": {"debian": ["/usr/bin/syncthing"], "arch": ["/usr/bin/syncthing"]},
+  "skip": ["ubuntu"],
+  "size": {"debian": 40, "arch": 40}
+}

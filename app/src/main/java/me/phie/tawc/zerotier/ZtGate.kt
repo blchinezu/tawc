@@ -7,7 +7,7 @@ import java.io.IOException
 
 /**
  * The start gate: nothing of a distro linked to ZeroTier networks starts
- * until they are connected. UI entry points wrap their start in
+ * until they are connected (or connected but off for the phone's Wi-Fi). UI entry points wrap their start in
  * [runWhenConnected]; process-spawning code calls [requireReady] as a
  * backstop for any path that skipped it.
  */
@@ -22,6 +22,8 @@ object ZtGate {
      * Main thread.
      */
     fun runWhenConnected(context: Context, distroId: String, action: () -> Unit) {
+        // A network may be off for the Wi-Fi the phone is on.
+        ZeroTier.checkWifi()
         if (ZeroTier.isReady(distroId)) {
             action()
             return

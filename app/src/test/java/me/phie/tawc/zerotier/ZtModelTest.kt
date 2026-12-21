@@ -21,9 +21,40 @@ class ZtModelTest {
     fun networkListRoundTrips() {
         val nets = listOf(
             ZtNetwork("8056c2e21c000001", name = "home", distros = setOf("debian", "arch")),
-            ZtNetwork("8056c2e21c000002", routeAll = true, share = true, autoDisconnect = false, blockAndo = false),
+            ZtNetwork("8056c2e21c000002", routeAll = true, share = true, autoDisconnect = false, blockAndo = false, offOnWifi = listOf("Home", "Büro 5G")),
         )
         assertEquals(nets, ZtNetwork.parseList(ZtNetwork.listToJson(nets)))
+    }
+
+    @Test
+    fun wifiListsMatchIgnoringCaseAndSpaces() {
+        val parsed = ZtNetwork.parseList("""{"networks":[{"id":"8056c2e21c000001","offOnWifi":[" Home ","home","",42,"x23456789012345678901234567890123"]}]}""")
+        val n = parsed.single()
+        assertEquals(listOf("Home", "42"), n.offOnWifi)
+        assertEquals("Home", n.wifiMatch(setOf("HOME")))
+        assertEquals("Home", n.wifiMatch(setOf("Cafe", "home ")))
+        assertNull(n.wifiMatch(setOf("Homely")))
+        assertNull(n.wifiMatch(emptySet()))
+        assertEquals(n, n.withWifi("hOmE"))
+        assertEquals(listOf("Home", "42", "Cafe"), n.withWifi("Cafe").offOnWifi)
+        val other = ZtNetwork("8056c2e21c000002")
+        assertEquals(mapOf("8056c2e21c000001" to "Home"), ZtNetwork.wifiMatches(listOf(n, other), setOf("home")))
+        assertEquals(emptyMap<String, String>(), ZtNetwork.wifiMatches(listOf(n, other), emptySet()))
+    }
+
+    @Test
+    fun wifiNamesAreCleaned() {
+        assertEquals("Home", ZtNetwork.cleanWifiName("  Home "))
+        assertNull(ZtNetwork.cleanWifiName("   "))
+        assertEquals("x".repeat(32), ZtNetwork.cleanWifiName("x".repeat(32)))
+        assertNull(ZtNetwork.cleanWifiName("x".repeat(33)))
+        // 11 three-byte characters: 33 bytes, one more than an SSID holds.
+        assertNull(ZtNetwork.cleanWifiName("\u20ac".repeat(11)))
+        assertEquals("Home", ZtWifi.parseSsid("\"Home\""))
+        assertEquals("e4bda0", ZtWifi.parseSsid("e4bda0"))
+        assertNull(ZtWifi.parseSsid("<unknown ssid>"))
+        assertNull(ZtWifi.parseSsid("\"\""))
+        assertNull(ZtWifi.parseSsid(null))
     }
 
     @Test

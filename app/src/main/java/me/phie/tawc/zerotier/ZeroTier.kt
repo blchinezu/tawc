@@ -41,7 +41,9 @@ import kotlin.concurrent.thread
  * TAWC. Networks connected with "Route all traffic" add a default route;
  * tawcroot then ties their distros' connections to the tunnel
  * ([ZtPolicy]), other distros' connections and TAWC's own go around it,
- * and their distros are shut down when the tunnel loses them.
+ * and their distros are shut down when the tunnel loses them. A network
+ * stays out of the tunnel while the phone is on a Wi-Fi in its list
+ * ([State.wifiOff]), unless connected by hand there.
  *
  * Mutating calls are main-thread only. [state], [isReady] and
  * [networksFor] are safe from any thread.
@@ -74,10 +76,21 @@ object ZeroTier {
         val exitDown: Map<String, Long> = emptyMap(),
         /** Why the node didn't start, if it didn't. */
         val nodeError: String? = null,
-    )
+        /** The Wi-Fi the phone is on. */
+        val wifi: ZtWifiNow = ZtWifiNow(),
+        /** Networks connected by hand on a Wi-Fi in their list, until the Wi-Fi changes. */
+        val overrides: Set<String> = emptySet(),
+    ) {
+        /** Networks whose Wi-Fi list names the Wi-Fi the phone is on: id to the listed name. */
+        val wifiMatched: Map<String, String> by lazy { ZtNetwork.wifiMatches(networks, wifi.names) }
+
+        /** Networks off for the Wi-Fi the phone is on (not connected by hand there). */
+        val wifiOff: Map<String, String> by lazy { wifiMatched - overrides }
+    }
 
     private lateinit var app: Context
     private lateinit var store: ZtStore
+    private lateinit var wifiWatch: ZtWifi
     lateinit var history: ZtHistory
         private set
     private val main = Handler(Looper.getMainLooper())
@@ -99,6 +112,8 @@ object ZeroTier {
         store = ZtStore(File(dir, "networks.json"))
         history = ZtHistory(File(dir, "history.jsonl"))
         _state.value = State(networks = store.load())
+        wifiWatch = ZtWifi(app) { now, moved -> onWifi(now, moved) }
+        wifiWatch.watch(_state.value.networks.any { it.offOnWifi.isNotEmpty() })
         // Leftovers from a previous process: no tunnel now.
         writePolicies()
     }
@@ -121,17 +136,20 @@ object ZeroTier {
     /** The route-all network [distroId] is connected through right now, if any. */
     fun connectedRouteAllFor(distroId: String): ZtNetwork? {
         val st = _state.value
-        return networksFor(distroId).firstOrNull { it.id in st.routeAll }
+        return networksFor(distroId).firstOrNull { it.id in st.routeAll && it.id !in st.wifiOff }
     }
 
     /** The network blocking ando in [distroId], if any. */
     fun andoBlockedBy(distroId: String): ZtNetwork? =
         networksFor(distroId).firstOrNull { it.routeAll && it.blockAndo }
 
-    /** True when every network linked to [distroId] is in the tunnel (or none is linked). */
+    /**
+     * True when every network linked to [distroId] is in the tunnel, or
+     * connected but off for this Wi-Fi (or none is linked).
+     */
     fun isReady(distroId: String): Boolean {
         val st = _state.value
-        return networksFor(distroId).all { it.id in st.inTunnel }
+        return networksFor(distroId).all { it.id in st.inTunnel || (it.id in st.wanted && it.id in st.wifiOff) }
     }
 
     /** TAWC's addresses in networks not linked to [distroId]. */
@@ -190,8 +208,11 @@ object ZeroTier {
 
     private fun saveNetworks(networks: List<ZtNetwork>) {
         val before = _state.value.networks
+        val offBefore = _state.value.wifiOff
         store.save(networks)
         _state.update { it.copy(networks = networks) }
+        wifiWatch.watch(networks.any { it.offOnWifi.isNotEmpty() })
+        if (_state.value.wifiOff != offBefore) applyWifiOff(offBefore)
         writePolicies()
         // ando blocking follows the settings.
         if (before.map { Triple(it.routeAll, it.blockAndo, it.distros) } != networks.map { Triple(it.routeAll, it.blockAndo, it.distros) }) {
@@ -259,9 +280,12 @@ object ZeroTier {
             }
         }
         val st = _state.value
+        val offBefore = st.wifiOff
         val wanted = LinkedHashMap(st.wanted)
         val routeAll = HashSet(st.routeAll)
         val shared = HashSet(st.shared)
+        // By hand on a Wi-Fi in its list: connected anyway, until the Wi-Fi changes.
+        val overrides = if (manual) st.overrides + ids.filter { it in st.wifiMatched } else st.overrides
         for (id in ids) {
             val was = wanted[id]
             wanted[id] = was == true || manual
@@ -271,16 +295,23 @@ object ZeroTier {
                 val cfg = st.networks.find { it.id == id }
                 if (cfg?.routeAll == true) routeAll += id
                 if (cfg?.share == true) shared += id
-                history.add(app.getString(R.string.zt_history_connecting, label(id)))
+                val off = if (id in overrides) null else st.wifiMatched[id]
+                history.add(
+                    if (off != null) app.getString(R.string.zt_history_wifi_off, label(id), off)
+                    else app.getString(R.string.zt_history_connecting, label(id)),
+                )
             }
         }
-        _state.update { it.copy(wanted = wanted, routeAll = routeAll, shared = shared) }
+        _state.update { it.copy(wanted = wanted, routeAll = routeAll, shared = shared, overrides = overrides) }
+        noteWifiOn(offBefore)
         // An exit node that never answers doesn't change the node's status:
         // look again once its grace is over.
         if (routeAll.isNotEmpty()) main.postDelayed({ refresh() }, EXIT_GRACE_MS + 1_000)
         updateNode()
         if (nodeRunning) for (id in ids) NativeBridge.nativeZtJoin(id)
         refresh()
+        // Off for this Wi-Fi, with the node idle: still listed in the notification.
+        if (!nodeRunning) publish()
         scheduleIdleCheck()
     }
 
@@ -291,9 +322,11 @@ object ZeroTier {
         val gone = ids.filter { it in st.wanted }
         if (gone.isEmpty()) return
         val goneSet = gone.toSet()
-        // Route-all distros of these networks lose their way out.
+        // Route-all distros of these networks lose their way out (not when
+        // off for this Wi-Fi: they go out directly, and once off the Wi-Fi
+        // their policy refuses everything until the network connects).
         val doomed = if (!shutDown) emptySet() else {
-            gone.filter { it in st.routeAll }
+            gone.filter { it in st.routeAll && it !in st.wifiOff }
                 .flatMap { id -> st.networks.find { it.id == id }?.distros.orEmpty() }
                 .toSet()
         }
@@ -304,6 +337,7 @@ object ZeroTier {
                 shared = it.shared - goneSet,
                 problems = it.problems - goneSet,
                 exitDown = it.exitDown - goneSet,
+                overrides = it.overrides - goneSet,
             )
         }
         for (id in gone) {
@@ -362,9 +396,14 @@ object ZeroTier {
 
     // --- Node and tunnel ---------------------------------------------------
 
+    /** The screen is open or a wanted network isn't off for this Wi-Fi. */
+    private fun nodeNeeded(): Boolean {
+        val st = _state.value
+        return uiUsers > 0 || st.wanted.keys.any { it !in st.wifiOff }
+    }
+
     private fun updateNode() {
-        val need = uiUsers > 0 || _state.value.wanted.isNotEmpty()
-        if (need) {
+        if (nodeNeeded()) {
             main.removeCallbacks(stopNode)
             if (!nodeRunning) startNode()
         } else if (nodeRunning) {
@@ -387,7 +426,7 @@ object ZeroTier {
     }
 
     private val stopNode = Runnable {
-        if (uiUsers == 0 && _state.value.wanted.isEmpty() && nodeRunning) {
+        if (!nodeNeeded() && nodeRunning) {
             NativeBridge.nativeZtStop()
             nodeRunning = false
             _state.update { it.copy(node = ZtNodeStatus()) }
@@ -425,6 +464,10 @@ object ZeroTier {
         val problems = HashMap(st.problems.filterKeys { it in st.wanted })
         val carried = ArrayList<ZtNetStatus>()
         for (id in st.wanted.keys) {
+            if (id in st.wifiOff) {
+                problems.remove(id)
+                continue
+            }
             val n = st.node.networks[id]
             if (n == null || !n.usable) continue
             val clash = carried.firstOrNull { c -> ZtTunnelSpec.firstOverlap(listOf(c, n)) != null }
@@ -491,9 +534,79 @@ object ZeroTier {
     /** Also called by the start gate before its self-test. */
     internal fun writePolicies() {
         val st = _state.value
-        val carried = st.node.networks.filterKeys { it in st.inTunnel }
-        val tunIndex = if (st.inTunnel.isEmpty()) 0 else st.tunIndex
-        ZtPolicy.writeAll(app, st.networks, carried, st.routeAll, tunIndex, st.shared)
+        // Off for this Wi-Fi: its distros go out directly, as if unlinked.
+        val off = st.wifiOff.keys
+        val carried = st.node.networks.filterKeys { it in st.inTunnel && it !in off }
+        val tunIndex = if (carried.isEmpty()) 0 else st.tunIndex
+        ZtPolicy.writeAll(app, st.networks.filter { it.id !in off }, carried, st.routeAll - off, tunIndex, st.shared)
+    }
+
+    // --- Wi-Fi lists -------------------------------------------------------
+
+    /** From [ZtWifi]: the Wi-Fi changed ([moved]) or a name became known. */
+    private fun onWifi(now: ZtWifiNow, moved: Boolean) {
+        val st = _state.value
+        val overrides = if (moved) emptySet() else st.overrides
+        if (now == st.wifi && overrides == st.overrides) return
+        val offBefore = st.wifiOff
+        _state.update { it.copy(wifi = now, overrides = overrides) }
+        if (_state.value.wifiOff != offBefore) applyWifiOff(offBefore) else publish()
+    }
+
+    /** Networks went off or came back on for the Wi-Fi: take them out of or back into the tunnel. */
+    private fun applyWifiOff(offBefore: Map<String, String>) {
+        val st = _state.value
+        val off = st.wifiOff
+        for ((id, name) in off) {
+            if (id in offBefore || id !in st.wanted) continue
+            history.add(app.getString(R.string.zt_history_wifi_off, label(id), name))
+            ZtAlerts.clear(app, ZtAlerts.exitId(id))
+        }
+        _state.update { it.copy(problems = it.problems - off.keys, exitDown = it.exitDown - off.keys) }
+        noteWifiOn(offBefore)
+        updateNode()
+        applyTunnel()
+        publish()
+        if (nodeRunning) refresh()
+    }
+
+    /** Networks back on after being off for a Wi-Fi start over, as if just connected. */
+    private fun noteWifiOn(offBefore: Map<String, String>) {
+        val st = _state.value
+        val back = offBefore.keys.filter { it !in st.wifiOff && it in st.wanted }
+        if (back.isEmpty()) return
+        val now = System.currentTimeMillis()
+        for (id in back) {
+            connectedAt[id] = now
+            exitSeen.remove(id)
+            idleRounds.remove(id)
+        }
+        if (back.any { it in st.routeAll }) main.postDelayed({ refresh() }, EXIT_GRACE_MS + 1_000)
+    }
+
+    /** Re-reads the Wi-Fi's name, before a start decides on it. Main thread. */
+    fun checkWifi() {
+        if (initialized) wifiWatch.check()
+    }
+
+    private var resumed = 0
+    private val recheckWifi = Runnable { checkWifi() }
+
+    /** A TAWC screen resumed: Android shows Wi-Fi names now. */
+    fun onScreenResumed() {
+        if (!initialized) return
+        resumed++
+        wifiWatch.onScreen = true
+        checkWifi()
+        // Once more, in case Android hadn't counted TAWC as on screen yet.
+        main.removeCallbacks(recheckWifi)
+        main.postDelayed(recheckWifi, 1_000)
+    }
+
+    fun onScreenPaused() {
+        if (!initialized) return
+        resumed = (resumed - 1).coerceAtLeast(0)
+        wifiWatch.onScreen = resumed > 0
     }
 
     // --- TAWC's own traffic ------------------------------------------------
@@ -582,18 +695,35 @@ object ZeroTier {
             hold = null
             return
         }
-        val lines = st.wanted.keys.map { id -> line(st, id) }
+        val lines = st.wanted.keys.map { id -> withWifiNote(st, id, line(st, id)) }
         val reason = Reason.ZeroTier(lines)
         val h = hold
         if (h == null) hold = SessionHolds.acquire(reason) else h.update(reason)
         if (st.inTunnel.isNotEmpty()) ZtAlerts.clear(app, ZtAlerts.ID_REVOKED)
     }
 
+    /** A network with a Wi-Fi list says when the Wi-Fi's name isn't known. */
+    private fun withWifiNote(st: State, id: String, line: String): String {
+        val why = st.wifi.unknown ?: return line
+        if (id in st.wifiOff || st.networks.find { it.id == id }?.offOnWifi.isNullOrEmpty()) return line
+        return app.getString(R.string.zt_line_wifi_unknown, line, wifiUnknownText(app, why))
+    }
+
+    /** Why the Wi-Fi's name isn't known, as a short phrase. */
+    fun wifiUnknownText(context: Context, why: ZtWifiUnknown): String = context.getString(
+        when (why) {
+            ZtWifiUnknown.NO_PERMISSION -> R.string.zt_wifi_why_permission
+            ZtWifiUnknown.LOCATION_OFF -> R.string.zt_wifi_why_location
+            ZtWifiUnknown.NOT_CHECKED -> R.string.zt_wifi_why_not_checked
+        },
+    )
+
     private fun line(st: State, id: String): String {
         val label = label(id)
         val node = st.node.networks[id]
         val down = st.exitDown[id]
         return when {
+            id in st.wifiOff -> app.getString(R.string.zt_line_wifi_off, label, st.wifiOff[id])
             id in st.inTunnel && down != null ->
                 app.getString(R.string.zt_line_exit_down, label, SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(down)))
             id in st.inTunnel && id in st.shared && id in st.routeAll -> app.getString(R.string.zt_line_shared_all, label)
@@ -643,9 +773,10 @@ object ZeroTier {
             val busy = try {
                 val installStore = InstallationStore(app)
                 val installs = distros.mapNotNull { installStore.load(it) }
-                // TAWC's helpers (audio, session bus) don't keep a distro busy.
+                // TAWC's helpers (audio, session bus) don't keep a distro busy;
+                // Syncthing does, since it syncs over the network.
                 me.phie.tawc.tasks.GuestServices.withoutServices(ProcessScanner.scan(app, installs).processes)
-                    .mapNotNull { it.ownerInstallId }.toSet()
+                    .mapNotNull { it.ownerInstallId }.toSet() + me.phie.tawc.syncthing.Syncthing.runningIds()
             } catch (t: Throwable) {
                 Log.w(TAG, "zerotier: process scan failed", t)
                 return@thread

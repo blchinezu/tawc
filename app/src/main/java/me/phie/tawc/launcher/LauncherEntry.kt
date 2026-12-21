@@ -105,10 +105,25 @@ data class LauncherEntry(
          * longer a tile (the home `+` menu has it); kept so earlier
          * pinned shortcuts still work.
          */
-        UPDATE("tawc:update", R.string.builtin_update, R.drawable.ic_update, listed = false);
+        UPDATE("tawc:update", R.string.builtin_update, R.drawable.ic_update, listed = false),
+        /**
+         * Starts the distro's Syncthing and opens its page
+         * ([me.phie.tawc.syncthing.SyncthingActivity]). Offered where
+         * Syncthing is installed (notes/syncthing.md).
+         */
+        SYNCTHING("tawc:syncthing", R.string.builtin_syncthing, R.drawable.ic_syncthing);
 
-        /** Opens a terminal tab, so tawcroot-only and pinnable. */
-        val opensTerminal: Boolean get() = this != TASKS
+        /** Opens a terminal tab. */
+        val opensTerminal: Boolean get() = this == TERM || this == UPDATE
+
+        /** Starts something in the distro, which only tawcroot installs do from here. */
+        val tawcrootOnly: Boolean get() = this != TASKS
+
+        /** Can be added to Android's home screen. */
+        val pinnable: Boolean get() = this != TASKS
+
+        /** Its icon is a full-color logo, not a glyph to tint. */
+        val fullColorIcon: Boolean get() = this == SYNCTHING
 
         companion object {
             fun fromId(id: String): Builtin? = entries.firstOrNull { it.id == id }
@@ -129,12 +144,29 @@ data class LauncherEntry(
                 builtin = kind,
             )
 
-        /** The tiles [inst] offers (terminal ones on tawcroot only),
-         *  with their hide state from [store]. */
-        fun builtinsFor(context: Context, inst: Installation, store: LauncherEntries?): List<LauncherEntry> =
-            Builtin.entries
-                .filter { it.listed && (!it.opensTerminal || inst.method == TawcrootMethod.KEY) }
-                .map { builtin(context, it, store?.isHidden(it.id) == true) }
+        /** The tiles [inst] offers, with their hide state from [store]. */
+        fun builtinsFor(context: Context, inst: Installation, store: LauncherEntries?): List<LauncherEntry> {
+            val tawcroot = inst.method == TawcrootMethod.KEY
+            val syncthing = tawcroot && me.phie.tawc.syncthing.Syncthing.isInstalled(LauncherStore(context).rootfs(inst.id))
+            return offeredBuiltins(tawcroot, syncthing).map { builtin(context, it, store?.isHidden(it.id) == true) }
+        }
+
+        /** Which tiles a distro offers: those that start something on tawcroot only, Syncthing where installed. */
+        fun offeredBuiltins(tawcroot: Boolean, syncthingInstalled: Boolean): List<Builtin> =
+            Builtin.entries.filter {
+                it.listed && (!it.tawcrootOnly || tawcroot) && (it != Builtin.SYNCTHING || syncthingInstalled)
+            }
+
+        /**
+         * The Syncthing package's own launchers (start the daemon behind
+         * a splash that waits for a window; open the page without logging
+         * in) give way to the Syncthing tile wherever it is offered.
+         */
+        private val SYNCTHING_PACKAGE_LAUNCHERS = setOf("syncthing-start", "syncthing-ui")
+
+        fun withoutSyncthingLaunchers(scanned: List<LauncherEntry>, builtins: List<LauncherEntry>): List<LauncherEntry> =
+            if (builtins.none { it.builtin == Builtin.SYNCTHING }) scanned
+            else scanned.filterNot { it.id in SYNCTHING_PACKAGE_LAUNCHERS && it.source == Source.DESKTOP }
 
         /**
          * The store (migrated first, see [LauncherStore.load]) merged
@@ -145,7 +177,8 @@ data class LauncherEntry(
         fun list(context: Context, inst: Installation): List<LauncherEntry> {
             val launcher = LauncherStore(context)
             val store = launcher.load(inst.id)
-            return withBuiltins(scanAndSync(launcher.rootfs(inst.id)), builtinsFor(context, inst, store))
+            val builtins = builtinsFor(context, inst, store)
+            return withBuiltins(withoutSyncthingLaunchers(scanAndSync(launcher.rootfs(inst.id)), builtins), builtins)
         }
 
         /** The merged entry [id] of [inst] (built-ins excluded), or null.

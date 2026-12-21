@@ -94,7 +94,7 @@ object EntryLauncher {
         if (inst.state != Installation.State.READY) {
             return Found.NotReady(appContext.getString(R.string.shortcut_install_not_ready, inst.state.name.lowercase()))
         }
-        val entry = LauncherEntry.Builtin.fromId(desktopId)?.takeIf { it.opensTerminal }
+        val entry = LauncherEntry.Builtin.fromId(desktopId)?.takeIf { it.pinnable }
             ?.let { LauncherEntry.builtin(appContext, it) }
             ?: LauncherEntry.find(appContext, inst, desktopId)
             ?: return Found.Gone(appContext.getString(R.string.shortcut_entry_gone))
@@ -531,6 +531,14 @@ object EntryLauncher {
             LauncherEntry.Builtin.TASKS -> {
                 appContext.startActivity(
                     me.phie.tawc.tasks.TaskManagerActivity.intent(appContext, inst.id)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                return
+            }
+            // Past the lock and ZeroTier gates: start it and open its page.
+            LauncherEntry.Builtin.SYNCTHING -> {
+                appContext.startActivity(
+                    me.phie.tawc.syncthing.SyncthingActivity.gatedIntent(appContext, inst.id)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
                 return

@@ -50,6 +50,8 @@ debug broker without `--foreground-app` is the exception: Android 12+
 throws `ForegroundServiceStartNotAllowedException`; it is logged once and
 the spawn carries on unprotected (the next acquire retries).
 
+**Syncthing** has a foreground service and notification of its own (notes/syncthing.md), so it takes no hold here and isn't a stray (it is a `GuestServices` entry). Exit still stops it: `killAllInRootfs` gives it a few seconds to shut down first.
+
 **Audio stack.** PipeWire and friends ([audio.md](audio.md)) start with the first user command or terminal and take no hold. When the last hold goes, the stray watch first calls `AudioStack.stopIfIdle()`, so the stack is gone before guests are counted and never shows up as background processes.
 
 **Stray tail.** A `nohup`/`setsid` job outlives its tab and holds nothing.

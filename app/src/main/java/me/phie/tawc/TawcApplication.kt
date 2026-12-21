@@ -71,6 +71,27 @@ class TawcApplication : Application() {
         me.phie.tawc.notify.SessionBus.init(this)
         me.phie.tawc.notify.LinuxNotifications.init(this)
         me.phie.tawc.share.ScreenShares.init(this)
+        me.phie.tawc.syncthing.Syncthing.init(this)
+        me.phie.tawc.syncthing.SyncthingService.install(this)
+        // A Syncthing still running when a TAWC screen first opens gets its
+        // notification back; none is ever started here (notes/syncthing.md).
+        // ZeroTier's Wi-Fi lists read the Wi-Fi's name while a screen is up.
+        registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: android.app.Activity) {
+                me.phie.tawc.syncthing.Syncthing.adoptRunningOnce()
+            }
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
+            // Android shows the Wi-Fi's name only while TAWC is on screen.
+            override fun onActivityResumed(activity: android.app.Activity) {
+                me.phie.tawc.zerotier.ZeroTier.onScreenResumed()
+            }
+            override fun onActivityPaused(activity: android.app.Activity) {
+                me.phie.tawc.zerotier.ZeroTier.onScreenPaused()
+            }
+            override fun onActivityStopped(activity: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
+            override fun onActivityDestroyed(activity: android.app.Activity) {}
+        })
         lastUiConfig = uiConfigKey(resources.configuration)
         // Linux apps follow Android's timezone (notes/installation.md "Timezone").
         androidx.core.content.ContextCompat.registerReceiver(

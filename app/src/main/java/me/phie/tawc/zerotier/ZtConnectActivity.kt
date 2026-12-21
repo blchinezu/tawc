@@ -147,6 +147,7 @@ class ZtConnectActivity : AppCompatActivity() {
         st.nodeError?.let { return getString(R.string.zt_err_node, it) }
         for (n in ZeroTier.networksFor(distroId)) {
             if (n.id !in st.wanted) return getString(R.string.zt_err_dropped, n.label)
+            if (n.id in st.wifiOff) continue
             st.problems[n.id]?.let { return "${n.label}: $it" }
             when (st.node.networks[n.id]?.status) {
                 "ACCESS_DENIED" -> return getString(R.string.zt_err_not_authorized, n.label, st.node.address)

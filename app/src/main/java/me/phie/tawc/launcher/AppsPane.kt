@@ -38,6 +38,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.syncthing.Syncthing
 import me.phie.tawc.apps.AppCatalog
 import me.phie.tawc.apps.AppUninstall
 import me.phie.tawc.apps.CatalogApp
@@ -367,7 +368,9 @@ internal class AppsPane(
             EntryAction(activity.getString(R.string.launcher_action_new_window)) { launchEntry(entry, newWindow = true) }
                 .takeIf { builtin == null && !entry.terminal && EntryLauncher.isRunning(installation.id, entry.id) },
             EntryAction(activity.getString(R.string.launcher_action_add_home)) { pinEntry(entry) }
-                .takeIf { builtin == null || builtin.opensTerminal },
+                .takeIf { builtin == null || builtin.pinnable },
+            EntryAction(activity.getString(R.string.syncthing_action_stop)) { stopSyncthing() }
+                .takeIf { builtin == LauncherEntry.Builtin.SYNCTHING && Syncthing.isRunning(installation.id) },
             when {
                 !entry.browser -> null
                 DefaultBrowser.current == DefaultBrowser.Ref(installation.id, entry.id) ->
@@ -448,13 +451,16 @@ internal class AppsPane(
      * and no catalog app made it, or it's a base package. Blocking.
      */
     private fun uninstallFor(entry: LauncherEntry): Uninstall? {
-        if (entry.source != LauncherEntry.Source.DESKTOP || entry.path.isEmpty()) return null
+        val syncthing = entry.builtin == LauncherEntry.Builtin.SYNCTHING
+        if (!syncthing && (entry.source != LauncherEntry.Source.DESKTOP || entry.path.isEmpty())) return null
         val distro = DistroRegistry.forInstallation(installation) ?: return null
         val family = distro.appFamily ?: return null
         val rootfs = launcherStore.rootfs(installation.id)
-        val guestPath = AppUninstall.guestPath(rootfs, entry.path) ?: return null
         // pacman's `base` meta package holds the whole system on Arch.
         val protected = (distro.basePackages + if (family == "arch") listOf("base") else emptyList()).distinct()
+        // The Syncthing tile stands for the package of the same name.
+        if (syncthing) return Uninstall(AppUninstall.command(family, AppUninstall.Target.Package("syncthing"), protected))
+        val guestPath = AppUninstall.guestPath(rootfs, entry.path) ?: return null
         val apps = catalog ?: AppCatalog.load(activity).also { catalog = it }
         val target = AppUninstall.targetFor(rootfs, family, guestPath, apps, protected) ?: return null
         return Uninstall(AppUninstall.command(family, target, protected))
@@ -463,12 +469,25 @@ internal class AppsPane(
     /** Open a terminal tab running [u]: the scripts go into the guest first. */
     private fun uninstall(entry: LauncherEntry, u: Uninstall) {
         uiScope.launch {
-            val ok = withContext(Dispatchers.IO) { runCatching { AppCatalog.syncGuestFiles(activity) }.isSuccess }
+            val ok = withContext(Dispatchers.IO) {
+                // A package removed from under a running Syncthing would leave it running.
+                if (entry.builtin == LauncherEntry.Builtin.SYNCTHING) Syncthing.stop(installation.id)
+                runCatching { AppCatalog.syncGuestFiles(activity) }.isSuccess
+            }
             if (!ok) {
                 Toast.makeText(activity, R.string.uninstall_failed_prepare, Toast.LENGTH_LONG).show()
                 return@launch
             }
             host.openCommand(u.command, activity.getString(R.string.uninstall_tab_label, entry.name.ifEmpty { entry.id }))
+        }
+    }
+
+    /** The tile's Stop Syncthing: its own shutdown first, off the main thread. */
+    private fun stopSyncthing() {
+        val id = installation.id
+        uiScope.launch {
+            withContext(Dispatchers.IO) { Syncthing.stop(id) }
+            Toast.makeText(activity, R.string.syncthing_stopped, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -608,7 +627,9 @@ internal class AppsPane(
             if (builtin != null) {
                 cell.icon.tag = null
                 cell.icon.setImageResource(builtin.iconRes)
-                if (builtin.opensTerminal) {
+                if (builtin.fullColorIcon) {
+                    // A logo, shown as an app's own icon is.
+                } else if (builtin.opensTerminal) {
                     // White on a round black tile, like a terminal entry.
                     cell.icon.setBackgroundResource(R.drawable.builtin_icon_bg)
                     cell.icon.imageTintList = ColorStateList.valueOf(Color.WHITE)
