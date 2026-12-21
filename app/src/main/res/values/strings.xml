@@ -294,6 +294,16 @@
     <string name="keyboard_button_description">Show keyboard</string>
     <string name="editor_keep_screen_on">Keep screen on</string>
     <string name="editor_keep_screen_on_detail">While this app is on screen</string>
+    <string name="lock_toggle_label">Lock with fingerprint or screen lock</string>
+    <string name="lock_toggle_description">Opening this distro or one of its apps asks first, unless something from it is already running.</string>
+    <string name="lock_toggle_no_screen_lock">Needs a screen lock: set one in Android\'s settings first.</string>
+    <string name="lock_toggle_failed">The lock can\'t be changed while the distro is busy.</string>
+    <string name="lock_prompt_title">Unlock %1$s</string>
+    <string name="lock_prompt_subtitle">Locked in TAWC</string>
+    <string name="lock_pane_message">This distro is locked.</string>
+    <string name="lock_unlock">Unlock</string>
+    <string name="editor_keyboard_at_start">Show the keyboard at start</string>
+    <string name="editor_keyboard_at_start_detail">When the app starts with a text field selected, the keyboard opens without a tap</string>
     <string name="editor_field_env">Environment variables</string>
     <string name="editor_env_add">Add</string>
     <string name="editor_env_remove">Remove variable</string>

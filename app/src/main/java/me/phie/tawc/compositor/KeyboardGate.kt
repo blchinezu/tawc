@@ -17,6 +17,10 @@ package me.phie.tawc.compositor
  * - or the user taps while it stands, and it still stands [SETTLE_MS]
  *   later (the tap did not move focus away from the field).
  *
+ * A launch whose program has "Show the keyboard at start" ([showAtStart])
+ * raises it for any request before the first touch: the field the program
+ * focused as it started.
+ *
  * Programs whose text input says more (version 2) are not second-guessed:
  * a touch counts when the program asks ([ASKED]) or its caret shows up or
  * moves ([CARET]), and any other touch leaves the keyboard alone.
@@ -40,8 +44,13 @@ internal class KeyboardGate {
     private var lastTouchIsMouse = false
     private var loweredMs = NEVER_MS
 
+    /** Requests raise the keyboard until the first touch (the program's
+     *  "Show the keyboard at start"). */
+    var showAtStart = false
+
     /** A finger or mouse button went down or up. */
     fun touched(nowMs: Long, mouse: Boolean = false) {
+        showAtStart = false
         lastTouchMs = nowMs
         lastTouchIsMouse = mouse
     }
@@ -50,6 +59,12 @@ internal class KeyboardGate {
      *  [raise] changed. True: show it now. */
     fun requested(nowMs: Long, raise: Int = TAP): Boolean {
         wanted = true
+        if (showAtStart && raise != NEVER) {
+            if (raise == TAP || raise == CLICK) this.raise = raise
+            raised = true
+            provisional = false
+            return true
+        }
         if (raise == ASKED) {
             raised = true
             provisional = false

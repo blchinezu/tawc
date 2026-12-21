@@ -161,4 +161,31 @@ class KeyboardGateTest {
         assertTrue(gate.requested(9_020, KeyboardGate.CLICK))
         assertEquals(Settled.NOTHING, gate.tapSettled())
     }
+
+    @Test
+    fun showAtStartRaisesTheFieldTheProgramFocusedAsItStarted() {
+        val gate = KeyboardGate()
+        gate.showAtStart = true
+        assertTrue(gate.requested(30_000))
+    }
+
+    @Test
+    fun showAtStartLeavesNoFieldInSightAlone() {
+        val gate = KeyboardGate()
+        gate.showAtStart = true
+        assertFalse(gate.requested(1_000, KeyboardGate.NEVER))
+        // Still the start: the field shows up later.
+        assertTrue(gate.requested(2_000, KeyboardGate.TAP))
+    }
+
+    @Test
+    fun showAtStartEndsWithTheFirstTouch() {
+        val gate = KeyboardGate()
+        gate.showAtStart = true
+        gate.touched(1_000)
+        gate.touched(1_050)
+        assertFalse(gate.showAtStart)
+        // A program focusing a field long after the tap waits again.
+        assertFalse(gate.requested(10_000))
+    }
 }

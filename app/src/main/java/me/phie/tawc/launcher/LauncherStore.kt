@@ -40,6 +40,8 @@ data class EntryFields(
     val fullscreen: String? = null,
     /** The screen stays on while the app's window is visible. */
     val keepScreenOn: Boolean? = null,
+    /** A launch shows the keyboard for a field the program focuses before the first tap. */
+    val keyboardAtStart: Boolean? = null,
     /** The old "GPU (trial)" checkbox ([GraphicsChoice.of]); no longer written. */
     val zinkGpu: Boolean? = null,
     /** The floating keyboard button ([KeyboardButtonMode.key]); unset is automatic. */
@@ -71,6 +73,7 @@ data class EntryFields(
             "pointer" -> copy(pointer = str())
             "fullscreen" -> copy(fullscreen = str())
             "keepScreenOn" -> copy(keepScreenOn = bool())
+            "keyboardAtStart" -> copy(keyboardAtStart = bool())
             "zinkGpu" -> copy(zinkGpu = bool())
             "keyboardButton" -> copy(keyboardButton = str())
             "hidden" -> copy(hidden = bool())
@@ -91,6 +94,7 @@ data class EntryFields(
         pointer?.let { put("pointer", it) }
         fullscreen?.let { put("fullscreen", it) }
         keepScreenOn?.let { put("keepScreenOn", it) }
+        keyboardAtStart?.let { put("keyboardAtStart", it) }
         zinkGpu?.let { put("zinkGpu", it) }
         keyboardButton?.let { put("keyboardButton", it) }
         hidden?.let { put("hidden", it) }
@@ -99,7 +103,7 @@ data class EntryFields(
     companion object {
         val FIELDS = listOf(
             "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "fullscreen",
-            "keepScreenOn", "zinkGpu", "keyboardButton", "hidden",
+            "keepScreenOn", "keyboardAtStart", "zinkGpu", "keyboardButton", "hidden",
         )
 
         private fun bad(field: String, value: Any?): Nothing =
@@ -123,6 +127,7 @@ data class EntryFields(
                 pointer = str("pointer"),
                 fullscreen = str("fullscreen"),
                 keepScreenOn = bool("keepScreenOn"),
+                keyboardAtStart = bool("keyboardAtStart"),
                 zinkGpu = bool("zinkGpu"),
                 keyboardButton = str("keyboardButton"),
                 hidden = bool("hidden"),

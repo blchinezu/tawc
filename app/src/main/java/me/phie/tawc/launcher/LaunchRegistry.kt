@@ -125,6 +125,8 @@ class Launch internal constructor(
     val fullscreen: StartFullscreen? = null,
     /** The link a browser was started for ([DefaultBrowser]), or null. */
     val link: String? = null,
+    /** The entry's "Show the keyboard at start" ([LauncherEntry.keyboardAtStart]). */
+    val keyboardAtStart: Boolean = false,
 ) {
     private val _state = MutableStateFlow<LaunchState>(LaunchState.Waiting)
     val state: StateFlow<LaunchState> = _state
@@ -227,11 +229,12 @@ object LaunchRegistry {
         pointerEmulation: PointerEmulation? = null,
         fullscreen: StartFullscreen? = null,
         link: String? = null,
+        keyboardAtStart: Boolean = false,
     ): Launch {
         val id = "launch-%016x".format(Random.nextLong())
         val launch = Launch(
             id, installId, desktopId, name, iconPath, terminal, graphics, chromium, timeoutMs, pointerEmulation,
-            fullscreen, link,
+            fullscreen, link, keyboardAtStart,
         )
         launches[id] = launch
         scope.launch { schedule(launch, LaunchState.Waiting) }

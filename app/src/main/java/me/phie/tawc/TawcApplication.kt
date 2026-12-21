@@ -51,6 +51,8 @@ class TawcApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Unlocked distros lock again once TAWC leaves the foreground.
+        registerActivityLifecycleCallbacks(me.phie.tawc.lock.DistroLock.foregroundTracker)
         // Bind the SharedPreferences instance early so non-Activity
         // code (RootfsEnv on the broker thread, etc.) can read settings
         // without a Context handle. Cheap (memory-mapped pref file).

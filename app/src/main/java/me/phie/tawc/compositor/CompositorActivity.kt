@@ -224,6 +224,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         applyPenHandwriting()
         surfaceView.setOnCapturedPointerListener { _, event -> dispatchCapturedPointer(event) }
         hideBars = launch?.fullscreen == StartFullscreen.BARS
+        keyboardGate.showAtStart = launch?.keyboardAtStart == true
         applyCompositorFullscreen(NativeBridge.fullscreenForActivity(activityId))
         registerBackCallback()
         getSystemService(DisplayManager::class.java)

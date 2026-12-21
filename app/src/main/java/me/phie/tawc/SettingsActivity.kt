@@ -219,6 +219,10 @@ class SettingsActivity : AppCompatActivity() {
                 buildAndoCommitRow(this, store, inst, andoCommitExecutor),
                 LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pad / 2 },
             )
+            body.addView(
+                me.phie.tawc.lock.buildLockCommitRow(this, store, inst, andoCommitExecutor),
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pad / 2 },
+            )
             buildMirrorRegionRow(this, store, inst, andoCommitExecutor)?.let {
                 body.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pad / 2 })
             }

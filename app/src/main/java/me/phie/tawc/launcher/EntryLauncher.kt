@@ -128,6 +128,13 @@ object EntryLauncher {
             )
             return
         }
+        // A locked distro asks first, unless something of it runs (notes/distro-lock.md).
+        if (!me.phie.tawc.lock.DistroLock.allows(appContext, inst)) {
+            me.phie.tawc.lock.DistroLock.runWhenUnlocked(appContext, inst) {
+                launch(appContext, inst, entry, newWindow, link)
+            }
+            return
+        }
         // The task manager starts nothing in the distro.
         if (entry.builtin == LauncherEntry.Builtin.TASKS) {
             launchBuiltin(appContext, inst, entry, LauncherEntry.Builtin.TASKS, method)
@@ -278,7 +285,7 @@ object EntryLauncher {
         val chromium = !entry.terminal && ChromiumVulkan.isChromiumFamily(File(rootfs), entry.exec)
         val launch = LaunchRegistry.create(
             installId, entry.id, name, entry.iconPath, entry.terminal, choiceFor(entry, chromium), chromium,
-            timeoutMs, pointerEmulation, fullscreen, link,
+            timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart,
         )
         // The splash starts fullscreen too; the compositor hears it from
         // the reservation, before the window can map.

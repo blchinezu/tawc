@@ -38,8 +38,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import me.phie.tawc.install.DistroInfoActivity
 import me.phie.tawc.install.DistroInfoView
@@ -49,6 +51,7 @@ import me.phie.tawc.install.InstallationMethod
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.lock.DistroLock
 import me.phie.tawc.apps.AppInstallRuns
 import me.phie.tawc.apps.InstallAppsActivity
 import me.phie.tawc.remote.RemoteAccessActivity
@@ -131,7 +134,13 @@ class MainActivity : AppCompatActivity() {
             override val installId: String get() = home.installId
             override val view: View get() = home.view
         }
+
+        /** A locked distro before it is unlocked (notes/distro-lock.md). */
+        class Locked(override val installId: String, override val view: View) : Pane
     }
+
+    /** A check or prompt of the lock is under way. */
+    private var unlocking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -274,7 +283,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---- panes -------------------------------------------------------------
 
-    private enum class Kind { INTRO, INFO, HOME }
+    private enum class Kind { INTRO, INFO, LOCKED, HOME }
 
     /** Re-read installs and show the right pane; same pane → just resume it. */
     private fun refresh() {
@@ -282,20 +291,28 @@ class MainActivity : AppCompatActivity() {
         val inst = OpenDistro.resolve(installations)
         open = inst
 
-        val command = queuedCommand?.takeIf { (id, _) -> id == inst?.id }
-        queuedCommand = null
-
         val kind = when {
             inst == null -> Kind.INTRO
             inst.state != Installation.State.READY -> Kind.INFO
+            !DistroLock.allows(this, inst) -> Kind.LOCKED
             else -> Kind.HOME
         }
+        // Whoever is in a locked distro stays in it until TAWC leaves the foreground.
+        if (kind == Kind.HOME && inst!!.locked) DistroLock.grant(inst.id)
+        // Recents keeps no picture of a locked distro's screen.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(inst?.locked != true)
+        }
+
+        // A terminal launch waits for its locked distro to open.
+        val command = queuedCommand?.takeIf { (id, _) -> id == inst?.id }
+        if (kind != Kind.LOCKED) queuedCommand = null
         val current = pane
         if (current != null && current.installId == inst?.id && kindOf(current) == kind) {
             when (current) {
                 is Pane.Info -> current.info.render(inst!!)
                 is Pane.Home -> current.home.onResume()
-                is Pane.Intro -> Unit
+                is Pane.Intro, is Pane.Locked -> Unit
             }
         } else {
             tearDown()
@@ -306,8 +323,9 @@ class MainActivity : AppCompatActivity() {
             getSystemService(InputMethodManager::class.java)
                 ?.hideSoftInputFromWindow(screen.drawer.windowToken, 0)
             if (next is Pane.Home) restoreTab?.let { next.home.selectTerminal(it) }
+            if (next is Pane.Locked) unlock(inst!!)
         }
-        restoreTab = null
+        if (kind != Kind.LOCKED) restoreTab = null
         (pane as? Pane.Home)?.home?.let { home -> command?.let { home.openTerminal(it.second) } }
         onSelectionChanged()
         rebuildDrawerMenu(installations, inst)
@@ -326,6 +344,7 @@ class MainActivity : AppCompatActivity() {
     private fun kindOf(p: Pane): Kind = when (p) {
         is Pane.Intro -> Kind.INTRO
         is Pane.Info -> Kind.INFO
+        is Pane.Locked -> Kind.LOCKED
         is Pane.Home -> Kind.HOME
     }
 
@@ -333,6 +352,7 @@ class MainActivity : AppCompatActivity() {
         when (kind) {
             Kind.INTRO -> Pane.Intro(buildIntro())
             Kind.INFO -> buildInfo(inst!!)
+            Kind.LOCKED -> buildLocked(inst!!)
             Kind.HOME -> Pane.Home(
                 DistroHome(this, inst!!, terminalMethod(inst), object : DistroHome.Host {
                     override fun openDrawer() = screen.openDrawer()
@@ -360,7 +380,7 @@ class MainActivity : AppCompatActivity() {
         when (current) {
             is Pane.Home -> current.home.destroy()
             is Pane.Info -> current.info.stop()
-            is Pane.Intro -> Unit
+            is Pane.Intro, is Pane.Locked -> Unit
         }
         screen.body.removeView(current.view)
     }
@@ -645,6 +665,55 @@ class MainActivity : AppCompatActivity() {
         content.addView(info.view, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         info.render(inst)
         return Pane.Info(inst.id, column, info)
+    }
+
+    /** A locked distro's pane: its name, a lock and Unlock (notes/distro-lock.md). */
+    private fun buildLocked(inst: Installation): Pane.Locked {
+        val (column, content) = paneColumn(DistroRegistry.displayLabel(inst), inst)
+        content.gravity = Gravity.CENTER
+        val message = TextView(this).apply {
+            text = getString(R.string.lock_pane_message)
+            textSize = 16f
+            alpha = 0.75f
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val icon = (64 * resources.displayMetrics.density).toInt()
+        content.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_lock)
+            imageTintList = ColorStateList.valueOf(message.currentTextColor)
+            alpha = 0.75f
+        }, LinearLayout.LayoutParams(icon, icon).also { it.bottomMargin = pad })
+        content.addView(message, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad * 3 / 2))
+        val button = tonalButton(getString(R.string.lock_unlock)) { unlock(inst) }
+        button.backgroundTintList = ColorStateList.valueOf(getColor(R.color.tawc_accent))
+        content.addView(button, verticalLp(WRAP_CONTENT, WRAP_CONTENT))
+        return Pane.Locked(inst.id, column)
+    }
+
+    /** Opens [inst] if a program of it runs, else asks; either way only
+     *  while its locked pane is still the one shown. */
+    private fun unlock(inst: Installation) {
+        if (unlocking) return
+        unlocking = true
+        lifecycleScope.launch {
+            val running = withContext(Dispatchers.IO) { DistroLock.hasPrograms(applicationContext, inst) }
+            if (running || (pane as? Pane.Locked)?.installId != inst.id) {
+                unlocking = false
+                if (running) {
+                    DistroLock.grant(inst.id)
+                    refresh()
+                }
+                return@launch
+            }
+            val title = getString(R.string.lock_prompt_title, DistroRegistry.displayLabel(inst))
+            DistroLock.authenticate(this@MainActivity, title) { ok ->
+                unlocking = false
+                if (ok) {
+                    DistroLock.grant(inst.id)
+                    if (!isFinishing && !isDestroyed) refresh()
+                }
+            }
+        }
     }
 
     // ---- drawer --------------------------------------------------------------

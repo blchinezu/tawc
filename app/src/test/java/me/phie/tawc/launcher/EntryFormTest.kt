@@ -59,6 +59,18 @@ class EntryFormTest {
     }
 
     @Test
+    fun keyboardAtStartRoundTrips() {
+        val f = EntryForm.of(firefox.copy(keyboardAtStart = true))
+        assertEquals(true, f.keyboardAtStart)
+        assertEquals(true, f.overrides(firefox, EntryFields()).keyboardAtStart)
+        assertEquals(true, f.shortcut(EntryFields()).keyboardAtStart)
+        // Off clears a stored value.
+        assertNull(f.copy(keyboardAtStart = false).overrides(firefox, EntryFields(keyboardAtStart = true)).keyboardAtStart)
+        assertEquals(true, EntryForm.of(EntryFields(keyboardAtStart = true), false).keyboardAtStart)
+        assertEquals(false, EntryForm.of(EntryFields(), false).keyboardAtStart)
+    }
+
+    @Test
     fun graphicsRoundTrips() {
         val f = EntryForm.of(firefox.copy(graphics = "vulkan"))
         assertEquals(GraphicsChoice.Vulkan, f.graphics)

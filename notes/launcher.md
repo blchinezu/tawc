@@ -235,6 +235,10 @@ Checked on the tablet 2026-12-18 (1.27.0) with Firefox, Zen, Chromium, Document 
 
 A checkbox in the entry editor (`keepScreenOn`): the screen stays on while a window of the app is visible. `CompositorActivity.followKeepScreenOn` sets `keepScreenOn` on its root view from the store, for the launched entry or else the window's own distro and desktop id, and follows store writes (`LauncherStore.writes`), so it applies to running apps at once. A splash or error log without a window doesn't hold the screen. Hidden for "Run in terminal" entries: a terminal tab always keeps the screen on (`TerminalPane`).
 
+## Show the keyboard at start
+
+A checkbox in the entry editor (`keyboardAtStart`, off by default; hidden for "Run in terminal" entries): a launch of the app raises the keyboard for a text field the program focuses by itself, which otherwise waits for a tap ([text-input.md](text-input.md) "The keyboard waits for a tap"). It travels with the launch (`Launch.keyboardAtStart`, set from the scanned entry), so it applies to the next start, not to windows already open; programs started from a terminal don't get it.
+
 ## Graphics
 
 A dropdown in the entry editor and on the launch splash's Relaunch (`GraphicsDropdown`), stored as the entry's `graphics` key (`GraphicsChoice`): Default, Vulkan (the Chromium route), or a backend; it replaced "Override graphics" and the "GPU (trial)" checkbox in 1.38.0, whose `zinkGpu` is read as a choice and dropped on the next save. `EntryLauncher.gpuRouteFor` picks the route per launch and `guiCommand(gpu)` adds the flags. Details: [gpu-programs.md](gpu-programs.md).
@@ -334,7 +338,7 @@ The store is app-owned, so it works for every method (chroot too),
 travels with export/import (notes/installation.md "Export / import")
 and goes away on uninstall.
 
-- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `zinkGpu`, `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
+- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `keyboardAtStart`, `zinkGpu`, `keyboardButton`, `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
 - **Overrides** apply field by field over the scanned entry; the rest
   still comes from the live file, so package upgrades reach it. An
   override whose entry is gone is kept and does nothing (it comes back
@@ -429,7 +433,7 @@ change (manifest, like the other activities), so the form survives it.
   re-enables it. New shortcuts default to Terminal checked (hand-made
   entries are usually CLI programs); an existing one with no `terminal`
   field shows unchecked, as it launches.
-- Form: Command, Name, Environment variables, Icon (below), Terminal, Graphics (dropdown), Override pointer emulation (checkbox + the shared radio group; the pick is kept while unchecked, so re-checking restores it), Start fullscreen, Keep screen on, Keyboard button.
+- Form: Command, Name, Environment variables, Icon (below), Terminal, Graphics (dropdown), Override pointer emulation (checkbox + the shared radio group; the pick is kept while unchecked, so re-checking restores it), Start fullscreen, Keep screen on, Show the keyboard at start, Keyboard button.
 - **Environment variables** edit the store `env` directly. Rows are
   `[NAME] [value] ✕` plus a "+ Add" button; fully blank rows are
   ignored. An invalid name, or a name used in two rows (the store is a

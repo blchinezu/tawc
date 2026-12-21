@@ -198,6 +198,8 @@ Programs enable text input by themselves: Firefox focuses its address bar at sta
 - or within 500 ms of the keyboard going down on this Activity (the program moved between fields while the user types);
 - or the user taps while the request stands, and it still stands 250 ms after the finger lifts. The wait is there because a tap elsewhere moves focus away only after the lift (Firefox synthesizes the click then), and the hide must win. This path also brings back a keyboard the user closed by hand, which Android does not report.
 
+A program with "Show the keyboard at start" in Edit program ([launcher.md](launcher.md)) skips the wait at launch: `KeyboardGate.showAtStart`, set from the launch, raises the keyboard for any request before the first touch on the window, unless no text field is in sight (`NEVER`). The first touch ends it.
+
 A tap is one finger (or the primary mouse button) down and up within the touch slop; a drag or a pinch never raises the keyboard. `keyboard_target` follows the focused enabled instance, and the hide path is not gated. Known cost: with a field focused, a tap on a toolbar button that leaves focus in the field raises the keyboard too (before this, it was simply always up).
 
 ### Programs that ask for the keyboard

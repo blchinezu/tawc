@@ -91,6 +91,12 @@ data class Installation(
      */
     val hostnameSet: Boolean = false,
     /**
+     * Opening this distro or starting one of its programs asks for the
+     * fingerprint or Android's screen lock ([me.phie.tawc.lock.DistroLock],
+     * notes/distro-lock.md). Absent (false) on older records.
+     */
+    val locked: Boolean = false,
+    /**
      * Which [me.phie.tawc.install.distro.BootstrapFlavor] built this
      * rootfs (`"tarball"` / `"packages"`). Records written before the
      * field existed parse as [FLAVOR_TARBALL] — the only flavor that
@@ -154,6 +160,7 @@ data class Installation(
         }
         if (andoEnabled) put("andoEnabled", true)
         if (hostnameSet) put("hostnameSet", true)
+        if (locked) put("locked", true)
         if (importedAtMillis != null) put("importedAtMillis", importedAtMillis)
         if (importedFromPackage != null) put("importedFromPackage", importedFromPackage)
         if (osName != null) put("osName", osName)
@@ -318,6 +325,7 @@ data class Installation(
                 } ?: emptyMap(),
                 andoEnabled = obj.optBoolean("andoEnabled", false),
                 hostnameSet = obj.optBoolean("hostnameSet", false),
+                locked = obj.optBoolean("locked", false),
                 bootstrapFlavor = obj.optString("bootstrapFlavor", FLAVOR_TARBALL),
                 importedAtMillis = if (obj.has("importedAtMillis")) obj.getLong("importedAtMillis") else null,
                 importedFromPackage = if (obj.has("importedFromPackage") && !obj.isNull("importedFromPackage"))

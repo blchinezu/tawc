@@ -175,6 +175,9 @@ pub struct Entry {
     pub fullscreen: String,
     /// The screen stays on while the app's window is visible.
     pub keep_screen_on: bool,
+    /// A launch shows the keyboard for a text field the program focuses
+    /// by itself before the first tap (notes/text-input.md).
+    pub keyboard_at_start: bool,
     /// The old "GPU (trial)" checkbox (1.33 to 1.37); Kotlin reads it into
     /// the Graphics choice (`GraphicsChoice.of`, notes/gpu-programs.md).
     pub zink_gpu: Option<bool>,
@@ -211,6 +214,7 @@ impl Entry {
             pointer: String::new(),
             fullscreen: String::new(),
             keep_screen_on: false,
+            keyboard_at_start: false,
             zink_gpu: None,
             keyboard_button: String::new(),
             browser: false,
@@ -281,6 +285,12 @@ impl Entry {
             self.keep_screen_on = *k;
             if record {
                 self.overridden.push("keepScreenOn".into());
+            }
+        }
+        if let Some(Value::Bool(k)) = fields.get("keyboardAtStart") {
+            self.keyboard_at_start = *k;
+            if record {
+                self.overridden.push("keyboardAtStart".into());
             }
         }
         if let Some(Value::Bool(z)) = fields.get("zinkGpu") {
@@ -440,6 +450,7 @@ fn scan_entries(rootfs: &Path, launchable_only: bool) -> Vec<Entry> {
             pointer: String::new(),
             fullscreen: String::new(),
             keep_screen_on: false,
+            keyboard_at_start: false,
             zink_gpu: None,
             keyboard_button: String::new(),
             browser: is_browser(&de),
@@ -538,7 +549,7 @@ fn normalize_desktop_id(value: &str) -> String {
 /// JSON-encode the scan result for the JNI boundary. Each element is an
 /// object: `{id, name, comment, exec, terminal, icon, iconFile, iconPath,
 /// path, shadows, source, overridden, packaged, hidden, env, graphics,
-/// pointer, fullscreen, keepScreenOn, zinkGpu, keyboardButton, browser, categories, mimeTypes}` (merged; see [merge_store]).
+/// pointer, fullscreen, keepScreenOn, keyboardAtStart, zinkGpu, keyboardButton, browser, categories, mimeTypes}` (merged; see [merge_store]).
 /// Always returns a valid JSON array (empty `[]` if the rootfs has no apps).
 ///
 /// This is where icons get resolved for the launcher list — Kotlin calls
@@ -573,6 +584,7 @@ pub fn scan_json(rootfs: &Path) -> String {
                 "pointer": e.pointer,
                 "fullscreen": e.fullscreen,
                 "keepScreenOn": e.keep_screen_on,
+                "keyboardAtStart": e.keyboard_at_start,
                 "zinkGpu": e.zink_gpu,
                 "keyboardButton": e.keyboard_button,
                 "browser": e.browser,

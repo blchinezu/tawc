@@ -29,6 +29,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [terminal.md](terminal.md) - in-app per-distro terminal (vendored termux terminal modules, tawcroot pty spawn path).
 - [remote-access.md](remote-access.md) - ssh into a distro from anywhere via the sshyeet.com relay: Rust client (`remote/`), trust model, protocol, tests.
 - [zerotier.md](zerotier.md) - TAWC's own ZeroTier node and per-distro networks through a TAWC-only VPN: core build, bridge, start gate.
+- [distro-lock.md](distro-lock.md) - locking a distro behind the fingerprint or screen lock: what asks, when it locks again, the prompt.
 - [multi-activity.md](multi-activity.md) - one-Android-task-per-window design and implementation notes.
 - [task-icons-window-index.md](task-icons-window-index.md) - task recents icons/labels and Kotlin open-window metadata mirror.
 

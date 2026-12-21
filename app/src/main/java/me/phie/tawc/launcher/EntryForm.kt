@@ -30,6 +30,7 @@ internal data class EntryForm(
     /** Null: a normal window. */
     val fullscreen: StartFullscreen? = null,
     val keepScreenOn: Boolean = false,
+    val keyboardAtStart: Boolean = false,
     /** Null: automatic. */
     val keyboardButton: KeyboardButtonMode? = null,
 ) {
@@ -55,6 +56,7 @@ internal data class EntryForm(
             pointer = pointer?.key,
             fullscreen = fullscreen?.key,
             keepScreenOn = keepScreenOn.takeIf { it },
+            keyboardAtStart = keyboardAtStart.takeIf { it },
             // The old GPU checkbox lives on in [graphics] ([GraphicsChoice.of]).
             zinkGpu = null,
             keyboardButton = keyboardButton?.key,
@@ -76,6 +78,7 @@ internal data class EntryForm(
             pointer = pointer?.key,
             fullscreen = fullscreen?.key,
             keepScreenOn = keepScreenOn.takeIf { it },
+            keyboardAtStart = keyboardAtStart.takeIf { it },
             // The old GPU checkbox lives on in [graphics] ([GraphicsChoice.of]).
             zinkGpu = null,
             keyboardButton = keyboardButton?.key,
@@ -105,6 +108,7 @@ internal data class EntryForm(
             pointer = PointerEmulation.fromKeyOrNull(entry.pointer),
             fullscreen = StartFullscreen.fromKeyOrNull(entry.fullscreen),
             keepScreenOn = entry.keepScreenOn,
+            keyboardAtStart = entry.keyboardAtStart,
             keyboardButton = KeyboardButtonMode.fromKeyOrNull(entry.keyboardButton),
         )
 
@@ -128,6 +132,7 @@ internal data class EntryForm(
             pointer = PointerEmulation.fromKeyOrNull(fields.pointer),
             fullscreen = StartFullscreen.fromKeyOrNull(fields.fullscreen),
             keepScreenOn = fields.keepScreenOn == true,
+            keyboardAtStart = fields.keyboardAtStart == true,
             keyboardButton = KeyboardButtonMode.fromKeyOrNull(fields.keyboardButton),
         )
 

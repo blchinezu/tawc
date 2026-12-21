@@ -32,6 +32,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- SessionService's opt-in "Keep awake" (CPU + Wi-Fi locks). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The distro lock asks for the fingerprint (notes/distro-lock.md). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- All-files access backs the external-storage bind feature
          (notes/external-binds.md): the user binds e.g.
@@ -158,6 +160,17 @@
             android:theme="@style/Theme.Tawc.DialogHost"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:excludeFromRecents="true" />
+
+        <!-- The distro lock's prompt (DistroLock.runWhenUnlocked).
+             taskAffinity="": from a home screen icon it shows over the
+             launcher without bringing TAWC's home forward. -->
+        <activity
+            android:name=".lock.UnlockActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
 
         <service
             android:name=".zerotier.ZtVpnService"

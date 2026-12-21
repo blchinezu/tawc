@@ -59,6 +59,9 @@ data class LauncherEntry(
     val fullscreen: String? = null,
     /** The screen stays on while the app's window is visible. */
     val keepScreenOn: Boolean = false,
+    /** A launch shows the keyboard for a text field the program focuses
+     *  by itself before the first tap ([me.phie.tawc.compositor.KeyboardGate]). */
+    val keyboardAtStart: Boolean = false,
     /** The old "GPU (trial)" checkbox (1.33 to 1.37), read into the
      *  Graphics choice ([GraphicsChoice.of]) and dropped on the next save. */
     val zinkGpu: Boolean? = null,
@@ -239,6 +242,7 @@ data class LauncherEntry(
                                 pointer = o.optString("pointer").ifEmpty { null },
                                 fullscreen = o.optString("fullscreen").ifEmpty { null },
                                 keepScreenOn = o.optBoolean("keepScreenOn", false),
+                                keyboardAtStart = o.optBoolean("keyboardAtStart", false),
                                 zinkGpu = if (o.isNull("zinkGpu")) null else o.optBoolean("zinkGpu"),
                                 keyboardButton = o.optString("keyboardButton").ifEmpty { null },
                                 browser = o.optBoolean("browser", false),

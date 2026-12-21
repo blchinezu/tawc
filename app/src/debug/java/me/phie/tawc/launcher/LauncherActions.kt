@@ -162,6 +162,7 @@ internal object LauncherActions {
                     put("pointer", e.pointer ?: "")
                     put("fullscreen", e.fullscreen ?: "")
                     put("keepScreenOn", e.keepScreenOn)
+                    put("keyboardAtStart", e.keyboardAtStart)
                     put("zinkGpu", e.zinkGpu ?: JSONObject.NULL)
                     put("browser", e.browser)
                     put("hidden", e.hidden)
@@ -198,7 +199,7 @@ internal object LauncherActions {
             val raw = args["value"]
             val value: Any? = when {
                 raw == null -> null
-                field == "terminal" || field == "hidden" || field == "keepScreenOn" || field == "zinkGpu" ->
+                field == "terminal" || field == "hidden" || field == "keepScreenOn" || field == "keyboardAtStart" || field == "zinkGpu" ->
                     raw.toBooleanStrictOrNull()
                     ?: return ctx.fail("set-entry-override: invalid boolean '$raw'")
                 field == "env" -> runCatching { JSONObject(raw) }.getOrNull()

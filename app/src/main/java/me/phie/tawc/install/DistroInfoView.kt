@@ -179,12 +179,16 @@ class DistroInfoView(private val activity: AppCompatActivity) {
         )
         if (installation.state == Installation.State.READY && installation.method == TawcrootMethod.KEY) {
             content.addView(
-                activity.tonalButton(getString(R.string.action_export)) { confirmExport(installation) },
+                activity.tonalButton(getString(R.string.action_export)) {
+                    me.phie.tawc.lock.DistroLock.runWhenUnlocked(activity, installation) { confirmExport(installation) }
+                },
                 verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2),
             )
         }
         content.addView(
-            activity.destructiveButton(getString(R.string.action_delete)) { confirmUninstall(installation) },
+            activity.destructiveButton(getString(R.string.action_delete)) {
+                me.phie.tawc.lock.DistroLock.runWhenUnlocked(activity, installation) { confirmUninstall(installation) }
+            },
             verticalLp(MATCH_PARENT, WRAP_CONTENT),
         )
     }

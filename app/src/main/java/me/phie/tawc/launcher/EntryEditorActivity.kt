@@ -130,6 +130,7 @@ class EntryEditorActivity : AppCompatActivity() {
     /** Null: a normal window. */
     private var fullscreenChoice: StartFullscreen? = null
     private lateinit var keepScreenOn: CheckBox
+    private lateinit var keyboardAtStart: CheckBox
     /** Null: automatic. */
     private var keyboardButtonChoice: KeyboardButtonMode? = null
     /** The Keyboard button label and choices, hidden for terminal entries. */
@@ -268,6 +269,15 @@ class EntryEditorActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, _ -> revalidate() }
         }
         form.addView(keepScreenOn, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        keyboardAtStart = CheckBox(this).apply {
+            text = SpannableStringBuilder()
+                .append(getString(R.string.editor_keyboard_at_start))
+                .append('\n')
+                .inSpans(RelativeSizeSpan(0.85f)) { append(getString(R.string.editor_keyboard_at_start_detail)) }
+            isChecked = initial.keyboardAtStart
+            setOnCheckedChangeListener { _, _ -> revalidate() }
+        }
+        form.addView(keyboardAtStart, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
         keyboardButtonChoice = initial.keyboardButton
         keyboardButtonBlock = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -320,6 +330,7 @@ class EntryEditorActivity : AppCompatActivity() {
         pointer = pointerChoice.takeIf { pointerOverride.isChecked },
         fullscreen = fullscreenChoice,
         keepScreenOn = keepScreenOn.isChecked,
+        keyboardAtStart = keyboardAtStart.isChecked,
         keyboardButton = keyboardButtonChoice,
     )
 
@@ -603,6 +614,7 @@ class EntryEditorActivity : AppCompatActivity() {
         // A terminal tab always keeps the screen on (TerminalPane).
         keepScreenOn.visibility = if (form.terminal) View.GONE else View.VISIBLE
         // A terminal tab has its own keyboard.
+        keyboardAtStart.visibility = if (form.terminal) View.GONE else View.VISIBLE
         keyboardButtonBlock.visibility = if (form.terminal) View.GONE else View.VISIBLE
         val envOk = validateEnv(form)
         saveButton.isEnabled = (form.exec.isNotBlank() || target is Target.Scanned) && envOk

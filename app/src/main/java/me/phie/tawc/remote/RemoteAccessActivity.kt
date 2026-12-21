@@ -258,6 +258,11 @@ class RemoteAccessActivity : AppCompatActivity() {
 
     private fun start() {
         if (starting) return
+        val inst = me.phie.tawc.install.InstallationStore(this).load(installId)
+        if (inst != null && !me.phie.tawc.lock.DistroLock.allows(this, inst)) {
+            me.phie.tawc.lock.DistroLock.runWhenUnlocked(this, inst) { start() }
+            return
+        }
         if (!me.phie.tawc.zerotier.ZeroTier.isReady(installId)) {
             me.phie.tawc.zerotier.ZtGate.runWhenConnected(this, installId) { start() }
             return

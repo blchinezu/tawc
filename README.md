@@ -21,7 +21,8 @@ Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster)
 - **Notifications:** Linux notifications appear as Android notifications; tapping one opens the right window.
 - **Screen sharing:** share a Linux window or the Android screen from Firefox or Chromium.
 - **ZeroTier:** built-in ZeroTier networks, per distro.
-- **Keyboard everywhere:** the on-screen keyboard also works in X11, Qt, Chromium and Electron programs, plus a floating keyboard button for programs that never ask for it.
+- **Distro lock:** a distro can ask for your fingerprint or screen lock before it opens or one of its apps starts.
+- **Keyboard everywhere:** the on-screen keyboard also works in X11, Qt, Chromium and Electron programs, plus a floating keyboard button for programs that never ask for it; per program, it can open at start when the program starts with a text field selected.
 - **Pen and touch:** a stylus works as a mouse (hover, tooltips, side button for right click); finger taps and double taps work reliably in GTK; drag and drop with a mouse or a finger; gamepads and pointer lock.
 - **Graphics:** a per-program choice (libhybris, Vulkan, Zink, CPU); Chromium-based programs run on the GPU through Vulkan; smoother frame pacing; in split screen, the window without focus keeps drawing.
 - **Files and defaults:** image thumbnails, storage folders in Files and file dialogs, a default program per file type, `xdg-open`, and a Linux browser for Android's links.
