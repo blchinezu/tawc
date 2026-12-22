@@ -25,6 +25,8 @@ Repro: `QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="qt.qpa.wayland*=true;qt.scen
 
 Audacity 4 (Debian sid, 4.0.2, Galaxy S23 Ultra, 2026-12-09) forces `QT_QPA_PLATFORM=xcb` unless `AU_QT_QPA_PLATFORM` is set (its `src/app/main.cpp`), so it runs on Xwayland, and segfaults right after libhybris loads, at Qt Quick's OpenGL setup. Debian ships no `qt6-wayland` there either. Workaround that works: its own graphics fallback file, `printf '4.0.2|software|3' > ~/.local/share/Audacity/Audacity4/required_graphicsapi.dat` (version, API, status 3 = checked); a new Audacity version ignores the file and crashes again until it is rewritten.
 
+Easy Effects 8 (Qt Quick, Kirigami) is offered in Install apps since 1.47.0 with a wrapper that sets `QT_QUICK_BACKEND=software` (notes/app-installer.md). Where no GL context can be made it otherwise aborts with "Failed to create RHI" rather than staying blank. Qt still loads EGL with it and logs a failed context, which is harmless; `QT_WAYLAND_DISABLE_HW_INTEGRATION=1` changed nothing (Debian sid, Qt 6.11.2).
+
 ## Cause
 
 Arch's Qt is a desktop-GL build (`openGLModuleType() == LibGL`). For a

@@ -33,7 +33,7 @@ A shared window is drawn a second time, into a hardware buffer, only when someth
 
 `ShareWindowActivity` asks Android for a MediaProjection (its dialog can't be skipped; some devices also offer a single app there: the S23 does, as the default, the Lenovo doesn't), `ShareScreenService` goes into the foreground with Android's answer, and `ScreenCapture` lets Android draw the screen, scaled to the stream's size, into an `ImageReader`. The newest picture goes to the compositor's copy thread and from there the same way as a window's (`nativeShareFrame` blocks until it is copied, so the picture can't be closed under the copy). Nothing is drawn by TAWC.
 
-- **Microphone and camera.** Android silences the microphone and takes the camera away when TAWC leaves the screen, which is exactly what happens when the user shows another app in a call. So the service also has the `microphone` and `camera` types, as far as the Audio and Camera settings and the permissions allow Linux apps to use them. That only works because it starts while the picker is visible. Checked: at the home screen without a share the microphone is `silenced:true` and the camera black; with the screen shared both stay live in another app, and stop with the share.
+- **Microphone and camera.** Android silences the microphone and takes the camera away when TAWC leaves the screen, which is exactly what happens when the user shows another app in a call. So the service also has the `microphone` and `camera` types (since 1.48.0 the session service has them too, whenever something records: notes/session-service.md), as far as the Audio and Camera settings and the permissions allow Linux apps to use them. That only works because it starts while the picker is visible. Checked: at the home screen without a share the microphone is `silenced:true` and the camera black; with the screen shared both stay live in another app, and stop with the share.
 - **Size.** `MediaProjection.Callback.onCapturedContentResize` from Android 14, a `DisplayListener` before that or where it isn't called. A picture of a new size makes the compositor ask for a stream of that size and is sent again until the stream has it.
 - **One at a time.** A second capture makes Android end the first; its app is told. Android can also end one by itself (status bar chip, the lock screen on newer versions); the page sees its track end.
 - **Chromium's second request** would need a second Android dialog, so a capture whose share handed out a restore token waits 3 s for it (`ScreenShare.stop(mayResume)`). Firefox asks for a token too but never uses it, so its captures end 3 s after the share.
@@ -47,7 +47,6 @@ The picker lists the Android screen first, then the open windows, most recently 
 
 - The mouse pointer in a shared window. Android draws it, so it isn't part of the window.
 - Sound.
-- The microphone and camera in the background while a window is shared, or nothing (notes/audio.md, notes/camera.md).
 
 ## Testing
 

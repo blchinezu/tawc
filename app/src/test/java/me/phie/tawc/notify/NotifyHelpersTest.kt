@@ -68,4 +68,16 @@ class NotifyHelpersTest {
         GuestServices.remove(10)
         assertEquals(5, GuestServices.withoutServices(procs).size)
     }
+
+    @Test
+    fun detachedHelpersDontCount() {
+        fun named(pid: Int, name: String, command: String = name) =
+            proc(pid, 1).copy(displayCommand = name, guestCommand = command)
+        val procs = listOf(
+            named(10, "gvfsd"), named(11, "gvfsd-metadata"), named(12, "gvfs-udisks2-volume-monitor"), named(13, "dconf-service"),
+            named(14, "gpg-agent", "gpg-agent --homedir /etc/pacman.d/gnupg --use-standard-socket --daemon"),
+            named(20, "gpg-agent", "gpg-agent --daemon"), named(21, "nautilus"), named(22, "bash"),
+        )
+        assertEquals(listOf(20, 21, 22), GuestServices.withoutServices(procs).map { it.pid })
+    }
 }

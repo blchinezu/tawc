@@ -28,7 +28,9 @@ import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.SecureRandom
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -309,23 +311,36 @@ object Syncthing {
         return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
+    /**
+     * The thread that spawns Syncthing stays with it until it ends:
+     * tawcroot has the kernel SIGKILL it when its parent dies, and for
+     * the kernel that is the thread, not the app. A pooled one (this
+     * runs on Dispatchers.IO) retires once idle and would take it along.
+     */
     private fun start(inst: Installation, method: InstallationMethod, rootfs: File): Run {
-        val proc = try {
-            method.startInside(rootfs.absolutePath, "exec syncthing serve --home=$GUEST_HOME --no-browser --no-upgrade 2>&1")
-        } catch (e: Exception) {
-            throw StartException(app.getString(R.string.syncthing_start_failed), e.message.orEmpty())
-        }
-        runCatching { proc.outputStream.close() }
-        val run = Run(inst.id, label(inst), MethodRunHelper.pidOf(proc), proc)
-        GuestServices.add(run.pid)
-        register(run)
-        Log.i(TAG, "syncthing: started in ${inst.id}")
-        thread(name = "tawc-syncthing-log", isDaemon = true) {
+        val started = CompletableFuture<Run>()
+        thread(name = "tawc-syncthing-run", isDaemon = true) {
+            val proc = try {
+                method.startInside(rootfs.absolutePath, "exec syncthing serve --home=$GUEST_HOME --no-browser --no-upgrade 2>&1")
+            } catch (e: Exception) {
+                started.completeExceptionally(e)
+                return@thread
+            }
+            runCatching { proc.outputStream.close() }
+            val run = Run(inst.id, label(inst), MethodRunHelper.pidOf(proc), proc)
+            GuestServices.add(run.pid)
+            register(run)
+            Log.i(TAG, "syncthing: started in ${inst.id}")
+            started.complete(run)
             runCatching { proc.inputStream.bufferedReader().forEachLine(run::addLog) }
             val code = runCatching { proc.waitFor() }.getOrDefault(-1)
             onExited(run, code)
         }
-        return run
+        return try {
+            started.get()
+        } catch (e: ExecutionException) {
+            throw StartException(app.getString(R.string.syncthing_start_failed), e.cause?.message.orEmpty())
+        }
     }
 
     /** Take over a Syncthing TAWC didn't start (or an earlier TAWC process did). */

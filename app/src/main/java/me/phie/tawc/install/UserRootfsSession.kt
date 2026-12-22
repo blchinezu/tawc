@@ -21,6 +21,8 @@ internal object UserRootfsSession {
         rootfs: String,
         command: String?,
         graphics: GraphicsBackend? = null,
+        /** The program's name for the notification; null: from [command]. */
+        label: String? = null,
     ): Process {
         // ZeroTier start gate backstop: UI paths connect first
         // (ZtGate.runWhenConnected); anything else must not start early.
@@ -29,7 +31,7 @@ internal object UserRootfsSession {
         // and the first connection starts it.
         CompositorService.ensureActivation(context)
         // The hold follows the process, so no caller has to cooperate.
-        val hold = SessionHolds.acquire(Reason.Command(commandLabel(command)))
+        val hold = SessionHolds.acquire(Reason.Command(label ?: commandLabel(command)))
         // After the hold: the audio stack only runs while one exists.
         AudioStack.ensure(method, rootfs)
         // Before the program: it looks for the notification service as it starts.

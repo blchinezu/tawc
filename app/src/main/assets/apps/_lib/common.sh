@@ -87,6 +87,39 @@ tawc_pkg_installed() {
     esac
 }
 
+# What Firefox and Zen need to play H.264 video: the system's libavcodec. Debian's
+# firefox only recommends it (TAWC installs without recommends) and Zen, a
+# tarball, can't name it. The newest version the browser ($1: its libxul.so)
+# and Debian both have, unless one it can use is there. Arch's firefox depends on it.
+tawc_browser_codecs() {
+    local v versions
+    if [ "$TAWC_FAMILY" = arch ]; then
+        tawc_need ffmpeg
+        return
+    fi
+    versions=$(grep -aoE 'libavcodec\.so\.[0-9]+' "$1" | grep -oE '[0-9]+$' | sort -rnu)
+    for v in $versions; do
+        ! compgen -G "/usr/lib/*-linux-gnu/libavcodec.so.$v" >/dev/null || return 0
+    done
+    for v in $versions; do
+        # No "| grep -q": it would fail under the app scripts' pipefail.
+        if [[ $(LC_ALL=C apt-cache policy "libavcodec$v") == *"Candidate: "[0-9]* ]]; then
+            tawc_install "libavcodec$v"
+            return
+        fi
+    done
+    tawc_err "no libavcodec for this browser in the distro: H.264 videos won't play."
+}
+
+# Firefox and Zen load libnotify when they run; without it a page's
+# notifications don't reach Android. TAWC's distros have it since 2026-12-10.
+tawc_browser_notifications() {
+    case $TAWC_FAMILY in
+    debian) tawc_need libnotify4 ;;
+    arch) tawc_need libnotify ;;
+    esac
+}
+
 # Install those of the given packages that are missing (tools a script needs).
 tawc_need() {
     local p missing=()

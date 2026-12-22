@@ -208,7 +208,8 @@ A tap is one finger (or the primary mouse button) down and up within the touch s
 
 The caret rectangle alone can't tell: it is 0 by 0 until the search field was used, and keeps its last place afterwards. But GTK binds text-input version 2 and sends `show_input_panel` when a finger or pen taps one of its text widgets and when a search bar opens. So `onShowKeyboard` carries when the keyboard may come up (`KeyboardRaise` in text_input.rs, the constants in `KeyboardGate`):
 
-- `TAP`, any tap or click: version 1 clients (Firefox, GTK 3), as described above.
+- `TAP`, any tap or click: version 1 clients (Firefox, GTK 3, Qt 6) with a field, as described above.
+  A version 1 client that enabled without describing a field (no text, content type or caret since) counts as not enabled, so the keyboard goes down and stays down. Qt 6 enables on every `enter`, whatever has focus, and sends the rest only for a real text field; before 1.47.5 every tap in Easy Effects raised the keyboard. Leaving a field, Qt stays enabled too and reports a caret of 0 by 0 and empty text: that counts as no field again, only after a caret with a size in the same enable cycle, so a client that starts with an empty rectangle is not affected.
 - `CLICK`, only a mouse click: a version 2 client with a caret. GTK doesn't ask for mouse clicks.
 - `NEVER`: a version 2 client without a caret.
 - `ASKED`, one moment: the client sent `show_input_panel`. Raises it now.

@@ -13,4 +13,5 @@ Suites: mozilla
 Components: main'
 fi
 tawc_install firefox
-. ./prefs.sh
+tawc_browser_codecs /usr/lib/firefox/libxul.so || tawc_note "No H.264 video support yet; TAWC tries again when the browser starts."
+tawc_browser_notifications || tawc_note "No notifications from this browser yet; TAWC tries again when it starts."

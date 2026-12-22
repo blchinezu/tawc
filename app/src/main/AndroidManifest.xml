@@ -14,11 +14,11 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Linux apps' microphone (notes/audio.md); asked for only when the
-         user turns the microphone on in Settings. -->
+    <!-- Linux apps' microphone (notes/audio.md); asked for when a Linux
+         app first records. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Linux apps' webcams (notes/camera.md); asked for only when the
-         user turns the camera on in Settings. No camera is required. -->
+    <!-- Linux apps' webcams (notes/camera.md); asked for when a Linux
+         app first uses one. No camera is required. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
@@ -30,8 +30,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <!-- ShareScreenService: the Android screen in a Linux app's call, with
-         the call's microphone and camera (notes/screen-sharing.md). -->
+    <!-- ShareScreenService: the Android screen in a Linux app's call
+         (notes/screen-sharing.md). Microphone and camera also for
+         SessionService, so a call goes on while another app is in front. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
@@ -124,7 +125,7 @@
         <service
             android:name=".session.SessionService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone|camera">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="linux_session" />

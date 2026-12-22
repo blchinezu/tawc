@@ -12,11 +12,11 @@ Services start on demand from the distro's own service files (`<standard_session
 
 Lifetime:
 - `UserRootfsSession.startInside` (launcher, Run command, shortcuts) calls `SessionBus.ensure` before the program starts and, off the main thread, waits until the server owns its name (up to about 4 s), because Chromium decides at startup whether a notification server exists. Terminal tabs start it asynchronously.
-- The bus and the audio stack are `GuestServices`: their processes don't count as programs. The session service's stray count, ZeroTier's "last distro stopped" check and the bus's own idle check all filter them out.
+- The bus and the audio stack are `GuestServices`: their processes don't count as programs. The session service's stray count, ZeroTier's "last distro stopped" check and the bus's own idle check all filter them out. Helpers the bus starts that detach and never quit (gvfsd, dconf-service and a few more, by name in `GuestServices.isHelper`) don't count either; before 1.46.2 a leftover gvfsd kept the bus, TAWC's notification and ZeroTier up, and counted as a running program for the distro lock. Names, not the bus's session: the bus can also start programs with windows, which do count.
 - Every 60 s (each check walks `/proc`, about 0.1 s of CPU), a bus whose distro has had no other process for two checks in a row (and is at least 20 s old) stops. When no program is left in any distro, the session service stops all buses before it stops itself. Exit and uninstalling also stop it.
 - `tawc-dbus.sh` exits 3 without `dbus-daemon`; the app logs `dbus: no notifications for <distro> until it has dbus-daemon` and retries at most every 30 s.
 
-Packages: new Debian installs get `libnotify4` (`dbus-x11` already brings `dbus-daemon`); Arch-family installs get `dbus` and `libnotify`. Firefox loads libnotify at run time and without it falls back to its own popup window. Chromium and Electron talk D-Bus directly. Existing installs need them by hand: `apt install libnotify4` (Debian), `pacman -S dbus libnotify` (Arch).
+Packages: new Debian installs get `libnotify4` (`dbus-x11` already brings `dbus-daemon`); Arch-family installs get `dbus` and `libnotify`. Firefox loads libnotify at run time and without it falls back to its own popup window. Chromium and Electron talk D-Bus directly. Distros made before 2026-12-10 lack it: the Firefox and Zen install scripts and `upkeep.sh` add it (1.47.4, [app-installer.md](app-installer.md)). Without it a page's `new Notification` just fires `error`.
 
 ## Notification server
 

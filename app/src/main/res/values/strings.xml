@@ -84,14 +84,19 @@
     <string name="settings_audio_detail">Runs PipeWire in the distro while an app or terminal is open. Distros installed before this need: pipewire-pulse wireplumber libpulse0 (Debian) or pipewire-pulse wireplumber (Arch).</string>
     <string name="settings_audio_output">Output: %1$s</string>
     <string name="settings_audio_mic">Microphone for Linux apps</string>
+    <string name="settings_audio_mic_detail">Android asks for permission when a Linux app first records. The microphone is on only while an app records, also when you switch to another Android app.</string>
     <string name="settings_audio_input">Microphone: %1$s</string>
     <string name="settings_audio_device_default">Android default</string>
     <string name="settings_audio_device_absent">Saved device (not connected)</string>
     <string name="settings_audio_mic_denied">Microphone permission denied, Linux apps will record silence</string>
     <string name="settings_camera">Camera</string>
     <string name="settings_camera_enabled">Camera for Linux apps</string>
-    <string name="settings_camera_detail">Linux apps see the front camera as /dev/video0 and the back camera as /dev/video1, turned upright for how the phone is held. Only while a TAWC window is visible; otherwise apps get black frames.</string>
+    <string name="settings_camera_detail">Linux apps see the front camera as /dev/video0 and the back camera as /dev/video1, turned upright for how the phone is held. Android asks for permission when an app first uses one. The camera is on only while an app uses it, also when you switch to another Android app.</string>
     <string name="settings_camera_denied">Camera permission denied</string>
+    <string name="settings_permission_blocked">Android no longer asks about this. You can allow it in Android\'s settings for TAWC, under Permissions.</string>
+    <string name="settings_permission_open">Open Android settings</string>
+    <string name="capture_mic_off">Microphone for Linux apps is off. You can turn it on in TAWC\'s Settings, Audio.</string>
+    <string name="capture_camera_off">Camera for Linux apps is off. You can turn it on in TAWC\'s Settings, Camera.</string>
     <string name="audio_device_phone_speaker">Phone speaker</string>
     <string name="audio_device_phone_mic">Phone microphone</string>
     <string name="audio_device_wired_headset">Wired headset</string>
@@ -580,6 +585,9 @@
     <string name="zt_remove">Remove</string>
     <string name="zt_disconnect_title">Disconnect %1$s?</string>
     <string name="zt_disconnect_message">Distros using it keep running without the network.</string>
+    <string name="zt_shutdown_warning">All their traffic goes through this network, so everything running in these distros closes: %1$s. Save your work first.</string>
+    <!-- In the session notification, after "Running:" -->
+    <string name="upkeep_label">setting up browser video</string>
     <string name="zt_remove_title">Remove %1$s?</string>
     <string name="zt_remove_message">TAWC disconnects and forgets it. Distros stay installed.</string>
     <string name="zt_history_title">History</string>

@@ -75,4 +75,86 @@ class FirefoxDefaultsTest {
         assertFalse(FirefoxDefaults.apply(r))
         assertEquals("", ours(r).readText())
     }
+
+    private fun program(r: File, dir: String) = File(r, "$dir/libxul.so").apply { parentFile!!.mkdirs() }.writeText("")
+
+    @Test
+    fun keepsShadersOnDiskForEveryBrowser() {
+        val r = rootfs()
+        val dirs = listOf("usr/lib/firefox", "usr/lib/firefox-esr", "opt/zen")
+        for (d in dirs) program(r, d)
+        assertTrue(FirefoxDefaults.apply(r))
+        for (d in dirs) {
+            val text = File(r, "$d/${FirefoxDefaults.PROGRAM_FILE}").readText()
+            assertTrue(text.contains("\npref(\"gfx.webrender.program-binary-disk\", true);\n"))
+        }
+        assertFalse(FirefoxDefaults.apply(r))
+    }
+
+    private fun zenFile(r: File, i: Int) = File(r, "opt/zen/${FirefoxDefaults.ZEN_FILES[i].first}")
+
+    @Test
+    fun zenGetsItsExtrasAndFirefoxDoesNot() {
+        val r = rootfs()
+        program(r, "opt/zen")
+        program(r, "usr/lib/firefox")
+        assertTrue(FirefoxDefaults.apply(r))
+        assertTrue(zenFile(r, 0).readText().contains("\npref(\"zen.theme.content-element-separation\", 0);\n"))
+        assertTrue(zenFile(r, 1).readText().contains("#zen-appcontent-navbar-wrapper"))
+        // The name it is asked for under, next to libxul.so.
+        assertTrue(zenFile(r, 2).readText().contains("pref(\"general.config.filename\", \"${zenFile(r, 1).name}\");"))
+        assertEquals(File(r, "opt/zen"), zenFile(r, 1).parentFile)
+        assertEquals(setOf("libxul.so", "browser"), File(r, "usr/lib/firefox").list()!!.toSet())
+        assertFalse(FirefoxDefaults.apply(r))
+    }
+
+    /** The CSS sits in a single-quoted string on one line, and the first line must be a comment. */
+    @Test
+    fun zensConfigFileIsWellFormed() {
+        val cfg = FirefoxDefaults.ZEN_FILES[1].second
+        assertTrue(cfg.startsWith("//"))
+        val css = cfg.lines().single { "const css = " in it }
+        assertEquals(2, css.count { it == '\'' })
+        assertTrue(css.endsWith("';"))
+        assertEquals(cfg.count { it == '{' }, cfg.count { it == '}' })
+    }
+
+    @Test
+    fun zensExtrasAreKeptUpToDate() {
+        val r = rootfs()
+        program(r, "opt/zen")
+        FirefoxDefaults.apply(r)
+        zenFile(r, 1).delete()
+        zenFile(r, 0).writeText("older")
+        assertTrue(FirefoxDefaults.apply(r))
+        FirefoxDefaults.ZEN_FILES.forEachIndexed { i, (_, content) -> assertEquals(content, zenFile(r, i).readText()) }
+    }
+
+    /** Zen doesn't start when the config file it is told about is missing. */
+    @Test
+    fun zenIsNotToldAboutAConfigFileThatIsNotThere() {
+        val r = rootfs()
+        program(r, "opt/zen")
+        zenFile(r, 1).mkdirs()
+        FirefoxDefaults.apply(r)
+        assertFalse(zenFile(r, 2).exists())
+    }
+
+    @Test
+    fun programDirsWithoutABrowserStayAsTheyAre() {
+        val r = rootfs()
+        File(r, "opt/zen").mkdirs()
+        assertFalse(FirefoxDefaults.apply(r))
+        assertEquals(0, File(r, "opt/zen").list()!!.size)
+    }
+
+    @Test
+    fun aLinkInTheProgramDirIsNotFollowed() {
+        val r = rootfs()
+        program(r, "opt/zen")
+        val outside = tmp.newFolder()
+        java.nio.file.Files.createSymbolicLink(File(r, "opt/zen/browser").toPath(), outside.toPath())
+        assertFalse(FirefoxDefaults.apply(r))
+        assertEquals(0, outside.list()!!.size)
+    }
 }

@@ -221,7 +221,7 @@ object Settings {
             }
 
         override var micEnabled: Boolean
-            get() = prefs.getBoolean(KEY_MIC_ENABLED, false)
+            get() = prefs.getBoolean(KEY_MIC_ENABLED, true)
             set(value) {
                 prefs.edit { putBoolean(KEY_MIC_ENABLED, value) }
             }
@@ -233,7 +233,7 @@ object Settings {
             }
 
         override var cameraEnabled: Boolean
-            get() = prefs.getBoolean(KEY_CAMERA_ENABLED, false)
+            get() = prefs.getBoolean(KEY_CAMERA_ENABLED, true)
             set(value) {
                 prefs.edit { putBoolean(KEY_CAMERA_ENABLED, value) }
             }
@@ -453,7 +453,11 @@ object Settings {
         get() = requireStore().audioOutputDevice
         set(value) { requireStore().audioOutputDevice = value }
 
-    /** Let Linux apps record from the microphone (also needs RECORD_AUDIO). */
+    /**
+     * Let Linux apps record from the microphone. On until the user says no;
+     * Android's permission is asked for when an app first records
+     * ([me.phie.tawc.session.Capture]).
+     */
     var micEnabled: Boolean
         get() = requireStore().micEnabled
         set(value) { requireStore().micEnabled = value }
@@ -463,7 +467,7 @@ object Settings {
         get() = requireStore().audioInputDevice
         set(value) { requireStore().audioInputDevice = value }
 
-    /** Serve cameras to Linux apps as /dev/video* (notes/camera.md). */
+    /** Serve cameras to Linux apps as /dev/video* (notes/camera.md). As [micEnabled]. */
     var cameraEnabled: Boolean
         get() = requireStore().cameraEnabled
         set(value) { requireStore().cameraEnabled = value }

@@ -1,6 +1,6 @@
 # Disk Usage Analyzer: count the Android binds
 
-Status: plan only (2026-12-22), nothing implemented. Checked against Baobab 50.0 (Debian sid 50.0-2, Arch 50.0-1).
+Status: on hold (2026-12-22), nothing implemented. The user scans with "Scan Folder..." and "Recursively analyze mount points" instead, which works and is fast enough. Checked against Baobab 50.0 (Debian sid 50.0-2, Arch 50.0-1).
 
 ## Why the binds are missing
 

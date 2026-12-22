@@ -39,7 +39,7 @@ The server sends at most one frame per credit, so only the queued buffers' worth
 
 ## App side
 
-`CameraServer` runs while Settings, Camera, "Camera for Linux apps" is on (default off; ticking it asks for `CAMERA`, a denial unticks it), started from `TawcApplication` and the Settings switch; it needs no guest. It accepts only peers with the app's uid. Devices, in order: the first front camera, the first back camera, then external (USB) cameras; debug builds append the test pattern (`TestPatternSource`). Without the permission there are no devices. The list is cached for 2 s because Linux apps reopen every node several times per enumeration.
+`CameraServer` runs while Settings, Camera, "Camera for Linux apps" is on (default on since 1.48.0; `CAMERA` is asked for when an app first streams, or by ticking it), started from `TawcApplication` and the Settings switch; it needs no guest. It accepts only peers with the app's uid. Devices, in order: the first front camera, the first back camera, then external (USB) cameras; debug builds append the test pattern (`TestPatternSource`). They are listed without the permission too, or no app would ever get to ask; until it is given a stream is black. The list is cached for 2 s because Linux apps reopen every node several times per enumeration.
 
 Each connection has a reader thread; frames are sent from the source's thread through the `Stream` interface (`CameraSource.kt`), one per credit and no faster than the requested rate.
 
@@ -47,11 +47,10 @@ Each connection has a reader thread; frames are sent from the source's thread th
 
 `YuvGather` does rotation, crop or fit, and nearest-neighbour scaling as one table-driven gather per plane. The rotation follows how the phone is held (`DeviceOrientation`, an `OrientationEventListener`, so a locked screen rotation doesn't matter; lying flat keeps the last value), with Camera2's JPEG_ORIENTATION rule, front cameras not mirrored (call apps mirror their own self-view). External cameras don't turn with the phone. When the upright picture has the output's orientation it fills the frame with a centre crop; a portrait picture (phone held upright) goes into landscape output whole, with black bars.
 
-Android only gives the camera to a foreground app. When TAWC isn't visible, or another app takes the camera, the device is lost: streams get black frames (from 500 ms without a camera frame, at 10 fps) and the camera is reopened every 2 s until it works. The privacy indicator therefore shows exactly while a Linux app streams and TAWC can see the camera.
+A stream keeps the camera while TAWC is in the background (notes/session-service.md "Microphone and camera"). When another app takes it, or Android refuses it, the device is lost: streams get black frames (from 500 ms without a camera frame, at 10 fps) and the camera is reopened every 2 s until it works. The privacy indicator therefore shows exactly while a Linux app streams and TAWC has the camera.
 
 ## Next
 
-- Keep the camera (and the microphone) working with TAWC in the background, as they already do while the Android screen is shared (notes/screen-sharing.md): the session service would need the `camera` and `microphone` foreground types, started from the foreground with the permissions granted.
 - A stream that starts larger than the one the camera opened for gets upscaled until the camera reopens; reconfiguring on the fly would fix it.
 - Portrait framing choices (crop instead of bars) could become a setting.
 

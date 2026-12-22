@@ -33,8 +33,9 @@ import kotlin.concurrent.withLock
  * and design: notes/camera.md.
  *
  * Device N is the Nth of: the first front camera, the first back
- * camera, external cameras; debug builds add a test pattern. Without
- * the CAMERA permission there are none. Runs while
+ * camera, external cameras; debug builds add a test pattern. They are
+ * listed without the CAMERA permission too, which is asked for when an
+ * app first streams ([PhoneCamera]). Runs while
  * [Settings.cameraEnabled] is on, independent of any guest: tawcroot
  * connects on each `open()`.
  */
@@ -165,24 +166,22 @@ object CameraServer {
         val now = SystemClock.elapsedRealtime()
         if (listedAt != 0L && now - listedAt < LIST_TTL_MS) return listed
         val list = ArrayList<CameraSource>()
-        if (permitted(context)) {
-            try {
-                val m = context.getSystemService(CameraManager::class.java)
-                val ids = m.cameraIdList.toList()
-                val facing = ids.associateWith {
-                    runCatching { m.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) }.getOrNull()
-                }
-                val order = listOfNotNull(
-                    ids.firstOrNull { facing[it] == CameraCharacteristics.LENS_FACING_FRONT },
-                    ids.firstOrNull { facing[it] == CameraCharacteristics.LENS_FACING_BACK },
-                ) + ids.filter { facing[it] == CameraCharacteristics.LENS_FACING_EXTERNAL }
-                for (id in order) {
-                    val cam = phoneCameras[id] ?: PhoneCamera.create(context, m, id)?.also { phoneCameras[id] = it }
-                    if (cam != null) list += cam
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "camera: listing cameras failed", e)
+        try {
+            val m = context.getSystemService(CameraManager::class.java)
+            val ids = m.cameraIdList.toList()
+            val facing = ids.associateWith {
+                runCatching { m.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) }.getOrNull()
             }
+            val order = listOfNotNull(
+                ids.firstOrNull { facing[it] == CameraCharacteristics.LENS_FACING_FRONT },
+                ids.firstOrNull { facing[it] == CameraCharacteristics.LENS_FACING_BACK },
+            ) + ids.filter { facing[it] == CameraCharacteristics.LENS_FACING_EXTERNAL }
+            for (id in order) {
+                val cam = phoneCameras[id] ?: PhoneCamera.create(context, m, id)?.also { phoneCameras[id] = it }
+                if (cam != null) list += cam
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "camera: listing cameras failed", e)
         }
         if (BuildConfig.DEBUG) list += testPattern
         listed = list

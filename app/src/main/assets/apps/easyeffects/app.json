@@ -1,0 +1,8 @@
+{
+  "name": "Easy Effects",
+  "description": "Noise reduction and effects for your microphone",
+  "category": "media",
+  "skip": ["ubuntu"],
+  "installed": {"debian": ["/usr/local/bin/easyeffects"], "arch": ["/usr/local/bin/easyeffects"]},
+  "size": {"debian": 590, "arch": 1160}
+}

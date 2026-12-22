@@ -433,10 +433,15 @@ class ZeroTierActivity : AppCompatActivity() {
         }
     }
 
+    /** Route-all distros don't outlive their network: say what closes. Null when nothing does. */
+    private fun shutDownWarning(n: ZtNetwork): String? =
+        ZeroTier.shutDownLabels(n.id).takeIf { it.isNotEmpty() }
+            ?.let { getString(R.string.zt_shutdown_warning, it.joinToString(", ")) }
+
     private fun confirmDisconnect(n: ZtNetwork) {
         MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.zt_disconnect_title, n.label))
-            .setMessage(R.string.zt_disconnect_message)
+            .setMessage(shutDownWarning(n) ?: getString(R.string.zt_disconnect_message))
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.zt_disconnect) { _, _ -> ZeroTier.disconnect(n.id, getString(R.string.zt_why_manual)) }
             .show()
@@ -445,7 +450,7 @@ class ZeroTierActivity : AppCompatActivity() {
     private fun confirmRemove(n: ZtNetwork) {
         MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.zt_remove_title, n.label))
-            .setMessage(R.string.zt_remove_message)
+            .setMessage(listOfNotNull(getString(R.string.zt_remove_message), shutDownWarning(n)).joinToString("\n\n"))
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.zt_remove) { _, _ -> ZeroTier.removeNetwork(n.id) }
             .show()

@@ -16,8 +16,8 @@ Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster)
 
 ## What this fork adds
 
-- **App catalog:** one-tap install and uninstall of Firefox, Chromium, Zen Browser, LibreOffice, Files, VLC, Audacity, KeePassXC, Remmina, Sublime Text and more, set up to work out of the box.
-- **Sound and camera:** Linux programs play and record sound through Android, and the phone's cameras show up as webcams.
+- **App catalog:** one-tap install and uninstall of Firefox, Chromium, Zen Browser, LibreOffice, Files, VLC, Audacity, Easy Effects, KeePassXC, Remmina, Sublime Text and more, set up to work out of the box.
+- **Sound and camera:** Linux programs play and record sound through Android, and the phone's cameras show up as webcams. Android asks for the microphone and camera when a program first uses them, and a call keeps both while you use another app. Easy Effects can clean up the microphone (noise reduction, compressor, equalizer).
 - **Notifications:** Linux notifications appear as Android notifications; tapping one opens the right window.
 - **Screen sharing:** share a Linux window or the Android screen from Firefox or Chromium.
 - **ZeroTier:** built-in ZeroTier networks, per distro. Each network can stay off on Wi-Fi networks you name (checked while TAWC is open; needs the location permission).

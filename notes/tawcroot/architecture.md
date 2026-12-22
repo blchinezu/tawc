@@ -39,7 +39,7 @@ A `tawcroot` invocation is one Linux process:
 
 1. **Parse argv** — `tawcroot [-s] -r ROOTFS [-b SRC:DST[:ro]]... -- CMD
    [ARGS...]` (`main.c`; `-s` calls `setsid()` first). The top-level
-   entry also arms `PDEATHSIG` against its launcher and resets SIGHUP to
+   entry also arms `PDEATHSIG` against its launcher (for the kernel, the *thread* that spawned it: it must outlive the program) and resets SIGHUP to
    default: Android apps inherit it ignored from zygote, which would
    make every guest immune to hangups. `--exec-child` keeps whatever the
    guest set (`nohup`).

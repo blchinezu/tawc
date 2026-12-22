@@ -204,6 +204,7 @@ object EntryLauncher {
                 val proc = UserRootfsSession.startInside(
                     appContext, method, rootfs, guiCommand(entry.exec, token, entry.env, link, gpu),
                     backendFor(gpu, entry),
+                    label = entry.name.ifEmpty { null },
                 )
                 MethodRunHelper.collectProcess(proc, onLine = null, keepOutput = false)
             } catch (e: Exception) {
@@ -304,6 +305,7 @@ object EntryLauncher {
                 UserRootfsSession.startInside(
                     appContext, method, rootfs, guiCommand(entry.exec, token, entry.env, link, gpu),
                     backendFor(gpu, entry),
+                    label = entry.name.ifEmpty { null },
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "launch ${entry.id}: $e")
@@ -324,6 +326,8 @@ object EntryLauncher {
             // the session id is the pid.
             val sid = MethodRunHelper.pidOf(proc)
             if (token != null && sid > 0) NativeBridge.nativeUpdateLaunch(launch.id, sid, false)
+            runCatching { me.phie.tawc.apps.AppUpkeep.afterLaunch(appContext, installId, method, rootfs, proc) }
+                .onFailure { Log.w(TAG, "upkeep: $it") }
             val code = runCatching {
                 MethodRunHelper.collectProcess(proc, launch::appendLog, keepOutput = false).exitCode
             }.getOrElse { -1 }
@@ -538,8 +542,10 @@ object EntryLauncher {
             // Past the lock and ZeroTier gates: start it and open its page.
             LauncherEntry.Builtin.SYNCTHING -> {
                 appContext.startActivity(
+                    // MULTIPLE_TASK: from the notification, the activity that
+                    // asked is still on top and would swallow this start.
                     me.phie.tawc.syncthing.SyncthingActivity.gatedIntent(appContext, inst.id)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
                 )
                 return
             }

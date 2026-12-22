@@ -33,7 +33,7 @@ foreground service (notes/terminal.md "Session model"). Command holds follow the
 
 ## Service
 
-`SessionService`: FGS type `specialUse` (subtype `linux_session`),
+`SessionService`: FGS type `specialUse` (subtype `linux_session`; see "Microphone and camera" for two more),
 `START_NOT_STICKY` (after a process kill every guest is dead, and a
 sticky restart would call `startForeground` from the background).
 `onCreate` is trivial on purpose: `startForegroundService` allows ~5 s to
@@ -68,6 +68,8 @@ home screen's recents card hangs up its shells (`onTaskRemoved`,
 [terminal.md](terminal.md) "Swipe = closing the windows"); what they
 leave behind shows as background processes.
 
+Android 14+ lets the user swipe ongoing notifications away and offers apps no way to refuse. The notification's delete intent (`ACTION_REPOST`) starts the service again, whose `onStartCommand` posts it back at once, so it stays while anything runs (1.46.3). Not every device allows the swipe: the Lenovo tablet has `persist.sysui.notification.ongoing_dismissal=false`, so the repost can only be tested elsewhere (the S23).
+
 **Exit** (`SessionExit.killEverything`) kills everything: finishes every
 terminal session (tabs close through the normal
 `onSessionFinished` path), stops the compositor, and
@@ -79,6 +81,17 @@ each follows its own process down. The kill pass rescans (8 × 250 ms) for
 processes forked while dying, but stops once anything new acquires a hold
 (`SessionHolds.acquisitions`), so a program started right after Exit
 survives.
+
+## Microphone and camera
+
+`Capture` follows what Linux apps record: `AudioBridge` and `PhoneCamera` call `begin`/`end` around it. It does two things.
+
+- **Asking.** Android's permission is requested when a Linux app first records, over whatever TAWC screen is in front (`Activity.requestPermissions`, no screen of its own), 0.5 s in, so a blip doesn't ask. A call asks for the microphone, then the camera (`CaptureAsks`, unit-tested: one question at a time, one per recording). The app gets silence or black frames meanwhile and the real thing within about half a second of the answer, without starting over. Android stops asking after the second "Don't allow"; the setting is then turned off with a toast, and ticking it in Settings leads to Android's own page. Closing the question without an answer is no refusal.
+- **Staying on in the background.** While something records, `SessionService` adds the `microphone` and `camera` types to its `specialUse` one by calling `startForeground` again, and drops them 10 s after the recording ends (a call that reopens its microphone keeps it). Android 14+ throws `SecurityException` for a type it won't give; the service then carries on without and tries again when TAWC is on screen.
+
+Android's green dot follows the open microphone or camera, not the types: with nothing recording there is none.
+
+Measured on the Lenovo tablet (Android 14, 1.48.0, 2026-12-23), a 720p loopback call in Zen: Android's settings in front for 25 s 17 to 27 fps, screen off for 25 s 17 to 23 fps, both without a silent second or a lost packet (before: silence, and black frames at 10 fps). "Keep awake" pressed from the notification meanwhile changes nothing. Once the service has had the types, Android 14 gives them again in the background, so a recording that only starts there works too; newer versions weren't tried.
 
 ## Keep awake
 

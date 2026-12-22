@@ -113,10 +113,13 @@ object ZeroTier {
         history = ZtHistory(File(dir, "history.jsonl"))
         _state.value = State(networks = store.load())
         wifiWatch = ZtWifi(app) { now, moved -> onWifi(now, moved) }
-        wifiWatch.watch(_state.value.networks.any { it.offOnWifi.isNotEmpty() })
+        watchWifi()
         // Leftovers from a previous process: no tunnel now.
         writePolicies()
     }
+
+    /** While some network has a Wi-Fi list, or the screen is open (it suggests the current name). */
+    private fun watchWifi() = wifiWatch.watch(uiUsers > 0 || _state.value.networks.any { it.offOnWifi.isNotEmpty() })
 
     private val initialized get() = ::app.isInitialized
 
@@ -167,11 +170,13 @@ object ZeroTier {
 
     fun acquireUi() {
         uiUsers++
+        watchWifi()
         updateNode()
     }
 
     fun releaseUi() {
         uiUsers = (uiUsers - 1).coerceAtLeast(0)
+        watchWifi()
         updateNode()
     }
 
@@ -210,8 +215,9 @@ object ZeroTier {
         val before = _state.value.networks
         val offBefore = _state.value.wifiOff
         store.save(networks)
-        _state.update { it.copy(networks = networks) }
-        wifiWatch.watch(networks.any { it.offOnWifi.isNotEmpty() })
+        // Taking the Wi-Fi's name off a list also ends "Connect anyway".
+        _state.update { st -> st.copy(networks = networks).let { n -> n.copy(overrides = n.overrides.filterTo(HashSet()) { it in n.wifiMatched }) } }
+        watchWifi()
         if (_state.value.wifiOff != offBefore) applyWifiOff(offBefore)
         writePolicies()
         // ando blocking follows the settings.
@@ -317,6 +323,14 @@ object ZeroTier {
 
     fun disconnect(id: String, why: String) = disconnectMany(listOf(id), why)
 
+    /** The distros that disconnecting [id] shuts down. */
+    private fun shutDownBy(st: State, id: String): Set<String> =
+        if (id !in st.wanted || id !in st.routeAll || id in st.wifiOff) emptySet()
+        else st.networks.find { it.id == id }?.distros.orEmpty()
+
+    /** Names of the distros that disconnecting (or removing) [id] now shuts down. */
+    fun shutDownLabels(id: String): List<String> = shutDownBy(_state.value, id).map { distroLabel(it) }.sorted()
+
     private fun disconnectMany(ids: Collection<String>, why: String, shutDown: Boolean = true) {
         val st = _state.value
         val gone = ids.filter { it in st.wanted }
@@ -325,11 +339,7 @@ object ZeroTier {
         // Route-all distros of these networks lose their way out (not when
         // off for this Wi-Fi: they go out directly, and once off the Wi-Fi
         // their policy refuses everything until the network connects).
-        val doomed = if (!shutDown) emptySet() else {
-            gone.filter { it in st.routeAll && it !in st.wifiOff }
-                .flatMap { id -> st.networks.find { it.id == id }?.distros.orEmpty() }
-                .toSet()
-        }
+        val doomed = if (!shutDown) emptySet() else gone.flatMap { shutDownBy(st, it) }.toSet()
         _state.update {
             it.copy(
                 wanted = it.wanted - goneSet,

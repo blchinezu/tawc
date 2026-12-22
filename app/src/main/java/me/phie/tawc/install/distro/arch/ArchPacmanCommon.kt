@@ -151,11 +151,12 @@ internal object ArchPacmanCommon {
         // ever build C in the chroot, none of our binaries link any
         // sanitizer, and nothing else in the rootfs imports these.
         // Keep libgcc_s, libstdc++, libatomic, libgomp, libssp — those
-        // are pulled in dynamically by ordinary C/C++ binaries.
+        // are pulled in dynamically by ordinary C/C++ binaries. Keep
+        // libgfortran (4 MB) too: BLAS links it, so everything on BLAS
+        // (Easy Effects, NumPy) fails to start without it.
         "/usr/lib/libgo.so*",
         "/usr/lib/libgphobos.so*",
         "/usr/lib/libgdruntime.so*",
-        "/usr/lib/libgfortran.so*",
         "/usr/lib/libobjc.so*",
         "/usr/lib/libgnat-*.so*",
         "/usr/lib/libgnarl-*.so*",
@@ -228,14 +229,13 @@ internal object ArchPacmanCommon {
         // GIR XML sources — runtime GI consumers read .typelib in
         // /usr/lib/girepository-1.0/ instead.
         "usr/share/gir-1.0/*",
-        // multi-language gcc runtimes (Go/D/Fortran/Ada/ObjC) and
+        // multi-language gcc runtimes (Go/D/Ada/ObjC, not Fortran) and
         // sanitizers (asan/tsan/ubsan/lsan/hwasan). We only ever
         // compile C in the chroot. See POST_EXTRACT_PURGE_GLOBS for
         // the matching post-extract delete.
         "usr/lib/libgo.so*",
         "usr/lib/libgphobos.so*",
         "usr/lib/libgdruntime.so*",
-        "usr/lib/libgfortran.so*",
         "usr/lib/libobjc.so*",
         "usr/lib/libgnat-*.so*",
         "usr/lib/libgnarl-*.so*",

@@ -52,9 +52,13 @@ class SessionService : Service() {
     private var stopped = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    /** Microphone and camera types carried now, and whether they were asked for on screen. */
+    private var captureTypes = 0
+    private var captureOnScreen = false
 
     override fun onCreate() {
         super.onCreate()
+        current = this
         SessionHolds.serviceStarted(this)
         SessionWake.serviceStarted(this)
         ensureChannel()
@@ -126,6 +130,7 @@ class SessionService : Service() {
     }
 
     override fun onDestroy() {
+        if (current === this) current = null
         SessionHolds.serviceStopped(this)
         SessionWake.serviceStopped(this)
         releaseLocks()
@@ -209,7 +214,31 @@ class SessionService : Service() {
         } else {
             0
         }
+        val capture = Capture.foregroundTypes()
+        if (capture != 0) {
+            try {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type or capture)
+                captureTypes = capture
+                captureOnScreen = Capture.onScreen
+                return
+            } catch (e: SecurityException) {
+                // Android 14+ gives them only to an app on screen: again
+                // when TAWC is back there.
+                Log.i(TAG, "session: no microphone or camera in the background: ${e.message}")
+            }
+        }
+        captureTypes = 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
+    }
+
+    /**
+     * Follow [Capture]. Before Android 14 types asked for in the background
+     * are accepted but do nothing, so those are asked for again on screen.
+     */
+    private fun followCapture() {
+        if (stopped) return
+        val want = Capture.foregroundTypes()
+        if (want != captureTypes || (want != 0 && !captureOnScreen && Capture.onScreen)) goForeground()
     }
 
     private fun notifyNow() {
@@ -232,6 +261,9 @@ class SessionService : Service() {
             .setSmallIcon(R.drawable.ic_terminal)
             .setContentIntent(homePendingIntent())
             .setOngoing(true)
+            // Android 14+ lets the user swipe ongoing notifications away:
+            // any start puts it back (goForeground in onStartCommand).
+            .setDeleteIntent(servicePendingIntent(3, ACTION_REPOST))
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .addAction(
@@ -333,10 +365,19 @@ class SessionService : Service() {
         private const val LEGACY_CHANNEL_ID = "tawc_compositor"
         private const val ACTION_EXIT = "me.phie.tawc.session.EXIT"
         private const val ACTION_WAKE = "me.phie.tawc.session.WAKE"
+        private const val ACTION_REPOST = "me.phie.tawc.session.REPOST"
         private const val WAKE_LOCK_TAG = "tawc:session"
         private const val STRAY_POLL_MS = 15_000L
 
         private val loggedStartFailure = AtomicBoolean(false)
+
+        /** Main thread. */
+        private var current: SessionService? = null
+
+        /** [Capture.foregroundTypes] may have changed. Main thread. */
+        fun captureChanged() {
+            current?.followCapture()
+        }
 
         private val rescan = Channel<Unit>(Channel.CONFLATED)
 

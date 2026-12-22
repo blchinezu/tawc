@@ -66,6 +66,7 @@ class TawcApplication : Application() {
         OperationsNotificationCenter.start(this)
         // Before anything can spawn into a rootfs.
         SessionService.install(this)
+        me.phie.tawc.session.Capture.init(this)
         me.phie.tawc.zerotier.ZeroTier.init(this)
         AudioStack.init(this)
         me.phie.tawc.notify.SessionBus.init(this)
@@ -76,6 +77,7 @@ class TawcApplication : Application() {
         // A Syncthing still running when a TAWC screen first opens gets its
         // notification back; none is ever started here (notes/syncthing.md).
         // ZeroTier's Wi-Fi lists read the Wi-Fi's name while a screen is up.
+        // Capture asks for the microphone and camera over the screen in front.
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {
                 me.phie.tawc.syncthing.Syncthing.adoptRunningOnce()
@@ -84,9 +86,11 @@ class TawcApplication : Application() {
             // Android shows the Wi-Fi's name only while TAWC is on screen.
             override fun onActivityResumed(activity: android.app.Activity) {
                 me.phie.tawc.zerotier.ZeroTier.onScreenResumed()
+                me.phie.tawc.session.Capture.onActivityResumed(activity)
             }
             override fun onActivityPaused(activity: android.app.Activity) {
                 me.phie.tawc.zerotier.ZeroTier.onScreenPaused()
+                me.phie.tawc.session.Capture.onActivityPaused(activity)
             }
             override fun onActivityStopped(activity: android.app.Activity) {}
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}

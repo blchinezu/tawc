@@ -3,6 +3,8 @@
 tawc_install gtk3 libxcomposite libxcursor libxdamage libxfixes libxi libxrandr
 tawc_install_tarball "https://github.com/zen-browser/desktop/releases/latest/download/zen.linux-$(tawc_arch).tar.xz" /opt/zen
 ln -sfn /opt/zen/zen /usr/local/bin/zen
+tawc_browser_codecs /opt/zen/libxul.so || tawc_note "No H.264 video support yet; TAWC tries again when the browser starts."
+tawc_browser_notifications || tawc_note "No notifications from this browser yet; TAWC tries again when it starts."
 # Named after Zen's Wayland app id (RemotingName=zen) so windows get its icon.
 tawc_write_file /usr/local/share/applications/zen.desktop <<'DESKTOP'
 [Desktop Entry]

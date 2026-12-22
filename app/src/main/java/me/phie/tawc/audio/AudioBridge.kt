@@ -22,6 +22,7 @@ import android.system.OsConstants
 import android.system.StructPollfd
 import android.util.Log
 import me.phie.tawc.Settings
+import me.phie.tawc.session.Capture
 import java.io.File
 import java.io.FileDescriptor
 import kotlin.concurrent.thread
@@ -40,7 +41,8 @@ import kotlin.concurrent.thread
  * pipe source only reads the FIFO while its node is running, i.e.
  * while something records from it. So the input thread keeps the FIFO
  * full while idle and takes "it drained" as the start, and "it stayed
- * full" as the end, opening the microphone only in between.
+ * full" as the end, opening the microphone only in between. [Capture]
+ * asks for the permission then and keeps the microphone in the background.
  */
 internal object AudioBridge {
     private const val TAG = "tawc"
@@ -345,11 +347,13 @@ internal object AudioBridge {
     private fun capture(context: Context, fd: FileDescriptor, chunk: ByteArray) {
         var rec: AudioRecord? = if (micAllowed(context)) createRecord(context) else null
         Log.i(TAG, "audio in: a Linux app started recording (" +
-            (if (rec != null) "microphone" else "silence: microphone off in TAWC settings or not permitted") + ")")
+            (if (rec != null) "microphone" else "silence: microphone off in TAWC settings or not permitted yet") + ")")
         var fullSince = 0L
         var nextSilence = SystemClock.uptimeMillis()
-        var nextRecordTry = nextSilence + 5000
+        // After a failed try, not while the user reads Android's question.
+        var nextRecordTry = if (micAllowed(context)) nextSilence + 5000 else 0L
         var checks = 0
+        Capture.begin(Capture.Kind.MICROPHONE)
         try {
             while (running) {
                 // Follow the setting (and a permission grant) twice a second.
@@ -393,6 +397,7 @@ internal object AudioBridge {
                 }
             }
         } finally {
+            Capture.end(Capture.Kind.MICROPHONE)
             rec?.let { stopRecord(it) }
             Log.i(TAG, "audio in: recording stopped")
         }

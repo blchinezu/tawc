@@ -19,6 +19,7 @@ import android.util.Log
 import android.util.Range
 import android.util.Size
 import android.view.OrientationEventListener
+import me.phie.tawc.session.Capture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import kotlin.math.abs
@@ -30,9 +31,10 @@ import kotlin.math.abs
  * from those images ([YuvGather]), turned upright for the way the phone
  * is held.
  *
- * Android only lets a foreground app use the camera. When TAWC isn't
- * visible, or another app takes the camera, the device is lost; streams
- * then get black frames, and the camera is reopened every
+ * [Capture] asks for the permission when the first stream starts and
+ * keeps the camera while TAWC is in the background. When another app
+ * takes it, or a stream starts in the background, the device is lost;
+ * streams then get black frames, and the camera is reopened every
  * [RETRY_NS] until it works again.
  */
 internal class PhoneCamera private constructor(
@@ -98,6 +100,7 @@ internal class PhoneCamera private constructor(
                 active = false
                 handler.removeCallbacks(tick)
                 closeCamera()
+                Capture.end(Capture.Kind.CAMERA)
                 DeviceOrientation.release()
                 Log.i(TAG, "camera $id: closed")
             }
@@ -108,6 +111,7 @@ internal class PhoneCamera private constructor(
             failureLogged = false
             lastFrameNs = System.nanoTime()
             DeviceOrientation.acquire(context)
+            Capture.begin(Capture.Kind.CAMERA)
             handler.post(tick)
         }
         open()
@@ -117,7 +121,9 @@ internal class PhoneCamera private constructor(
         if (device != null || opening || streams.isEmpty()) return
         lastTryNs = System.nanoTime()
         if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            fail("no camera permission", null)
+            fail("no camera permission yet", null)
+            // Soon after the user allows it.
+            lastTryNs += ASKED_RETRY_NS - RETRY_NS
             return
         }
         opening = true
@@ -307,6 +313,7 @@ internal class PhoneCamera private constructor(
     companion object {
         private const val TAG = "tawc"
         private const val RETRY_NS = 2_000_000_000L
+        private const val ASKED_RETRY_NS = 300_000_000L
         private const val STALL_NS = 500_000_000L
         private const val TICK_MS = 100L
 

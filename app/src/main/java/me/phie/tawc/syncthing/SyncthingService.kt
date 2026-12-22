@@ -139,6 +139,8 @@ class SyncthingService : Service() {
             .setSmallIcon(R.drawable.ic_syncthing_notification)
             .setContentIntent(openPendingIntent())
             .setOngoing(true)
+            // Android 14+ lets the user swipe it away: any start puts it back.
+            .setDeleteIntent(servicePendingIntent(3, ACTION_REPOST))
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .apply {
@@ -204,6 +206,7 @@ class SyncthingService : Service() {
         private const val CHANNEL_ID = "tawc_syncthing"
         private const val ACTION_STOP = "me.phie.tawc.syncthing.STOP"
         private const val ACTION_WAKE = "me.phie.tawc.syncthing.WAKE"
+        private const val ACTION_REPOST = "me.phie.tawc.syncthing.REPOST"
         private const val WAKE_LOCK_TAG = "tawc:syncthing"
 
         /** Keep awake, while this service lives; never remembered. */

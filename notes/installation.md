@@ -1423,8 +1423,9 @@ cost) and runs in three pieces:
    `/usr/share`, and `/usr/share/gir-1.0` (GIR XML sources — runtime
    GI consumers read `.typelib` from `/usr/lib/girepository-1.0/`).
    File-glob reclaims: the multi-language gcc runtime libraries
-   (`libgo`, `libgphobos`, `libgfortran`, `libgdruntime`, `libobjc`,
-   `libgnat-*`, `libgnarl-*`) and the sanitizer runtimes
+   (`libgo`, `libgphobos`, `libgdruntime`, `libobjc`,
+   `libgnat-*`, `libgnarl-*`; not `libgfortran.so` since 1.47.0:
+   everything on BLAS or LAPACK needs it, Easy Effects among them) and the sanitizer runtimes
    (`libasan`/`libtsan`/`libubsan`/`liblsan`/`libhwasan`) — both `.so`
    and `.a` — plus a handful of large unused static archives
    (`libstdc++.a`, `libsupc++.a`, `libisl.a`, `libgio-2.0.a`,

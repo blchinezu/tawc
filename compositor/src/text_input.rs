@@ -352,11 +352,16 @@ struct InstanceState {
     pending_content_hint: u32,
     pending_content_purpose: u32,
     pending_caret: Option<CaretRect>,
+    pending_described: bool,
 
     // Current (committed) state
     enabled: bool,
     /// The client reported a caret rectangle that is not empty.
     caret: bool,
+    /// The client said something about a text field since it enabled (text,
+    /// content type or caret). Qt enables for every focused window and
+    /// describes only a real field.
+    described: bool,
     /// The last one, kept across enable: GTK repeats the place of a field
     /// that is gone, so only a new place says that a field is there.
     last_caret: Option<CaretRect>,
@@ -481,6 +486,7 @@ impl TextInputState {
                 cursor: cursor.max(0) as usize,
                 anchor: anchor.max(0) as usize,
             });
+            state.pending_described = true;
         }
     }
 
@@ -488,6 +494,7 @@ impl TextInputState {
         if let Some(state) = self.instance_state.get_mut(id) {
             state.pending_content_hint = hint;
             state.pending_content_purpose = purpose;
+            state.pending_described = true;
         }
     }
 
@@ -505,6 +512,7 @@ impl TextInputState {
     pub fn set_pending_caret(&mut self, id: &InstanceId, rect: CaretRect) {
         if let Some(state) = self.instance_state.get_mut(id) {
             state.pending_caret = Some(rect);
+            state.pending_described = true;
         }
     }
 
@@ -548,7 +556,9 @@ impl TextInputState {
             state.pending_content_hint = 0;
             state.pending_content_purpose = 0;
             state.pending_caret = None;
+            state.pending_described = false;
             state.caret = false;
+            state.described = false;
             state.moment = None;
         } else if state.pending_enable {
             state.enabled = true;
@@ -558,9 +568,17 @@ impl TextInputState {
             state.content_hint = 0;
             state.content_purpose = 0;
             state.caret = false;
+            state.described = false;
             just_enabled = true;
         }
+        state.described |= std::mem::take(&mut state.pending_described);
         if let Some(rect) = state.pending_caret.take() {
+            // Qt leaving a text field stays enabled and reports a caret of
+            // no size, and no text.
+            let text = state.pending_surrounding.as_ref().or(state.surrounding.as_ref());
+            if state.caret && rect.2 <= 0 && rect.3 <= 0 && text.is_none_or(|t| t.text.is_empty()) {
+                state.described = false;
+            }
             state.caret = rect.3 > 0;
             if state.caret && state.last_caret.replace(rect) != Some(rect) && !state.asks && version2 {
                 state.moment = Some(KeyboardRaise::Caret);
@@ -703,6 +721,8 @@ impl TextInputState {
             ti.serves(target)
                 && self.instance_state.get(&ti.id()).is_some_and(|inst| {
                     inst.enabled
+                        // Version 1 without a word about a field: Qt with none focused.
+                        && (inst.described || ti.version() >= 2 || matches!(ti, Instance::Ibus { .. }))
                         && inst.content_hint & wayland_content::HINT_ON_SCREEN_INPUT_PROVIDED == 0
                 })
         })
@@ -795,7 +815,9 @@ impl TextInputState {
                 inst.pending_content_hint = 0;
                 inst.pending_content_purpose = 0;
                 inst.pending_caret = None;
+                inst.pending_described = false;
                 inst.caret = false;
+                inst.described = false;
                 inst.moment = None;
             }
             ti.leave(target);

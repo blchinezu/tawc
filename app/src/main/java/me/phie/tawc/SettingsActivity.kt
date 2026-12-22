@@ -2,6 +2,7 @@ package me.phie.tawc
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -33,6 +34,7 @@ import me.phie.tawc.install.buildAndoCommitRow
 import me.phie.tawc.install.buildMirrorRegionRow
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.licenses.LicensesActivity
+import me.phie.tawc.session.Capture
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.graphicsBackendGroup
 import me.phie.tawc.ui.pointerEmulationGroup
@@ -69,23 +71,49 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var micCheckbox: CheckBox
     private lateinit var cameraCheckbox: CheckBox
 
-    /** The microphone toggle asks for RECORD_AUDIO; a denial unticks it. */
+    /** Sent to Android's settings for this toggle's permission; ticked on return if it's there. */
+    private var awaited: Pair<CheckBox, String>? = null
+
+    /** Ticking the microphone asks for RECORD_AUDIO; a denial unticks it. */
     private val requestMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        Settings.micEnabled = granted
-        if (!granted) {
-            micCheckbox.isChecked = false
-            Toast.makeText(this, R.string.settings_audio_mic_denied, Toast.LENGTH_LONG).show()
+        if (granted) {
+            Settings.micEnabled = true
+        } else {
+            denied(micCheckbox, Manifest.permission.RECORD_AUDIO, R.string.settings_audio_mic_denied)
         }
     }
 
-    /** The camera toggle asks for CAMERA; a denial unticks it. */
+    /** Ticking the camera asks for CAMERA; a denial unticks it. */
     private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        Settings.cameraEnabled = granted
-        CameraServer.refresh(this)
-        if (!granted) {
-            cameraCheckbox.isChecked = false
-            Toast.makeText(this, R.string.settings_camera_denied, Toast.LENGTH_LONG).show()
+        if (granted) {
+            Settings.cameraEnabled = true
+            CameraServer.refresh(this)
+        } else {
+            denied(cameraCheckbox, Manifest.permission.CAMERA, R.string.settings_camera_denied)
         }
+    }
+
+    private fun denied(box: CheckBox, permission: String, text: Int) {
+        box.isChecked = false
+        if (shouldShowRequestPermissionRationale(permission)) {
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+            return
+        }
+        // After two refusals Android answers for the user, without asking.
+        MaterialAlertDialogBuilder(this)
+            .setTitle(text)
+            .setMessage(R.string.settings_permission_blocked)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.settings_permission_open) { _, _ ->
+                awaited = box to permission
+                startActivity(
+                    android.content.Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", packageName, null),
+                    ),
+                )
+            }
+            .show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -163,6 +191,10 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        awaited?.let { (box, permission) ->
+            awaited = null
+            if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) box.isChecked = true
+        }
         distroSlot.removeAllViews()
         // A drawer row's ⋮ names its install; otherwise the open one.
         val inst = intent.getStringExtra(EXTRA_ID)
@@ -358,17 +390,27 @@ class SettingsActivity : AppCompatActivity() {
         micCheckbox = CheckBox(this).apply {
             text = getString(R.string.settings_audio_mic)
             textSize = 15f
-            isChecked = Settings.micEnabled && AudioBridge.micPermitted(this@SettingsActivity)
-            setPadding(0, cardPad / 2, 0, cardPad / 2)
+            isChecked = Settings.micEnabled
+            setPadding(0, cardPad / 2, 0, 0)
             setOnCheckedChangeListener { _, checked ->
                 when {
                     !checked -> Settings.micEnabled = false
                     AudioBridge.micPermitted(this@SettingsActivity) -> Settings.micEnabled = true
                     else -> requestMic.launch(Manifest.permission.RECORD_AUDIO)
                 }
+                Capture.refresh()
             }
         }
         column.addView(micCheckbox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        column.addView(
+            TextView(this).apply {
+                text = getString(R.string.settings_audio_mic_detail)
+                textSize = 13f
+                alpha = 0.7f
+                setPadding(0, 0, 0, cardPad / 2)
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+        )
         column.addView(
             devicePicker(R.string.settings_audio_input, { AudioDevices.inputs(this) },
                 { Settings.audioInputDevice }, { Settings.audioInputDevice = it }),
@@ -479,7 +521,7 @@ class SettingsActivity : AppCompatActivity() {
         cameraCheckbox = CheckBox(this).apply {
             text = getString(R.string.settings_camera_enabled)
             textSize = 15f
-            isChecked = Settings.cameraEnabled && CameraServer.permitted(this@SettingsActivity)
+            isChecked = Settings.cameraEnabled
             setPadding(0, cardPad / 2, 0, 0)
             setOnCheckedChangeListener { _, checked ->
                 when {
@@ -493,6 +535,7 @@ class SettingsActivity : AppCompatActivity() {
                     }
                     else -> requestCamera.launch(Manifest.permission.CAMERA)
                 }
+                Capture.refresh()
             }
         }
         column.addView(cameraCheckbox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
