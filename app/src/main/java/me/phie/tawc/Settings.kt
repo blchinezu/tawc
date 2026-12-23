@@ -96,6 +96,7 @@ object Settings {
         var appearance: Appearance
         var appPickerPending: Set<String>
         val sessionBus: Boolean
+        val batterySaving: Boolean
     }
 
     private class SharedPreferencesStore(private val prefs: SharedPreferences) : Store {
@@ -263,6 +264,7 @@ object Settings {
             }
 
         override val sessionBus: Boolean get() = true
+        override val batterySaving: Boolean get() = true
     }
 
     private class TestStore : Store {
@@ -303,6 +305,8 @@ object Settings {
             set(@Suppress("UNUSED_PARAMETER") value) {}
         // Off in tests: an extra guest process process-count tests would trip over.
         override val sessionBus: Boolean get() = false
+        // Tests look at programs behind other windows.
+        override val batterySaving: Boolean get() = false
     }
 
     @Volatile private var store: Store? = null
@@ -498,6 +502,11 @@ object Settings {
      */
     val sessionBus: Boolean
         get() = store?.sessionBus == true
+
+    /** Whether hidden Linux apps are throttled, paused and closed as their
+     *  distro says ([me.phie.tawc.battery.AppPower]). Not in test mode. */
+    val batterySaving: Boolean
+        get() = store?.batterySaving == true
 
     /** Light / dark choice: follow Android, or force one. */
     enum class Appearance(val key: String) {

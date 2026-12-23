@@ -528,6 +528,7 @@ pub fn tick(data: &mut TawcState, time_ns: i64) {
 fn tick_share(data: &mut TawcState, share: &mut Share, host: &ActivityId, time_ns: i64) -> Result<(), String> {
     let Some(output) = data.hosts.get(host) else { return Ok(()) };
     let physical = (output.physical_size.w, output.physical_size.h);
+    let scale = output.scale.fractional();
 
     let want = stream_size(physical);
     share.settling = match share.settling {
@@ -551,7 +552,7 @@ fn tick_share(data: &mut TawcState, share: &mut Share, host: &ActivityId, time_n
         return Ok(());
     };
     let started = monotonic_ns();
-    let (size, source) = (to.size, (physical, data.output_scale.fractional()));
+    let (size, source) = (to.size, (physical, scale));
     if share.capture.as_ref().is_none_or(|capture| capture.size != size || capture.source != source) {
         let render = data.render.get().ok_or("no renderer")?;
         share.capture = Some(Capture::new(render, size, source)?);

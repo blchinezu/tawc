@@ -218,6 +218,9 @@ object NativeBridge {
         pointerEmulation: Int,
         /** Start the window fullscreen ([me.phie.tawc.launcher.StartFullscreen.APP]). */
         fullscreen: Boolean,
+        /** [me.phie.tawc.battery.WindowScale]. */
+        guiScale: Float,
+        resolution: Float,
     ): String?
 
     /** The launched program's session id (0: unknown), or that it exited. */
@@ -263,10 +266,20 @@ object NativeBridge {
     /** Register an Activity's `SurfaceView.Surface` with the compositor.
      *  The compositor takes ownership of an `ANativeWindow` derived from
      *  the Surface and creates an `EGLSurface` bound to it. */
-    external fun nativeRegisterActivitySurface(activityId: String, surface: Surface, width: Int, height: Int)
+    external fun nativeRegisterActivitySurface(
+        activityId: String,
+        surface: Surface,
+        width: Int,
+        height: Int,
+        /** The window's own scale, 0 for the app-wide one. */
+        guiScale: Float,
+        /** Surface pixels per screen pixel. */
+        resolution: Float,
+    )
 
-    /** Notify the compositor that an Activity's Surface dimensions changed. */
-    external fun nativeOnActivitySurfaceChanged(activityId: String, width: Int, height: Int)
+    /** Notify the compositor that an Activity's Surface dimensions or scale
+     *  changed; see [nativeRegisterActivitySurface]. */
+    external fun nativeOnActivitySurfaceChanged(activityId: String, width: Int, height: Int, guiScale: Float, resolution: Float)
 
     /** Notify the compositor that an Activity's Surface was destroyed.
      *  The host record is retained — the Activity may rebind on resume. */
@@ -479,6 +492,22 @@ object NativeBridge {
     external fun nativeZtSockets(): IntArray
     external fun nativeZtStatus(): String
 
+    // --- Pausing and slowing down Linux apps (me.phie.tawc.battery.AppPower) ---
+    // An app is given by its windows' processes and its sessions.
+
+    /** One app per line, `roots;sids;tty`, for windows' processes. */
+    external fun nativeAppGroups(windows: IntArray, services: IntArray): String?
+    external fun nativeAppSignal(roots: IntArray, sids: IntArray, what: Int): Int
+    external fun nativeAppThrottle(roots: IntArray, sids: IntArray, on: Boolean): Int
+    /** A download or package lock the app has open, or null. */
+    external fun nativeAppBusyFile(roots: IntArray, sids: IntArray): String?
+    external fun nativeAppDescribe(roots: IntArray, sids: IntArray): String?
+    external fun nativeResumeLeftovers(): Int
+    external fun nativeX11ClipboardOwner(): Int
+    external fun nativeCloseWindows(activityId: String)
+    /** Frames a window may draw per 1000 seconds, 0 for no limit. */
+    external fun nativeSetMaxFrameRate(activityId: String, mhz: Int)
+
     // --- Reverse JNI: Compositor → Android (called from compositor thread) ---
 
     /** Called from native when a Wayland client enables text input, when
@@ -619,6 +648,16 @@ object NativeBridge {
             }
             activity.finishFromCompositor()
         }
+    }
+
+    private val halfFrameRate = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun halfFrameRate(activityId: String): Boolean = activityId in halfFrameRate
+
+    /** [activityId]'s app is throttled on screen. Any thread. */
+    fun setHalfFrameRate(activityId: String, on: Boolean) {
+        val changed = if (on) halfFrameRate.add(activityId) else halfFrameRate.remove(activityId)
+        if (changed) mainHandler.post { serviceRef?.get()?.getActivity(activityId)?.frameRateChanged() }
     }
 
     fun fullscreenForActivity(activityId: String): Boolean =
@@ -765,6 +804,8 @@ object NativeBridge {
         desktopName: String,
         iconPath: String,
         installId: String,
+        pid: Int,
+        x11: Boolean,
     ) {
         mainHandler.post {
             serviceRef?.get()?.updateWindowMetadata(
@@ -775,9 +816,15 @@ object NativeBridge {
                 desktopName = desktopName,
                 iconPath = iconPath,
                 installId = installId,
+                pid = pid,
+                x11 = x11,
             )
         }
     }
+
+    /** Called from native: another program pastes from paused process [pid]. */
+    @JvmStatic
+    fun onPausedAppNeeded(pid: Int) = me.phie.tawc.battery.AppPower.wake(pid)
 
     /** Called from the native socket holder: a client is waiting to connect
      *  and no compositor is running. */

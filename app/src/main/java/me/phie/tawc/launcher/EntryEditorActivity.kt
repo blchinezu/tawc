@@ -43,6 +43,7 @@ import me.phie.tawc.PointerEmulation
 import me.phie.tawc.R
 import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.Settings
+import me.phie.tawc.battery.BatteryActivity
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
@@ -135,6 +136,8 @@ class EntryEditorActivity : AppCompatActivity() {
     private var keyboardButtonChoice: KeyboardButtonMode? = null
     /** The Keyboard button label and choices, hidden for terminal entries. */
     private lateinit var keyboardButtonBlock: View
+    /** Hidden for terminal entries too: those are never paused. */
+    private var batteryButton: View? = null
     /** The program is Chromium-family ([ChromiumVulkan.isChromiumFamily]),
      *  for Graphics' Default and the old GPU checkbox. */
     private var chromium = false
@@ -288,6 +291,16 @@ class EntryEditorActivity : AppCompatActivity() {
             )
         }
         form.addView(keyboardButtonBlock, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+
+        // Its own screen, which saves by itself; a new entry has no id yet.
+        val savedId = when (t) {
+            is Target.Scanned -> t.entry.id
+            is Target.Shortcut -> t.id
+        }
+        batteryButton = tonalButton(getString(R.string.battery_title)) {
+            startActivity(BatteryActivity.intent(this, installId, savedId, nameField.text.toString().ifBlank { initial.name }))
+        }.takeIf { savedId != null }
+        batteryButton?.let { form.addView(it, verticalLp(WRAP_CONTENT, WRAP_CONTENT, bottomMargin = pad / 2)) }
 
         saveButton = primaryButton(getString(R.string.editor_save)) { save() }
         form.addView(saveButton, verticalLp(MATCH_PARENT, WRAP_CONTENT))
@@ -616,6 +629,7 @@ class EntryEditorActivity : AppCompatActivity() {
         // A terminal tab has its own keyboard.
         keyboardAtStart.visibility = if (form.terminal) View.GONE else View.VISIBLE
         keyboardButtonBlock.visibility = if (form.terminal) View.GONE else View.VISIBLE
+        batteryButton?.visibility = keyboardButtonBlock.visibility
         val envOk = validateEnv(form)
         saveButton.isEnabled = (form.exec.isNotBlank() || target is Target.Scanned) && envOk
         discardGuard.isEnabled = isDirty()

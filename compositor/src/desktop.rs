@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use smithay::desktop::{Space, Window};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::reexports::wayland_server::Resource;
+use smithay::reexports::wayland_server::{Client, Resource};
 use smithay::utils::{Logical, Point};
 use smithay::wayland::seat::WaylandFocus;
 use smithay::xwayland::X11Surface;
@@ -296,6 +296,14 @@ impl DesktopRegistry {
             });
             found.then(|| host.clone())
         })
+    }
+
+    /// The host of one of `client`'s windows.
+    pub fn host_for_client(&self, client: &Client) -> Option<&ActivityId> {
+        self.windows
+            .keys()
+            .find(|root| root.client().as_ref() == Some(client))
+            .and_then(|root| self.surface_to_host.get(root))
     }
 
     pub fn sync_hosts(&mut self, hosts: &HashMap<ActivityId, OutputHost>, output: &Output) {

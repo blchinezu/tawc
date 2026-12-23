@@ -1002,7 +1002,17 @@ pub fn run(
             ChannelEvent::Msg(e) => e,
             ChannelEvent::Closed => return,
         };
-        let scale = data.output_scale;
+        // A finger stays with the window it went down on.
+        let scale = match &evt {
+            TouchEvent::Down { id, activity_id, .. } => {
+                let scale = data.screen_scale(activity_id);
+                data.touch_scales.insert(*id, scale);
+                Some(scale)
+            }
+            TouchEvent::Motion { id, .. } => data.touch_scales.get(id).copied(),
+            TouchEvent::Up { id, .. } | TouchEvent::Cancel { id, .. } => data.touch_scales.remove(id),
+        }
+        .unwrap_or(data.output_scale);
         let to_screen = |x: f32, y: f32| -> Point<f64, Logical> {
             (scale.logical_coord(x as f64), scale.logical_coord(y as f64)).into()
         };
@@ -1052,7 +1062,7 @@ pub fn run(
             return;
         }
 
-        let scale = data.output_scale;
+        let scale = data.screen_scale(&activity_id);
 
         match evt {
             PointerEvent::Motion { x, y, time, .. } => {
@@ -1380,6 +1390,7 @@ pub fn run(
                     break;
                 }
             };
+            roomy_socket(&stream);
             let client_state = ClientState::new(data.client_count.clone(), data.client_ids.clone());
             if let Err(e) = data
                 .display_handle
@@ -1525,10 +1536,11 @@ fn frame_tick(data: &mut TawcState, time_ns: i64) {
     // even when nothing renders, so visible clients that committed without
     // new content keep animating.
     let pending = std::mem::take(&mut data.frame_callbacks_pending);
-    crate::late_callback::before_tick(data, time_ns);
     let period_ns = data.output_refresh_period().as_nanos() as i64;
+    let limited = data.limited_hosts(time_ns, period_ns);
+    crate::late_callback::before_tick(data, time_ns);
     let held = data.shares.held_callbacks(time_ns, period_ns);
-    data.frame_callbacks_pending = render::send_frame_callbacks(data, time, &held) && pending;
+    data.frame_callbacks_pending = render::send_frame_callbacks(data, time, &held, &limited) && pending;
     if let Err(e) = data.display_handle.flush_clients() {
         error!("flush_clients error in frame tick: {}", e);
     }
@@ -1735,16 +1747,19 @@ fn handle_surface_event(
     evt: SurfaceEvent,
 ) {
     match evt {
-        SurfaceEvent::Register { activity_id, native_window, width, height } => {
+        SurfaceEvent::Register { activity_id, native_window, width, height, window_scale } => {
             let nw = native_window as *mut c_void;
-            let scale = data.output_scale;
+            let (size, app_wide) = ((width, height), data.output_scale);
             // If this Activity already has a host, replace its native_window
             // (Activity recreated, e.g. after rotation). Otherwise create a
             // fresh host record.
             match data.hosts.get_mut(&activity_id) {
-                Some(host) => host.replace_native_window(nw, width, height, scale),
+                Some(host) => {
+                    host.replace_native_window(nw);
+                    host.update_size(size, window_scale, app_wide);
+                }
                 None => {
-                    let host = OutputHost::new(activity_id.clone(), nw, width, height, scale);
+                    let host = OutputHost::new(activity_id.clone(), nw, size, window_scale, app_wide);
                     data.hosts.insert(activity_id.clone(), host);
                 }
             }
@@ -1770,6 +1785,7 @@ fn handle_surface_event(
                     s.states.unset(wayland_protocols::xdg::shell::server::xdg_toplevel::State::Suspended);
                 });
             }
+            data.send_host_scale(&activity_id);
             reconfigure_all_toplevels(data);
             info!(
                 "Host registered: {} ({}x{}) — bound={}, total hosts={}",
@@ -1779,13 +1795,18 @@ fn handle_surface_event(
             );
             render_changed_host(data, &activity_id);
         }
-        SurfaceEvent::SurfaceChanged { activity_id, width, height } => {
-            let scale = data.output_scale;
-            if let Some(host) = data.hosts.get_mut(&activity_id) {
-                host.update_size(width, height, scale);
-            } else {
+        SurfaceEvent::SurfaceChanged { activity_id, width, height, window_scale } => {
+            let app_wide = data.output_scale;
+            let Some(host) = data.hosts.get_mut(&activity_id) else {
                 info!("SurfaceChanged for unknown host {}", activity_id);
                 return;
+            };
+            let before = host.scale;
+            host.update_size((width, height), window_scale, app_wide);
+            if host.scale != before {
+                // An X11 window keeps the scale it started with, and has its
+                // picture scaled: few X11 apps could follow.
+                data.send_host_scale(&activity_id);
             }
             data.sync_advertised_output_to_host_if_visible(&activity_id);
             data.sync_desktop_hosts();
@@ -1816,6 +1837,7 @@ fn handle_surface_event(
                 info!("Host {} removed (closed {} windows)", activity_id, closed);
             }
             data.host_fullscreen.remove(&activity_id);
+            data.frame_limits.remove(&activity_id);
             data.window_metadata.remove(&activity_id);
             data.launch_first_frame.remove(&activity_id);
             data.set_host_pointer_emulation(&activity_id, None);
@@ -1825,6 +1847,17 @@ fn handle_surface_event(
             }
             data.sync_desktop_hosts();
             data.toplevels_changed = true;
+        }
+        SurfaceEvent::MaxFrameRate { activity_id, mhz } => {
+            if mhz > 0 {
+                let interval_ns = 1_000_000_000_000 / mhz as i64;
+                data.frame_limits.insert(activity_id, crate::compositor::FrameLimit { interval_ns, last_ns: 0 });
+            } else {
+                data.frame_limits.remove(&activity_id);
+            }
+        }
+        SurfaceEvent::CloseWindows { activity_id } => {
+            data.request_close_windows_for_host(&activity_id);
         }
         SurfaceEvent::FocusChanged { activity_id, has_focus } => {
             // The foreground_host pointer and keyboard / text input focus,
@@ -1883,8 +1916,8 @@ fn handle_surface_event(
         SurfaceEvent::HardwareKey { activity_id, evdev_keycode, pressed, repeat_count } => {
             handle_hardware_key(data, &activity_id, evdev_keycode, pressed, repeat_count);
         }
-        SurfaceEvent::ReserveLaunch { launch_id, desktop_id, pointer_emulation, fullscreen, response } => {
-            let _ = response.send(data.reserve_launch(launch_id, desktop_id, pointer_emulation, fullscreen));
+        SurfaceEvent::ReserveLaunch { launch_id, desktop_id, pointer_emulation, fullscreen, window_scale, response } => {
+            let _ = response.send(data.reserve_launch(launch_id, desktop_id, pointer_emulation, fullscreen, window_scale));
         }
         SurfaceEvent::UpdateLaunch { launch_id, sid, exited } => {
             data.update_launch(&launch_id, sid, exited);
@@ -1923,10 +1956,6 @@ fn apply_output_scale(state: &mut TawcState, scale: OutputScale) {
     }
 
     state.output_scale = scale;
-    state.set_xwayland_client_scale(scale.fractional());
-    if let Some(wm) = state.xwm.as_mut() {
-        crate::xwayland::advertise_dpi(wm, scale.fractional());
-    }
     for host in state.hosts.values_mut() {
         host.update_scale(scale);
     }
@@ -1941,13 +1970,9 @@ fn apply_output_scale(state: &mut TawcState, scale: OutputScale) {
     } else {
         // No host yet: keep the provisional startup mode, re-derived at
         // the new scale.
-        state.set_output_mode(state.output_physical_size);
+        state.set_output_mode(state.output_physical_size, scale);
     }
-    // Xwayland's xdg-output size is physical / scale * client scale: send
-    // it again even if the mode itself didn't change.
-    if state.xwayland_client.is_some() {
-        state.set_output_mode(state.output_physical_size);
-    }
+    state.follow_x11_scale();
     state.sync_desktop_hosts();
 
     for surface in live_surfaces(state) {
@@ -1981,6 +2006,23 @@ fn live_surfaces(state: &TawcState) -> Vec<WlSurface> {
 /// WSI clients (vkcube) hang after recreating their swapchain on a
 /// redundant Activated configure that arrives mid-frame, so we go through
 /// `send_pending_configure` rather than the unconditional `send_configure`.
+/// A paused app reads nothing (notes/battery.md), and wayland-backend drops a
+/// client whose socket is full: leave room for hours of small events.
+fn roomy_socket(stream: &std::os::unix::net::UnixStream) {
+    use std::os::fd::AsRawFd;
+    let bytes: libc::c_int = 4 << 20;
+    // SAFETY: the kernel reads one int from a live one. It caps the value.
+    unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_SNDBUF,
+            &bytes as *const libc::c_int as *const libc::c_void,
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        );
+    }
+}
+
 pub fn sync_host_toplevel_states(state: &mut TawcState, host_id: &ActivityId) {
     let focused = state.desktop.foreground_host() == Some(host_id);
     let shown = state.desktop.host_shown(&state.hosts, host_id);

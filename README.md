@@ -28,7 +28,8 @@ Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster)
 - **Graphics:** a per-program choice (libhybris, Vulkan, Zink, CPU); Chromium-based programs run on the GPU through Vulkan; smoother frame pacing; in split screen, the window without focus keeps drawing.
 - **Files and defaults:** image thumbnails, storage folders in Files and file dialogs, a default program per file type, `xdg-open`, and a Linux browser for Android's links.
 - **Home screen:** app icons, light and dark mode for TAWC and Linux programs, distros follow Android's time zone; per program, start fullscreen or keep the screen on.
-- **Battery:** an idle Linux session no longer keeps the CPU awake.
+- **Battery:** Linux programs you don't see are paused after 10 seconds and closed after 30 minutes, but not during calls, sound, screen sharing, downloads or installs. Terminals and Syncthing are never touched. Each distro and program can choose otherwise: keep running, slow down (also on screen), pause or close.
+- **Resolution and GUI scale:** per distro and per program; a lower resolution saves power while things move.
 - **Distros:** Ubuntu 24.04 LTS is supported, and package mirrors can be picked by region.
 
 ## Install

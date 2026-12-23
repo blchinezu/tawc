@@ -435,11 +435,12 @@ fn start_xwayland(
         }
     };
 
-    // Give Xwayland the GUI scale before it binds the outputs (a later
+    // Give Xwayland the scale before it binds the outputs (a later
     // dispatch): its X screen is then the physical size, X11 windows are
     // configured in physical pixels and draw sharp.
+    state.init_x11_scale();
     if let Some(data) = client.get_data::<XWaylandClientData>() {
-        data.compositor_state.set_client_scale(state.output_scale.fractional());
+        data.compositor_state.set_client_scale(state.x11_scale.fractional());
     }
     state.xwayland_client = Some(client.clone());
 
@@ -457,21 +458,10 @@ fn start_xwayland(
                 xwayland_client_for_handler.clone(),
             ) {
                 Ok(mut wm) => {
-                    advertise_dpi(&mut wm, data.output_scale.fractional());
-                    let android_clipboard_active = current_data_device_selection_userdata(&data.seat)
-                        .as_deref()
-                        .is_some_and(|user_data| {
-                            matches!(user_data, crate::clipboard::SelectionUserData::Android(_))
-                        });
-                    if android_clipboard_active {
-                        if let Err(e) = wm.new_selection(
-                            SelectionTarget::Clipboard,
-                            Some(crate::clipboard::text_mime_types()),
-                        ) {
-                            warn!(
-                                "clipboard: failed to notify XWayland of existing Android selection: {:?}",
-                                e
-                            );
+                    advertise_dpi(&mut wm, data.x11_scale.fractional());
+                    if let Some(mime_types) = crate::clipboard::selection_mime_types(data) {
+                        if let Err(e) = wm.new_selection(SelectionTarget::Clipboard, Some(mime_types)) {
+                            warn!("clipboard: failed to notify XWayland of existing selection: {:?}", e);
                         }
                     }
                     data.xwm = Some(wm);
@@ -767,6 +757,7 @@ impl XwmHandler for TawcState {
             self.desktop.remove_surface(&wl);
         }
         self.x11_surfaces.retain(|w| w != &window);
+        self.sync_x11_scale();
         self.toplevels_changed = true;
         self.sync_desktop_hosts();
         if let Some(host) = host {
@@ -899,6 +890,7 @@ impl XwmHandler for TawcState {
                     }
                     return;
                 }
+                self.wake_selection_owner();
                 if let Err(e) = smithay::wayland::selection::data_device::request_data_device_client_selection(
                     &self.seat,
                     mime_type,
@@ -919,6 +911,10 @@ impl XwmHandler for TawcState {
         match selection {
             SelectionTarget::Clipboard => {
                 self.selection_mirrored = false;
+                self.client_mime_types.clear();
+                self.selection_owner = self.focused_pid();
+                crate::app_control::X11_SELECTION_OWNER
+                    .store(self.selection_owner.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
                 crate::clipboard::queue_selection_pull(
                     crate::clipboard::PullSource::X11,
                     &mime_types,
@@ -963,7 +959,7 @@ fn update_x11_window_metadata(state: &mut TawcState, host: &ActivityId, window: 
         return;
     }
     let pid = window.pid().map(|pid| pid as i32);
-    state.update_host_window_metadata(host, window.title(), window.class(), pid);
+    state.update_host_window_metadata(host, window.title(), window.class(), pid, true);
 }
 
 /// `PendingHost` is the host an X11Surface was assigned to at

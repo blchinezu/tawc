@@ -94,6 +94,8 @@ object ProcessScanner {
      */
     fun stop(proc: ProcessInfo, graceMs: Long = 1000): Boolean {
         sendSignal(proc, OsConstants.SIGTERM)
+        // A paused one (battery/AppPower.kt) gets it only once it goes on.
+        sendSignal(proc, OsConstants.SIGCONT)
         if (waitForExit(proc.pid, graceMs)) return true
         sendSignal(proc, OsConstants.SIGKILL)
         return waitForExit(proc.pid, graceMs)

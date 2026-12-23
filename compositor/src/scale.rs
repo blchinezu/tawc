@@ -39,6 +39,30 @@ impl OutputScale {
 
 }
 
+/// How large one window is drawn. Its Surface can have fewer pixels than the
+/// screen area it covers; Android then scales the picture up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowScale {
+    /// The window's own GUI scale; `None` follows the app-wide one.
+    pub gui: Option<OutputScale>,
+    /// Surface pixels per screen pixel, at most 1.
+    pub resolution: f64,
+}
+
+impl WindowScale {
+    pub const DEFAULT: Self = Self { gui: None, resolution: 1.0 };
+
+    /// Screen pixels per logical pixel: for input and the pointer icon.
+    pub fn screen(self, app_wide: OutputScale) -> OutputScale {
+        self.gui.unwrap_or(app_wide)
+    }
+
+    /// Surface pixels per logical pixel: for everything drawn.
+    pub fn surface(self, app_wide: OutputScale) -> OutputScale {
+        OutputScale::new(self.screen(app_wide).fractional() * self.resolution)
+    }
+}
+
 fn logical_extent(physical: i32, scale: f64) -> i32 {
     if physical <= 0 {
         0

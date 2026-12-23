@@ -122,6 +122,41 @@ internal object SessionBus {
 
     fun isRunning(distroId: String, generation: Long): Boolean = buses[distroId]?.generation == generation
 
+    /**
+     * Call [onCall] for every method call to a client run by one of [pids],
+     * until closed: it is paused, and its caller waits for an answer. Null
+     * if none of them is on the bus. Blocking; [onCall] runs on a thread of
+     * its own.
+     */
+    fun watchCalls(distroId: String, pids: Set<Int>, onCall: () -> Unit): java.io.Closeable? {
+        val bus = buses[distroId]?.takeIf { it.server?.isOpen == true } ?: return null
+        val conn = open(File(bus.rootfs, SOCKET).path)
+        fun ask(member: String, vararg args: String) = conn.call(
+            DBusConnection.BUS, DBusConnection.BUS_PATH, DBusConnection.BUS,
+            member, "s".repeat(args.size), args.toList(), timeoutMs = 1_000,
+        )[0]
+        try {
+            val clients = (ask("ListNames") as List<*>).map { it as String }.filter { it.startsWith(":") && it != conn.uniqueName }
+            val watched = clients.filter { name ->
+                runCatching { (ask("GetConnectionUnixProcessID", name) as Long).toInt() }.getOrNull() in pids
+            }
+            if (watched.isEmpty()) {
+                conn.close()
+                return null
+            }
+            // A monitor only listens; the bus drops it if it sends anything.
+            conn.handler = { if (it.type == DBusMessage.METHOD_CALL) onCall() }
+            conn.call(
+                DBusConnection.BUS, DBusConnection.BUS_PATH, "org.freedesktop.DBus.Monitoring", "BecomeMonitor", "asu",
+                listOf(watched.map { "type='method_call',destination='$it'" }, 0L), timeoutMs = 1_000,
+            )
+            return conn
+        } catch (t: Throwable) {
+            conn.close()
+            throw t
+        }
+    }
+
     /** Linux notifications were turned on or off: take or drop the name. Async. */
     fun notificationsChanged(on: Boolean) {
         if (!::app.isInitialized) return

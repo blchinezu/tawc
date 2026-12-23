@@ -57,6 +57,10 @@ eagerly:
   unchanged clip don't re-read — kills repeat toasts on per-read-toast
   OEMs. Disabled when the timestamp is 0.
 
+## Xwayland starts later
+
+Xwayland starts with the first X11 app, so usually after the copy. When it is ready, `clipboard::selection_mime_types` tells it what the clipboard offers: Android's text types, or those of the Wayland app that owns it.
+
 ## A backgrounded app must not be able to paste
 
 Android's own foreground rule bounds clipboard reads to "while some TAWC
@@ -138,6 +142,10 @@ into Android via `onSetAndroidClipboardText` with clip label `"tawc"` so
 the resulting announce is recognized as our own echo. GTK3 apps set the
 selection twice per copy (`SAVE_TARGETS`); the pull machinery survives
 bursts. See the module doc in clipboard.rs.
+
+## Pasting from a paused app
+
+The app that copied has to answer a paste, which it can't while paused in the background. The compositor wakes it first (`TawcState::wake_selection_owner`, from smithay's `client_selection_requested`); see [battery.md](battery.md) "Waking a paused app" for X11.
 
 ## Dev/test surface
 

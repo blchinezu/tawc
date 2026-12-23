@@ -5,7 +5,7 @@ use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
 use jni::JNIEnv;
-use jni::objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JValue};
+use jni::objects::{GlobalRef, JClass, JIntArray, JObject, JObjectArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jobject};
 use jni::JavaVM;
 use log::info;
@@ -16,6 +16,8 @@ use wayland_server::Display;
 mod ahb_export;
 mod activation;
 mod ando;
+mod app_control;
+mod app_group;
 mod app_paths;
 #[cfg(feature = "gfxstream")]
 mod bridge;
@@ -489,6 +491,8 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeRegisterA
     surface: jobject,
     width: i32,
     height: i32,
+    gui_scale: f32,
+    resolution: f32,
 ) {
     cache_jni_globals(&mut env);
     let activity_id = jstring_to_id(&mut env, activity_id);
@@ -511,7 +515,15 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeRegisterA
         native_window: window_ptr as usize,
         width: w,
         height: h,
+        window_scale: window_scale(gui_scale, resolution),
     });
+}
+
+/// From Kotlin's `WindowScale`: a `gui` of 0 follows the app-wide scale.
+fn window_scale(gui: f32, resolution: f32) -> scale::WindowScale {
+    let gui = (gui > 0.0).then(|| sanitize_output_scale(gui as f64)).flatten().map(scale::OutputScale::new);
+    let resolution = if resolution.is_finite() { (resolution as f64).clamp(0.1, 1.0) } else { 1.0 };
+    scale::WindowScale { gui, resolution }
 }
 
 #[unsafe(no_mangle)]
@@ -521,10 +533,13 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnActivit
     activity_id: JString,
     width: i32,
     height: i32,
+    gui_scale: f32,
+    resolution: f32,
 ) {
     let activity_id = jstring_to_id(&mut env, activity_id);
     info!("nativeOnActivitySurfaceChanged({}): {}x{}", activity_id, width, height);
-    host::send_surface_event(SurfaceEvent::SurfaceChanged { activity_id, width, height });
+    let window_scale = window_scale(gui_scale, resolution);
+    host::send_surface_event(SurfaceEvent::SurfaceChanged { activity_id, width, height, window_scale });
 }
 
 #[unsafe(no_mangle)]
@@ -554,6 +569,121 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnActivit
 }
 
 // ---------------------------------------------------------------------------
+// JNI: pausing and slowing down Linux apps (app_control.rs)
+// ---------------------------------------------------------------------------
+
+fn jint_list(env: &mut JNIEnv, array: &JIntArray) -> Vec<i32> {
+    let mut out = vec![0; env.get_array_length(array).unwrap_or(0).max(0) as usize];
+    if env.get_int_array_region(array, 0, &mut out).is_err() {
+        out.clear();
+    }
+    out
+}
+
+fn string_or_null(env: &mut JNIEnv, s: &str) -> jobject {
+    env.new_string(s).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeAppGroups(
+    mut env: JNIEnv,
+    _class: JClass,
+    windows: JIntArray,
+    services: JIntArray,
+) -> jobject {
+    let (windows, services) = (jint_list(&mut env, &windows), jint_list(&mut env, &services));
+    string_or_null(&mut env, &app_control::groups(&windows, &services))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeAppSignal(
+    mut env: JNIEnv,
+    _class: JClass,
+    roots: JIntArray,
+    sids: JIntArray,
+    what: jint,
+) -> jint {
+    let (roots, sids) = (jint_list(&mut env, &roots), jint_list(&mut env, &sids));
+    app_control::signal(&roots, &sids, what) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeAppThrottle(
+    mut env: JNIEnv,
+    _class: JClass,
+    roots: JIntArray,
+    sids: JIntArray,
+    on: jboolean,
+) -> jint {
+    let (roots, sids) = (jint_list(&mut env, &roots), jint_list(&mut env, &sids));
+    app_control::throttle(&roots, &sids, on != 0) as jint
+}
+
+/// Null: nothing it must not be interrupted in.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeAppBusyFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    roots: JIntArray,
+    sids: JIntArray,
+) -> jobject {
+    let (roots, sids) = (jint_list(&mut env, &roots), jint_list(&mut env, &sids));
+    match app_control::busy_file(&roots, &sids) {
+        Some(path) => string_or_null(&mut env, &path),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeAppDescribe(
+    mut env: JNIEnv,
+    _class: JClass,
+    roots: JIntArray,
+    sids: JIntArray,
+) -> jobject {
+    let (roots, sids) = (jint_list(&mut env, &roots), jint_list(&mut env, &sids));
+    string_or_null(&mut env, &app_control::describe(&roots, &sids))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeResumeLeftovers(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jint {
+    app_control::resume_leftovers() as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeX11ClipboardOwner(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jint {
+    app_control::X11_SELECTION_OWNER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetMaxFrameRate(
+    mut env: JNIEnv,
+    _class: JClass,
+    activity_id: JString,
+    mhz: jint,
+) {
+    let activity_id = jstring_to_id(&mut env, activity_id);
+    host::send_surface_event(SurfaceEvent::MaxFrameRate { activity_id, mhz });
+}
+
+/// Ask every window of an Activity to close; the Activity stays until they do.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeCloseWindows(
+    mut env: JNIEnv,
+    _class: JClass,
+    activity_id: JString,
+) {
+    let activity_id = jstring_to_id(&mut env, activity_id);
+    host::send_surface_event(SurfaceEvent::CloseWindows { activity_id });
+}
+
+// ---------------------------------------------------------------------------
 // JNI: launch splash (launch.rs)
 // ---------------------------------------------------------------------------
 
@@ -568,6 +698,8 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeReserveLa
     desktop_id: JString,
     pointer_emulation: jint,
     fullscreen: jboolean,
+    gui_scale: f32,
+    resolution: f32,
 ) -> jobject {
     let launch_id = jstring_to_id(&mut env, launch_id);
     let desktop_id: String = env.get_string(&desktop_id).map(|s| s.into()).unwrap_or_default();
@@ -579,6 +711,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeReserveLa
         desktop_id,
         pointer_emulation,
         fullscreen: fullscreen != 0,
+        window_scale: window_scale(gui_scale, resolution),
         response: tx,
     }) {
         return std::ptr::null_mut();
@@ -1525,6 +1658,14 @@ pub fn focused_terminal_tty() -> i32 {
     .unwrap_or(0)
 }
 
+/// Reverse-JNI: something needs an answer from paused process `pid`.
+pub fn wake_paused_app(pid: i32) {
+    with_native_bridge("onPausedAppNeeded", |env, class| {
+        env.call_static_method(class, "onPausedAppNeeded", "(I)V", &[JValue::Int(pid)])?;
+        Ok(())
+    });
+}
+
 /// Reverse-JNI: push compositor/Wayland-owned text into Android's real
 /// ClipboardManager. Kotlin's announce path tags the write with TAWC's
 /// own clip label so the resulting clipboard-changed announce doesn't
@@ -1706,7 +1847,7 @@ pub fn update_window_metadata_from_native(
         env.call_static_method(
             class,
             "updateWindowMetadata",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZ)V",
             &[
                 (&id_jstr).into(),
                 (&title_jstr).into(),
@@ -1715,6 +1856,8 @@ pub fn update_window_metadata_from_native(
                 (&desktop_name_jstr).into(),
                 (&icon_path_jstr).into(),
                 (&install_id_jstr).into(),
+                JValue::Int(metadata.pid),
+                JValue::Bool(metadata.x11 as jboolean),
             ],
         )?;
         Ok(())

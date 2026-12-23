@@ -242,6 +242,12 @@
             android:exported="false"
             android:label="@string/title_settings" />
 
+        <!-- Battery choices of a distro or one of its apps. -->
+        <activity
+            android:name=".battery.BatteryActivity"
+            android:exported="false"
+            android:label="@string/battery_title" />
+
         <activity
             android:name=".licenses.LicensesActivity"
             android:exported="false"

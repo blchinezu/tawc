@@ -247,6 +247,7 @@ internal object LinuxNotifications {
         if (server != null && server.isLive(tap.ref.id)) {
             val pid = server.pidOf(tap.ref.id)
             val token = runCatching { NativeBridge.nativeNotificationToken(pid) }.getOrNull()
+            me.phie.tawc.battery.AppPower.wake(pid)
             val delivered = server.invoke(tap.ref.id, tap.action, token)
             if (token != null) {
                 if (delivered) Thread.sleep(RAISE_GRACE_MS)

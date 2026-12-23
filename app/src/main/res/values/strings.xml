@@ -300,6 +300,45 @@
     <string name="keyboard_button_description">Show keyboard</string>
     <string name="editor_keep_screen_on">Keep screen on</string>
     <string name="editor_keep_screen_on_detail">While this app is on screen</string>
+    <!-- Battery saving (battery/BatteryActivity.kt) -->
+    <string name="battery_title">Battery and display</string>
+    <string name="battery_intro_distro">For every app of %1$s. An app can have its own choices: long-press it, Edit, Battery and display.</string>
+    <string name="battery_intro_app">Only for %1$s. What isn\'t chosen here follows its distro.</string>
+    <string name="battery_foreground">On screen</string>
+    <string name="battery_background">In the background, from 10 seconds after you leave</string>
+    <string name="battery_after_minutes">After a while in the background</string>
+    <string name="battery_after">Then</string>
+    <string name="battery_force_close">Force close</string>
+    <string name="battery_only_on_battery">Only while on battery</string>
+    <string name="battery_default">Distro default (%1$s)</string>
+    <string name="battery_normal">Normal</string>
+    <string name="battery_normal_detail">Full speed</string>
+    <string name="battery_throttled">Throttled</string>
+    <string name="battery_throttled_front_detail">Slow cores, low priority and half the frame rate. Video and games may stutter.</string>
+    <string name="battery_throttled_back_detail">Slow cores, low priority, and running 0.3 seconds in every 3</string>
+    <string name="battery_pause">Pause</string>
+    <string name="battery_pause_detail">Stands still until you return: no CPU use, but no messages or notifications either</string>
+    <string name="battery_no_change">No change</string>
+    <string name="battery_no_change_detail">Stays as above</string>
+    <string name="battery_close">Close</string>
+    <string name="battery_close_detail">Asks the app to close. If it has a question, like unsaved work, it stays paused until you answer.</string>
+    <string name="battery_on">On</string>
+    <string name="battery_off">Off</string>
+    <string name="battery_force_on_detail">An app that doesn\'t close within 30 seconds is ended. Unsaved work is lost.</string>
+    <string name="battery_force_off_detail">An app that doesn\'t close stays paused</string>
+    <string name="battery_only_on_detail">While charging, everything runs normally</string>
+    <string name="battery_only_off_detail">Charging makes no difference</string>
+    <plurals name="battery_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <string name="battery_left_alone">Apps are left alone during a call, while sound plays, while the screen is shared, and while they download or install something. Terminals and Syncthing are never touched.</string>
+    <string name="display_resolution">Resolution: %1$s</string>
+    <string name="display_percent">%1$d%%</string>
+    <string name="display_resolution_detail">Fewer pixels to draw: saves battery, looks softer, keeps the size of everything. X11 apps get it when they start; those open together share the resolution of the first one.</string>
+    <string name="display_gui_scale_detail">How large everything in the app is. Some apps only pick up a change after a restart.</string>
+    <string name="display_app_wide">Same as in Settings (%1$s)</string>
+    <string name="battery_save_failed">Can\'t be changed while the distro is busy.</string>
     <string name="lock_toggle_label">Lock with fingerprint or screen lock</string>
     <string name="lock_toggle_description">Opening this distro or one of its apps asks first, unless something from it is already running.</string>
     <string name="lock_toggle_no_screen_lock">Needs a screen lock: set one in Android\'s settings first.</string>
@@ -490,6 +529,8 @@
         <item quantity="one">%1$d terminal</item>
         <item quantity="other">%1$d terminals</item>
     </plurals>
+    <!-- "3 windows", number paused. -->
+    <string name="session_windows_paused">%1$s, %2$d paused</string>
     <plurals name="session_windows">
         <item quantity="one">%1$d window</item>
         <item quantity="other">%1$d windows</item>

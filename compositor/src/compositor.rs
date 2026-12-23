@@ -86,6 +86,12 @@ use crate::text_input::TextInputState;
 use crate::wlegl;
 use crate::protocol::text_input::server::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 
+/// A host that gets frame callbacks less often than the display refreshes.
+pub struct FrameLimit {
+    pub interval_ns: i64,
+    pub last_ns: i64,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct WindowMetadata {
     pub title: String,
@@ -95,6 +101,9 @@ pub struct WindowMetadata {
     pub icon_path: String,
     /// The distro the window's process runs in, or empty.
     pub install_id: String,
+    /// The window's process, 0 if unknown.
+    pub pid: i32,
+    pub x11: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -200,6 +209,13 @@ pub struct TawcState {
     /// Output scale factor (physical pixels per logical pixel). Canonical source
     /// of truth — lib.rs sets this at startup and render.rs reads it back.
     pub output_scale: OutputScale,
+    /// The advertised output's scale: that of [`Self::advertised_output_host`].
+    pub advertised_scale: OutputScale,
+    /// Xwayland has one scale for all its windows. A host with another one
+    /// scales their pictures, so sizes are right either way.
+    pub x11_scale: OutputScale,
+    /// The scale each finger's coordinates are in, by touch id.
+    pub touch_scales: HashMap<i32, OutputScale>,
 
     /// Logical size of the advertised output. Derived from
     /// `output_physical_size` and the scale by `set_output_mode`; per-host
@@ -270,6 +286,12 @@ pub struct TawcState {
     /// in Android's clipboard, so the client is no longer needed to serve
     /// it (see `event_loop::check_idle`). Cleared on every new selection.
     pub selection_mirrored: bool,
+    /// What the last Wayland client to set the clipboard offered, for an
+    /// Xwayland that starts later (see `clipboard::selection_mime_types`).
+    pub client_mime_types: Vec<String>,
+    /// The process that owns the clipboard, if it is a Linux app's with a
+    /// window. A paused one is woken to serve a paste.
+    pub selection_owner: Option<i32>,
     /// Live `wl_surface`s, Xwayland's included.
     pub surface_count: usize,
     /// Since when nothing has been connected; drives auto-stop.
@@ -288,6 +310,9 @@ pub struct TawcState {
     /// Set when toplevels are added or removed; cleared after dispatch
     /// once focus is updated. Avoids per-frame focus scans when nothing changed.
     pub toplevels_changed: bool,
+
+    /// Hosts of apps throttled on screen.
+    pub frame_limits: HashMap<ActivityId, FrameLimit>,
 
     /// Some surface committed since the last vsync tick, possibly with
     /// `wl_surface.frame` callbacks. Kept apart from `needs_render`: a
@@ -480,18 +505,24 @@ impl TawcState {
             touch_frames: HashMap::new(),
             pointer_emulation: crate::pointer_emulation::State::new(pointer_emulation),
             output_scale,
+            advertised_scale: output_scale,
+            x11_scale: output_scale,
+            touch_scales: HashMap::new(),
             output_logical_size: (0, 0),
             output_physical_size: (0, 0),
             text_input_state: TextInputState::new(),
             clipboard_pull: None,
             last_announced_android_clip_ts: None,
             selection_mirrored: false,
+            client_mime_types: Vec::new(),
+            selection_owner: None,
             surface_count: 0,
             idle_since: None,
             hardware_keys_down: HashSet::new(),
             client_count: Arc::new(AtomicU32::new(0)),
             client_ids: Arc::new(Mutex::new(Vec::new())),
             toplevels_changed: false,
+            frame_limits: HashMap::new(),
             frame_callbacks_pending: false,
             hosts: HashMap::new(),
             host_fullscreen: HashMap::new(),
@@ -547,7 +578,7 @@ impl TawcState {
         // eventual Activity surface — and the first host registration
         // corrects it. Toplevels are still never configured from it; that
         // waits for a real host size (`configure_toplevel_for_host`).
-        state.set_output_mode(output_physical_size);
+        state.set_output_mode(output_physical_size, output_scale);
         state.output.create_global::<Self>(&state.display_handle);
 
         state
@@ -578,16 +609,17 @@ impl TawcState {
     }
 
     /// Sole owner of the advertised output's mode. Takes physical pixels,
-    /// derives the logical size from the current scale, and pushes both to
-    /// the `wl_output`.
-    pub fn set_output_mode(&mut self, physical_px: (i32, i32)) {
+    /// derives the logical size from `scale`, and pushes both to the
+    /// `wl_output`.
+    pub fn set_output_mode(&mut self, physical_px: (i32, i32), scale: OutputScale) {
         let (mut w, mut h) = physical_px;
         if w <= 0 || h <= 0 {
             error!("Invalid output size {}x{}, clamping to 1x1", w, h);
             (w, h) = (1, 1);
         }
         self.output_physical_size = (w, h);
-        self.output_logical_size = self.output_scale.logical_size(w, h);
+        self.output_logical_size = scale.logical_size(w, h);
+        self.advertised_scale = scale;
         let previous = self.output.current_mode();
         let mode = smithay::output::Mode {
             size: (w, h).into(),
@@ -596,7 +628,7 @@ impl TawcState {
         self.output.change_current_state(
             Some(mode),
             Some(smithay::utils::Transform::Normal),
-            Some(self.output_scale.smithay_scale()),
+            Some(scale.smithay_scale()),
             Some((0, 0).into()),
         );
         self.output.set_preferred(mode);
@@ -620,7 +652,7 @@ impl TawcState {
             return;
         }
         self.output_refresh_mhz = mhz;
-        self.set_output_mode(self.output_physical_size);
+        self.set_output_mode(self.output_physical_size, self.advertised_scale);
         info!("Output refresh rate: {} mHz", mhz);
     }
 
@@ -684,7 +716,7 @@ impl TawcState {
     /// Runtime scale changes can reuse this over every live surface before
     /// reconfiguring toplevels.
     pub fn send_surface_scale(&self, surface: &WlSurface) {
-        let scale = self.output_scale;
+        let scale = self.scale_for_surface(surface);
         compositor::with_states(surface, |data| {
             compositor::send_surface_state(
                 surface,
@@ -696,6 +728,85 @@ impl TawcState {
                 fractional.set_preferred_scale(scale.fractional());
             });
         });
+    }
+
+    /// The scale of `surface`'s window. One that isn't part of a window yet
+    /// gets that of its app's other windows; its own is sent again when it
+    /// has a host.
+    fn scale_for_surface(&self, surface: &WlSurface) -> OutputScale {
+        let host = self
+            .desktop
+            .assigned_host(surface)
+            .cloned()
+            .or_else(|| self.desktop.host_for_surface(surface))
+            .or_else(|| self.desktop.host_for_client(&surface.client()?).cloned());
+        host.and_then(|host| self.hosts.get(&host)).map_or(self.output_scale, |host| host.scale)
+    }
+
+    /// Send every surface on `host_id` its scale again.
+    pub fn send_host_scale(&self, host_id: &ActivityId) {
+        for root in self.desktop.roots_for_host(host_id) {
+            let Some(window) = self.desktop.window(root) else { continue };
+            let mut surfaces = Vec::new();
+            window.with_surfaces(|surface, _| surfaces.push(surface.clone()));
+            for surface in surfaces {
+                self.send_surface_scale(&surface);
+            }
+        }
+    }
+
+    /// Screen pixels per logical pixel on `host_id`, for input.
+    pub fn screen_scale(&self, host_id: &ActivityId) -> OutputScale {
+        self.hosts.get(host_id).map_or(self.output_scale, |host| host.screen_scale)
+    }
+
+    /// What Xwayland should use while no X11 window is open: the scale of
+    /// the app being launched, as X11 apps read theirs when they start.
+    fn x11_start_scale(&self) -> OutputScale {
+        let launch = self.pending_launches.last();
+        launch.map_or(self.output_scale, |launch| launch.window_scale.surface(self.output_scale))
+    }
+
+    /// Before Xwayland starts.
+    pub fn init_x11_scale(&mut self) {
+        self.x11_scale = self.x11_start_scale();
+    }
+
+    /// Once X11 windows are open their scale stays: few X11 apps can follow
+    /// a change, so another app opened beside them gets theirs.
+    pub fn sync_x11_scale(&mut self) {
+        if self.x11_surfaces.is_empty() {
+            self.set_x11_scale(self.x11_start_scale());
+        }
+    }
+
+    /// The user changed the app-wide scale while X11 windows are open: follow
+    /// it if they still agree on one.
+    pub fn follow_x11_scale(&mut self) {
+        let mut scales = self
+            .x11_surfaces
+            .iter()
+            .filter_map(|surface| self.x11_surface_host(surface))
+            .filter_map(|host| Some(self.hosts.get(&host)?.scale));
+        match scales.next() {
+            Some(first) if scales.all(|scale| scale == first) => self.set_x11_scale(first),
+            Some(_) => {}
+            None => self.sync_x11_scale(),
+        }
+    }
+
+    fn set_x11_scale(&mut self, scale: OutputScale) {
+        if self.x11_scale == scale || self.xwayland_client.is_none() {
+            return;
+        }
+        self.x11_scale = scale;
+        self.set_xwayland_client_scale(scale.fractional());
+        if let Some(wm) = self.xwm.as_mut() {
+            crate::xwayland::advertise_dpi(wm, scale.fractional());
+        }
+        // Xwayland's xdg-output size is logical * client scale: send it
+        // again even though the mode didn't change.
+        self.set_output_mode(self.output_physical_size, self.advertised_scale);
     }
 
     /// X11 windows are configured in client pixels (logical * scale) and
@@ -844,8 +955,8 @@ impl TawcState {
         let Some(host) = self.hosts.get(host_id) else {
             return;
         };
-        let size = host.physical_size;
-        self.set_output_mode((size.w, size.h));
+        let (size, scale) = (host.physical_size, host.scale);
+        self.set_output_mode((size.w, size.h), scale);
         self.advertised_output_host = Some(host_id.clone());
     }
 
@@ -914,7 +1025,37 @@ impl TawcState {
             .client()
             .and_then(|client| client.get_credentials(&self.display_handle).ok())
             .map(|creds| creds.pid);
-        self.update_host_window_metadata(&host_id, title, app_id, pid);
+        self.update_host_window_metadata(&host_id, title, app_id, pid, false);
+    }
+
+    /// The limited hosts that get no frame callbacks at the refresh `time_ns`.
+    pub fn limited_hosts(&mut self, time_ns: i64, period_ns: i64) -> Vec<ActivityId> {
+        let mut held = Vec::new();
+        for (host, limit) in &mut self.frame_limits {
+            // Refreshes aren't evenly spaced to the nanosecond.
+            if time_ns - limit.last_ns >= limit.interval_ns - period_ns / 2 {
+                limit.last_ns = time_ns;
+            } else {
+                held.push(host.clone());
+            }
+        }
+        held
+    }
+
+    /// The process of the window with keyboard focus.
+    pub fn focused_pid(&self) -> Option<i32> {
+        let surface = self.seat.get_keyboard()?.current_focus()?.surface;
+        if let Some(window) = self.x11_surfaces.iter().find(|w| w.wl_surface().as_ref() == Some(&surface)) {
+            return window.pid().map(|pid| pid as i32);
+        }
+        Some(surface.client()?.get_credentials(&self.display_handle).ok()?.pid)
+    }
+
+    /// Someone pastes from a Linux app: a paused one must run to answer.
+    pub fn wake_selection_owner(&self) {
+        if let Some(pid) = self.selection_owner.filter(|pid| crate::app_control::is_paused(*pid)) {
+            crate::wake_paused_app(pid);
+        }
     }
 
     pub fn x11_surface_host(&self, surface: &X11Surface) -> Option<ActivityId> {
@@ -954,6 +1095,7 @@ impl TawcState {
                 || self.host_fullscreen.contains_key(host_id));
         self.window_metadata.remove(host_id);
         self.host_fullscreen.remove(host_id);
+        self.frame_limits.remove(host_id);
         self.desktop.clear_foreground_host_if(host_id);
         if self.advertised_output_host.as_ref() == Some(host_id) {
             self.advertised_output_host = None;
@@ -1017,12 +1159,16 @@ impl TawcState {
         title: String,
         app_id: String,
         pid: Option<i32>,
+        x11: bool,
     ) {
         let old = self.window_metadata.get(host_id);
+        // An X11 window can lose or never set its pid.
+        let pid = pid.or(old.map(|m| m.pid)).unwrap_or(0);
         // Looked up once per window: titles change often.
         let install_id = match old {
             Some(m) if !m.install_id.is_empty() => m.install_id.clone(),
-            _ => pid
+            _ => Some(pid)
+                .filter(|pid| *pid > 0)
                 .and_then(|pid| crate::proc_distro::distro_of_pid(&crate::app_paths::get().distros_dir, pid))
                 .unwrap_or_default(),
         };
@@ -1053,6 +1199,8 @@ impl TawcState {
                 .map(|d| d.icon_path)
                 .unwrap_or_default(),
             install_id,
+            pid,
+            x11,
         };
 
         if self.window_metadata.get(host_id) == Some(&metadata) {
@@ -1305,6 +1453,7 @@ impl XdgShellHandler for TawcState {
             );
         });
         set_toplevel_fullscreen_state(&surface, self.host_fullscreen(&assignment.host), None);
+        self.send_surface_scale(surface.wl_surface());
         if self.configure_toplevel_for_host(&surface, &assignment.host).is_some() {
             surface.send_configure();
         } else {
@@ -1701,6 +1850,10 @@ impl SelectionHandler for TawcState {
         let mime_types = source.as_ref().map(|source| source.mime_types());
         if ty == SelectionTarget::Clipboard {
             self.selection_mirrored = false;
+            self.client_mime_types = mime_types.clone().unwrap_or_default();
+            // Only the focused client may set it.
+            self.selection_owner = source.as_ref().and_then(|_| self.focused_pid());
+            crate::app_control::X11_SELECTION_OWNER.store(0, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(xwm) = self.xwm.as_mut() {
             if let Err(e) = xwm.new_selection(ty, mime_types.clone()) {
@@ -1741,6 +1894,7 @@ impl SelectionHandler for TawcState {
                 crate::clipboard::write_android_clipboard_to_fd(fd);
             }
             crate::clipboard::SelectionUserData::X11(selection) => {
+                self.wake_selection_owner();
                 if let Some(xwm) = self.xwm.as_mut() {
                     if let Err(e) = xwm.send_selection(*selection, mime_type, fd) {
                         log::warn!("clipboard: failed to send X11 selection to Wayland: {:?}", e);
@@ -1752,6 +1906,12 @@ impl SelectionHandler for TawcState {
 
     fn allow_data_control_read(&mut self, _ty: SelectionTarget, client: &Client) -> bool {
         crate::clipboard::allow_data_control_read(self, client)
+    }
+
+    fn client_selection_requested(&mut self, ty: SelectionTarget) {
+        if ty == SelectionTarget::Clipboard {
+            self.wake_selection_owner();
+        }
     }
 }
 

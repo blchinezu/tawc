@@ -789,7 +789,7 @@ pub fn render_frame(
         .expect("render_frame called for host without EGLSurface");
 
     let output_size = host.physical_size;
-    let scale = state.output_scale;
+    let scale = host.scale;
 
     let render = state.render.get().ok_or("renderer unavailable")?;
     let tint = TINT_BUFFERS_BY_TYPE.load(Ordering::Relaxed);
@@ -896,7 +896,12 @@ pub fn render_frame(
 /// traversal. `time` is the vsync timestamp (`CLOCK_MONOTONIC`). Hosts in
 /// `held` wait for a later refresh unless they are on screen; true if any
 /// did.
-pub fn send_frame_callbacks(state: &TawcState, time: Duration, held: &[ActivityId]) -> bool {
+pub fn send_frame_callbacks(
+    state: &TawcState,
+    time: Duration,
+    held: &[ActivityId],
+    limited: &[ActivityId],
+) -> bool {
     let output = &state.output;
     let mut waiting = false;
 
@@ -904,7 +909,8 @@ pub fn send_frame_callbacks(state: &TawcState, time: Duration, held: &[ActivityI
         let Some(space) = state.desktop.host_space(&host_id) else {
             continue;
         };
-        if held.contains(&host_id) && !state.desktop.host_on_screen(&state.hosts, &host_id) {
+        let off_screen = || !state.desktop.host_on_screen(&state.hosts, &host_id);
+        if limited.contains(&host_id) || held.contains(&host_id) && off_screen() {
             waiting = true;
             continue;
         }

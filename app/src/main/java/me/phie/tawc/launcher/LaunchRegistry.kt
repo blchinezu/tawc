@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import me.phie.tawc.battery.WindowScale
 import me.phie.tawc.PointerEmulation
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.compositor.NativeBridge
@@ -127,6 +128,7 @@ class Launch internal constructor(
     val link: String? = null,
     /** The entry's "Show the keyboard at start" ([LauncherEntry.keyboardAtStart]). */
     val keyboardAtStart: Boolean = false,
+    val scale: WindowScale = WindowScale.DEFAULT,
 ) {
     private val _state = MutableStateFlow<LaunchState>(LaunchState.Waiting)
     val state: StateFlow<LaunchState> = _state
@@ -230,11 +232,12 @@ object LaunchRegistry {
         fullscreen: StartFullscreen? = null,
         link: String? = null,
         keyboardAtStart: Boolean = false,
+        scale: WindowScale = WindowScale.DEFAULT,
     ): Launch {
         val id = "launch-%016x".format(Random.nextLong())
         val launch = Launch(
             id, installId, desktopId, name, iconPath, terminal, graphics, chromium, timeoutMs, pointerEmulation,
-            fullscreen, link, keyboardAtStart,
+            fullscreen, link, keyboardAtStart, scale,
         )
         launches[id] = launch
         scope.launch { schedule(launch, LaunchState.Waiting) }
@@ -307,6 +310,8 @@ object LaunchRegistry {
                 launch.desktopId,
                 launch.pointerEmulation?.ordinal ?: -1,
                 launch.fullscreen == StartFullscreen.APP,
+                launch.scale.gui,
+                launch.scale.resolution,
             )
             if (token != null) {
                 val releasedMeanwhile = synchronized(launch) {

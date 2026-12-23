@@ -17,6 +17,7 @@ use crate::compositor::TawcState;
 use crate::host::ActivityId;
 use crate::launch_match::{self, Candidate, Fact};
 use crate::pointer_emulation::Mode;
+use crate::scale::WindowScale;
 
 pub struct PendingLaunch {
     /// The splash Activity's id, which is also the launch id.
@@ -27,6 +28,7 @@ pub struct PendingLaunch {
     pub exited: bool,
     /// The entry's pointer emulation override; `None` = global setting.
     pub pointer_emulation: Option<Mode>,
+    pub window_scale: WindowScale,
 }
 
 /// Session id (`/proc/<pid>/stat` field 6) of a process.
@@ -45,6 +47,7 @@ impl TawcState {
         desktop_id: String,
         pointer_emulation: Option<Mode>,
         fullscreen: bool,
+        window_scale: WindowScale,
     ) -> String {
         self.release_launch(&host);
         if fullscreen {
@@ -62,7 +65,9 @@ impl TawcState {
             sid: None,
             exited: false,
             pointer_emulation,
+            window_scale,
         });
+        self.sync_x11_scale();
         token_str
     }
 
@@ -90,6 +95,7 @@ impl TawcState {
             let launch = self.pending_launches.remove(i);
             self.xdg_activation_state.remove_token(&launch.token);
             info!("launch {} released", host);
+            self.sync_x11_scale();
         }
         self.launch_first_frame.remove(host);
     }
@@ -147,6 +153,7 @@ impl TawcState {
         self.launch_first_frame.insert(launch.host.clone());
         self.set_host_pointer_emulation(&launch.host, launch.pointer_emulation);
         info!("launch {} matched", launch.host);
+        // Not `sync_x11_scale`: its X11 window counts as open only in a moment.
         crate::launch_matched_from_native(&launch.host);
         launch.host
     }
@@ -164,6 +171,7 @@ impl TawcState {
             Some(old) => self.desktop.reassign_host(old, launch_host),
             None => self.desktop.assign_surface_to_host(root.clone(), launch_host.clone()),
         }
+        self.send_host_scale(launch_host);
         let focused = self.desktop.foreground_host() == Some(launch_host);
         let shown = self.desktop.host_shown(&self.hosts, launch_host);
         for toplevel in self.wayland_toplevels_for_host(launch_host) {

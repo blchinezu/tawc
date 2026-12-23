@@ -86,7 +86,7 @@ pub(crate) fn set_status(data: &mut TawcState, status: CursorImageStatus) {
         CursorImageStatus::Surface(surface) => {
             data.cursor.last_named = None;
             data.cursor.surface = Some(surface.clone());
-            push_surface(&activity_id, &surface, data.output_scale);
+            push_surface(&activity_id, &surface, data.screen_scale(&activity_id));
         }
     }
 }
@@ -99,7 +99,7 @@ pub(crate) fn after_commit(data: &mut TawcState, committed: &WlSurface) {
     let Some(activity_id) = data.desktop_visible_host_id() else {
         return;
     };
-    push_surface(&activity_id, committed, data.output_scale);
+    push_surface(&activity_id, committed, data.screen_scale(&activity_id));
 }
 
 /// The cursor surface went away, or the pointer capability did.

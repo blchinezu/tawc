@@ -339,7 +339,7 @@ The store is app-owned, so it works for every method (chroot too),
 travels with export/import (notes/installation.md "Export / import")
 and goes away on uninstall.
 
-- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `keyboardAtStart`, `zinkGpu`, `keyboardButton`, `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
+- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `keyboardAtStart`, `zinkGpu`, `keyboardButton`, `battery` and `display` (objects, [battery.md](battery.md)), `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
 - **Overrides** apply field by field over the scanned entry; the rest
   still comes from the live file, so package upgrades reach it. An
   override whose entry is gone is kept and does nothing (it comes back

@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import me.phie.tawc.battery.BatterySettings
+import me.phie.tawc.battery.DisplaySettings
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
@@ -46,6 +48,10 @@ data class EntryFields(
     val zinkGpu: Boolean? = null,
     /** The floating keyboard button ([KeyboardButtonMode.key]); unset is automatic. */
     val keyboardButton: String? = null,
+    /** What differs from its distro's battery choices. */
+    val battery: BatterySettings? = null,
+    /** What differs from its distro's display choices. */
+    val display: DisplaySettings? = null,
     val hidden: Boolean? = null,
     val extra: Map<String, String> = emptyMap(),
 ) {
@@ -76,6 +82,8 @@ data class EntryFields(
             "keyboardAtStart" -> copy(keyboardAtStart = bool())
             "zinkGpu" -> copy(zinkGpu = bool())
             "keyboardButton" -> copy(keyboardButton = str())
+            "battery" -> copy(battery = value?.let { it as? BatterySettings ?: bad(field, it) })
+            "display" -> copy(display = value?.let { it as? DisplaySettings ?: bad(field, it) })
             "hidden" -> copy(hidden = bool())
             else -> throw IllegalArgumentException("unknown entry field '$field'")
         }
@@ -97,13 +105,15 @@ data class EntryFields(
         keyboardAtStart?.let { put("keyboardAtStart", it) }
         zinkGpu?.let { put("zinkGpu", it) }
         keyboardButton?.let { put("keyboardButton", it) }
+        battery?.let { put("battery", it.toJson()) }
+        display?.let { put("display", it.toJson()) }
         hidden?.let { put("hidden", it) }
     }
 
     companion object {
         val FIELDS = listOf(
             "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "fullscreen",
-            "keepScreenOn", "keyboardAtStart", "zinkGpu", "keyboardButton", "hidden",
+            "keepScreenOn", "keyboardAtStart", "zinkGpu", "keyboardButton", "battery", "display", "hidden",
         )
 
         private fun bad(field: String, value: Any?): Nothing =
@@ -130,6 +140,8 @@ data class EntryFields(
                 keyboardAtStart = bool("keyboardAtStart"),
                 zinkGpu = bool("zinkGpu"),
                 keyboardButton = str("keyboardButton"),
+                battery = BatterySettings.fromJson(o.optJSONObject("battery")),
+                display = DisplaySettings.fromJson(o.optJSONObject("display")),
                 hidden = bool("hidden"),
                 extra = buildMap { for (k in o.keys()) if (k !in FIELDS) put(k, jsonText(o.get(k))) },
             )
@@ -189,6 +201,9 @@ data class LauncherEntries(
         while (id in shortcuts) id = "$SHORTCUT_PREFIX$slug-${n++}"
         return id
     }
+
+    /** What TAWC stores about [id], if anything. */
+    fun fields(id: String): EntryFields? = shortcuts[id] ?: overrides[id]
 
     fun isHidden(id: String): Boolean = (shortcuts[id] ?: overrides[id])?.hidden == true
 

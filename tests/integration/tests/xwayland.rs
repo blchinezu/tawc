@@ -237,6 +237,30 @@ fn test_android_clipboard_text_to_x11() {
     assert_compositor_clean();
 }
 
+/// Copied in a Wayland app before the first X11 app started Xwayland.
+#[test]
+fn test_wayland_clipboard_text_to_x11() {
+    tawc_integration::helpers::test_init();
+    let text = "wayland clipboard to x11";
+    wait_for_xwayland_running(false, XWAYLAND_IDLE_STOP_TIMEOUT);
+    let mut wayland =
+        tawc_integration::helpers::start_wayland_debug_clipboard_copy(SHM_BACKEND, "", text);
+
+    let bin = rootfs::ensure_x11_debug_app().expect("build x11-debug-app");
+    let mut x11 = DebugApp::start(SHM_BACKEND, &bin, "paste-loop", "DISPLAY=:0")
+        .expect("start x11-debug-app paste-loop");
+    x11.wait_ready()
+        .expect("x11-debug-app did not map its X11 window");
+    wait_for_x11_clipboard_try(&x11, &format!("ok={text}"), "focused");
+
+    x11.stop()
+        .expect("x11-debug-app crashed or failed to stop cleanly");
+    wayland
+        .stop()
+        .expect("wayland copy app crashed or failed to stop cleanly");
+    assert_compositor_clean();
+}
+
 /// A backgrounded X11 client must not be able to pull the Android
 /// clipboard. `XwmHandler::allow_selection_access` refuses unless an X11
 /// window holds focus, so a Wayland app taking focus cuts X11 off;

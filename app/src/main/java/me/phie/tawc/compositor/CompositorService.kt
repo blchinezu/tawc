@@ -52,7 +52,7 @@ class CompositorService : Service() {
 
     private val binder = LocalBinder()
     private val activities = mutableMapOf<String, WeakReference<CompositorActivity>>()
-    private val windowRegistry = WindowRegistry()
+    private val windowRegistry = WindowRegistry(me.phie.tawc.battery.AppPower::windowsChanged)
     private var hold: Hold? = null
     /** Seeds and follows the compositor's "a mouse is attached" reason for
      *  the `wl_pointer` seat capability. Lives here rather than on an
@@ -171,6 +171,7 @@ class CompositorService : Service() {
             return
         }
         activities[activityId] = WeakReference(activity)
+        windowRegistry.setVisible(activityId, activity.started)
         activity.setFullscreenFromCompositor(NativeBridge.fullscreenForActivity(activityId))
         windowRegistry.get(activityId)?.let { activity.setTaskMetadata(it) }
         NativeBridge.replayPendingKeyboardForActivity(activityId, activity)
@@ -178,6 +179,7 @@ class CompositorService : Service() {
 
     fun unregisterActivity(activityId: String) {
         activities.remove(activityId)
+        windowRegistry.setVisible(activityId, false)
     }
 
     fun removeWindow(activityId: String) {
@@ -192,6 +194,8 @@ class CompositorService : Service() {
         desktopName: String,
         iconPath: String,
         installId: String,
+        pid: Int,
+        x11: Boolean,
     ) {
         val window = windowRegistry.updateMetadata(
             activityId = activityId,
@@ -201,8 +205,14 @@ class CompositorService : Service() {
             desktopName = desktopName,
             iconPath = iconPath,
             installId = installId,
+            pid = pid,
+            x11 = x11,
         )
         getActivity(activityId)?.setTaskMetadata(window)
+    }
+
+    fun setWindowVisible(activityId: String, visible: Boolean) {
+        windowRegistry.setVisible(activityId, visible)
     }
 
     fun setWindowFocused(activityId: String, focused: Boolean) {

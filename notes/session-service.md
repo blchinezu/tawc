@@ -62,8 +62,8 @@ once its kill pass is done). Only this tail state polls.
 
 **Notification.** Channel `tawc_session` (the old `tawc_compositor`
 channel is deleted), low importance, ongoing. Title "TAWC running", text
-e.g. "2 terminals · 3 windows", "Running: htop", "3 background
-processes". Tap opens `MainActivity` on its last pane. Swiping the
+e.g. "2 terminals · 3 windows, 2 paused" ([battery.md](battery.md)),
+"Running: htop", "3 background processes". Tap opens `MainActivity` on its last pane. Swiping the
 home screen's recents card hangs up its shells (`onTaskRemoved`,
 [terminal.md](terminal.md) "Swipe = closing the windows"); what they
 leave behind shows as background processes.

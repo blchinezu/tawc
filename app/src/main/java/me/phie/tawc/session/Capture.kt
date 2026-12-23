@@ -58,9 +58,13 @@ internal object Capture {
         app = context.applicationContext
     }
 
+    /** Some Linux app records right now. */
+    val recording: Boolean get() = synchronized(uses) { uses.any { it > 0 } }
+
     /** A Linux app started recording. Pair with [end]. */
     fun begin(kind: Kind) {
         if (synchronized(uses) { uses[kind.ordinal]++ } > 0) return
+        me.phie.tawc.battery.AppPower.useChanged()
         main.post {
             asks.began(kind)
             held += kind
@@ -71,6 +75,7 @@ internal object Capture {
 
     fun end(kind: Kind) {
         if (synchronized(uses) { --uses[kind.ordinal] } > 0) return
+        me.phie.tawc.battery.AppPower.useChanged()
         main.postDelayed({
             if (!inUse(kind)) {
                 held -= kind

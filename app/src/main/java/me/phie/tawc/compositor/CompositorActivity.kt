@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.RefreshRate
 import me.phie.tawc.Settings
+import me.phie.tawc.battery.WindowScale
 import me.phie.tawc.gamepad.Gamepads
 import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.launcher.Launch
@@ -62,6 +63,7 @@ import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.launcher.StartFullscreen
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Hosts the Rust Wayland compositor on a SurfaceView. All interaction
@@ -79,6 +81,7 @@ import kotlin.math.abs
 class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var rootView: FrameLayout
     private lateinit var surfaceView: SurfaceView
+    private var scale = WindowScale.DEFAULT
 
     /** Last mouse button mask seen from a mouse-source MotionEvent. Android
      *  reports a bitmask rather than per-button actions, so press/release
@@ -193,6 +196,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         CompositorService.ensureRunning(this)
         bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
 
+        launch?.let { scale = it.scale }
         surfaceView = TawcSurfaceView(this)
         rootView = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -234,7 +238,50 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         if (launch != null) showLaunchSplash(launch)
         followKeepScreenOn()
         followKeyboardButton()
+        followScale()
     }
+
+    /** The resolution and GUI scale follow the window's program and edits
+     *  made while it runs. */
+    private fun followScale() {
+        metadataScope.launch {
+            combine(windowApp, LauncherStore.writes, WindowScale.changes) { app, _, _ -> app }.collectLatest { app ->
+                if (app == null) return@collectLatest
+                val new = withContext(Dispatchers.IO) { WindowScale.load(applicationContext, app.first, app.second) }
+                if (new == scale) return@collectLatest
+                scale = new
+                sizeSurface(surfaceView.width, surfaceView.height)
+                // A new resolution ends up in surfaceChanged.
+                if (!surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) {
+                    val frame = surfaceView.holder.surfaceFrame
+                    surfaceChanged(frame.width(), frame.height())
+                }
+            }
+        }
+    }
+
+    /** Give the Surface [scale]'s share of the view's pixels. */
+    private fun sizeSurface(width: Int, height: Int) {
+        if (scale.resolution >= 1f || width <= 0 || height <= 0) {
+            surfaceView.holder.setSizeFromLayout()
+        } else {
+            surfaceView.holder.setFixedSize(surfacePixels(width), surfacePixels(height))
+        }
+    }
+
+    private fun surfacePixels(screen: Int): Int = (screen * scale.resolution).roundToInt().coerceAtLeast(1)
+
+    /** What the Surface really has per screen pixel: around a change it is
+     *  still, or already, at another resolution. Without the rounding error,
+     *  or resizing the window would change the scale all the time. */
+    private fun surfaceResolution(width: Int): Float {
+        val screen = surfaceView.width
+        if (screen <= 0 || width == surfacePixels(screen)) return scale.resolution
+        return (width.toFloat() / screen).coerceAtMost(1f)
+    }
+
+    private fun surfaceChanged(width: Int, height: Int) =
+        NativeBridge.nativeOnActivitySurfaceChanged(activityId, width, height, scale.gui, surfaceResolution(width))
 
     /** The keyboard button's program, place and setting follow the window
      *  and edits made while it runs. */
@@ -368,6 +415,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             // the host, the IME state and the task metadata for the new
             // instance; its surfaceCreated rebinds the host.
             if (!isChangingConfigurations) {
+                NativeBridge.setHalfFrameRate(activityId, false)
                 NativeBridge.clearActivityImeState(activityId)
                 // Drops only the reservation; the program keeps running.
                 launchId?.let { LaunchRegistry.release(it) }
@@ -395,6 +443,22 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    /** Between onStart and onStop: Android shows this window. */
+    var started = false
+        private set
+
+    override fun onStart() {
+        super.onStart()
+        started = true
+        if (initialized) compositorService?.setWindowVisible(activityId, true)
+    }
+
+    override fun onStop() {
+        started = false
+        if (initialized) compositorService?.setWindowVisible(activityId, false)
+        super.onStop()
+    }
+
     override fun surfaceCreated(holder: SurfaceHolder) {
         if (!initialized) return
         registerSurface(holder)
@@ -414,7 +478,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         // to ANativeWindow_get{Width,Height} if these come in as 0.
         val frame = holder.surfaceFrame
         NativeBridge.nativeRegisterActivitySurface(
-            activityId, holder.surface, frame.width(), frame.height()
+            activityId, holder.surface, frame.width(), frame.height(), scale.gui, surfaceResolution(frame.width()),
         )
         requestMaxRefreshRate(holder)
     }
@@ -422,12 +486,17 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     /**
      * Ask for the display's fastest mode. Without a request Android keeps
      * the app at 60 Hz on a faster panel. The compositor renders on demand
-     * from vsync, so an idle window still costs nothing per frame.
+     * from vsync, so an idle window still costs nothing per frame. An app
+     * throttled on screen asks for half of it, and draws no more than that
+     * even if Android doesn't follow (notes/battery.md).
      */
     private fun requestMaxRefreshRate(holder: SurfaceHolder) {
         val display = currentDisplay() ?: return
         val modes = display.supportedModes
-        val mhz = RefreshRate.maxUsableMhz(modes.map { it.refreshRate }) ?: return
+        val maxMhz = RefreshRate.maxUsableMhz(modes.map { it.refreshRate }) ?: return
+        val half = NativeBridge.halfFrameRate(activityId)
+        val mhz = if (half) maxMhz / 2 else maxMhz
+        NativeBridge.nativeSetMaxFrameRate(activityId, if (half) mhz else 0)
         val hz = mhz / 1000f
         val attributes = window.attributes
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -451,6 +520,10 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             }
         }
         reportRefreshRate()
+    }
+
+    fun frameRateChanged() {
+        if (initialized && !surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) requestMaxRefreshRate(surfaceView.holder)
     }
 
     /**
@@ -483,7 +556,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         // Not registered yet: the registration carries the size.
         if (!initialized || surfaceAwaitsCompositor) return
-        NativeBridge.nativeOnActivitySurfaceChanged(activityId, width, height)
+        surfaceChanged(width, height)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -719,6 +792,12 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      * This makes the view act as a text input target for Gboard.
      */
     private inner class TawcSurfaceView(context: Context) : SurfaceView(context) {
+        /** Runs before SurfaceView resizes its Surface. */
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            sizeSurface(w, h)
+        }
+
         /** Hardware keys are taken here, before the IME stage: Gboard
          *  otherwise eats some of them (Backspace's ACTION_UP, letters it
          *  commits as text), leaving keys stuck down in the client. Keys
@@ -1152,7 +1231,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         fun logicalPoint(): Pair<Float, Float> {
             val x = logicalX ?: return point(0.30f, 0.35f)
             val y = logicalY ?: return point(0.30f, 0.35f)
-            return (x * Settings.outputScale) to (y * Settings.outputScale)
+            return (x * scale.screen) to (y * scale.screen)
         }
 
         fun send(
@@ -1259,7 +1338,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 if (logicalX == null || logicalY == null || logicalX2 == null || logicalY2 == null) {
                     return "drag-logical requires x, y, x2 and y2"
                 }
-                val scale = Settings.outputScale
+                val scale = this@CompositorActivity.scale.screen
                 val ids = intArrayOf(0)
                 fun at(i: Int) = (lerp(logicalX, logicalX2, i, 6) * scale) to (lerp(logicalY, logicalY2, i, 6) * scale)
                 send(MotionEvent.ACTION_DOWN, 0, ids, arrayOf(at(0)))
@@ -1331,8 +1410,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             return "surfaceView has no size yet (${surfaceView.width}x${surfaceView.height})"
         }
 
-        val x = logicalX?.let { it * Settings.outputScale } ?: (0.30f * width)
-        val y = logicalY?.let { it * Settings.outputScale } ?: (0.35f * height)
+        val x = logicalX?.let { it * scale.screen } ?: (0.30f * width)
+        val y = logicalY?.let { it * scale.screen } ?: (0.35f * height)
 
         val buttonBit = when (button ?: "primary") {
             "primary" -> MotionEvent.BUTTON_PRIMARY

@@ -60,6 +60,8 @@ pub fn before_tick(state: &mut TawcState, time_ns: i64) {
         .shown_host_ids(&state.hosts)
         .iter()
         .filter(|host| state.desktop.host_on_screen(&state.hosts, host))
+        // Those are meant to be slow.
+        .filter(|host| !state.frame_limits.contains_key(*host))
         .flat_map(|host| state.desktop.roots_for_host(host))
         .filter(|root| wants_callback(root))
         .map(|root| root.id())

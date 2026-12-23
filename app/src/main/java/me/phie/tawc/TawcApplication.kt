@@ -73,6 +73,7 @@ class TawcApplication : Application() {
         me.phie.tawc.notify.LinuxNotifications.init(this)
         me.phie.tawc.share.ScreenShares.init(this)
         me.phie.tawc.syncthing.Syncthing.init(this)
+        me.phie.tawc.battery.AppPower.init(this)
         me.phie.tawc.syncthing.SyncthingService.install(this)
         // A Syncthing still running when a TAWC screen first opens gets its
         // notification back; none is ever started here (notes/syncthing.md).
@@ -115,6 +116,8 @@ class TawcApplication : Application() {
                 .onFailure { Log.w(TAG, "default browser state failed", it) }
             runCatching { me.phie.tawc.launcher.EntryShortcuts.refreshBuiltinPins(this) }
                 .onFailure { Log.w(TAG, "refreshing pinned tiles failed", it) }
+            runCatching { me.phie.tawc.battery.AppPower.resumeLeftovers() }
+                .onFailure { Log.w(TAG, "continuing paused programs failed", it) }
             // Production ando broker (run Android commands from rootfs
             // guests; notes/ando.md). Per-distro: one listener per
             // ando-enabled install. All build types; alive whenever the

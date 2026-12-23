@@ -96,6 +96,10 @@ data class Installation(
      * notes/distro-lock.md). Absent (false) on older records.
      */
     val locked: Boolean = false,
+    /** How its apps save battery, by default of [me.phie.tawc.battery.BatteryRules]. */
+    val battery: me.phie.tawc.battery.BatterySettings? = null,
+    /** Its windows' resolution and GUI scale. */
+    val display: me.phie.tawc.battery.DisplaySettings? = null,
     /**
      * Which [me.phie.tawc.install.distro.BootstrapFlavor] built this
      * rootfs (`"tarball"` / `"packages"`). Records written before the
@@ -161,6 +165,8 @@ data class Installation(
         if (andoEnabled) put("andoEnabled", true)
         if (hostnameSet) put("hostnameSet", true)
         if (locked) put("locked", true)
+        if (battery != null) put("battery", battery.toJson())
+        if (display != null) put("display", display.toJson())
         if (importedAtMillis != null) put("importedAtMillis", importedAtMillis)
         if (importedFromPackage != null) put("importedFromPackage", importedFromPackage)
         if (osName != null) put("osName", osName)
@@ -326,6 +332,8 @@ data class Installation(
                 andoEnabled = obj.optBoolean("andoEnabled", false),
                 hostnameSet = obj.optBoolean("hostnameSet", false),
                 locked = obj.optBoolean("locked", false),
+                battery = me.phie.tawc.battery.BatterySettings.fromJson(obj.optJSONObject("battery")),
+                display = me.phie.tawc.battery.DisplaySettings.fromJson(obj.optJSONObject("display")),
                 bootstrapFlavor = obj.optString("bootstrapFlavor", FLAVOR_TARBALL),
                 importedAtMillis = if (obj.has("importedAtMillis")) obj.getLong("importedAtMillis") else null,
                 importedFromPackage = if (obj.has("importedFromPackage") && !obj.isNull("importedFromPackage"))

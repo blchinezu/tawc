@@ -255,6 +255,12 @@ class SettingsActivity : AppCompatActivity() {
                 me.phie.tawc.lock.buildLockCommitRow(this, store, inst, andoCommitExecutor),
                 LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pad / 2 },
             )
+            body.addView(
+                tonalButton(getString(R.string.battery_title)) {
+                    startActivity(me.phie.tawc.battery.BatteryActivity.intent(this, inst.id))
+                },
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = pad / 2 },
+            )
             buildMirrorRegionRow(this, store, inst, andoCommitExecutor)?.let {
                 body.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pad / 2 })
             }

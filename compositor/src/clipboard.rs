@@ -149,6 +149,16 @@ pub fn selection_exists(state: &TawcState) -> bool {
     )
 }
 
+/// What the clipboard offers right now, `None` when it is empty. For an
+/// Xwayland that just started: no X11 program can own the clipboard yet.
+pub fn selection_mime_types(state: &TawcState) -> Option<Vec<String>> {
+    if current_android_selection_serial(state).is_some() {
+        return Some(text_mime_types());
+    }
+    (!state.client_mime_types.is_empty() && selection_exists(state))
+        .then(|| state.client_mime_types.clone())
+}
+
 /// Gate for data-control reads (`wl-paste`), whoever owns the selection.
 /// Data-control needs no focus, so the offer-serial gate can't apply;
 /// instead only processes on the pty of the terminal tab the user is

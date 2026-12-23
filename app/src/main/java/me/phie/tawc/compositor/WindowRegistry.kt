@@ -16,10 +16,17 @@ data class OpenWindow(
     val focused: Boolean,
     val fullscreen: Boolean,
     val lastFocusedAtMillis: Long,
+    /** The window's process, or 0 when unknown. */
+    val pid: Int = 0,
+    val x11: Boolean = false,
+    /** Android shows its Activity: in front, in split screen or a pop-up window. */
+    val visible: Boolean = false,
 )
 
-class WindowRegistry {
+class WindowRegistry(private val onChange: (List<OpenWindow>) -> Unit = {}) {
     private val records = LinkedHashMap<String, OpenWindow>()
+    /** Kept apart: an Activity can be up before its window has a record. */
+    private val visible = HashSet<String>()
     private val mutableWindows = MutableStateFlow<List<OpenWindow>>(emptyList())
 
     val windows: StateFlow<List<OpenWindow>> = mutableWindows.asStateFlow()
@@ -34,6 +41,8 @@ class WindowRegistry {
         desktopName: String,
         iconPath: String,
         installId: String,
+        pid: Int = 0,
+        x11: Boolean = false,
     ): OpenWindow {
         val old = records[activityId]
         val next = old?.copy(
@@ -43,6 +52,8 @@ class WindowRegistry {
             desktopName = desktopName,
             iconPath = iconPath,
             installId = installId,
+            pid = pid,
+            x11 = x11,
         ) ?: OpenWindow(
             activityId = activityId,
             title = title,
@@ -54,6 +65,8 @@ class WindowRegistry {
             focused = false,
             fullscreen = false,
             lastFocusedAtMillis = 0L,
+            pid = pid,
+            x11 = x11,
         )
         records[activityId] = next
         publish()
@@ -82,6 +95,11 @@ class WindowRegistry {
         publish()
     }
 
+    fun setVisible(activityId: String, shown: Boolean) {
+        val changed = if (shown) visible.add(activityId) else visible.remove(activityId)
+        if (changed && activityId in records) publish()
+    }
+
     fun remove(activityId: String) {
         if (records.remove(activityId) != null) publish()
     }
@@ -93,11 +111,13 @@ class WindowRegistry {
     }
 
     private fun publish() {
-        mutableWindows.value = records.values.sortedWith(
+        val windows = records.values.map { it.copy(visible = it.activityId in visible) }.sortedWith(
             compareByDescending<OpenWindow> { it.focused }
                 .thenByDescending { it.lastFocusedAtMillis }
                 .thenBy { it.title.ifEmpty { it.desktopName.ifEmpty { it.appId } }.lowercase() }
         )
+        mutableWindows.value = windows
+        onChange(windows)
     }
 
     private fun emptyWindow(activityId: String) = OpenWindow(

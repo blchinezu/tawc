@@ -188,8 +188,7 @@ basic placement regressions in the Smithay element path.
    Smithay renderer surface state applies this size model for rendering and
    hit testing.
 
-The canonical output scale factor lives in `TawcState::output_scale` as an
-`OutputScale`, not an integer. Do not hardcode a scale elsewhere.
+Every host has its own scale (`OutputHost`): `scale` is Surface pixels per logical pixel, for everything drawn; `screen_scale` is screen pixels per logical pixel, for input and the pointer icon. They differ when the app's resolution is below 100% ([battery.md](battery.md) "Resolution and GUI scale"). `TawcState::output_scale` is only the app-wide GUI scale that a host without its own follows. All are `OutputScale`s, not integers. Do not hardcode a scale elsewhere.
 
 ## Frame clock
 
@@ -320,12 +319,7 @@ We advertise all scale paths clients commonly need:
 - `xdg-output`: reports the logical output size derived from the fractional
   output scale.
 
-Runtime scale changes should update the single `OutputScale`, call
-`Output::change_current_state` with `Scale::Fractional`, resend
-`TawcState::send_surface_scale` for every live surface, then reconfigure
-toplevels with the new logical sizes. The Android Settings slider and
-`set-output-scale` broker action both use the same 0.5x..4.0x range,
-snapped to 0.25x.
+The single `wl_output` advertises the scale of the host in front (`advertised_scale`); each surface gets its own window's (`send_surface_scale`, sent again when its window gets a host). A runtime change goes through `apply_output_scale` (app-wide: the Settings slider and the `set-output-scale` broker action, 0.5x..4.0x in steps of 0.25x) or `SurfaceEvent::SurfaceChanged` (one window): update the hosts, the output with `Scale::Fractional`, Xwayland's scale, `send_surface_scale` for the live surfaces concerned, then reconfigure toplevels.
 
 ### GTK 4 renderer (Vulkan by default)
 

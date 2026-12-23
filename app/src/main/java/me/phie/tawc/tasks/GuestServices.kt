@@ -23,6 +23,9 @@ object GuestServices {
         leaders -= pid
     }
 
+    /** The session leaders of all services. */
+    fun leaders(): IntArray = leaders.toIntArray()
+
     /** [processes] without the services and everything they started. */
     fun withoutServices(processes: List<ProcessInfo>): List<ProcessInfo> {
         val parent = processes.associate { it.pid to it.parentPid }

@@ -75,6 +75,9 @@ class SessionService : Service() {
             SessionWake.held.collect { if (!stopped) notifyNow() }
         }
         scope.launch {
+            me.phie.tawc.battery.AppPower.pausedWindows.collect { if (!stopped) notifyNow() }
+        }
+        scope.launch {
             SessionHolds.reasons.collect { reasons ->
                 if (stopped) return@collect
                 if (reasons.isEmpty()) {
@@ -292,7 +295,9 @@ class SessionService : Service() {
             parts += resources.getQuantityString(R.plurals.session_terminals, s.terminals, s.terminals)
         }
         if (s.windows > 0) {
-            parts += resources.getQuantityString(R.plurals.session_windows, s.windows, s.windows)
+            val windows = resources.getQuantityString(R.plurals.session_windows, s.windows, s.windows)
+            val paused = me.phie.tawc.battery.AppPower.pausedWindows.value.coerceAtMost(s.windows)
+            parts += if (paused > 0) getString(R.string.session_windows_paused, windows, paused) else windows
         }
         when (s.commands.size) {
             0 -> Unit

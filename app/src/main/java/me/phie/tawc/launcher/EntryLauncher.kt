@@ -287,6 +287,7 @@ object EntryLauncher {
         val launch = LaunchRegistry.create(
             installId, entry.id, name, entry.iconPath, entry.terminal, choiceFor(entry, chromium), chromium,
             timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart,
+            me.phie.tawc.battery.WindowScale.load(appContext, installId, entry.id),
         )
         // The splash starts fullscreen too; the compositor hears it from
         // the reservation, before the window can map.

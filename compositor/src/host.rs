@@ -13,7 +13,7 @@ use smithay::backend::egl::EGLSurface;
 use smithay::reexports::calloop::channel::{Channel, Sender, channel};
 use smithay::utils::{Physical, Size};
 
-use crate::scale::OutputScale;
+use crate::scale::{OutputScale, WindowScale};
 
 /// Activity identifier — stable per Android task. UUID once we get to
 /// per-document Activities; for now a hardcoded `"primary"` for the single
@@ -45,8 +45,13 @@ pub struct OutputHost {
     pub physical_size: Size<i32, Physical>,
 
     /// Logical dimensions sent to clients in `xdg_toplevel.configure`
-    /// (= physical_size / output_scale, rounded to logical pixels).
+    /// (= physical_size / scale, rounded to logical pixels).
     pub logical_size: (i32, i32),
+    window_scale: WindowScale,
+    /// Surface pixels per logical pixel: for everything drawn.
+    pub scale: OutputScale,
+    /// Screen pixels per logical pixel: for input and the pointer icon.
+    pub screen_scale: OutputScale,
 
     /// True iff this Activity's window has Android focus: mirrored into
     /// `Activated` on assigned toplevels. Updated on
@@ -77,13 +82,23 @@ impl OutputHost {
     /// Take ownership of an `ANativeWindow` reference (caller must have
     /// done `ANativeWindow_acquire`-equivalent — `ANativeWindow_fromSurface`
     /// returns a +1 ref).
-    pub fn new(activity_id: ActivityId, native_window: *mut c_void, w: i32, h: i32, scale: OutputScale) -> Self {
+    pub fn new(
+        activity_id: ActivityId,
+        native_window: *mut c_void,
+        size: (i32, i32),
+        window_scale: WindowScale,
+        app_wide: OutputScale,
+    ) -> Self {
+        let scale = window_scale.surface(app_wide);
         Self {
             activity_id,
             native_window,
             egl_surface: None,
-            physical_size: Size::from((w, h)),
-            logical_size: scale.logical_size(w, h),
+            physical_size: Size::from(size),
+            logical_size: scale.logical_size(size.0, size.1),
+            window_scale,
+            scale,
+            screen_scale: window_scale.screen(app_wide),
             foreground: false,
             fullscreen: false,
             last_frame: None,
@@ -103,15 +118,14 @@ impl OutputHost {
     /// Replace the Surface (e.g. after `surfaceDestroyed` →
     /// `surfaceCreated` round-trip). Drops the old EGLSurface and
     /// releases the old ANativeWindow before taking the new one.
-    pub fn replace_native_window(&mut self, native_window: *mut c_void, w: i32, h: i32, scale: OutputScale) {
+    /// [`Self::update_size`] goes with it.
+    pub fn replace_native_window(&mut self, native_window: *mut c_void) {
         self.egl_surface = None;
         self.last_frame = None;
         if !self.native_window.is_null() {
             unsafe { ndk_sys::ANativeWindow_release(self.native_window as *mut _) };
         }
         self.native_window = native_window;
-        self.physical_size = Size::from((w, h));
-        self.logical_size = scale.logical_size(w, h);
     }
 
     /// Forget the Surface (Activity backgrounded / surface destroyed).
@@ -126,14 +140,17 @@ impl OutputHost {
         }
     }
 
-    pub fn update_size(&mut self, w: i32, h: i32, scale: OutputScale) {
-        self.last_frame = None;
-        self.physical_size = Size::from((w, h));
-        self.logical_size = scale.logical_size(w, h);
+    pub fn update_size(&mut self, size: (i32, i32), window_scale: WindowScale, app_wide: OutputScale) {
+        self.physical_size = Size::from(size);
+        self.window_scale = window_scale;
+        self.update_scale(app_wide);
     }
 
-    pub fn update_scale(&mut self, scale: OutputScale) {
-        self.logical_size = scale.logical_size(self.physical_size.w, self.physical_size.h);
+    pub fn update_scale(&mut self, app_wide: OutputScale) {
+        self.last_frame = None;
+        self.scale = self.window_scale.surface(app_wide);
+        self.screen_scale = self.window_scale.screen(app_wide);
+        self.logical_size = self.scale.logical_size(self.physical_size.w, self.physical_size.h);
     }
 }
 
@@ -167,6 +184,7 @@ pub enum SurfaceEvent {
         native_window: usize,    // *mut c_void as usize for Send-safety
         width: i32,
         height: i32,
+        window_scale: WindowScale,
     },
     /// `surfaceChanged` for an already-bound host: dimensions changed.
     /// `EGLSurface` does not need to be recreated — `eglSwapBuffers` picks up
@@ -175,6 +193,7 @@ pub enum SurfaceEvent {
         activity_id: ActivityId,
         width: i32,
         height: i32,
+        window_scale: WindowScale,
     },
     /// `surfaceDestroyed`. Drop the EGLSurface and ANativeWindow but keep
     /// the host record alive (Activity still exists, may rebind). `done`
@@ -187,6 +206,10 @@ pub enum SurfaceEvent {
     /// in later phases — for phase 0/1 this is single-Activity so the
     /// compositor effectively goes idle).
     ActivityDestroyed { activity_id: ActivityId },
+    /// Frames the host's windows may draw per 1000 seconds, 0 for no limit.
+    MaxFrameRate { activity_id: ActivityId, mhz: i32 },
+    /// Ask the host's windows to close, keeping the host.
+    CloseWindows { activity_id: ActivityId },
     /// `onWindowFocusChanged`. The Activity's window has gained or lost
     /// the system focus. The compositor uses this to track which host is
     /// the foreground host for input routing (touch fallback, keyboard
@@ -226,6 +249,7 @@ pub enum SurfaceEvent {
         pointer_emulation: Option<crate::pointer_emulation::Mode>,
         /// The window starts fullscreen (the entry's "Like F11").
         fullscreen: bool,
+        window_scale: WindowScale,
         response: mpsc::Sender<String>,
     },
     /// The launched program's session id is known, or it exited.

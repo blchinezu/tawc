@@ -70,6 +70,8 @@ internal object ScreenShares {
     /** The running screen capture. Android allows one at a time. */
     @Volatile private var capture: ScreenCapture? = null
 
+    val active: Boolean get() = shares.isNotEmpty()
+
     fun init(context: Context) {
         app = context.applicationContext
         // No share survives the app process.
@@ -247,6 +249,7 @@ internal object ScreenShares {
             width = (size ushr 32).toInt()
             height = size.toInt()
             shares[token] = this
+            me.phie.tawc.battery.AppPower.useChanged()
             val p = method.startInside(
                 request.rootfs, "exec $GUEST_DIR/$HELPER $GUEST_DIR/share.sock $token",
             )
@@ -309,6 +312,7 @@ internal object ScreenShares {
 
         private fun over() {
             if (shares.remove(token) == null) return
+            me.phie.tawc.battery.AppPower.useChanged()
             stop()
             app.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_TAG, token)
             ended()

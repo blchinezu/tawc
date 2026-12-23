@@ -77,6 +77,14 @@ internal object AudioBridge {
     private var appContext: Context? = null
     private var deviceCallback: AudioDeviceCallback? = null
 
+    /** Linux apps are playing sound (silence included). */
+    @Volatile var playing = false
+        private set(value) {
+            if (field == value) return
+            field = value
+            me.phie.tawc.battery.AppPower.useChanged()
+        }
+
     @Volatile private var track: AudioTrack? = null
     @Volatile private var record: AudioRecord? = null
 
@@ -226,7 +234,6 @@ internal object AudioBridge {
         val maxBacklog = RATE * OUT_FRAME * OUT_MAX_BACKLOG_MS / 1000
         val target = RATE * OUT_FRAME * OUT_TARGET_MS / 1000
         var tr: AudioTrack? = null
-        var playing = false
         var lastData = 0L
         var retryAt = 0L
         try {
@@ -281,6 +288,7 @@ internal object AudioBridge {
         } catch (t: Throwable) {
             Log.w(TAG, "audio out: stopped", t)
         } finally {
+            playing = false
             track = null
             tr?.release()
             runCatching { Os.close(fd) }
