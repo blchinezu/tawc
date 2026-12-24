@@ -1,6 +1,8 @@
 package me.phie.tawc.session
 
 import android.content.Context
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import me.phie.tawc.audio.AudioStack
 import me.phie.tawc.compositor.CompositorService
@@ -9,6 +11,7 @@ import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.ops.OperationsRegistry
 import me.phie.tawc.remote.RemoteSession
+import me.phie.tawc.tasks.AppUidProcfsScanner
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.terminal.TerminalSessions
 import me.phie.tawc.terminal.kill
@@ -55,7 +58,20 @@ internal object SessionExit {
                     Log.w(TAG, "exit: kill in ${install.id} failed", t)
                 }
             }
+            stopIpcHelpers { SessionHolds.acquisitions == acquisitions }
             SessionService.rescanStrays()
+        }
+    }
+
+    /**
+     * What programs left in shared memory lives on in tawcroot's helpers.
+     * An installation may be using one, and nothing says which.
+     */
+    private fun stopIpcHelpers(keepGoing: () -> Boolean) {
+        if (OperationsRegistry.ops.value.isNotEmpty()) return
+        for (pid in AppUidProcfsScanner.ipcHelpers()) {
+            if (!keepGoing()) return
+            runCatching { Os.kill(pid, OsConstants.SIGKILL) }
         }
     }
 

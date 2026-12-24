@@ -255,7 +255,7 @@ of the box.
   the original bisection.
 
 - **TAWC-DRI frame pacing (2026-07-06).** Server-side, no protocol
-  change (was `issues/tawc-dri-no-frame-pacing.md`): with commits sent
+  change: with commits sent
   the instant each PresentBuffer arrived, releases tracked the client's
   own present rate and es2gears_x11 free-ran at ~2500 fps. Now
   `xwayland-tawc.c` paces commits with `wl_surface.frame`: the first
@@ -309,8 +309,8 @@ call once we worked through Phase 2 carefully:
   server actually has to do.
 
 The glibc alternative (V4 toolchain-swap, seccomp binary patches,
-packaging) was written up in `plans/xwayland-glibc-alternative.md`,
-since dropped — recover it from git history if a future workload ever
+packaging) was written up in a plan (`xwayland-glibc-alternative`),
+since dropped: recover it from git history if a future workload ever
 needs a glibc X server inside the APK.
 
 ## Architecture: bionic-build Xwayland into the APK
@@ -1230,14 +1230,12 @@ The parked glibc-built Xwayland approach was dropped; see "Why bionic" above.
   asserts ≥100 AHB imports + 0 createFromHandle failures + 0
   Xwayland protocol-error disconnects over a 4s run.
 - **2026-06-10** — Fixed the "Xwayland never idle-terminates after an
-  early client kill" wedge (was
-  `issues/xwayland-no-idle-stop-after-midpresent-client-kill.md`) with
+  early client kill" wedge with
   `03-terminate-rearm-on-disconnect-mode.patch`. See "Idle
   termination" above.
 - **2026-07-06** — TAWC-DRI v0.3: server→client XGE event channel
   (SelectInput + ConfigureNotify + BufferRelease). Fixes the X11
-  black-window resize regression (was
-  `issues/x11-presented-windows-black.md`) and replaces the
+  black-window resize regression and replaces the
   release-less 3-buffer round-robin with an event-driven buffer
   lifecycle. Debug detour worth remembering: the events initially
   never arrived because Xwayland's `xwl_config_notify` reinstalls
@@ -1245,15 +1243,13 @@ The parked glibc-built Xwayland approach was dropped; see "Why bionic" above.
   statically-wrapped ConfigNotify hook after the first call — screen
   hook wrappers in this tree must unwrap→call→rewrap per call like
   Present does. Also grew the pixel-level regression net
-  `xwayland::test_eglx11_triangle_pixels_on_screen` (was
-  `issues/xwayland-gl-tests-pixel-blind.md`) and the
+  `xwayland::test_eglx11_triangle_pixels_on_screen` and the
   `wlegl_buffer_destroy_total` released-buffers counter. Full design
   in "TAWC-DRI v0.3 — server→client event channel" above. Server
   patch consolidated into `02-tawc-step3-ahb-present.patch`; libhybris
   side folded into the fork's x11-platform commit, tag
   `tawc-6-Jul-2026-0`.
-- **2026-07-06** — TAWC-DRI frame pacing (was
-  `issues/tawc-dri-no-frame-pacing.md`): Xwayland now defers TAWC-DRI
+- **2026-07-06** — TAWC-DRI frame pacing: Xwayland now defers TAWC-DRI
   commits to `wl_surface.frame` callbacks instead of committing every
   present immediately; releases tick at display cadence and the v0.3
   backpressure clamps X11 GL clients from ~2500 to ~52 fps on the

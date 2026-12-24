@@ -172,7 +172,7 @@ Zink in Mesa 25.3.6 refuses a device without `VK_KHR_maintenance1`, `create_rend
 
 ## Release builds
 
-`scripts/build-release-apk.sh` still defaults to `libhybris,cpu`, so release APKs don't ship Mesa-Zink and the option stays hidden. A trial release build: `TAWC_RELEASE_GRAPHICS=libhybris,libhybris-zink,cpu scripts/docker/build-apk.sh --release ...`. Before a Zink build is handed out, Mesa needs a license entry (misiku 29a95c4f adds `deps/mesa` to `scripts/gen-third-party-licenses.sh` and a guard to `scripts/check-release-apk-contents.sh`), `scripts/fetch-release-deps.sh` must fetch `mesa`, and the F-Droid recipe's `-PtawcGraphics` must match.
+`scripts/build-release-apk.sh` still defaults to `libhybris,cpu`, so release APKs don't ship Mesa-Zink and the option stays hidden. A trial release build: `TAWC_RELEASE_GRAPHICS=libhybris,libhybris-zink,cpu scripts/docker/build-apk.sh --release ...`. Before a Zink build is handed out, Mesa needs a license entry (misiku 29a95c4f adds `deps/mesa` to `scripts/gen-third-party-licenses.sh` and a guard to a release APK check script of its own), `scripts/fetch-release-deps.sh` must fetch `mesa`, and the F-Droid recipe's `-PtawcGraphics` must match.
 
 ## Device findings (12 May 2026)
 
@@ -270,7 +270,7 @@ app landing as AHB via libhybris's Vulkan WSI).
 
 ## Relationship to the retired dispatcher plan
 
-`plans/desktop-gl-dispatch.md` (deleted 2026-07-06) proposed adding
+The `desktop-gl-dispatch` plan (deleted 2026-07-06, in git history) proposed adding
 desktop-GL **without** regressing GLES: a per-context dispatcher inside
 libhybris's libEGL routing GLES contexts to today's libhybris code and
 desktop-GL contexts to mesa+Zink-on-libhybris-vulkan. Retired because:

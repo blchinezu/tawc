@@ -24,6 +24,7 @@ target=$3
 shift 3
 export TAWC_FAMILY
 case ":$PATH:" in *:/usr/sbin:*) ;; *) PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH ;; esac
+tawc_apt_cache
 
 # Package names the removal would take, one per line.
 removal_plan() {

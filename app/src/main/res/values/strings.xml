@@ -23,7 +23,6 @@
     <string name="action_manage">Manage</string>
     <string name="action_apps">Apps</string>
     <string name="action_clear_search">Clear search</string>
-    <string name="action_run">Run</string>
     <string name="action_open_drawer">Open distro list</string>
     <string name="action_stop">Stop</string>
     <string name="action_stop_all">Stop all</string>
@@ -388,12 +387,6 @@
     <string name="operation_starting">Starting&#8230;</string>
     <string name="operation_title_install">Install %1$s</string>
     <string name="operation_title_uninstall">Uninstall %1$s</string>
-    <string name="operation_status_running">Running&#8230;</string>
-    <string name="operation_status_done">Done</string>
-    <string name="operation_status_cancelled">Cancelled</string>
-    <string name="operation_status_exited_with_code">Exited with code %1$d</string>
-    <string name="operation_status_unknown_install_method">Unknown install method \'%1$s\'</string>
-    <string name="operation_status_failed_to_start">Failed to start: %1$s: %2$s</string>
     <string name="operation_status_install_cancel_cleanup">Cancelling install: cleaning up&#8230;</string>
     <string name="operation_status_install_cancelled">Install cancelled</string>
     <string name="operation_status_install_cancelled_by_user">Install cancelled by user</string>
@@ -402,6 +395,7 @@
     <string name="operation_status_uninstall_failed">Uninstall failed: %1$s</string>
     <string name="operation_status_rejected">rejected %1$s: %2$s</string>
     <string name="operation_status_no_detail">no detail</string>
+    <string name="operation_status_cut_off">TAWC was closed in the middle of this. Delete the distro to clean up.</string>
     <string name="operation_what_install">install \'%1$s\'</string>
     <string name="operation_what_uninstall">uninstall \'%1$s\'</string>
     <string name="install_reject_invalid_id">invalid id (allowed: ^[a-z0-9][a-z0-9_-]{0,31}$)</string>
@@ -585,7 +579,7 @@
     <string name="remote_secret_disabled">Too many wrong secrets. Stop and start again for a new one.</string>
     <string name="remote_copied">Copied</string>
 
-    <!-- ZeroTier networks (plans/zerotier.md) -->
+    <!-- ZeroTier networks (notes/zerotier.md) -->
     <string name="zt_title">ZeroTier</string>
     <string name="zt_settings_none">No networks. Distros can use ZeroTier networks of their own, separate from the ZeroTier app.</string>
     <plurals name="zt_settings_count">

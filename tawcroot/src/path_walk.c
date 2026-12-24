@@ -109,9 +109,10 @@ long tawcroot_path_join(char *dir, size_t cap, const char *rel)
 		len = parent_len(dir, len);
 	while (climbed && *rel == '/') rel++;
 	if (climbed && !*rel) rel = ".";
+	size_t kept = len;
 	long e = tawc_str_append(dir, cap, &len, "/");
 	if (!e) e = tawc_str_append(dir, cap, &len, rel);
-	return e;
+	return e ? e : (long)kept;
 }
 
 /* Replace component suf[start..end) by a symlink target into `tmp`, as
@@ -136,74 +137,73 @@ static long splice_target(const char *suf, size_t len, size_t start,
 	return 0;
 }
 
-/* Well-known-symlink memo: the readlink targets of the typical rootfs
- * links (lib -> usr/lib, ...), read once per root view so the walk
- * skips the syscall for the most common first components. Stale if the
- * guest replaces one of these links mid-process (accepted). Two sets,
- * swapped by pointer on rebuild (chroot), so a concurrent walk reads a
- * complete set; a walk spanning two rebuilds is not covered. */
-#define MEMO_MAX 8
+/* Well-known-symlink memo: the targets of the typical rootfs links
+ * (lib -> usr/lib, ...), kept from the walk's own first readlink of each,
+ * so later walks skip that syscall. Stale if the guest replaces one of
+ * these links mid-process (accepted).
+ *
+ * Only for the root the process started in: a chroot turns it off for
+ * good (every exec starts afresh), so a walk racing the swap can leave no
+ * target of one root behind for the other. An entry is claimed by
+ * compare-and-swap; one a fork caught half filled stays unused. */
+enum { MEMO_EMPTY, MEMO_FILLING, MEMO_READY };
 
-struct memo {
-	unsigned char src_len, target_len;
-	char src[16];
-	char target[128];
+static const struct { unsigned char len; char name[11]; } g_memo_name[] = {
+	{ 3, "lib" }, { 5, "lib64" }, { 9, "usr/lib64" }, { 3, "bin" },
+	{ 4, "sbin" }, { 8, "usr/sbin" }, { 7, "var/run" },
 };
+#define MEMO_N (sizeof g_memo_name / sizeof g_memo_name[0])
 
-struct memo_set {
-	size_t      n;
-	struct memo e[MEMO_MAX];
-};
+static struct memo {
+	uint32_t state, len;
+	char     target[128];
+} g_memo[MEMO_N];
+static int g_memo_on;
 
-static struct memo_set        g_memo_sets[2];
-static const struct memo_set *g_memo;
-
-void tawcroot_path_memoize_well_known(void)
+void tawcroot_path_memo_init(void)
 {
-	static const char *const names[] = {
-		"lib", "lib64", "usr/lib64", "bin", "sbin", "usr/sbin", "var/run",
-	};
-	struct memo_set *set = g_memo == &g_memo_sets[0] ? &g_memo_sets[1]
-							 : &g_memo_sets[0];
-	set->n = 0;
-	for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
-		struct memo *m = &set->e[set->n];
-		long n = TAWC_RAW(TAWC_SYS_readlinkat, tawcroot_rootfs_fd,
-				  (long)names[i], (long)m->target,
-				  (long)sizeof m->target, 0, 0);
-		if (n <= 0 || (size_t)n >= sizeof m->target) continue;
-		m->target_len = (unsigned char)n;
-		m->src_len = (unsigned char)tawc_str_copy(m->src, sizeof m->src,
-							  names[i]);
-		set->n++;
-	}
-	__atomic_store_n(&g_memo, set, __ATOMIC_RELEASE);
+	for (size_t i = 0; i < MEMO_N; i++) g_memo[i].state = MEMO_EMPTY;
+	tawcroot_path_memo_set(1);
 }
 
-const void *tawcroot_path_memo_current(void)
+int tawcroot_path_memo_get(void)
 {
-	return __atomic_load_n(&g_memo, __ATOMIC_ACQUIRE);
+	return __atomic_load_n(&g_memo_on, __ATOMIC_ACQUIRE);
 }
 
-void tawcroot_path_memo_restore(const void *memo)
+void tawcroot_path_memo_set(int on)
 {
-	__atomic_store_n(&g_memo, (const struct memo_set *)memo,
-			 __ATOMIC_RELEASE);
+	__atomic_store_n(&g_memo_on, on, __ATOMIC_RELEASE);
 }
 
-/* Memoized target of the prefix suf[0..len) into `out`, or -1. */
-static long memo_readlink(const struct memo_set *set, const char *suf,
-			  size_t len, char *out)
+/* The entry for the prefix suf[0..len), or NULL. */
+static struct memo *memo_find(const char *suf, size_t len)
 {
-	if (!set) return -1;
-	for (size_t i = 0; i < set->n; i++) {
-		const struct memo *m = &set->e[i];
-		if (m->src_len != len || memcmp(m->src, suf, len) != 0)
-			continue;
-		memcpy(out, m->target, m->target_len);
-		return m->target_len;
-	}
-	return -1;
+	for (size_t i = 0; i < MEMO_N; i++)
+		if (g_memo_name[i].len == len &&
+		    memcmp(g_memo_name[i].name, suf, len) == 0)
+			return &g_memo[i];
+	return 0;
+}
+
+static long memo_read(const struct memo *m, char *out)
+{
+	if (__atomic_load_n(&m->state, __ATOMIC_ACQUIRE) != MEMO_READY)
+		return -1;
+	memcpy(out, m->target, m->len);
+	return m->len;
+}
+
+static void memo_fill(struct memo *m, const char *target, long n)
+{
+	uint32_t s = MEMO_EMPTY;
+	if (n <= 0 || (size_t)n >= sizeof m->target ||
+	    !__atomic_compare_exchange_n(&m->state, &s, MEMO_FILLING, 0,
+					 __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+		return;
+	memcpy(m->target, target, (size_t)n);
+	m->len = (uint32_t)n;
+	__atomic_store_n(&m->state, MEMO_READY, __ATOMIC_RELEASE);
 }
 
 /* Readlink a hardlink-emulation link object by token. A store still
@@ -295,6 +295,7 @@ struct walk_end {
 	int on_store;                      /* `suf` is relative to link/ */
 	int dir_marker;                    /* a followed leaf's target ended
 	                                    * in '/' or '/.' */
+	int missing;                       /* no such leaf */
 };
 
 /* Resolve symlinks and `..` in `suf` (normalized, rootfs-relative) in
@@ -313,7 +314,7 @@ struct walk_end {
  * an opaque literal, never a path. A symlink object (hardlink of a
  * symlink) splices its own target, relative to the NAME's parent like a
  * real hardlinked symlink; anything else ends the walk on the store. */
-static long walk_rootfs(int root_fd, char *suf, size_t cap,
+static long walk_rootfs(int root_fd, char *suf, size_t cap, size_t known,
 			tawcroot_path_mode mode, struct walk_end *out)
 {
 	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
@@ -321,11 +322,14 @@ static long walk_rootfs(int root_fd, char *suf, size_t cap,
 	char *tmp    = scratch->buf[1];
 	int   hops   = 0;
 	/* suf[0..i) is walked: no links, no `..`. `is_dir`: it is also
-	 * known to be a searchable directory. */
-	size_t i      = 0;
-	int    is_dir = 1;
+	 * known to be a searchable directory. A prefix the kernel named is
+	 * a directory, but one above it may not be searchable. */
+	size_t i      = known;
+	int    is_dir = known == 0;
 	int    reroute = 1;
-	const struct memo_set *memo = __atomic_load_n(&g_memo, __ATOMIC_ACQUIRE);
+	/* Read after the caller read `root_fd`: chroot turns it off before
+	 * it sets the new root. */
+	int memo_on = tawcroot_path_memo_get();
 
 	for (;;) {
 		/* Only a rewrite of `suf` can bring it under a bind. */
@@ -360,7 +364,8 @@ static long walk_rootfs(int root_fd, char *suf, size_t cap,
 		/* NOFOLLOW / PARENT_*: the syscall takes the leaf as-is. */
 		if (!suf[end] && mode != TAWCROOT_PATH_FOLLOW) return 0;
 
-		long n = memo_readlink(memo, suf, end, target);
+		struct memo *m = memo_on ? memo_find(suf, end) : 0;
+		long n = m ? memo_read(m, target) : -1;
 		if (n < 0) {
 			char saved = suf[end];
 			suf[end] = 0;
@@ -369,14 +374,17 @@ static long walk_rootfs(int root_fd, char *suf, size_t cap,
 				     (long)target, TAWCROOT_PATH_SCRATCH_SIZE,
 				     0, 0);
 			suf[end] = saved;
+			if (m) memo_fill(m, target, n);
 		}
 
 		if (n == TAWC_EINVAL) {              /* not a symlink */
 			is_dir = 0;
 			continue;
 		}
-		if (n == TAWC_ENOENT)                /* the syscall reports it */
+		if (n == TAWC_ENOENT) {              /* the syscall reports it */
+			out->missing = !suf[end];
 			return tawcroot_path_find_dotdot(suf + end) < 0 ? 0 : n;
+		}
 		if (n == TAWC_EACCES) suf[end] = 0;  /* the denied prefix */
 		if (n < 0) return n;
 		if (n == 0) return TAWC_ENOENT;      /* empty target */
@@ -423,13 +431,14 @@ static long append_dir_slash(char *suf, size_t cap)
 	return 0;
 }
 
-tawcroot_path_result tawcroot_path_walk(const char *guest_path,
+tawcroot_path_result tawcroot_path_walk(const char *guest_path, size_t known,
 				       char *out_suffix, size_t out_cap,
 				       tawcroot_path_mode mode,
 				       tawcroot_path_intent intent)
 {
-	tawcroot_path_result r = { .base_fd = tawcroot_rootfs_fd };
-	const int root_fd = r.base_fd;
+	const int root_fd = __atomic_load_n(&tawcroot_rootfs_fd,
+					    __ATOMIC_ACQUIRE);
+	tawcroot_path_result r = { .base_fd = root_fd };
 
 	/* An empty pathname is ENOENT on every path syscall (AT_EMPTY_PATH
 	 * callers never get here); it must not resolve to the cwd. */
@@ -450,6 +459,7 @@ tawcroot_path_result tawcroot_path_walk(const char *guest_path,
 	if (guest_path[0] != '/') {
 		char *joined = scratch->buf[0];
 		e = tawcroot_cwd_to_guest_abs(joined, TAWCROOT_PATH_SCRATCH_SIZE);
+		int named = e >= 0;
 		/* A deleted cwd has no name, but still a parent. */
 		if (e == TAWC_ENOENT && skip_climb(guest_path))
 			e = tawcroot_deleted_cwd_to_guest_abs(
@@ -457,13 +467,17 @@ tawcroot_path_result tawcroot_path_walk(const char *guest_path,
 		if (e >= 0)
 			e = tawcroot_path_join(joined, TAWCROOT_PATH_SCRATCH_SIZE,
 					       guest_path);
+		known = named && e > 0 ? (size_t)e : 0;
 		abs = joined;
 	}
 	if (e >= 0) e = normalize(abs, out_suffix, out_cap);
 	if (e < 0) { r.err = e; return r; }
 
 	struct walk_end end = { .dir_marker = dir_marker };
-	e = walk_rootfs(root_fd, out_suffix, out_cap, walk_mode, &end);
+	/* The leading '/' is gone from the suffix; nothing else in a path
+	 * from the kernel is for normalize to change. */
+	e = walk_rootfs(root_fd, out_suffix, out_cap, known ? known - 1 : 0,
+			walk_mode, &end);
 	/* An unsearchable directory on the way: hand the walked part to the
 	 * DAC-override rescue so a fake-root retry can widen it. Its
 	 * components are verified symlink-free except the denied last one,
@@ -497,6 +511,7 @@ tawcroot_path_result tawcroot_path_walk(const char *guest_path,
 		return r;
 	}
 	r.ro = ro;
+	r.missing = end.missing;
 	if (end.dir_marker) r.err = append_dir_slash(out_suffix, out_cap);
 	return r;
 }

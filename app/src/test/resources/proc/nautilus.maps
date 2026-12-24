@@ -1,0 +1,57 @@
+2000000000-2000001000 r--p 00000000 fd:30 322141                         /data/app/~~hKdG1tk9x5BPPuqIz64BVQ==/me.phie.tawc-riB7MzgmfIyKNYkgQIroxg==/lib/arm64/libtawcroot.so
+2000004000-2000027000 r-xp 00000000 fd:30 322141                         /data/app/~~hKdG1tk9x5BPPuqIz64BVQ==/me.phie.tawc-riB7MzgmfIyKNYkgQIroxg==/lib/arm64/libtawcroot.so
+200002a000-200002b000 rw-p 00022000 fd:30 322141                         /data/app/~~hKdG1tk9x5BPPuqIz64BVQ==/me.phie.tawc-riB7MzgmfIyKNYkgQIroxg==/lib/arm64/libtawcroot.so
+200002e000-200002f000 rw-p 00022000 fd:30 322141                         /data/app/~~hKdG1tk9x5BPPuqIz64BVQ==/me.phie.tawc-riB7MzgmfIyKNYkgQIroxg==/lib/arm64/libtawcroot.so
+200002f000-20006cb000 rw-p 00000000 00:00 0 
+2014111000-201a200000 rw-p 00000000 00:00 0                              [heap]
+5efbe00000-5efc211000 rw-s 5efbe00000 00:10 12294                        /dev/mali0
+5efc239000-5efc3e0000 rw-s 5efc239000 00:10 12294                        /dev/mali0
+729c200000-72a0000000 ---p 00000000 00:00 0 
+72a0790000-72a07a0000 ---p 00000000 00:00 0 
+72a07a0000-72a0fa0000 rw-p 00000000 00:00 0 
+72fc0e0000-72fc0f5000 r-xp 00000000 fd:30 301113                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libwayland-server.so.0.26.0
+72fc0f5000-72fc10e000 ---p 00015000 fd:30 301113                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libwayland-server.so.0.26.0
+72fc10e000-72fc110000 r--p 0001e000 fd:30 301113                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libwayland-server.so.0.26.0
+72fc110000-72fc111000 rw-p 00020000 fd:30 301113                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libwayland-server.so.0.26.0
+72fc120000-72fc1ce000 r--p 00000000 fd:30 298638                         /data/data/me.phie.tawc/distros/test/rootfs/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+72fc1ce000-72fc27c000 r--p 00000000 fd:30 298638                         /data/data/me.phie.tawc/distros/test/rootfs/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+72fc27c000-72fc336000 r--p 00000000 fd:30 298635                         /data/data/me.phie.tawc/distros/test/rootfs/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+72fc336000-72fc3f0000 r--p 00000000 fd:30 298635                         /data/data/me.phie.tawc/distros/test/rootfs/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+72fc3f0000-72fc70d000 r-xp 00000000 fd:30 309792                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libexiv2.so.0.28.9
+72fc70d000-72fc710000 ---p 0031d000 fd:30 309792                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libexiv2.so.0.28.9
+72fc710000-72fc770000 r--p 00320000 fd:30 309792                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libexiv2.so.0.28.9
+72fc770000-72fc771000 rw-p 00380000 fd:30 309792                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libexiv2.so.0.28.9
+72fc771000-72fc774000 rw-p 00000000 00:00 0 
+72fc780000-72fc7b6000 r-xp 00000000 fd:30 309805                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libgexiv2-0.16.so.4.16.2
+72fc7b6000-72fc7ce000 ---p 00036000 fd:30 309805                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libgexiv2-0.16.so.4.16.2
+72fc7ce000-72fc7d0000 r--p 0003e000 fd:30 309805                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libgexiv2-0.16.so.4.16.2
+72fc7d0000-72fc7d1000 rw-p 00040000 fd:30 309805                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libgexiv2-0.16.so.4.16.2
+72fc7e0000-72fc7f0000 ---p 00000000 00:00 0 
+72fc7f0000-72fcff0000 rw-p 00000000 00:00 0 
+72ff8d0000-72ff90c000 r-xp 00000000 fd:30 303983                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/gvfs/libgvfscommon.so
+72ff90c000-72ff91b000 ---p 0003c000 fd:30 303983                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/gvfs/libgvfscommon.so
+72ff91b000-72ff920000 r--p 0003b000 fd:30 303983                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/gvfs/libgvfscommon.so
+73093f0000-730942d000 r-xp 00000000 fd:30 309855                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libglycin-gtk4-2.so.0
+730942d000-730943e000 ---p 0003d000 fd:30 309855                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libglycin-gtk4-2.so.0
+730943e000-7309440000 r--p 0003e000 fd:30 309855                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libglycin-gtk4-2.so.0
+7309440000-7309441000 rw-p 00040000 fd:30 309855                         /data/data/me.phie.tawc/distros/test/rootfs/usr/lib/aarch64-linux-gnu/libglycin-gtk4-2.so.0
+7309441000-7309442000 rw-s 00000000 00:05 5407109                        /dev/ashmem/gralloc_shared_memory (deleted)
+7309442000-7309443000 rw-s 00000000 00:05 5407106                        /dev/ashmem/gralloc_shared_memory (deleted)
+7309443000-7309449000 r--s 00000000 fd:30 303908                         /data/data/me.phie.tawc/distros/test/rootfs/var/cache/fontconfig/d589a48862398ed80a3d6066f4f56f4c-le64.cache-9
+730a504000-730a505000 r--s 00000000 fd:30 321141                         /data/data/me.phie.tawc/distros/test/rootfs/root/.local/share/mime/mime.cache
+730a505000-730a506000 r--p 00000000 fd:30 308029                         /data/data/me.phie.tawc/distros/test/rootfs/root/.config/dconf/user
+730a506000-730a507000 r--s 00000000 fd:30 307832                         /data/data/me.phie.tawc/distros/test/rootfs/tmp/dconf/user
+730a507000-730a50e000 rw-p 00000000 00:00 0                              [anon:System property context nodes]
+730a50e000-730a510000 rw-p 00000000 00:00 0 
+730a510000-730a687000 r-xp 00000000 fd:30 293287                         /data/data/me.phie.tawc/distros/test/rootfs/usr/bin/nautilus
+730a687000-730a697000 ---p 00000000 00:00 0 
+730a697000-730a6a0000 r--p 00177000 fd:30 293287                         /data/data/me.phie.tawc/distros/test/rootfs/usr/bin/nautilus
+730a6a0000-730a6a3000 rw-p 00180000 fd:30 293287                         /data/data/me.phie.tawc/distros/test/rootfs/usr/bin/nautilus
+730a6a3000-730a6a4000 rw-p 00000000 00:00 0 
+730a6a4000-730a6a5000 r--s 00000000 fd:30 316563                         /data/data/me.phie.tawc/distros/test/rootfs/var/cache/fontconfig/0bd3dc0958fa2205aaaa8ebb13e2872b-le64.cache-9
+730a6a5000-730a6a6000 rw-p 00000000 00:00 0 
+730a6a6000-730a6a7000 rw-p 00000000 00:00 0 
+730a6a7000-730a6a8000 r--p 00000000 00:05 5411203                        /memfd:tawcroot-exec-state (deleted)
+730a6a8000-730a6a9000 r--p 00000000 00:00 0                              [vvar]
+730a6a9000-730a6aa000 r-xp 00000000 00:00 0                              [vdso]
+7fe5d31000-7fe5d52000 rw-p 00000000 00:00 0                              [stack]

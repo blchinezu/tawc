@@ -9,6 +9,9 @@
 #
 # Flags:
 #   --no-build   reuse the existing app-release-unsigned.apk
+#   --no-lint    skip Android's release lint, about 40 s: for test builds.
+#              What goes into the APK is the same either way; build an
+#              APK that gets published without this flag.
 #   --graphics=list
 #              override production graphics backend set
 #   --apk <path>
@@ -36,11 +39,13 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 KEYSTORE_PATH="${KEYSTORE_PATH:-$HOME/Android/keystore.jks}"
 
 DO_BUILD=1
+NO_LINT=()
 PREBUILT_APK=
 GRAPHICS="${TAWC_RELEASE_GRAPHICS:-libhybris,cpu}"
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-build) DO_BUILD=0; shift ;;
+        --no-lint) NO_LINT=(-x lintVitalRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease); shift ;;
         --graphics=*) GRAPHICS="${1#--graphics=}"; shift ;;
         --apk) PREBUILT_APK="$2"; DO_BUILD=0; shift 2 ;;
         --apk=*) PREBUILT_APK="${1#--apk=}"; DO_BUILD=0; shift ;;
@@ -118,7 +123,7 @@ ALIGNED="$ROOT_DIR/app/build/outputs/apk/release/app-release-aligned.apk"
 
 if [ "$DO_BUILD" -eq 1 ]; then
     echo "=== Building release APK (graphics=$GRAPHICS) ==="
-    ( cd "$ROOT_DIR" && ./gradlew "-PtawcGraphics=$GRAPHICS" assembleRelease --quiet )
+    ( cd "$ROOT_DIR" && ./gradlew "-PtawcGraphics=$GRAPHICS" assembleRelease "${NO_LINT[@]}" --quiet )
 fi
 
 [ -f "$UNSIGNED" ] || { echo "ERROR: $UNSIGNED not found (drop --no-build to build it)" >&2; exit 1; }

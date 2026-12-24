@@ -12,6 +12,7 @@
 
 #include "exec_state.h"
 #include "exec_state_write.h"
+#include "fdtab.h"
 
 static const char **split(const char *region, uint32_t n)
 {
@@ -33,7 +34,14 @@ test(exec_state_roundtrip_with_extras)
 	id.ngroups = 2;
 	id.groups[0] = 994;
 	id.groups[1] = 5;
+	tawcroot_exec_fds fds;
+	tawcroot_exec_fds_init(&fds);
+	fds.rootfs = 1000;
+	fds.bind[1] = 1002;
+	fds.store[3] = 1006;
+	fds.interp = 8;
 	tawcroot_exec_state_extras ex = {
+		.fds = &fds,
 		.exec_fd = 7, .rootfs_host = "/host/root", .store_host = "/s",
 		.n_binds = 2, .bind_src = src, .bind_dst = dst, .bind_ro = ro,
 		.root_ro = 1, .identity = &id, .sigmask = 0x1234,
@@ -75,6 +83,21 @@ test(exec_state_roundtrip_with_extras)
 	test_int_eq((int)out.identity.fsgid, 994);
 	test_int_eq((int)out.identity.groups[1], 5);
 	test_true(out.sigmask == 0x1234);
+	test_int_eq(out.fds.rootfs, 1000);
+	test_int_eq(out.fds.bind[0], TAWCROOT_FD_OPEN);
+	test_int_eq(out.fds.bind[1], 1002);
+	test_int_eq(out.fds.store[3], 1006);
+	test_int_eq(out.fds.interp, 8);
+
+	/* An fd block this reader doesn't know: as if there were none, the
+	 * rest of the state still counts. */
+	((tawcroot_exec_state_header *)buf)->fds.version++;
+	test_int_eq((int)tawcroot_exec_state_read(buf, need, &out), 0);
+	test_int_eq(out.exec_fd, 7);
+	test_int_eq(out.fds.rootfs, TAWCROOT_FD_OPEN);
+	test_int_eq(out.fds.bind[1], TAWCROOT_FD_OPEN);
+	test_int_eq(out.fds.store[3], TAWCROOT_FD_OPEN);
+	test_int_eq(out.fds.interp, TAWCROOT_FD_OPEN);
 	free(av); free(ev); free(buf);
 }
 
@@ -91,6 +114,7 @@ test(exec_state_minimal)
 	test_int_eq((int)out.argc, 0);
 	test_int_eq((int)out.envc, 0);
 	test_int_eq(out.exec_fd, -1);
+	test_int_eq(out.fds.interp, TAWCROOT_FD_OPEN);
 	test_ptr_eq(out.rootfs_host, NULL);
 	test_int_eq(out.has_identity, 0);
 }

@@ -28,7 +28,7 @@ Stored in `Installation.battery`/`display` and `EntryFields.battery`/`display`. 
 ## Rules
 
 - **Background** means that Android shows none of the app's windows (`CompositorActivity` stopped). An app beside another one in split screen is on screen, focused or not.
-- **Left alone** (no slices, pause or close): while the microphone or a camera is in use, while sound plays (and 60 s after either), while a window or the screen is shared, while the app downloads or installs something. Whose call or sound it is isn't known, so it holds for every app, except those already paused: they can't be the ones. A share does wake them.
+- **Left alone** (no slices, pause or close): while the microphone or a camera is in use, while sound plays (and 60 s after either; a stream that has been silent for 10 s is no sound, [audio.md](audio.md)), while a window or the screen is shared, while the app downloads or installs something. Whose call or sound it is isn't known, so it holds for every app, except those already paused: they can't be the ones. A share does wake them.
 - **Downloads and installs** are recognised by the files the app has open right before it would be paused or closed (`app_group::is_busy_file`: `*.part`, `*.crdownload`, `*.opdownload`, the locks of dpkg, apt and pacman), then again every 30 s while there is one. Uploads can't be seen this way.
 - **Apps with a sound device** (Easy Effects), recognised by the PipeWire device they offer (`SoundDevices`): slow cores and low priority only while other apps run, since pausing one stops everybody's sound. They close 60 s after the last other app. Without its window one goes on in the background (Easy Effects' service mode), so it is followed there too (`AppPower.windowless`), whoever closed the window, and ended with SIGTERM: it has nothing to ask or to lose. PipeWire is asked about every app that has its library loaded (a browser after its first screen share, too); without an answer the app counts as a device and PipeWire is asked again 30 s later.
 - **Never touched:** a program with a terminal in its session (so also an editor with a terminal open), Syncthing, TAWC's own services.
@@ -106,6 +106,7 @@ Hence "visible is foreground". Pause and slices never apply to a visible window.
 | Throttled | 2.60 W (2.57 to 2.62) | 1.99 W |
 | 50% resolution | 2.81 W (2.78 to 2.84) | 2.00 W |
 
+- A still window withdraws its request for the display's fastest rate ([rendering.md](rendering.md) "Refresh rate"). Checked on the tablet: the request is back right after a tap and gone again within 4 s. No saving there, its own setting keeps the panel at 120 Hz. On the S23 (checked 2026-12-23) the request is gone 1.0 to 1.4 s after the last motion and back on touch, but Android keeps its 120 Hz mode for any still screen, Settings too; what the panel itself saves can't be seen from outside.
 - Pausing saves about 0.06 W either way: within the noise with the screen on, about a quarter of the use with it off. Closing saves nothing measurable on top.
 - In front, both settings save only while something moves: throttled 16%, 50% resolution 9%. The test page moved a fixed step per frame, so throttled it also scrolled at half the speed.
 - Screen-off segments include up to a few seconds of lit screen, the same for all states.

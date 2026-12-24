@@ -101,7 +101,7 @@ Three layers:
    diagnostics: dump original + translated source on compile failure
    (`LIBGL_LOGSHADERERROR`-equivalent from day one — debugging this on
    device is otherwise brutal, see
-   [issues/rootfs-crash-exit-code-masked.md](../issues/rootfs-crash-exit-code-masked.md)).
+   [notes/exec-broker.md](../notes/exec-broker.md) "Stdio gotchas").
 
 Ships like the other client-side GL options: cross-built per ABI with
 the `aarch64-linux-gnu` toolchain + host sysroot (the gl4es spike

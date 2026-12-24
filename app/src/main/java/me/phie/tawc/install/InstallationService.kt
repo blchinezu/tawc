@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CancellationException
@@ -39,6 +41,7 @@ import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Foreground service that runs install / uninstall jobs (plus distro
@@ -123,6 +126,16 @@ class InstallationService : Service() {
     private data class JobState(val job: Job, val id: String, val kind: JobKind, val op: MutableOperation)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Both counted: one per [launchAwake]. */
+    private val wakeLock by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+    }
+    /** Works with the screen off up to Android 13; from 14 on the CPU lock has to do. */
+    @Suppress("DEPRECATION")
+    private val wifiLock by lazy {
+        getSystemService(WifiManager::class.java)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WAKE_LOCK_TAG)
+    }
 
     /**
      * Single source of truth for "is a job in flight". Volatile so
@@ -265,6 +278,27 @@ class InstallationService : Service() {
             Log.e(TAG, "foreground service timed out with no active job")
         }
         stopSelf(startId)
+    }
+
+    /**
+     * [scope]'s launch with the CPU and Wi-Fi kept up until the coroutine
+     * is over, however it ends: a foreground service alone doesn't do that
+     * (notes/session-service.md "Keep awake"). Not through
+     * [me.phie.tawc.session.SessionWake], whose locks exist only while a
+     * session does; a job needs none.
+     */
+    private fun launchAwake(block: suspend CoroutineScope.() -> Unit): Job {
+        // No timeout: a job has its own ends, and its notification a Cancel.
+        @Suppress("WakelockTimeout")
+        wakeLock.acquire()
+        wifiLock?.acquire()
+        val job = scope.launch(block = block)
+        // Also runs when the scope was gone already and the block never ran.
+        job.invokeOnCompletion {
+            wifiLock?.release()
+            wakeLock.release()
+        }
+        return job
     }
 
     /** The kind of the in-flight job, or `null` if idle. UI uses this to dispatch cancel taps. */
@@ -482,7 +516,8 @@ class InstallationService : Service() {
         // updates the visible notification with proper PendingIntents.
         val (notifId, notif) = OperationsNotificationCenter.fgsAnchorFor(op.id)
         startDataSyncForeground(notifId, notif)
-        val job = scope.launch {
+        ownJobs += id
+        val job = launchAwake {
             val installer = Installer(
                 applicationContext, store, BootstrapCache(applicationContext),
                 distro, method, id, label, mirrorProxy, externalBinds, andoEnabled,
@@ -558,7 +593,8 @@ class InstallationService : Service() {
         OperationsRegistry.register(op)
         val (notifId, notif) = OperationsNotificationCenter.fgsAnchorFor(op.id)
         startDataSyncForeground(notifId, notif)
-        val job = scope.launch {
+        ownJobs += id
+        val job = launchAwake {
             val installer = Installer(
                 applicationContext, store, BootstrapCache(applicationContext),
                 distro, method, id,
@@ -638,7 +674,7 @@ class InstallationService : Service() {
         OperationsRegistry.register(op)
         val (notifId, notif) = OperationsNotificationCenter.fgsAnchorFor(op.id)
         startDataSyncForeground(notifId, notif)
-        val job = scope.launch {
+        val job = launchAwake {
             var ok = false
             try {
                 runInterruptible(Dispatchers.IO) {
@@ -670,14 +706,14 @@ class InstallationService : Service() {
         if (deleteAfter) {
             // Same FGS bridge as the cancel-install tail: stay anchored
             // until the uninstall registers its own op.
-            scope.launch {
+            launchAwake {
                 try {
                     job.join()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                 }
-                if (pendingFollowupUninstallId != id) return@launch
+                if (pendingFollowupUninstallId != id) return@launchAwake
                 val (bridgeId, bridge) = OperationsNotificationCenter.placeholderForegroundFor(
                     applicationContext, "uninstall:$id", getString(R.string.operation_title_uninstall, id),
                 )
@@ -732,7 +768,8 @@ class InstallationService : Service() {
         OperationsRegistry.register(op)
         val (notifId, notif) = OperationsNotificationCenter.fgsAnchorFor(op.id)
         startDataSyncForeground(notifId, notif)
-        val job = scope.launch {
+        ownJobs += id
+        val job = launchAwake {
             try {
                 runInterruptible(Dispatchers.IO) {
                     publishProgress(InstallProgress(InstallStage.IMPORTING, getString(R.string.import_progress_reading)))
@@ -890,7 +927,7 @@ class InstallationService : Service() {
         // us (i.e. the service scope itself was cancelled, e.g.
         // onDestroy) so we don't queue an uninstall against a dead
         // scope.
-        scope.launch {
+        launchAwake {
             try {
                 state.job.join()
             } catch (e: CancellationException) {
@@ -1203,6 +1240,35 @@ class InstallationService : Service() {
 
     companion object {
         private const val TAG = "tawc-install"
+        private const val WAKE_LOCK_TAG = "tawc:install"
+
+        /** Distros whose state a job of this process has changed or will. */
+        private val ownJobs = ConcurrentHashMap.newKeySet<String>()
+
+        /**
+         * Jobs end with the process, so a distro that is still being
+         * installed or deleted by none of ours was left halfway when
+         * Android closed TAWC: mark it failed instead of showing it as
+         * "Installing" for good. At startup; blocking.
+         */
+        fun failCutOffJobs(context: Context, store: InstallationStore) {
+            for (inst in store.list()) {
+                if (!isCutOff(inst, ownJobs)) continue
+                Log.w(TAG, "'${inst.id}' was left in state ${inst.state}: marking it failed")
+                store.update(inst.id) {
+                    // Again under the lock: a job may have started since.
+                    if (!isCutOff(it, ownJobs)) return@update null
+                    it.copy(
+                        state = Installation.State.FAILED,
+                        failure = context.getString(R.string.operation_status_cut_off),
+                    )
+                }
+            }
+        }
+
+        internal fun isCutOff(inst: Installation, ownJobs: Set<String>): Boolean =
+            (inst.state == Installation.State.INSTALLING || inst.state == Installation.State.UNINSTALLING) &&
+                inst.id !in ownJobs
 
         const val ACTION_INSTALL = "me.phie.tawc.install.SERVICE_INSTALL"
         const val ACTION_UNINSTALL = "me.phie.tawc.install.SERVICE_UNINSTALL"

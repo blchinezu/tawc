@@ -124,10 +124,11 @@ void tawc_loader_seg_layout(uint64_t p_vaddr, uint64_t p_filesz,
 	seg->file_offset    = off_lo;
 	seg->file_size      = file_size;
 
-	/* BSS partial-page slice: bytes from end_file up to fhi.
-	 * If end_file == fhi (file ends exactly on a page boundary)
-	 * the slice is empty. */
-	seg->bss_partial_lo = (uintptr_t)end_file;
+	/* BSS partial-page slice: bytes from end_file up to fhi. Empty
+	 * when the file ends on a page boundary, or without BSS: like the
+	 * kernel, such a segment keeps the file's bytes there, and its
+	 * pages stay clean. */
+	seg->bss_partial_lo = (uintptr_t)(p_memsz > p_filesz ? end_file : fhi);
 	seg->bss_partial_hi = (uintptr_t)fhi;
 
 	/* Anonymous BSS extension: from fhi up to mhi.

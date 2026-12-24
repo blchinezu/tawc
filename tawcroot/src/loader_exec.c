@@ -86,11 +86,12 @@ size_t tawcroot_host_page_size(void)
 	return g_host_page_size;
 }
 
-/* Load the ELF open at `fd` and jump into it. The exec handler has
- * validated all of this already; the checks here only catch a file
- * that changed underneath (ld.so is still opened by path). */
+/* Load the ELF open at `fd`, with its ld.so at `ld_fd` (< 0: open its
+ * PT_INTERP by path, if any), and jump into it. The exec handler has
+ * validated all of this already; the checks here only catch a file that
+ * changed underneath. */
 static __attribute__((noreturn))
-void load_and_jump(int fd, const char *exec_path, int argc,
+void load_and_jump(int fd, long ld_fd, const char *exec_path, int argc,
                    const char *const *argv, const char *const *envp)
 {
 	const size_t PAGE = g_host_page_size;
@@ -111,12 +112,14 @@ void load_and_jump(int fd, const char *exec_path, int argc,
 	uintptr_t at_base = 0;
 	uintptr_t entry   = bin_pl.entry;
 	if (bin_img.interp_present) {
-		char interp_path[4096];
-		if (tawc_loader_read_interp(fd, &bin_img, interp_path,
-		                            sizeof interp_path) != 0)
-			LOADER_FAIL(64);
-		long ld_fd = tawcroot_rescue_open_in_view(interp_path);
-		if (ld_fd < 0) LOADER_FAIL(65);
+		if (ld_fd < 0) {
+			char interp_path[4096];
+			if (tawc_loader_read_interp(fd, &bin_img, interp_path,
+			                            sizeof interp_path) != 0)
+				LOADER_FAIL(64);
+			ld_fd = tawcroot_rescue_open_in_view(interp_path);
+			if (ld_fd < 0) LOADER_FAIL(65);
+		}
 
 		struct tawc_loader_image ld_img;
 		if (tawc_loader_read_image((int)ld_fd, PAGE, pbuf, &ld_img) != 0)
@@ -241,6 +244,7 @@ void tawcroot_loader_exec_child(int state_fd)
 			.n_binds          = st.n_binds,
 			.store_host_path  = st.store_host,
 			.sigmask          = st.sigmask & ~SIGSYS_BIT,
+			.fds              = &st.fds,
 		};
 		tawcroot_supervisor_init(&sa);
 		if (st.sigmask & SIGSYS_BIT)
@@ -258,5 +262,6 @@ void tawcroot_loader_exec_child(int state_fd)
 	tawcroot_ipc_set_key(st.ipc_key_dev, st.ipc_key_ino);
 	if (st.ipc_fd >= 0) tawcroot_ipc_after_exec(st.ipc_fd);
 
-	load_and_jump(st.exec_fd, st.path, (int)st.argc, argv_buf, envp_buf);
+	load_and_jump(st.exec_fd, st.fds.interp, st.path, (int)st.argc,
+		      argv_buf, envp_buf);
 }

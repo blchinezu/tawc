@@ -83,7 +83,7 @@ the per-spawn env.
 allowing glibc programs to load bionic-linked Android shared libraries. Used by Sailfish
 OS and Ubuntu Touch. **Actively maintained** -- Android 16 support merged March 2026.
 
-We use [our fork](https://github.com/wmww/libhybris) with stock Android TLS fixes.
+We use [our fork](https://github.com/blchinezu/tawc-libhybris) with stock Android TLS fixes.
 Local checkout: `./deps/libhybris`. Host-side cross-build (output ships
 in the APK as an asset; each rootfs sees it at `/usr/lib/hybris/` —
 an RO bind under tawcroot, a real-file copy from
@@ -350,11 +350,7 @@ Durable facts from the spike, useful to any GL-on-GLES front-end:
 - Cross-build recipe: `aarch64-linux-gnu-gcc` + host sysroot headers
   via `-idirafter`, X11 linked from a stub libdir (the sysroot's
   `libc.so` linker script has absolute host paths).
-- Debugging hazards hit during the spike:
-  [issues/rootfs-crash-exit-code-masked.md](../issues/rootfs-crash-exit-code-masked.md),
-  [issues/broker-stdin-file-redirect-empty.md](../issues/broker-stdin-file-redirect-empty.md),
-  and the since-fixed X11 black-window regression (TAWC-DRI v0.3
-  ConfigureNotify, see [notes/xwayland.md](xwayland.md)).
+- Debugging hazards hit during the spike: the broker's stdin and exit codes ([notes/exec-broker.md](exec-broker.md) "Stdio gotchas"), and the since-fixed X11 black-window regression (TAWC-DRI v0.3 ConfigureNotify, see [notes/xwayland.md](xwayland.md)).
 
 ## Termux:X11 Comparison
 

@@ -19,6 +19,7 @@ mod ando;
 mod app_control;
 mod app_group;
 mod app_paths;
+mod camera_frame;
 #[cfg(feature = "gfxstream")]
 mod bridge;
 mod egl_android;
@@ -54,14 +55,17 @@ mod launch;
 mod launch_boost;
 mod launch_match;
 mod notify;
+mod contained;
 mod icon_cache;
 mod launcher;
 mod proc_distro;
 mod screenshare;
 mod share_frame;
 mod text_input;
+mod text_offset;
 mod x11_text_input;
 mod vsync;
+mod pacing;
 mod xwayland;
 
 use compositor::TawcState;
@@ -201,14 +205,15 @@ fn init_native_logging() {
     // thread vanishes silently and is misdiagnosed as a hang. Route
     // panics through `error!` (i.e. android_logger / logcat).
     //
-    // Then: abort, with one exception. The compositor is the only
+    // Then: abort, with a few exceptions. The compositor is the only
     // thing this process is for, so a panic there is fatal and we'd
     // rather show up as a clean SIGABRT with a useful message than
     // leave the JVM running on a dead native worker. The ando broker
     // threads (`ando-*`) instead unwind into their per-connection
     // `catch_unwind` — a malformed request must not take down the app.
     // Remote access (`tawc-remote*`) likewise: tokio contains a panic to
-    // its task, and the agent thread catches the rest.
+    // its task, and the agent thread catches the rest. On any other
+    // thread, code run by `contained::catch` (icons) may panic.
     static PANIC_HOOK: OnceLock<()> = OnceLock::new();
     PANIC_HOOK.get_or_init(|| {
         std::panic::set_hook(Box::new(|info| {
@@ -222,7 +227,7 @@ fn init_native_logging() {
             let thread = std::thread::current();
             let name = thread.name().unwrap_or("<unnamed>");
             log::error!("panic in thread {} at {}: {}", name, location, msg);
-            if !name.starts_with("ando-") && !name.starts_with("tawc-remote") {
+            if !name.starts_with("ando-") && !name.starts_with("tawc-remote") && !contained::catching() {
                 std::process::abort();
             }
         }));
@@ -347,7 +352,8 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeStartComp
     let initial_xwayland = xwayland != 0;
     let initial_pointer_emulation = pointer_emulation::Mode::from_index(pointer_emulation)
         .unwrap_or(pointer_emulation::Mode::Hover);
-    std::thread::spawn(move || {
+    let spawned = std::thread::Builder::new().name(COMPOSITOR_THREAD.into()).spawn(move || {
+        attach_compositor_thread();
         if let Err(e) = run_compositor(
             touch_channel,
             pointer_channel,
@@ -371,8 +377,12 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeStartComp
         info!("Compositor thread exited");
         call_native_bridge_void("onCompositorStopped", "()V", &[]);
     });
+    spawned.expect("spawn the compositor thread");
     1
 }
+
+/// 15 characters, all the kernel keeps of a thread's name.
+const COMPOSITOR_THREAD: &str = "tawc-compositor";
 
 /// Bind the process-lifetime Wayland/X11 sockets and start watching them
 /// for the first connection. Needs the `TAWC_*` path env. Idempotent.
@@ -397,6 +407,8 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetCompos
 ) {
     let _phase = LIFECYCLE.phase.lock().unwrap();
     DEBUG_HOLD.store(hold != 0, Ordering::SeqCst);
+    // An idle one looks again.
+    event_loop::wake();
 }
 
 /// True while a compositor thread exists (including one tearing down).
@@ -903,6 +915,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnTouchEv
     x: f32,
     y: f32,
     event_time: i64,
+    more: jboolean,
 ) {
     // Android MotionEvent actions
     const ACTION_DOWN: i32 = 0;
@@ -916,7 +929,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnTouchEv
     let time = event_time as u32;
     let event = match action {
         ACTION_DOWN | ACTION_POINTER_DOWN => input::TouchEvent::Down { id: pointer_id, x, y, time, activity_id },
-        ACTION_MOVE => input::TouchEvent::Motion { id: pointer_id, x, y, time },
+        ACTION_MOVE => input::TouchEvent::Motion { id: pointer_id, x, y, time, more: more != 0 },
         ACTION_UP | ACTION_POINTER_UP => input::TouchEvent::Up { id: pointer_id, time },
         ACTION_CANCEL => input::TouchEvent::Cancel { id: pointer_id, time },
         _ => return,
@@ -1052,18 +1065,6 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnActivit
     let activity_id = jstring_to_id(&mut env, activity_id);
     info!("nativeOnActivityFocusChanged({}, {})", activity_id, has_focus);
     host::send_surface_event(SurfaceEvent::FocusChanged { activity_id, has_focus });
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnActivityFullscreenChanged(
-    mut env: JNIEnv,
-    _class: JClass,
-    activity_id: JString,
-    fullscreen: bool,
-) {
-    let activity_id = jstring_to_id(&mut env, activity_id);
-    info!("nativeOnActivityFullscreenChanged({}, {})", activity_id, fullscreen);
-    host::send_surface_event(SurfaceEvent::FullscreenChanged { activity_id, fullscreen });
 }
 
 #[unsafe(no_mangle)]
@@ -1457,6 +1458,30 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeRasterize
 // Reverse JNI: Compositor → Android
 // ---------------------------------------------------------------------------
 
+/// Attach the compositor thread to Java for good, under its own name.
+/// Each call to Android would otherwise attach and detach it, several
+/// times per typed key. The `jni` crate detaches it when it exits.
+fn attach_compositor_thread() {
+    let Some(vm) = JAVA_VM.get() else { return };
+    let attached = vm.attach_current_thread_permanently().and_then(|mut env| {
+        let named = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+            let thread = env
+                .call_static_method("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", &[])?
+                .l()?;
+            let name = env.new_string(COMPOSITOR_THREAD)?;
+            env.call_method(&thread, "setName", "(Ljava/lang/String;)V", &[(&name).into()])?;
+            Ok(())
+        });
+        if named.is_err() && env.exception_check()? {
+            env.exception_clear()?;
+        }
+        named
+    });
+    if let Err(e) = attached {
+        log::warn!("compositor thread: attaching to Java: {}", e);
+    }
+}
+
 /// Call a static void method on NativeBridge from any thread.
 /// Attaches to the JVM if needed.
 pub fn call_native_bridge_void(method: &str, sig: &str, args: &[JValue]) {
@@ -1492,15 +1517,14 @@ fn with_native_bridge_result<T>(
         Err(e) => { log::error!("attach_current_thread failed for {}: {}", context, e); return None; }
     };
 
-    let local_class = match env.new_local_ref(class_ref.as_obj()) {
-        Ok(class) => class,
-        Err(e) => {
-            log::error!("new_local_ref(NativeBridge) failed for {}: {}", context, e);
-            return None;
-        }
-    };
-    let class = unsafe { JClass::from_raw(local_class.as_raw()) };
-    match f(&mut env, class) {
+    // In a frame of its own: a thread that stays attached would otherwise
+    // never free its local references.
+    let result = env.with_local_frame(16, |env| {
+        let local_class = env.new_local_ref(class_ref.as_obj())?;
+        let class = unsafe { JClass::from_raw(local_class.as_raw()) };
+        f(env, class)
+    });
+    match result {
         Ok(value) => Some(value),
         Err(e) => {
             log::error!("Reverse JNI {} failed: {}", context, e);
@@ -1859,6 +1883,21 @@ pub fn update_window_metadata_from_native(
                 JValue::Int(metadata.pid),
                 JValue::Bool(metadata.x11 as jboolean),
             ],
+        )?;
+        Ok(())
+    });
+}
+
+/// Reverse-JNI: the display may run slower for `activity_id`'s window,
+/// which is still, or has to be at full speed again.
+pub fn display_rests_from_native(activity_id: &str, rests: bool) {
+    with_native_bridge("setDisplayRests", |env, class| {
+        let id_jstr = env.new_string(activity_id)?;
+        env.call_static_method(
+            class,
+            "setDisplayRests",
+            "(Ljava/lang/String;Z)V",
+            &[(&id_jstr).into(), JValue::Bool(rests as jboolean)],
         )?;
         Ok(())
     });

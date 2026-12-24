@@ -26,15 +26,17 @@ use ndk::hardware_buffer::{HardwareBuffer, HardwareBufferDesc, HardwareBufferRef
 use ndk::hardware_buffer_format::HardwareBufferFormat;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::GlesTexture;
+use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
 use smithay::reexports::calloop::channel::{channel, Event as ChannelEvent, Sender};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Interest, Mode, PostAction, RegistrationToken};
+use smithay::utils::{Rectangle, Size, Transform};
 
 use crate::compositor::TawcState;
 use crate::frame_stats::monotonic_ns;
 use crate::host::ActivityId;
-use crate::share_frame::{copy_to_bgrx, stream_size};
+use crate::share_frame::{copy_rows, copy_to_bgrx, stream_size};
 
 /// Guest path `/usr/share/tawc/share.sock`.
 const SOCKET: &str = "share.sock";
@@ -45,6 +47,10 @@ const SETTLE_NS: i64 = 300_000_000;
 /// The last picture is sent again after this long without a change: should
 /// it have got lost, nothing else would replace it.
 const REPEAT: Duration = Duration::from_millis(500);
+
+/// `AHARDWAREBUFFER_FORMAT_B8G8R8A8_UNORM`: not in the NDK, but known to
+/// Android's allocator and drivers.
+const BGRA: i32 = 5;
 
 // screenshare/protocol.h
 const MAGIC: u32 = 0x4853_5754;
@@ -165,6 +171,8 @@ struct Capture {
     /// Host size and output scale the damage tracker was made for.
     source: ((i32, i32), f64),
     picture: HardwareBufferRef,
+    /// `picture` has the stream's byte order.
+    bgra: bool,
     /// Draws into `picture`.
     texture: GlesTexture,
     damage: OutputDamageTracker,
@@ -175,11 +183,36 @@ unsafe impl Send for Capture {}
 
 impl Capture {
     fn new(render: &mut crate::render::RenderState, size: (i32, i32), source: ((i32, i32), f64)) -> Result<Self, String> {
+        // In the stream's byte order the copy thread needn't touch every
+        // pixel. Where the driver can't, it swaps red and blue.
+        let swapped = Self::target(render, size, HardwareBufferFormat::from(BGRA))
+            .and_then(|(picture, mut texture)| {
+                blue_first(render, &picture, &mut texture, size)?;
+                Ok((picture, texture))
+            });
+        let bgra = swapped.is_ok();
+        let (picture, texture) = match swapped {
+            Ok(target) => target,
+            Err(e) => {
+                info!("share: no BGRA pictures: {e}");
+                Self::target(render, size, HardwareBufferFormat::R8G8B8A8_UNORM)?
+            }
+        };
+        let damage = crate::render::share_damage_tracker(size, source);
+        Ok(Self { size, source, picture, bgra, texture, damage })
+    }
+
+    /// A buffer the CPU can read, and the texture that draws into it.
+    fn target(
+        render: &mut crate::render::RenderState,
+        size: (i32, i32),
+        format: HardwareBufferFormat,
+    ) -> Result<(HardwareBufferRef, GlesTexture), String> {
         let picture = HardwareBuffer::allocate(HardwareBufferDesc {
             width: size.0 as u32,
             height: size.1 as u32,
             layers: 1,
-            format: HardwareBufferFormat::R8G8B8A8_UNORM,
+            format,
             // Often: memory the CPU reads at full speed. Pixels read back
             // through GL came from uncached memory, 40 ms a picture.
             usage: HardwareBufferUsage::CPU_READ_OFTEN
@@ -191,8 +224,35 @@ impl Capture {
         render.renderer.with_context(|_| ()).map_err(|e| e.to_string())?;
         let display = **render.egl_display.get_display_handle() as *const c_void;
         let texture = render.importer.import_ahb_target(&render.renderer, display, picture.as_ptr(), size.0, size.1)?;
-        let damage = crate::render::share_damage_tracker(size, source);
-        Ok(Self { size, source, picture, texture, damage })
+        Ok((picture, texture))
+    }
+}
+
+/// Draw red into `picture` and look at its first pixel: an error unless
+/// the driver stored it as BGRA.
+fn blue_first(
+    render: &mut crate::render::RenderState,
+    picture: &HardwareBufferRef,
+    texture: &mut GlesTexture,
+    size: (i32, i32),
+) -> Result<(), String> {
+    let size = Size::from(size);
+    let mut red = || -> Result<_, smithay::backend::renderer::gles::GlesError> {
+        let mut target = render.renderer.bind(texture)?;
+        let mut frame = render.renderer.render(&mut target, size, Transform::Normal)?;
+        frame.clear(Color32F::new(1.0, 0.0, 0.0, 1.0), &[Rectangle::from_size(size)])?;
+        frame.finish()
+    };
+    let drawn = red().map_err(|e| e.to_string())?;
+    drawn.wait().map_err(|e| e.to_string())?;
+    let pixels = picture.lock(HardwareBufferUsage::CPU_READ_OFTEN, None, None).map_err(|e| e.to_string())?;
+    // SAFETY: the locked buffer has at least one pixel.
+    let first = unsafe { *(pixels as *const [u8; 4]) };
+    picture.unlock().map_err(|e| e.to_string())?;
+    if first == [0, 0, 255, 255] {
+        Ok(())
+    } else {
+        Err(format!("red is {first:?}"))
     }
 }
 
@@ -225,8 +285,8 @@ impl ScreenPicture {
 
 enum Picture {
     /// A shared window. The fence signals when the GPU has drawn it;
-    /// `None`: it has.
-    Window(HardwareBufferRef, Option<OwnedFd>),
+    /// `None`: it has. The flag: it is BGRA, not RGBA.
+    Window(HardwareBufferRef, Option<OwnedFd>, bool),
     Screen(ScreenPicture),
 }
 
@@ -287,7 +347,7 @@ fn copy(job: Job) -> Result<i64, String> {
     // (`Buffer::map`), and only this thread writes to it.
     let target = unsafe { std::slice::from_raw_parts_mut(to.memory as *mut u8, to.len) };
     match job.picture {
-        Picture::Window(picture, drawn) => {
+        Picture::Window(picture, drawn, bgra) => {
             let stride = picture.describe().stride as usize * 4;
             if stride < w * 4 {
                 return Err(format!("picture stride {stride}"));
@@ -303,7 +363,8 @@ fn copy(job: Job) -> Result<i64, String> {
                 .map_err(|e| format!("picture: {e}"))?;
             // SAFETY: the locked buffer has `h` rows of `stride` bytes.
             let from = unsafe { std::slice::from_raw_parts(pixels as *const u8, stride * h) };
-            copy_to_bgrx(from, stride, target, to.stride, w, h);
+            let copy = if bgra { copy_rows } else { copy_to_bgrx };
+            copy(from, stride, target, to.stride, w, h);
             picture.unlock().map_err(|e| format!("picture: {e}"))?;
             Ok(monotonic_ns() - started)
         }
@@ -569,7 +630,7 @@ fn tick_share(data: &mut TawcState, share: &mut Share, host: &ActivityId, time_n
         let _ = drawn.wait();
     }
     share.last_capture_ns = time_ns;
-    let picture = Picture::Window(capture.picture.clone(), fence);
+    let picture = Picture::Window(capture.picture.clone(), fence, capture.bgra);
     share.free.pop_front();
     share.copying = true;
     data.shares.copy(Job { share: share.token, id, picture, to })?;

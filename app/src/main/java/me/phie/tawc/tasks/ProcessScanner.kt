@@ -50,17 +50,7 @@ object ProcessScanner {
      */
     fun scan(context: Context, installs: List<Installation>): ScanResult {
         val store = InstallationStore(context)
-        val pairs: List<Pair<String, String>> = installs.map { inst ->
-            canonicalize(store.rootfsDir(inst.id).absolutePath) to inst.id
-        }
-        val knownIds = installs.map { it.id }.toSet()
-        val orphan = AppUidProcfsScanner.OrphanPattern(
-            parentPath = canonicalize(store.baseDir.absolutePath),
-            knownIds = knownIds,
-        )
-
-        val ownPid = Process.myPid()
-        val appProcs = AppUidProcfsScanner.scan(pairs, orphan, ownPid)
+        val appProcs = AppUidProcfsScanner.scan(rootfsPairs(store, installs), slots(store, installs), Process.myPid())
 
         // Only invoke su if there's at least one chroot install. This
         // is the gate that keeps tawcroot-/proot-only systems off the
@@ -82,6 +72,29 @@ object ProcessScanner {
         for (p in suProcs) if (seen.add(p.pid)) merged += p
         merged.sortBy { it.pid }
         return ScanResult(merged)
+    }
+
+    private fun rootfsPairs(store: InstallationStore, installs: List<Installation>): List<Pair<String, String>> =
+        installs.map { canonicalize(store.rootfsDir(it.id).absolutePath) to it.id }
+
+    private fun slots(store: InstallationStore, installs: List<Installation>) = AppUidProcfsScanner.OrphanPattern(
+        parentPath = canonicalize(store.baseDir.absolutePath),
+        knownIds = installs.map { it.id }.toSet(),
+    )
+
+    /**
+     * Ids of [installs] that run a program: [scan] without TAWC's own
+     * services and helpers ([GuestServices]), for checks that ask nothing
+     * else. Blocking, but short.
+     */
+    fun busyInstalls(context: Context, installs: List<Installation>): Set<String> {
+        // Only `su` sees chroot guests.
+        if (installs.any { it.method == ChrootMethod.KEY }) {
+            return GuestServices.withoutServices(scan(context, installs).processes)
+                .mapNotNull { it.ownerInstallId }.toSet()
+        }
+        val store = InstallationStore(context)
+        return AppUidProcfsScanner.busy(rootfsPairs(store, installs), slots(store, installs), Process.myPid())
     }
 
     /**

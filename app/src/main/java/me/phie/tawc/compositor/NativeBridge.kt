@@ -248,6 +248,19 @@ object NativeBridge {
     /** End share [token]; its `tawc-share` then exits. */
     external fun nativeStopShare(token: Int)
 
+    // --- Camera (me.phie.tawc.camera, compositor/src/camera_frame.rs) ---
+
+    /** Convert a camera's planes into [out] as [plan] says ([me.phie.tawc.camera.YuvGather]).
+     *  All buffers direct. False if nothing was done. */
+    external fun nativeCameraFrame(plan: IntArray, y: java.nio.ByteBuffer, u: java.nio.ByteBuffer, v: java.nio.ByteBuffer, out: java.nio.ByteBuffer): Boolean
+
+    /** Map [size] bytes of a Linux program's frame buffers, a memfd sealed
+     *  against shrinking, or null. [fd] stays the caller's. */
+    external fun nativeCameraMap(fd: Int, size: Int): java.nio.ByteBuffer?
+
+    /** Undo [nativeCameraMap]; no use of [map] or its slices after this. */
+    external fun nativeCameraUnmap(map: java.nio.ByteBuffer)
+
     // --- Linux notification taps (me.phie.tawc.notify.LinuxNotifications) ---
 
     /** An activation token for a tap on a notification from process [pid]
@@ -292,8 +305,9 @@ object NativeBridge {
 
     /** Forward a touch event from a specific Activity's SurfaceView to
      *  the compositor. The activityId tags the event so the compositor
-     *  can route it to the right host's foreground toplevel. */
-    external fun nativeOnTouchEvent(activityId: String, action: Int, pointerId: Int, x: Float, y: Float, eventTime: Long)
+     *  can route it to the right host's foreground toplevel. [more]: a
+     *  move of another finger from the same MotionEvent follows. */
+    external fun nativeOnTouchEvent(activityId: String, action: Int, pointerId: Int, x: Float, y: Float, eventTime: Long, more: Boolean)
 
     /** Forward a real pointer (mouse) event from an Activity's SurfaceView.
      *  Mouse-source MotionEvents never go down [nativeOnTouchEvent]; see
@@ -329,11 +343,6 @@ object NativeBridge {
      *  to track `foreground_host`; phase 7 will use the same hook to
      *  send `Activated`/`Suspended` configures and pause frame callbacks. */
     external fun nativeOnActivityFocusChanged(activityId: String, hasFocus: Boolean)
-
-    /** Notify the compositor that Android externally changed an Activity's
-     *  fullscreen state. Most fullscreen transitions originate in native
-     *  xdg-shell handling and come back through [setActivityFullscreen]. */
-    external fun nativeOnActivityFullscreenChanged(activityId: String, fullscreen: Boolean)
 
     /** Android granted or ended the Activity's pointer capture. */
     external fun nativeOnPointerCaptureChanged(activityId: String, captured: Boolean, eventTime: Long)
@@ -478,7 +487,7 @@ object NativeBridge {
     /** Agent status JSON; `{"state":"stopped"}` if nothing ever ran. */
     external fun nativeRemoteStatus(): String
 
-    // Embedded ZeroTier node (plans/zerotier.md). Inert until
+    // Embedded ZeroTier node (notes/zerotier.md). Inert until
     // nativeZtStart; [onZtChanged] reports status changes.
     /** Null when running, else why not. */
     external fun nativeZtStart(stateDir: String): String?
@@ -489,6 +498,8 @@ object NativeBridge {
      *  Ids are comma-separated; [routeAllIds] those routing all traffic. */
     external fun nativeZtSetTunnel(fd: Int, networkIds: String, routeAllIds: String): Int
     external fun nativeZtClearTunnel()
+    /** The phone's traffic takes another network now, or has another address. */
+    external fun nativeZtNetworkChanged()
     external fun nativeZtSockets(): IntArray
     external fun nativeZtStatus(): String
 
@@ -658,6 +669,13 @@ object NativeBridge {
     fun setHalfFrameRate(activityId: String, on: Boolean) {
         val changed = if (on) halfFrameRate.add(activityId) else halfFrameRate.remove(activityId)
         if (changed) mainHandler.post { serviceRef?.get()?.getActivity(activityId)?.frameRateChanged() }
+    }
+
+    /** Reverse-JNI: [activityId]'s window is still, so the display may run
+     *  slower, or no longer is. */
+    @JvmStatic
+    fun setDisplayRests(activityId: String, rests: Boolean) {
+        mainHandler.post { serviceRef?.get()?.getActivity(activityId)?.setDisplayRests(rests) }
     }
 
     fun fullscreenForActivity(activityId: String): Boolean =

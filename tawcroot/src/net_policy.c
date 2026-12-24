@@ -269,9 +269,11 @@ static size_t load(struct tawcroot_path_scratch *s)
 	if (fd < 0) return 0;
 	size_t n = 0;
 	while (n < TAWCROOT_PATH_SCRATCH_SIZE - 1) {
-		long r = tawc_read((int)fd, buf + n, TAWCROOT_PATH_SCRATCH_SIZE - 1 - n);
+		size_t want = TAWCROOT_PATH_SCRATCH_SIZE - 1 - n;
+		long r = tawc_read((int)fd, buf + n, want);
 		if (r <= 0) break;
 		n += (size_t)r;
+		if ((size_t)r < want) break;  /* a file: that was its end */
 	}
 	tawc_close((int)fd);
 	buf[n] = 0;

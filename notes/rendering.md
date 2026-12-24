@@ -195,21 +195,10 @@ Every host has its own scale (`OutputHost`): `scale` is Surface pixels per logic
 Rendering follows Android's display vsync, on demand (`vsync.rs`,
 `event_loop.rs`):
 
-- A process-lifetime `tawc-vsync` thread owns an `ALooper` and its
-  `AChoreographer`; each compositor run attaches a fresh channel. It never
-  exits because the NDK keeps the choreographer in a destructor-less
-  `thread_local`: a thread per run leaked 4 fds per cycle
-  (`test_compositor_cycles_do_not_leak`). The
-  compositor arms one `AChoreographer_postFrameCallback64` at a time
-  (`Vsync::request` → `ALooper_wake`); the callback sends the vsync
-  timestamp (`CLOCK_MONOTONIC` ns) over a calloop channel.
-- `event_loop::after_dispatch` runs after every dispatch: Xwayland
-  service, X11 association catch-up, dead window/popup/text-input cleanup,
-  focus update on `toplevels_changed`, flush. It then arms vsync if
-  `needs_render` or `frame_callbacks_pending` is set and the visible host
-  has an EGL surface. Code that dirties state never arms anything itself.
+- A process-lifetime `tawc-vsync` thread owns an `ALooper` and its `AChoreographer`; each compositor run attaches a fresh channel. It never exits because the NDK keeps the choreographer in a destructor-less `thread_local`: a thread per run leaked 4 fds per cycle (`test_compositor_cycles_do_not_leak`). The compositor arms one vsync at a time (`Vsync::request`); the callback sends its timestamp (`CLOCK_MONOTONIC` ns) and, from Android 13 on (`AChoreographer_postVsyncCallback`, looked up at runtime), the deadlines for its picture over a calloop channel. While ticks come at every refresh the callback posts the next one itself, so arming doesn't wake the thread each time.
+- `event_loop::after_dispatch` runs after every dispatch: activity spawns, Xwayland service, X11 association catch-up, dead window/popup/text-input cleanup, focus update on `toplevels_changed`, flush. It then arms vsync if there is something to do (`needs_refresh`). Code that dirties state never arms anything itself.
 - A vsync tick (`frame_tick`) first sends `wl_surface.frame` done to the
-  visible host's windows and flushes, then renders the visible host if
+  shown hosts' windows and flushes, then renders the shown hosts if
   `needs_render`. Callbacks first give clients the whole period: sending
   them after render+swap (3–4 ms at 120 Hz) cost Firefox ~3 fps. Replies
   are dispatched only after the tick, so the render can't see half a
@@ -222,10 +211,15 @@ Rendering follows Android's display vsync, on demand (`vsync.rs`,
 - Every commit sets both `needs_render` and `frame_callbacks_pending`.
   They are separate because Register/SurfaceChanged render directly and
   clear `needs_render` without sending callbacks.
-- A window that is behind gets its callback early (`late_callback.rs`): when a shown window's commit asks for a frame callback more than one refresh (and less than six) after its last one went out, the callback is sent at once instead of at the next tick. A client whose frame takes longer than a refresh otherwise idles from its commit to the next tick and settles on every second refresh. Only root surfaces of windows are tracked; a client that keeps up, or that was idle, never triggers it. Measured on the Lenovo tablet (120 Hz): Files' fling replay 846 to 1,075 frames in 20 s at the same CPU, Firefox 0 early callbacks and unchanged, Chromium (software) unchanged. Trial switch: `touch /usr/share/tawc/late-callback.off`; the frame stats report counts the early callbacks.
+- A window that is behind gets its callback early (`late_callback.rs`): when a shown window's commit asks for a frame callback more than one refresh (and less than six) after its last one went out, the callback is sent at once instead of at the next tick. A client whose frame takes longer than a refresh otherwise idles from its commit to the next tick and settles on every second refresh. Only root surfaces of windows are tracked; a client that keeps up, or that was idle, never triggers it. Measured on the Lenovo tablet (120 Hz): Files' fling replay 846 to 1,075 frames in 20 s at the same CPU, Firefox 0 early callbacks and unchanged, Chromium (software) unchanged. The frame stats report counts the early callbacks.
+- **Client GPU fences** (`wlegl::block_until_drawn`): a commit whose buffer the client's GPU is still drawing waits for its fence. For a surface that is being drawn the next refresh looks at the fence, before the callbacks go out, instead of the event loop waking for each; a client that is behind, and a surface not on screen yet, still get the wakeup.
+- **Late draw**: once something has moved at the full rate for a while (`pacing::Motion`, 26 of 32 refreshes, so no 60 fps video on 120 Hz), the draw waits within its refresh until shortly before Android's deadline, at most half a refresh, less the slowest recent draw and a margin (`pacing::draw_at`). Android shows the picture at the same time either way; the app's frame gets longer to arrive. Without a deadline from Android it draws at once. The next vsync is armed before the put-off draw, not after it: a draw that ended past the next vsync (a few in a hundred) otherwise left that refresh without a tick, which was where the late frames of the first version came from.
+- **Frame queue, one shorter** (`frame_queue::shorten`, `pacing::Surplus`): an app frame that came late once leaves that surface's queue one frame deeper, and every later frame a refresh later on screen. When the waiting frame was ready at least 2.5 ms before the draw 40 times in a row, the frame before it is skipped once. If a refresh then goes without a new frame, the next time takes twice as long, up to about 40 s of motion; 1,200 frames on time reset that.
+- **The finger's move first** (`pacing::TouchWait`): with a finger moving, the tick waits up to 1.2 ms after the vsync for this refresh's move from Android's UI thread, sends it and then the callbacks, so a program that draws on its callback uses the current position. After four waits in a row without a move it stops waiting for a second.
 - Idle (nothing committed, nothing dirty, or no visible bound host) means
-  no ticks and no wakeups. A 250 ms timer covers the time-based work:
-  `check_idle` and Xwayland start retries. `nativeStopCompositor` wakes
+  no ticks and no wakeups. What waits for a time (`check_idle`, Xwayland
+  start retries, the X11 keyboard button, a window becoming still) sets
+  one shared one-shot timer (`wake_by`). `nativeStopCompositor` wakes
   the loop through a `LoopSignal`, since dispatch blocks without timeout.
 - `query-state` reports `vsync_ticks`, `last_vsync_ns`, `vsync_period_ns`
   (shortest tick gap over the last 32 ticks), `tick_latency_max_ns`
@@ -247,9 +241,9 @@ timer gave ~55 fps at 60 Hz. Firefox's shortfall is its commits
 occasionally missing a vsync; it was 115 with callbacks sent after
 render.
 
-Not done: render-late pacing with `AChoreographer_postVsyncCallback`
-(API 33) frame deadlines, and real present times from
-`EGL_ANDROID_get_frame_timestamps` (`HW_COMPLETION`).
+Not done: real present times for clients from
+`EGL_ANDROID_get_frame_timestamps` (`HW_COMPLETION`); the frame stats
+use them.
 
 ## Refresh rate
 
@@ -260,6 +254,7 @@ Not done: render-late pacing with `AChoreographer_postVsyncCallback`
   `preferredRefreshRate` + `Surface.setFrameRate(…, DEFAULT)` on API 30+,
   `preferredDisplayModeId` on 29. Without a request Android keeps the app
   at 60 Hz on a faster panel.
+- withdraws the request while the window is still, API 30+ (`pacing::Rest`, `setDisplayRests`): no input and no motion for 1 s. Frames less than 100 ms apart are motion, so video from 10 fps on keeps the full rate; frames further apart (a blinking caret, a clock) don't. A touch in the Activity, any input or the first new frame brings the request back. Meanwhile the display's lower rate is not reported to clients as a new mode.
 - reports `Display.getRefreshRate()` (`nativeSetOutputRefreshRate`) then
   and on every `DisplayListener.onDisplayChanged`. That is the rate the
   app actually gets, after user caps (Smooth display off sets
@@ -290,9 +285,7 @@ and applies TAWC's magenta shader policy. AHB buffers are detected from
 
 ## Alpha and Opaque Regions
 
-`wl_surface.set_opaque_region` is a protocol optimization hint. TAWC's custom
-AHB draw path currently ignores it for correctness: RGBA buffers render using
-their sampled alpha. Android no-alpha formats (`RGBX_8888`, `RGB_888`,
+`wl_surface.set_opaque_region` only saves blending: smithay draws the parts it covers without it, the rest of an RGBA buffer with its sampled alpha. Android no-alpha formats (`RGBX_8888`, `RGB_888`,
 `RGB_565`) are still treated as implicit full-surface opaque buffers because the
 format itself has no alpha channel.
 
@@ -323,7 +316,7 @@ The single `wl_output` advertises the scale of the host in front (`advertised_sc
 
 ### GTK 4 renderer (Vulkan by default)
 
-GTK 4.16+ draws with Vulkan when it finds it, which under the libhybris backend is libhybris's Vulkan WSI (`vulkanplatform_wayland.so`); we leave that default alone. GTK 4 apps used to crash there on a Mali-G77 tablet (Lenovo Tab P11 Pro Gen 2): Files after about 48 s of fling-scrolling, other apps on a popover. The cause was ours, not Mali's or GTK's: every `vkCreateWaylandSurfaceKHR` (one per toplevel and per popup) makes its own registry and waited for `android_wlegl` with `while (ret == 0 && !wlegl) dispatch`. A dispatch returns the number of events it handled, so when the globals arrived over more than one read (a busy client) the loop ended before the bind, the window got a NULL `android_wlegl`, and its first present died in `wl_proxy_create_wrapper(NULL)`. The loops (Vulkan and EGL platforms) now wait for the bind itself. `GSK_RENDERER=gl` also avoids the crash but is slower: GTK's GL renderer costs about 7 ms more main-thread time per frame than its Vulkan one in a Files list (about 33 against 40 new frames per second in the same fling replay), so it is not set. Handing the GPU fence to the compositor from the Vulkan platform (as the EGL one does) was tried and measured no gain in Files, whose frames are limited by GTK's own list layout; the Vulkan platform still binds `android_wlegl` v2 and waits for the fence in the client. Measurements: plans/performance.md, round four.
+GTK 4.16+ draws with Vulkan when it finds it, which under the libhybris backend is libhybris's Vulkan WSI (`vulkanplatform_wayland.so`); we leave that default alone. GTK 4 apps used to crash there on a Mali-G77 tablet (Lenovo Tab P11 Pro Gen 2): Files after about 48 s of fling-scrolling, other apps on a popover. The cause was ours, not Mali's or GTK's: every `vkCreateWaylandSurfaceKHR` (one per toplevel and per popup) makes its own registry and waited for `android_wlegl` with `while (ret == 0 && !wlegl) dispatch`. A dispatch returns the number of events it handled, so when the globals arrived over more than one read (a busy client) the loop ended before the bind, the window got a NULL `android_wlegl`, and its first present died in `wl_proxy_create_wrapper(NULL)`. The loops (Vulkan and EGL platforms) now wait for the bind itself. `GSK_RENDERER=gl` also avoids the crash but is slower: GTK's GL renderer costs about 7 ms more main-thread time per frame than its Vulkan one in a Files list (about 33 against 40 new frames per second in the same fling replay), so it is not set. Handing the GPU fence to the compositor from the Vulkan platform (as the EGL one does) was tried and measured no gain in Files, whose frames are limited by GTK's own list layout; the Vulkan platform still binds `android_wlegl` v2 and waits for the fence in the client. Measurements: [performance.md](performance.md).
 
 A second fault on the same path: any resize after the first frame (the keyboard opening, once GTK 4 apps could raise it) froze the app for good. Android's `vkCreateSwapchainKHR` on a surface that already had a swapchain calls `native_window_api_disconnect` + `connect`, expects the queue to forget its buffers, and then dequeues a full set; libhybris ignored the disconnect, so the buffer the compositor still showed stayed in the list and the last dequeue waited for a release that could not come (main thread in `ppoll` on one fd, no commit after `ack_configure`). `BaseNativeWindow::apiDisconnect()` now exists and the Vulkan `WaylandNativeWindow` drops every buffer in it; one the compositor holds keeps its `wl_buffer` until `releaseBuffer`. The EGL platform keeps the no-op.
 

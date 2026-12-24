@@ -10,8 +10,8 @@ The compositor (`compositor/src/`) is split into:
   (dispatch client messages), listener socket (accept connections), touch input channel
   (Android touch -> wl_touch), text-input channel, state-query channel, surface-event
   channel (per-Activity `SurfaceView` lifecycle), vsync ticks (render loop, armed on
-  demand), and a 250 ms housekeeping timer. `after_dispatch` runs event-driven
-  housekeeping after every dispatch. See [rendering.md](rendering.md) "Frame clock".
+  demand), and one-shot timers for what waits for a time (`wake_by`). `after_dispatch` runs
+  event-driven housekeeping after every dispatch. See [rendering.md](rendering.md) "Frame clock".
   Also owns `set_host_foreground` and the per-host render iteration.
 - **host.rs** -- `OutputHost` (per-Activity render target — owns ANativeWindow + EGLSurface
   + foreground bool), `SurfaceEvent` (Register / SurfaceChanged / SurfaceDestroyed /
@@ -33,6 +33,8 @@ The compositor (`compositor/src/`) is split into:
 - **vsync.rs** -- process-lifetime `tawc-vsync` thread (ALooper + AChoreographer) that relays one
   vsync per request to the event loop, and the `FrameClock` counters.
 - **text_input.rs** -- `zwp_text_input_v3` server impl bridging Android InputConnection.
+- **contained.rs** -- `catch` for work on guest files that may panic (icons); the panic hook
+  in `lib.rs` aborts the process on any other thread's panic. Also the `.fail` marker logic.
 - **compositor.rs** -- `TawcState` (the single Smithay/calloop state, including `hosts`,
   `single_activity_mode`, `RenderState`, and all Smithay handler trait impls including
   `assign_toplevel_to_host` (the multi-window policy)).
@@ -210,7 +212,7 @@ Uses `ListeningSocket::bind_absolute()`.
 
 ## Smithay Integration
 
-Using Smithay 0.7 from a custom fork (`wmww/smithay`, branch `tawc-patches`),
+Using Smithay 0.7 from a custom fork (`blchinezu/tawc-smithay`, a copy of `wmww/smithay`),
 pinned in `deps/deps.list` and consumed via `[patch.crates-io] smithay = { path =
 "../deps/smithay" }` in `compositor/Cargo.toml`. Gradle's `setupSmithay` task
 clones the checkout ahead of `buildRustLibrary*`; standalone `cd compositor &&
@@ -266,7 +268,7 @@ xdg toplevel list in `TawcState`.
 
 ## References
 
-- [wmww/libhybris](https://github.com/wmww/libhybris) -- our fork of libhybris (bionic compatibility layer), local checkout at `./deps/libhybris`
+- [blchinezu/tawc-libhybris](https://github.com/blchinezu/tawc-libhybris) -- our fork of libhybris (bionic compatibility layer), local checkout at `./deps/libhybris`
 - [Smithay](https://github.com/Smithay/smithay) -- Rust Wayland compositor library
 - [Xtr126/wlroots-android-bridge](https://github.com/Xtr126/wlroots-android-bridge)
 - [AHardwareBuffer NDK docs](https://developer.android.com/ndk/reference/group/a-hardware-buffer)

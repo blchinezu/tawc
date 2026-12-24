@@ -125,9 +125,19 @@ static long handle_chroot(const tawcroot_syscall_args *args, ucontext_t *uc)
 		tawcroot_rootfs_host_path[i] = host[i];
 	tawcroot_rootfs_host_path[hn] = 0;
 	tawcroot_rootfs_host_path_len = (size_t)hn;
-	tawcroot_rootfs_fd = (int)resv;
+	/* Off before the new root shows: path_walk.c reads them in the
+	 * other order. */
+	tawcroot_path_memo_set(0);
+	tawcroot_rootfs_keep = TAWCROOT_FD_OPEN;
+	__atomic_store_n(&tawcroot_rootfs_fd, (int)resv, __ATOMIC_RELEASE);
 	tawcroot_root_ro = ro;
-	tawcroot_path_memoize_well_known();
+	/* An exec hands on the new view only: what left it must not stay
+	 * open in the next program. */
+	for (size_t i = 0; i < tawcroot_n_binds; i++)
+		if (!tawcroot_binds[i].active)
+			(void)tawc_fcntl(tawcroot_binds[i].src_fd, F_SETFD,
+					 FD_CLOEXEC);
+	(void)tawc_fcntl(old_root, F_SETFD, FD_CLOEXEC);
 	tawcroot_view_write_end();
 
 	/* The old root's slot: another thread may still be using a

@@ -1,5 +1,5 @@
 //! JNI glue for the embedded ZeroTier node (the `tawc_zerotier` crate;
-//! see plans/zerotier.md). Inert until `nativeZtStart`. One node per
+//! see notes/zerotier.md). Inert until `nativeZtStart`. One node per
 //! process. Status changes call `NativeBridge.onZtChanged` from the node's
 //! thread; Kotlin reads `nativeZtStatus` afterwards and must not call
 //! `nativeZtStop` from inside that callback (it joins the thread).
@@ -122,6 +122,14 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeZtSetTunn
 pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeZtClearTunnel(_env: JNIEnv, _class: JClass) {
     if let Some(node) = NODE.lock().unwrap().as_ref() {
         node.clear_tunnel();
+    }
+}
+
+/// The phone's traffic takes another network now, or has another address.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeZtNetworkChanged(_env: JNIEnv, _class: JClass) {
+    if let Some(node) = NODE.lock().unwrap().as_ref() {
+        node.network_changed();
     }
 }
 

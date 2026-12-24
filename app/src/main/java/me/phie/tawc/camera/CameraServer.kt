@@ -8,6 +8,7 @@ import android.hardware.camera2.CameraManager
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
 import android.system.Os
@@ -16,6 +17,7 @@ import android.util.Log
 import me.phie.tawc.AppPaths
 import me.phie.tawc.BuildConfig
 import me.phie.tawc.Settings
+import me.phie.tawc.compositor.NativeBridge
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
@@ -47,13 +49,19 @@ object CameraServer {
     private const val OP_START = 1
     private const val OP_CREDIT = 2
     private const val OP_STOP = 3
+    private const val OP_BUFFERS = 4
     private const val KIND_FRAME = 1
     private const val KIND_STOPPED = 2
+    private const val KIND_PLACED = 3
+
+    /** From 2 on a client may send [OP_BUFFERS]. */
+    private const val VERSION = 2
     private const val INFO_SIZE = 256
     private const val REQ_SIZE = 24
     private const val FRAME_HDR = 24
     private const val MAX_DIM = 4096
     private const val MAX_SIZES = 16
+    private const val MAX_BUFS = 8
 
     /** Linux apps reopen every /dev/videoN several times per enumeration. */
     private const val LIST_TTL_MS = 2000L
@@ -191,6 +199,21 @@ object CameraServer {
 
     // ---- one connection ----
 
+    /** The frame buffers of a Linux program (a memfd), mapped here. */
+    private class Buffers(private val map: ByteBuffer, count: Int, val stride: Int) {
+        private val each = List(count) { i ->
+            map.duplicate().apply { limit((i + 1) * stride).position(i * stride) }.slice()
+        }
+
+        operator fun contains(index: Int) = index in each.indices
+
+        /** Buffer [index], to be written from its start. */
+        operator fun get(index: Int): ByteBuffer = each[index].apply { clear() }
+
+        /** Nobody may write into a buffer after this. */
+        fun close() = NativeBridge.nativeCameraUnmap(map)
+    }
+
     /**
      * One `open()` of a `/dev/videoN`. This thread reads requests; the
      * camera's own thread calls [Stream.send]. All socket writes happen
@@ -202,6 +225,7 @@ object CameraServer {
         private val lock = ReentrantLock()
         private var source: CameraSource? = null
         private var stream: Live? = null
+        private var buffers: Buffers? = null
         private var closed = false
 
         fun run() {
@@ -221,6 +245,7 @@ object CameraServer {
                 lock.withLock {
                     closed = true
                     endStream()
+                    dropBuffers()
                 }
             }
         }
@@ -233,6 +258,26 @@ object CameraServer {
             source?.stop(s)
         }
 
+        /** Caller holds [lock], with no stream live: only that writes into them. */
+        private fun dropBuffers() {
+            buffers?.close()
+            buffers = null
+        }
+
+        /** The buffers whose memfd came with the last request, or null: then frames go over the socket. */
+        private fun takeBuffers(count: Int, stride: Int): Buffers? {
+            val fds = conn.ancillaryFileDescriptors ?: return null
+            try {
+                if (count !in 1..MAX_BUFS || stride !in 1..MAX_DIM * MAX_DIM * 3 / 2) return null
+                val map = ParcelFileDescriptor.dup(fds[0]).use { NativeBridge.nativeCameraMap(it.fd, count * stride) }
+                return map?.let { Buffers(it, count, stride) }
+            } catch (_: IOException) {
+                return null
+            } finally {
+                for (fd in fds) runCatching { Os.close(fd) }
+            }
+        }
+
         private fun handle(r: IntArray) {
             when (r[0]) {
                 OP_START -> {
@@ -242,14 +287,20 @@ object CameraServer {
                         throw IOException("bad size ${w}x$h")
                     }
                     endStream()
-                    val s = Live(w, h, r[4].coerceIn(1, 60), r[5])
+                    val s = Live(w, h, r[4].coerceIn(1, 60), r[5], buffers?.takeIf { it.stride >= w * h * 3 / 2 })
                     stream = s
                     source?.start(s)
                 }
-                OP_CREDIT -> stream?.let { it.credits += r[1] }
+                OP_CREDIT -> stream?.credit(r[1], r[2])
+                OP_BUFFERS -> {
+                    endStream()
+                    dropBuffers()
+                    buffers = takeBuffers(r[1], r[2])
+                }
                 OP_STOP -> {
                     endStream()
-                    writeHeader(KIND_STOPPED, 0, 0L)
+                    dropBuffers()
+                    writeHeader(KIND_STOPPED, 0, 0, 0L)
                 }
             }
         }
@@ -259,27 +310,51 @@ object CameraServer {
             override val width: Int,
             override val height: Int,
             override val fps: Int,
-            var credits: Int,
+            private var credits: Int,
+            private val buffers: Buffers?,
         ) : Stream {
             var live = true
             private val size = width * height * 3 / 2
-            private val minGapNs = 1_000_000_000L / fps * 9 / 10
-            private var sent = false
-            private var lastNs = 0L
+            /** The program's free buffers, in the order it wants them filled. */
+            private val free = ArrayDeque<Int>()
+            /** For frames that go over the socket. */
+            private var own: ByteBuffer? = null
+            private val pace = Pace(fps)
 
-            override fun wants(nowNs: Long): Boolean = lock.withLock {
-                live && !closed && credits > 0 && (!sent || nowNs - lastNs >= minGapNs)
+            /** With room for a whole frame in the socket, so writer and reader don't take turns for each piece. */
+            private fun ownBuffer(): ByteBuffer {
+                conn.sendBufferSize = 2 * size
+                return ByteBuffer.allocateDirect(size)
             }
 
-            override fun send(frame: ByteArray, nowNs: Long) {
+            fun credit(n: Int, index: Int) {
+                credits += n
+                if (buffers == null) return
+                if (index !in buffers) throw IOException("no buffer $index")
+                free.addLast(index)
+            }
+
+            override fun wants(nowNs: Long): Boolean = lock.withLock {
+                live && !closed && credits > 0 && pace.wants(nowNs)
+            }
+
+            override fun send(nowNs: Long, paint: (ByteBuffer) -> Unit) {
                 lock.withLock {
                     if (!live || closed || credits <= 0) return
                     credits--
-                    sent = true
-                    lastNs = nowNs
+                    pace.took(nowNs)
                     try {
-                        writeHeader(KIND_FRAME, size, nowNs)
-                        out.write(frame, 0, size)
+                        val index = free.removeFirstOrNull()
+                        if (buffers != null && index != null) {
+                            paint(buffers[index])
+                            writeHeader(KIND_PLACED, size, index, nowNs)
+                        } else {
+                            val f = own ?: ownBuffer().also { own = it }
+                            f.clear()
+                            paint(f)
+                            writeHeader(KIND_FRAME, size, 0, nowNs)
+                            writeAll(f)
+                        }
                     } catch (_: IOException) {
                         // The client is gone: end the reader too.
                         closed = true
@@ -290,6 +365,13 @@ object CameraServer {
                     }
                 }
             }
+        }
+
+        /** Direct for the native conversion; Android's have an array behind them. */
+        private fun writeAll(f: ByteBuffer) {
+            f.clear()
+            if (f.hasArray()) out.write(f.array(), f.arrayOffset(), f.capacity())
+            else out.write(ByteArray(f.capacity()).also { f.get(it) })
         }
 
         /** One 24-byte request as six ints, or null at EOF. */
@@ -315,12 +397,13 @@ object CameraServer {
                 val s = sizes.getOrNull(i)
                 for (k in 0 until 3) b.putInt(s?.get(k) ?: 0)
             }
+            b.putInt(VERSION)
             out.write(b.array())
         }
 
-        private fun writeHeader(kind: Int, length: Int, ts: Long) {
+        private fun writeHeader(kind: Int, length: Int, index: Int, ts: Long) {
             val b = ByteBuffer.allocate(FRAME_HDR).order(ByteOrder.LITTLE_ENDIAN)
-            b.putInt(kind).putInt(length).putInt(0).putInt(0).putLong(ts)
+            b.putInt(kind).putInt(length).putInt(index).putInt(0).putLong(ts)
             out.write(b.array())
         }
     }

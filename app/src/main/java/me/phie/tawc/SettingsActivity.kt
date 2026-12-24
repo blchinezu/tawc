@@ -425,7 +425,7 @@ class SettingsActivity : AppCompatActivity() {
         return column
     }
 
-    /** ZeroTier networks for distros (plans/zerotier.md): a summary and the way in. */
+    /** ZeroTier networks for distros (notes/zerotier.md): a summary and the way in. */
     private fun buildZeroTierSettings(): android.view.View {
         val cardPad = (12 * resources.displayMetrics.density).toInt()
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

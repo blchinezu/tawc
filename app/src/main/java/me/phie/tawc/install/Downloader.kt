@@ -6,35 +6,82 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.concurrent.thread
 
 /**
- * Tiny HTTP downloader. Streams to disk, reports progress every ~256 KiB,
- * follows redirects manually so we can switch HTTP↔HTTPS hops cleanly.
+ * Tiny HTTP downloader. Streams to disk, reports progress a few times a
+ * second, follows redirects manually so we can switch between HTTP and
+ * HTTPS cleanly.
  *
- * Resume via Range header is intentionally not implemented — the bootstrap
- * tarballs are ~120–200 MB and re-downloading on a failure is acceptable;
- * resume adds significant complexity (server must support it, partial-file
- * validation on completion, etc.).
+ * No resume via Range header: a download that breaks starts again from
+ * zero (about 50 MB for Debian, 830 MB for Arch Linux ARM).
  */
 object Downloader {
     private const val TAG = "tawc-install"
     private const val MAX_REDIRECTS = 5
     private const val CHUNK_BYTES = 64 * 1024
-    private const val PROGRESS_BYTES = 256 * 1024
+    private const val PROGRESS_MS = 250L
+
+    /** What [download] and its network thread share. */
+    private class State {
+        @Volatile var read = 0L
+        @Volatile var total: Long? = null
+        @Volatile var conn: HttpURLConnection? = null
+        @Volatile var cancelled = false
+
+        fun check() {
+            if (cancelled) throw InterruptedIOException("download cancelled")
+        }
+    }
 
     /**
      * Download [url] to [dest]. If [dest] already exists and has the
      * matching size advertised by the server, the download is skipped.
      *
-     * @param onProgress called with (bytesRead, totalBytes-or-null).
+     * An interrupt gives up at once. Nothing interrupts a blocked socket
+     * read (5 minutes on a stalled server), so the network part has a
+     * thread of its own, which then ends without touching [dest].
+     *
+     * @param onProgress called with (bytesRead, totalBytes-or-null), on
+     *   the calling thread.
      */
     fun download(
         url: String,
         dest: File,
         onProgress: (Long, Long?) -> Unit = { _, _ -> },
     ) {
+        val state = State()
+        var failure: Throwable? = null
+        val worker = thread(name = "tawc-download", isDaemon = true) {
+            try {
+                fetch(url, dest, state)
+            } catch (t: Throwable) {
+                failure = t
+            }
+        }
+        var reported = 0L
+        try {
+            do {
+                worker.join(PROGRESS_MS)
+                // Before reading the count, so the last one is reported too.
+                val running = worker.isAlive
+                val read = state.read
+                if (read != reported) onProgress(read, state.total)
+                reported = read
+            } while (running)
+        } catch (_: InterruptedException) {
+            state.cancelled = true
+            // Closes the socket. Elsewhere, as it could wait for the read.
+            thread(isDaemon = true) { runCatching { state.conn?.disconnect() } }
+            Thread.currentThread().interrupt()
+            throw InterruptedIOException("download cancelled")
+        }
+        failure?.let { throw it }
+    }
+
+    private fun fetch(url: String, dest: File, state: State) {
         val (resolvedUrl, contentLength) = try {
-            head(url)
+            head(url, state)
         } catch (e: java.io.IOException) {
             // HEAD failed (likely DNS / network). If we already have a
             // non-empty cache, trust it — the integrity layer
@@ -43,7 +90,7 @@ object Downloader {
             // already-downloaded bootstrap aborts here.
             if (dest.exists() && dest.length() > 0) {
                 Log.d(TAG, "Cached (HEAD failed: ${e.message}): ${dest.name} (${dest.length()} bytes)")
-                onProgress(dest.length(), null)
+                state.read = dest.length()
                 return
             }
             throw e
@@ -51,58 +98,46 @@ object Downloader {
 
         if (dest.exists() && contentLength != null && dest.length() == contentLength) {
             Log.d(TAG, "Cached: ${dest.name} (${dest.length()} bytes)")
-            onProgress(dest.length(), contentLength)
+            state.total = contentLength
+            state.read = dest.length()
             return
         }
 
         // Caller (BootstrapCache) owns the parent dir lifecycle and has
         // already mkdir'd by the time we're here.
         val tmp = File(dest.parentFile, dest.name + ".part")
-        tmp.delete()
 
         val conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 30_000
             readTimeout = 300_000
             instanceFollowRedirects = true
         }
+        state.conn = conn
 
         try {
+            state.check()
             val total = contentLength ?: conn.contentLengthLong.takeIf { it > 0 }
             // For the truncation check below, the GET's own header is
             // authoritative for the stream we actually read — a redirect
             // can serve a different representation than the HEAD probe.
             val expectedBytes = conn.contentLengthLong.takeIf { it > 0 } ?: total
+            state.total = total
             var read = 0L
-            var lastReported = 0L
             conn.inputStream.use { input ->
+                state.check()
+                tmp.delete()
                 tmp.outputStream().use { out ->
                     val buf = ByteArray(CHUNK_BYTES)
                     while (true) {
-                        // HttpURLConnection's stream isn't an
-                        // interruptible NIO channel, so a thread
-                        // interrupt by `runInterruptible` doesn't
-                        // abort `input.read(buf)` directly. Check the
-                        // flag explicitly between chunks so cancel
-                        // takes effect at the next 64 KiB boundary
-                        // (≤ a few hundred ms over LTE). The
-                        // `conn.disconnect()` in `finally` then frees
-                        // the socket; the `.part` file is left for
-                        // the next attempt to overwrite.
-                        if (Thread.currentThread().isInterrupted) {
-                            throw InterruptedIOException("download cancelled")
-                        }
                         val n = input.read(buf)
+                        state.check()
                         if (n < 0) break
                         out.write(buf, 0, n)
                         read += n
-                        if (read - lastReported >= PROGRESS_BYTES) {
-                            onProgress(read, total)
-                            lastReported = read
-                        }
+                        state.read = read
                     }
                 }
             }
-            onProgress(read, total)
             // A server closing the connection early looks identical to
             // EOF, and renaming a short body into the cache would let
             // later runs (and the HEAD-failed offline path above) treat
@@ -116,6 +151,7 @@ object Downloader {
             conn.disconnect()
         }
 
+        state.check()
         if (!tmp.renameTo(dest)) {
             throw IOException("Failed to rename ${tmp.path} -> ${dest.path}")
         }
@@ -125,15 +161,17 @@ object Downloader {
      * HEAD the URL to learn the final URL (after redirects) and content
      * length. Falls through gracefully if HEAD isn't supported.
      */
-    private fun head(initialUrl: String): Pair<String, Long?> {
+    private fun head(initialUrl: String, state: State): Pair<String, Long?> {
         var url = initialUrl
         repeat(MAX_REDIRECTS) {
+            state.check()
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "HEAD"
                 connectTimeout = 15_000
                 readTimeout = 15_000
                 instanceFollowRedirects = false
             }
+            state.conn = conn
             try {
                 val code = conn.responseCode
                 when (code) {

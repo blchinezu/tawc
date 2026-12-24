@@ -14,6 +14,7 @@ import me.phie.tawc.MainActivity
 import me.phie.tawc.PointerEmulation
 import me.phie.tawc.R
 import me.phie.tawc.compositor.CompositorActivity
+import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationMethod
@@ -143,7 +144,7 @@ object EntryLauncher {
         val opensTab = entry.builtin != null || (entry.terminal && method is TawcrootMethod)
         val running = !newWindow && !opensTab && bringForward(appContext, inst.id, entry.id)
         if (running && link == null) return
-        // ZeroTier networks first (plans/zerotier.md); runs again once connected.
+        // ZeroTier networks first (notes/zerotier.md); runs again once connected.
         if (!me.phie.tawc.zerotier.ZeroTier.isReady(inst.id)) {
             me.phie.tawc.zerotier.ZtGate.runWhenConnected(appContext, inst.id) {
                 launch(appContext, inst, entry, newWindow, link)
@@ -283,11 +284,18 @@ object EntryLauncher {
         link: String? = null,
     ): Launch {
         val name = entry.name.ifEmpty { entry.id }
-        val chromium = !entry.terminal && ChromiumVulkan.isChromiumFamily(File(rootfs), entry.exec)
+        // The first program of a distro waits for its session bus, so that
+        // starts now, next to the splash and the compositor.
+        if (me.phie.tawc.zerotier.ZeroTier.isReady(installId)) {
+            me.phie.tawc.notify.SessionBus.prepare(method, rootfs)
+        }
+        val chromium = lazy { !entry.terminal && ChromiumVulkan.isChromiumFamily(File(rootfs), entry.exec) }
+        val scale = lazy { me.phie.tawc.battery.WindowScale.load(appContext, installId, entry.id) }
+        LAUNCH_SCOPE.launch { runCatching { scale.value; chromium.value } }
         val launch = LaunchRegistry.create(
-            installId, entry.id, name, entry.iconPath, entry.terminal, choiceFor(entry, chromium), chromium,
-            timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart,
-            me.phie.tawc.battery.WindowScale.load(appContext, installId, entry.id),
+            installId, entry.id, name, entry.iconPath, entry.terminal,
+            lazy { choiceFor(entry, chromium.value) }, chromium,
+            timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart, scale,
         )
         // The splash starts fullscreen too; the compositor hears it from
         // the reservation, before the window can map.
@@ -295,11 +303,11 @@ object EntryLauncher {
         val splash = runCatching { appContext.startActivity(CompositorActivity.launchIntent(appContext, launch.id)) }
             .onFailure { Log.w(TAG, "launch ${entry.id}: no splash: $it") }
             .isSuccess
-        if (!splash) LaunchRegistry.release(launch.id)
+        if (splash) CompositorService.startEarly(appContext) else LaunchRegistry.release(launch.id)
         LAUNCH_SCOPE.launch {
             val token = if (splash) LaunchRegistry.reserve(appContext, launch) else null
             if (token == null) LaunchRegistry.dispatch(launch.id, LaunchEvent.Detached)
-            val gpu = gpuRouteFor(appContext, entry, rootfs, chromium)
+            val gpu = gpuRouteFor(appContext, entry, rootfs, chromium.value)
             // Stays on for the process: see render.rs WAIT_FRAME_FENCE.
             if (gpu == GpuRoute.ZINK) NativeBridge.nativeSetWaitFrameFence(true)
             val proc = try {
@@ -402,7 +410,7 @@ object EntryLauncher {
                 "_p=$(readlink -f -- \"\$_p\") && " +
                 "{ [ -e \"\${_p%/*}/$pak\" ] || [ -e \"/usr/lib/\${_p##*/}/$pak\" ]; }"
         }
-        val probe = "_tawc_ns=; if $chromium; then _tawc_ns=\"$NO_SANDBOX\";$gpuChromium fi; "
+        val probe = "_tawc_ns=; if $chromium; then _tawc_ns=\"$NO_SANDBOX\";$gpuChromium $CLEAR_CHROMIUM_LOCKS fi; "
         return "$env$probe$exec \$_tawc_ns$tail"
     }
 
@@ -411,6 +419,15 @@ object EntryLauncher {
      *  It also skips its other startup infobars (default browser, API
      *  keys, session restore); Electron ignores it. */
     internal const val NO_SANDBOX = "--no-sandbox --test-type"
+
+    /** Drops profile locks (`SingletonLock -> <hostname>-<pid>`) left under
+     *  another hostname: before 1.41 it was `localhost`, and an import or an
+     *  edit of `/etc/hostname` changes it too. Chromium takes such a lock for
+     *  another computer's and asks instead of starting. Under its own name,
+     *  or with that process alive, it decides itself. */
+    private const val CLEAR_CHROMIUM_LOCKS =
+        "for _l in \"\${XDG_CONFIG_HOME:-\$HOME/.config}\"/*/SingletonLock \"\${XDG_CONFIG_HOME:-\$HOME/.config}\"/*/*/SingletonLock; do " +
+            "_o=\$(readlink -- \"\$_l\") && [ \"\${_o%-*}\" != \"\$(uname -n)\" ] && ! kill -0 \"\${_o##*-}\" 2>/dev/null && rm -f -- \"\$_l\"; done;"
 
     /** How a launch draws beyond its backend ([gpuRouteFor]). */
     internal enum class GpuRoute { NONE, CHROMIUM_VULKAN, ZINK }

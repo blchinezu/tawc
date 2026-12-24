@@ -31,6 +31,9 @@ pub type ActivityId = String;
 pub struct OutputHost {
     pub activity_id: ActivityId,
 
+    /// Whether the window is still, and the display may slow down.
+    pub rest: crate::pacing::Rest,
+
     /// Owned ANativeWindow pointer. Released by `Drop`.
     /// `None` after the Surface has been destroyed but the host record
     /// is still alive (e.g. Activity backgrounded but not yet destroyed).
@@ -69,6 +72,9 @@ pub struct OutputHost {
     /// the same picture again (`render::render_frame`). `None` forces the
     /// next draw: the Android surface is new or resized and holds nothing.
     pub last_frame: Option<smithay::backend::renderer::damage::OutputDamageTracker>,
+
+    /// The dimming under a dialog, always the same element to `last_frame`.
+    pub scrim_id: smithay::backend::renderer::element::Id,
 }
 
 // SAFETY: `native_window` is a raw `ANativeWindow*` (refcount is
@@ -92,6 +98,7 @@ impl OutputHost {
         let scale = window_scale.surface(app_wide);
         Self {
             activity_id,
+            rest: Default::default(),
             native_window,
             egl_surface: None,
             physical_size: Size::from(size),
@@ -102,6 +109,7 @@ impl OutputHost {
             foreground: false,
             fullscreen: false,
             last_frame: None,
+            scrim_id: smithay::backend::renderer::element::Id::new(),
         }
     }
 
@@ -228,8 +236,6 @@ pub enum SurfaceEvent {
     /// two reasons the seat advertises `wl_pointer`; ordered with
     /// `FocusChanged` on purpose, like hardware keys.
     MouseAttachedChanged { attached: bool },
-    /// Android-side fullscreen state changed outside an xdg request.
-    FullscreenChanged { activity_id: ActivityId, fullscreen: bool },
     /// Android granted or ended this Activity's pointer capture.
     PointerCaptureChanged { activity_id: ActivityId, captured: bool, time: u32 },
     /// Android Back was pressed while this host's Activity was active.

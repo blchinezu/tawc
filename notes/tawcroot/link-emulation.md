@@ -55,12 +55,9 @@ objects in one distro's store, so a host dir bound into two distros
 would dangle in the other, and deleting distro A would destroy data a
 shared dir still references.
 
-Version gate: `version` is read at configure and re-read at every lock
-acquisition (guests outlive sessions). Newer-than-supported → DEGRADED:
-token *detection* stays on, all store *mutations* refuse (link falls
-back to raw EPERM), zero corruption. v1 fallback symlinks from the
-pre-store emulation (guest-absolute path targets) don't match the token
-form and keep behaving as plain symlinks; no migration.
+Version gate: `version` is read at configure and re-read at every lock acquisition (guests outlive sessions). Newer-than-supported → DEGRADED: token *detection* stays on, all store *mutations* refuse (link falls back to raw EPERM), zero corruption. v1 fallback symlinks from the pre-store emulation (guest-absolute path targets) don't match the token form and keep behaving as plain symlinks; no migration.
+
+An exec hands a READY store's four directory fds on (`tawcroot_linkstore_adopt`, architecture.md "FD inheritance rule"): the next image checks that the store path still names the same directory and that `link/`, `work/` and `tmp/` were not removed, looks for a leftover `intent` as at configure, and skips the rest; the version is read at its first lock. Anything off, or a store that is LATENT or DEGRADED: configured by path.
 
 ## Concurrency + crash safety (summary)
 

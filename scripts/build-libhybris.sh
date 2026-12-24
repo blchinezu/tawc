@@ -65,7 +65,7 @@ for tool in autoreconf libtool wayland-scanner pkg-config make patchelf file; do
     }
 done
 
-# Vendored sources. libhybris is our fork (`wmww/libhybris`), our changes
+# Vendored sources. libhybris is our fork (`blchinezu/tawc-libhybris`), our changes
 # stack as clean commits on top of upstream — see AGENTS.md "Libhybris
 # fork" and `libhybris/TAWC_FORK.md`. android-headers is upstream Halium.
 # Both pins live in `deps/deps.list`; `dep_ensure` clones if missing
@@ -273,17 +273,21 @@ CONFIGURE_ARGS=(
 #     all libs "missing");
 #   - a host cross-gcc upgrade (libtool bakes absolute paths to the old
 #     gcc's CRT objects, e.g. `.../aarch64-linux-gnu/15.2.0/crtbeginS.o`,
-#     so every link fails with "cannot find crtbeginS.o").
-# So stamp a fingerprint of both after each configure, and reconfigure
+#     so every link fails with "cannot find crtbeginS.o");
+#   - an edited Makefile.am or configure.ac (link flags aren't a
+#     dependency of the libraries, so make calls them up to date).
+# So stamp a fingerprint of all three after each configure, and reconfigure
 # from scratch whenever the recorded one doesn't match.
-FINGERPRINT="crt=$("$CC_BIN" -print-file-name=crtbeginS.o) args=${CONFIGURE_ARGS[*]} cc=$CC"
+BUILD_FILES=$(cd "$BUILD_DIR" && find . \( -name Makefile.am -o -name configure.ac \) -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+FINGERPRINT="files=$BUILD_FILES crt=$("$CC_BIN" -print-file-name=crtbeginS.o) args=${CONFIGURE_ARGS[*]} cc=$CC"
 STAMP="$BUILD_DIR/.tawc-configure-stamp"
 NEED_CONFIGURE=0
 if [ "$CLEAN" = "1" ] || [ ! -f "$BUILD_DIR/Makefile" ]; then
     NEED_CONFIGURE=1
 elif [ "$(cat "$STAMP" 2>/dev/null)" != "$FINGERPRINT" ]; then
-    echo "==> stale build tree (configure args or cross-gcc changed) — distclean + reconfigure"
+    echo "==> stale build tree (configure args, cross-gcc or build files changed): distclean + reconfigure"
     ( cd "$BUILD_DIR" && make distclean ) >/dev/null 2>&1 || true
+    run_logged env -C "$BUILD_DIR" NOCONFIGURE=1 ./autogen.sh
     NEED_CONFIGURE=1
 fi
 if [ "$NEED_CONFIGURE" = "1" ]; then

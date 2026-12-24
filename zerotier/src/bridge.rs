@@ -161,22 +161,17 @@ impl Bridge {
         self.selftest
     }
 
-    /// ARP requests to every carried route-all network's exit node:
-    /// the answers keep [`exit_heard`](Self::exit_heard) fresh even
-    /// when nothing else flows.
-    pub fn probe_exits(&mut self) -> Vec<OutFrame> {
-        let mut out = Vec::new();
-        for &nwid in &self.route_all {
-            if !self.in_tunnel.contains(&nwid) {
-                continue;
-            }
-            let (Some(exit), Some(net)) = (self.exit_of(nwid), self.nets.get(&nwid)) else { continue };
-            let spa = net.addrs.iter().find(|p| p.contains(exit)).or(net.addrs.first()).map(|p| p.addr);
-            if let Some(spa) = spa {
-                out.push(arp_request(nwid, net.mac, spa, exit));
-            }
-        }
-        out
+    /// The carried route-all networks that have an exit node.
+    pub fn exits(&self) -> Vec<u64> {
+        self.route_all.iter().copied().filter(|n| self.in_tunnel.contains(n) && self.exit_of(*n).is_some()).collect()
+    }
+
+    /// An ARP request to a route-all network's exit node: the answers keep
+    /// [`exit_heard`](Self::exit_heard) fresh even when nothing else flows.
+    pub fn probe_exit(&self, nwid: u64) -> Option<OutFrame> {
+        let (exit, net) = (self.exit_of(nwid)?, self.nets.get(&nwid)?);
+        let spa = net.addrs.iter().find(|p| p.contains(exit)).or(net.addrs.first())?.addr;
+        Some(arp_request(nwid, net.mac, spa, exit))
     }
 
     pub fn set_in_tunnel(&mut self, nets: impl IntoIterator<Item = u64>) {
@@ -609,9 +604,9 @@ mod tests {
     fn exit_probes_and_liveness() {
         let mut b = route_all_bridge();
         b.set_route_all([NW]);
-        let probes = b.probe_exits();
-        assert_eq!(probes.len(), 1);
-        assert_eq!(Arp::parse(&probes[0].data).unwrap().tpa, ip("10.147.17.1"));
+        assert_eq!(b.exits(), [NW]);
+        let probe = b.probe_exit(NW).unwrap();
+        assert_eq!(Arp::parse(&probe.data).unwrap().tpa, ip("10.147.17.1"));
         assert_eq!(b.exit_heard(NW), None);
         let reply = Arp { op: 2, sha: GW_MAC, spa: ip("10.147.17.1"), tha: OUR_MAC, tpa: ip("10.147.17.5") };
         b.from_zerotier(NW, GW_MAC, ETH_ARP, &reply.build(), 500);

@@ -369,10 +369,17 @@ pub struct TawcState {
     pub frame_queue: crate::frame_queue::FrameQueue,
     /// Early frame callbacks for clients that are behind (late_callback.rs).
     pub late_callbacks: crate::late_callback::LateCallbacks,
+    /// Commits whose GPU fences the next refresh looks at (wlegl.rs).
+    pub pending_fences: Vec<(std::os::fd::OwnedFd, crate::wlegl::HeldCommit)>,
+    /// Where the current refresh is (event_loop.rs).
+    pub pace: crate::event_loop::Pace,
+    /// A move of `wl_touch` still needs its frame event.
+    pub touch_frame_owed: bool,
+    /// The one timer for what waits for a time instead of an event
+    /// (`event_loop::wake_by`).
+    pub wake: Option<(std::time::Instant, RegistrationToken)>,
     /// Windows shared with Linux apps (screenshare.rs).
     pub shares: crate::screenshare::Shares,
-    /// Trial switch: don't redraw a frame identical to the one on screen.
-    pub skip_unchanged_frames: bool,
     /// Refresh rate in the output's single mode, in mHz, as the Activity
     /// reads it from its `Display` (`nativeSetOutputRefreshRate`). Not
     /// from `AChoreographer_registerRefreshRateCallback`: that reports the
@@ -560,8 +567,11 @@ impl TawcState {
             frame_stats: Default::default(),
             frame_queue: Default::default(),
             late_callbacks: Default::default(),
+            pending_fences: Vec::new(),
+            pace: Default::default(),
+            touch_frame_owed: false,
+            wake: None,
             shares: Default::default(),
-            skip_unchanged_frames: true,
             output_refresh_mhz: DEFAULT_OUTPUT_REFRESH_MHZ,
             last_rendered_toplevels: 0,
         };

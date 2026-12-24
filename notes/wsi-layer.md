@@ -153,8 +153,9 @@ See `libhybris/TAWC_FORK.md` for the full patch lineage.
 ## Compositor-side: `android_wlegl` server
 
 `compositor/src/wlegl.rs` implements the server side of
-`android_wlegl` (version 2, client-side allocation only — we reject
-`get_server_buffer_handle` with BAD_VALUE).
+`android_wlegl` (version 3, client-side allocation only: we reject
+`get_server_buffer_handle` with BAD_VALUE, and a handle with more than
+128 fds).
 
 Flow:
 1. `android_wlegl.create_handle(id, num_fds, ints[])` — store fds
@@ -191,10 +192,10 @@ desktop hit testing.
 
 libhybris's wayland-egl plugin allocates a fixed pool of `wl_buffer`s
 (`setBufferCount(3)` in `WaylandNativeWindow`'s ctor,
-`hybris/platforms/wayland/wayland_window_common.cpp:196`) and blocks
+`hybris/platforms/wayland/wayland_window_common.cpp`) and blocks
 in `dequeueBuffer` only when all three are outstanding and none has
-been released. With three slots plus the per-swap frame callback
-pacing the client, one release per commit is enough to keep the pool
+been released. With three slots plus the per-swap frame callback (swap
+interval 1) or `wl_display.sync` (interval 0) pacing the client, one release per commit is enough to keep the pool
 from draining.
 
 We therefore rely on Smithay's standard behaviour:

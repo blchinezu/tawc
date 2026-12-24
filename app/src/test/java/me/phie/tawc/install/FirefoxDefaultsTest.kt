@@ -91,6 +91,32 @@ class FirefoxDefaultsTest {
         assertFalse(FirefoxDefaults.apply(r))
     }
 
+    /** Installs that have the shader file from an older TAWC get this one too, and changes to it. */
+    @Test
+    fun theMemoryDefaultsReachEveryBrowserAndAreKeptUpToDate() {
+        val r = rootfs()
+        val dirs = listOf("usr/lib/firefox", "usr/lib/firefox-esr", "opt/zen")
+        for (d in dirs) program(r, d)
+        FirefoxDefaults.apply(r)
+        val files = dirs.map { File(r, "$it/${FirefoxDefaults.BROWSER_FILE}") }
+        for (f in files) {
+            val prefs = f.readLines().filterNot { it.startsWith("//") || it.isBlank() }
+            assertEquals(
+                listOf(
+                    "pref(\"browser.tabs.unloadOnLowMemory\", true);",
+                    "pref(\"browser.low_commit_space_threshold_percent\", 10);",
+                    "pref(\"dom.ipc.processPrelaunch.fission.number\", 1);",
+                ),
+                prefs,
+            )
+        }
+        files[0].delete()
+        files[2].writeText("older")
+        assertTrue(FirefoxDefaults.apply(r))
+        for (f in files) assertEquals(FirefoxDefaults.BROWSER_CONTENT, f.readText())
+        assertFalse(FirefoxDefaults.apply(r))
+    }
+
     private fun zenFile(r: File, i: Int) = File(r, "opt/zen/${FirefoxDefaults.ZEN_FILES[i].first}")
 
     @Test

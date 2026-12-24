@@ -63,6 +63,8 @@ static const struct {
 	{ "v4l2_emu.c", "ppoll", 1, "camera socket, STALL_MS timeout" },
 	{ "v4l2_emu.c", "recvfrom", 1, "MSG_DONTWAIT" },
 	{ "v4l2_emu.c", "sendto", 1, "MSG_DONTWAIT" },
+	{ "v4l2_emu.c", "sendmsg", 1, "MSG_DONTWAIT; frames come over the "
+				      "socket if it fails" },
 	{ "syscalls_fd.c", "fcntl", 2, "non-lock cmds; lock waits are "
 				       "handoffs" },
 	{ "syscalls_ioctl.c", "ioctl", 5, "gets, netdev; termios2 sets are "

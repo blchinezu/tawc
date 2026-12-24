@@ -11,13 +11,13 @@ Tess's Android Wayland Compositor (TAWC) is an Android app plus rootfs/build scr
 - Run lxterminal: `scripts/rootfs-run.sh 'lxterminal'`
 - Integration tests: `scripts/run-integration-tests.sh [filter]` (builds/installs test deps as needed; `--no-build` reuses existing deploy)
 - tawcroot tests: `tawcroot/test.sh [--host|--device] [--no-build] [FILTER...]`
-- App unit tests: `./gradlew :app:testDebugUnitTest`
+- App unit tests: `./gradlew :app:testDebugUnitTest`; compositor unit tests: `scripts/test-compositor-units.sh`. Without host toolchains put `scripts/docker/run.sh` in front (runs any command in the build container)
 - Logs: `adb logcat -s tawc-native` for Rust, `adb logcat -s tawc` for Kotlin
 - Screenshot: use `/data/local/tmp/tawc-dev/`; analyze screenshots with a sub-agent, then delete device and host copies.
 
 ## Current Project Shape
 - Install methods: `tawcroot` is default and the only release-supported method. `proot` and `chroot` are debug-only dev-loop options.
-- Supported distros are **Arch Linux ARM** and **Debian sid** (Arch x86_64 stands in for ALARM on the emulator). Manjaro ARM and Void still ship in every build but are dev-only, behind the install form's "Other distros" expander — see [notes/distro-options.md](notes/distro-options.md).
+- Supported distros are **Arch Linux ARM**, **Debian sid** and **Ubuntu 24.04** (Arch x86_64 stands in for ALARM on the emulator). Manjaro ARM and Void still ship in every build but are dev-only, behind the install form's "Other distros" expander: see [notes/distro-options.md](notes/distro-options.md).
 - The debug exec broker is the normal host-to-app command path. Host helper binary: `tests/integration/src/bin/tawc-exec.rs`; wrapper: `scripts/tawc-exec.sh`; protocol notes: [notes/exec-broker.md](notes/exec-broker.md).
 - SHM buffers are intentionally tinted magenta by default to expose fallback paths. Do not remove this unless explicitly asked.
 
@@ -43,7 +43,7 @@ Tess's Android Wayland Compositor (TAWC) is an Android app plus rootfs/build scr
 ## Issues
 - Issues live in `issues/`. Do not solve them unless asked or the fix falls out of current work.
 - Create/update issues for nontrivial problems discovered during other work.
-- Delete confirmed-solved issues; move still-useful context into notes first.
+- Delete confirmed-solved issues; move still-useful context into notes first, then fix what still names the file (`scripts/check-doc-links.py` lists it).
 - Issues in the following categories go in issues/dev/
   - Issues with tests that do not relate to production-visible problems
   - Issues with features that are disabled in production builds
@@ -69,7 +69,7 @@ Tess's Android Wayland Compositor (TAWC) is an Android app plus rootfs/build scr
 
 ## Vendored Deps
 - `deps/deps.list` is the single source of truth for pinned git deps. Build scripts call `dep_ensure <name>` from `scripts/lib/deps.sh`, cloning if missing and erroring if HEAD differs from the pin. Uncommitted edits are tolerated; wrong HEAD is not. Every `dep_ensure` (and the Gradle `verifyDeps` task on `preBuild`) also verifies all *other* existing checkouts against their pins, so any build fails on drift anywhere.
-- Dep-artifact Gradle tasks also fingerprint checkout *content* via `ensure-deps.sh --tree-state` (HEAD + tracked-edit hash), so tracked edits — and their later discard — rebuild the artifact. Untracked files are not fingerprinted.
+- Dep-artifact Gradle tasks declare their own deps with `usesDeps(...)` (`app/build.gradle.kts`): a moved pin or a tracked edit in a checkout rebuilds what uses that dep and nothing else. Untracked files are not fingerprinted. A build script that ensures a dep its task didn't declare fails.
 - To follow manifest changes, run `scripts/update-deps.sh [name...]`. It is the only command that should mutate dep checkouts behind your back. On an actual pin move it also `git clean -fdx`s the checkout (untracked WIP included).
 - When updating a vendored git dep, update its commit in `deps/deps.list` in the same change. Tarball deps such as `talloc`/`libmd` are versioned by URLs in build scripts, not `deps.list`.
 

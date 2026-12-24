@@ -603,8 +603,8 @@ impl TextInputState {
         // on click during composition (the in-progress word is dropped).
         let mut clear_client_preedit = false;
         if let Some(surrounding) = state.pending_surrounding.take() {
-            let sel_start = byte_offset_to_utf16_count(&surrounding.text, surrounding.cursor) as i32;
-            let sel_end = byte_offset_to_utf16_count(&surrounding.text, surrounding.anchor) as i32;
+            let sel_start = crate::text_offset::utf16_before(&surrounding.text, surrounding.cursor) as i32;
+            let sel_end = crate::text_offset::utf16_before(&surrounding.text, surrounding.anchor) as i32;
 
             if change_cause == ChangeCause::Other {
                 // The client changed cursor/text outside IME control. Drop our
@@ -1283,14 +1283,6 @@ mod wayland_content {
     pub const P_TERMINAL: u32 = 13;
 }
 
-/// Convert a UTF-8 byte offset within `text` to a UTF-16 code-unit count
-/// (the unit Android uses for cursor and selection offsets). Clamps to text
-/// length if offset is out of bounds.
-fn byte_offset_to_utf16_count(text: &str, byte_offset: usize) -> usize {
-    let clamped = byte_offset.min(text.len());
-    text[..clamped].chars().map(|c| c.len_utf16()).sum()
-}
-
 /// Convert Android UTF-16 code-unit counts (before/after cursor) to UTF-8
 /// byte counts, using the client's stored surrounding text. Falls back to
 /// 1:1 mapping (ASCII assumption) if no surrounding text is available.
@@ -1319,37 +1311,7 @@ fn utf16_units_to_bytes(
             return (before_units, after_units);
         }
     };
-    let cursor = st.cursor.min(st.text.len());
-
-    let mut before_remaining = before_units as usize;
-    let mut before_bytes: usize = 0;
-    for c in st.text[..cursor].chars().rev() {
-        let units = c.len_utf16();
-        if before_remaining < units {
-            break;
-        }
-        before_remaining -= units;
-        before_bytes += c.len_utf8();
-        if before_remaining == 0 {
-            break;
-        }
-    }
-
-    let mut after_remaining = after_units as usize;
-    let mut after_bytes: usize = 0;
-    for c in st.text[cursor..].chars() {
-        let units = c.len_utf16();
-        if after_remaining < units {
-            break;
-        }
-        after_remaining -= units;
-        after_bytes += c.len_utf8();
-        if after_remaining == 0 {
-            break;
-        }
-    }
-
-    (before_bytes as u32, after_bytes as u32)
+    crate::text_offset::bytes_around(&st.text, st.cursor, before_units, after_units)
 }
 
 

@@ -116,7 +116,7 @@ void th_view_setup_impl(TestCtx *test_ctx, th_view *v, const char *tag)
 	tawcroot_rootfs_host_path_len = (size_t)rl;
 
 	th_usercopy_probe();
-	tawcroot_path_memoize_well_known();
+	tawcroot_path_memo_init();
 	tawcroot_dispatch_init();
 }
 

@@ -53,4 +53,12 @@ class AppUpkeepTest {
         val r = rootfs("opt/zen/libxul.so", "$deb/libavcodec.so.63", "$deb/libnotify.so.4", AppUpkeep.RUNNING_FILE)
         assertTrue(AppUpkeep.needed(r, "debian"))
     }
+
+    @Test
+    fun filesWithoutItsThumbnailWrapperNeedsItButNoPackages() {
+        val old = rootfs("usr/bin/nautilus")
+        assertTrue(AppUpkeep.needed(old, "debian"))
+        assertFalse(AppUpkeep.packagesNeeded(old, "debian"))
+        assertFalse(AppUpkeep.needed(rootfs("usr/bin/nautilus", "usr/local/bin/nautilus"), "debian"))
+    }
 }

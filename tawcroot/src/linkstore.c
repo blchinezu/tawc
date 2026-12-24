@@ -31,6 +31,8 @@ static int g_store_fd = -1;   /* store root dir (tawcroot/) */
 static int g_work_fd  = -1;   /* work/ */
 static int g_tmp_fd   = -1;   /* tmp/ (linkable O_TMPFILE objects) */
 static int g_lock_fd  = -1;   /* lock file, O_CLOEXEC, opened lazily */
+static int g_keep[TAWCROOT_STORE_FDS];  /* what an exec hands on (fdtab.h):
+                                         * the first four, in this order */
 
 #define STORE_VERSION_SUPPORTED 1
 
@@ -281,6 +283,11 @@ static long version_read(void)
 static int version_gate(long ver)
 {
 	if (ver <= STORE_VERSION_SUPPORTED) return 0;
+	/* Only a READY store is handed on by an exec: take that back. */
+	const int fds[] = { g_store_fd, tawcroot_store_link_fd, g_work_fd,
+			    g_tmp_fd };
+	for (size_t i = 0; i < sizeof fds / sizeof fds[0]; i++)
+		(void)tawc_fcntl(fds[i], F_SETFD, FD_CLOEXEC);
 	g_state = TAWCROOT_STORE_DEGRADED;
 	return 1;
 }
@@ -686,8 +693,27 @@ static long store_open(void)
 		return ver;
 	}
 	if (version_gate(ver)) return 0;
-	g_state = TAWCROOT_STORE_READY;
+	for (int i = 0; i < 4; i++)
+		g_keep[i] = tawcroot_fd_keep_on_exec((int)fd[i]);
+	__atomic_store_n(&g_state, TAWCROOT_STORE_READY, __ATOMIC_RELEASE);
 	return 0;
+}
+
+void tawcroot_linkstore_handover(int fd[TAWCROOT_STORE_FDS])
+{
+	int ready = __atomic_load_n(&g_state, __ATOMIC_ACQUIRE) ==
+		    TAWCROOT_STORE_READY;
+	for (int i = 0; i < TAWCROOT_STORE_FDS; i++)
+		fd[i] = ready ? g_keep[i] : TAWCROOT_FD_OPEN;
+}
+
+/* link/, work/ or tmp/ of the store on `dev`, not removed since. */
+static int subdir_alive(int fd, unsigned long dev)
+{
+	struct stat st;
+	return TAWC_RAW(TAWC_SYS_fstat, fd, (long)&st, 0, 0, 0, 0) == 0 &&
+	       S_ISDIR(st.st_mode) && st.st_nlink > 0 &&
+	       (unsigned long)st.st_dev == dev;
 }
 
 /* LATENT → READY (creating the store) on the first mutation. */
@@ -767,6 +793,54 @@ static void canonicalise_store_path(void)
 		tawcroot_store_host_path_len = pos;
 }
 
+static void intent_check(void)
+{
+	/* Lock and repair only when a previous holder died mid-op. */
+	if (g_state == TAWCROOT_STORE_READY &&
+	    xexists(g_store_fd, "intent"))
+		(void)tawcroot_linkstore_recover_now();
+}
+
+int tawcroot_linkstore_adopt(const char *store_host_path,
+			     const int fd[TAWCROOT_STORE_FDS])
+{
+	struct stat st;
+	int n = 0;
+	if (!store_host_path) return 0;
+	long len = tawc_str_copy(tawcroot_store_host_path,
+				 sizeof tawcroot_store_host_path,
+				 store_host_path);
+	if (len > 0 && tawcroot_fd_adopt(fd[0], store_host_path)) {
+		n = 1;
+		long e = TAWC_RAW(TAWC_SYS_fstat, fd[0], (long)&st, 0, 0, 0, 0);
+		while (e == 0 && n < TAWCROOT_STORE_FDS &&
+		       fd[n] >= TAWCROOT_RESERVED_FD_BASE &&
+		       subdir_alive(fd[n], (unsigned long)st.st_dev) &&
+		       tawcroot_fd_record_reserved(fd[n]) == 0)
+			n++;
+	}
+	if (n < TAWCROOT_STORE_FDS) {
+		/* fd[0] is closed already when it wasn't taken over. */
+		for (int i = n ? 0 : 1; i < TAWCROOT_STORE_FDS; i++) {
+			if (fd[i] < TAWCROOT_RESERVED_FD_BASE) continue;
+			tawcroot_fd_forget_reserved(fd[i]);
+			tawc_close(fd[i]);
+		}
+		return 0;
+	}
+	tawcroot_store_host_path_len = (size_t)len;
+	tawcroot_store_dev = (unsigned long)st.st_dev;
+	g_store_fd = fd[0];
+	tawcroot_store_link_fd = fd[1];
+	g_work_fd = fd[2];
+	g_tmp_fd = fd[3];
+	g_lock_fd = -1;
+	for (int i = 0; i < TAWCROOT_STORE_FDS; i++) g_keep[i] = fd[i];
+	g_state = TAWCROOT_STORE_READY;
+	intent_check();
+	return 1;
+}
+
 void tawcroot_linkstore_configure(const char *store_host_path)
 {
 	g_state = TAWCROOT_STORE_OFF;
@@ -800,10 +874,7 @@ void tawcroot_linkstore_configure(const char *store_host_path)
 		tawc_io_str("tawcroot: linkstore version is newer than "
 			    "supported; mutations disabled\n");
 	}
-	/* Lock and repair only when a previous holder died mid-op. */
-	if (g_state == TAWCROOT_STORE_READY &&
-	    xexists(g_store_fd, "intent"))
-		(void)tawcroot_linkstore_recover_now();
+	intent_check();
 }
 
 long tawcroot_linkstore_recover_now(void)

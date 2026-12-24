@@ -1,9 +1,10 @@
 #!/bin/bash
-# Runs inside the tawc-build container (started by build-apk.sh next to
-# this file). On first use it installs the Android SDK/NDK, the pinned
+# Runs inside the tawc-build container (started by build-apk.sh or run.sh
+# next to this file). On first use it installs the Android SDK/NDK, the pinned
 # Rust toolchain and cargo-ndk into $HOME (the bind-mounted
 # tmp/docker-home/), then hands its arguments to scripts/build-app.sh,
-# or with a leading --release to scripts/build-release-apk.sh.
+# with a leading --release to scripts/build-release-apk.sh, or with a
+# leading --run runs them as a command.
 # Every step is skipped when its result is already there.
 set -euo pipefail
 
@@ -49,7 +50,13 @@ if ! command -v rustup >/dev/null; then
     rm -f "$DL/rustup-init"
 fi
 # Installs the channel and targets pinned in rust-toolchain.toml.
-( cd "$ROOT_DIR" && rustup toolchain install >/dev/null && rustup show active-toolchain )
+toolchain() { ( cd "$ROOT_DIR" && rustup toolchain install >/dev/null && rustup show active-toolchain ); }
+if [ "${1:-}" = "--run" ]; then
+    # Only the command's own output, unless this fails.
+    said="$(toolchain 2>&1)" || { echo "$said" >&2; exit 1; }
+else
+    toolchain
+fi
 
 if ! cargo ndk --version 2>/dev/null | grep -qF "$CARGO_NDK_VERSION"; then
     echo "==> cargo-ndk $CARGO_NDK_VERSION"
@@ -60,5 +67,9 @@ cd "$ROOT_DIR"
 if [ "${1:-}" = "--release" ]; then
     shift
     exec scripts/build-release-apk.sh "$@"
+fi
+if [ "${1:-}" = "--run" ]; then
+    shift
+    exec "$@"
 fi
 exec scripts/build-app.sh "$@"

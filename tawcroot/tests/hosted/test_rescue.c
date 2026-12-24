@@ -60,6 +60,55 @@ rescue_test(rescue_two_nested_unsearchable_dirs)
 	th_teardown(&v);
 }
 
+/* Relative paths skip the walk of the directory they start from, so an
+ * unsearchable one above it first shows behind it. */
+rescue_test(rescue_relative_below_unsearchable_dirs)
+{
+	th_view v;
+	th_setup(&v, "rescue-rel");
+	test_true(rh_mkdir_p(hp(&v, "/run/a/b/c"), 0755));
+	test_true(rh_write_text(hp(&v, "/run/a/b/c/f"), "x\n"));
+	test_true(rh_write_text(hp(&v, "/run/a/b/g"), "x\n"));
+	test_int_eq(symlink("f", hp(&v, "/run/a/b/c/l")), 0);
+	test_int_eq(chdir(hp(&v, "/run/a/b/c")), 0);
+	int dfd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	test_true(dfd >= 0);
+	test_int_eq(chmod(hp(&v, "/run/a/b"), 0600), 0);
+	test_int_eq(chmod(hp(&v, "/run/a"), 0600), 0);
+
+	for (int i = 0; i < 2; i++) {
+		int at = i ? dfd : AT_FDCWD;
+		struct stat st;
+		test_int_eq(th_sys(TAWC_SYS_fstatat, at, "f", &st, 0, 0, 0), 0);
+		test_int_eq(th_sys(TAWC_SYS_fstatat, at, "l", &st, 0, 0, 0), 0);
+		test_true(S_ISREG(st.st_mode));
+		test_int_eq(th_sys(TAWC_SYS_fstatat, at, "../g", &st,
+				   AT_SYMLINK_NOFOLLOW, 0, 0), 0);
+		test_int_eq(th_sys(TAWC_SYS_fstatat, at, "nope", &st, 0, 0, 0),
+			    -ENOENT);
+		test_int_eq(th_sys(TAWC_SYS_mkdirat, at, "d", 0755, 0, 0, 0),
+			    0);
+		long fd = th_sys(TAWC_SYS_openat, at, "d/new",
+				 O_WRONLY | O_CREAT, 0600, 0, 0);
+		test_true(fd >= 0);
+		close((int)fd);
+		test_int_eq(th_sys(TAWC_SYS_unlinkat, at, "d/new", 0, 0, 0, 0),
+			    0);
+		test_int_eq(th_sys(TAWC_SYS_unlinkat, at, "d", AT_REMOVEDIR,
+				   0, 0, 0), 0);
+	}
+	close(dfd);
+
+	struct stat st;
+	test_int_eq(lstat(hp(&v, "/run/a"), &st), 0);
+	test_int_eq((long)(st.st_mode & 07777), 0600);
+	chmod(hp(&v, "/run/a"), 0755);
+	test_int_eq(lstat(hp(&v, "/run/a/b"), &st), 0);
+	test_int_eq((long)(st.st_mode & 07777), 0600);
+	chmod(hp(&v, "/run/a/b"), 0755);
+	th_teardown(&v);
+}
+
 /* Slots are held only during a rescue: far more rescued calls than
  * slots, one after another, all succeed. */
 rescue_test(rescue_slots_are_returned)
@@ -170,6 +219,7 @@ register_dynamic_tests
 	csview mod = test_module_from_file(__FILE__);
 #define REG(n) register_test(mod, c_sv(#n), test_##n, nullptr, nullptr)
 	REG(rescue_two_nested_unsearchable_dirs);
+	REG(rescue_relative_below_unsearchable_dirs);
 	REG(rescue_slots_are_returned);
 	REG(rescue_inotify_watch_unreadable_file);
 	REG(rescue_mknod_placeholder_unwritable_dir);

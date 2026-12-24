@@ -52,12 +52,9 @@ internal class LaunchSplash(
     val view: FrameLayout
     private val splash: LinearLayout
     private val icon: ImageView
-    private val logPanel: LinearLayout
-    private val status: TextView
-    private val logScroll: ScrollView
-    private val logText: TextView
-    private val relaunchControls: LinearLayout
-    private val relaunchButton: View
+    /** Built for the first failure: most starts never show it, and its
+     *  Material widgets would hold up the splash. */
+    private var failurePanel: FailurePanel? = null
 
     /** The overlay still covers the window (Back closes the task). */
     var active = true
@@ -67,10 +64,9 @@ internal class LaunchSplash(
     private val light = !me.phie.tawc.ui.ThemeMode.isDark(activity)
     private val bgColor = if (light) Color.WHITE else Color.BLACK
 
-    init {
-        val density = activity.resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
+    private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 
+    init {
         icon = ImageView(activity).apply {
             setImageResource(if (launch.terminal) R.drawable.ic_terminal_fallback else R.drawable.ic_app_fallback)
         }
@@ -88,63 +84,11 @@ internal class LaunchSplash(
             addView(name, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 
-        status = TextView(activity).apply {
-            setTextColor(if (light) Color.BLACK else Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, 0, 0, dp(12))
-        }
-        logText = TextView(activity).apply {
-            setTextColor(if (light) 0xFF333333.toInt() else 0xFFCCCCCC.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.MONOSPACE
-            setTextIsSelectable(true)
-        }
-        logScroll = ScrollView(activity).apply {
-            addView(logText, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
-        // The compositor theme isn't Material; the widgets need it.
-        val themed = ContextThemeWrapper(activity, R.style.Theme_Tawc)
-        val graphics = GraphicsDropdown(
-            themed,
-            launch.graphics,
-            GraphicsDropdown.defaultFor(themed, launch.chromium && !launch.terminal, Settings.graphicsBackend),
-        )
-        relaunchControls = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(0, dp(12), 0, 0)
-            addView(TextView(themed).apply {
-                text = activity.getString(R.string.launch_splash_cpu_hint)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(graphics.view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
-        relaunchButton = themed.tonalButton(activity.getString(R.string.launch_splash_relaunch)) {
-            relaunch(graphics.value)
-        }.apply { visibility = View.GONE }
-        val buttons = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            addView(relaunchButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
-            addView(themed.tonalButton(activity.getString(R.string.launch_splash_close)) { close() })
-        }
-        logPanel = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            visibility = View.GONE
-            addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(relaunchControls, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        }
-
         view = FrameLayout(activity).apply {
             setBackgroundColor(bgColor)
             // Nothing under the splash takes input until the window shows.
             isClickable = true
             addView(splash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(logPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         if (launch.state.value == LaunchState.Shown) {
             // Recreated over a live window: stay hidden until needed.
@@ -176,7 +120,7 @@ internal class LaunchSplash(
         scope.launch { launch.state.collect(::render) }
         scope.launch {
             launch.logVersion.collect {
-                if (logPanel.visibility == View.VISIBLE) showLog()
+                failurePanel?.showLog()
                 // Coalesce bursts of output into a few redraws a second.
                 delay(LOG_REFRESH_MS)
             }
@@ -193,22 +137,25 @@ internal class LaunchSplash(
         when {
             failure != null -> {
                 show()
-                status.text = failure
-                // A timed-out program still runs; relaunching would double it.
-                val canRelaunch = state != LaunchState.TimedOut
-                relaunchControls.visibility = if (canRelaunch) View.VISIBLE else View.GONE
-                relaunchButton.visibility = if (canRelaunch) View.VISIBLE else View.GONE
                 splash.visibility = View.GONE
-                logPanel.visibility = View.VISIBLE
-                showLog()
+                val panel = failurePanel ?: FailurePanel().also {
+                    failurePanel = it
+                    view.addView(it.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                }
+                // A timed-out program still runs; relaunching would double it.
+                panel.show(failure, canRelaunch = state != LaunchState.TimedOut)
             }
             state == LaunchState.Shown -> hide()
             state == LaunchState.Quit -> {
-                Toast.makeText(
-                    activity,
-                    activity.getString(R.string.launch_splash_quit, launch.name),
-                    Toast.LENGTH_LONG,
-                ).show()
+                // Covered: the running instance opened its window in a task of
+                // its own (LibreOffice), or the user went elsewhere.
+                if (view.windowVisibility == View.VISIBLE) {
+                    Toast.makeText(
+                        activity,
+                        activity.getString(R.string.launch_splash_quit, launch.name),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
                 close()
             }
             state == LaunchState.Detached || state == LaunchState.Closed -> close()
@@ -216,10 +163,75 @@ internal class LaunchSplash(
         }
     }
 
-    private fun showLog() {
-        val atEnd = !logScroll.canScrollVertically(1)
-        logText.text = launch.logText().ifEmpty { activity.getString(R.string.launch_splash_no_output) }
-        if (atEnd) logScroll.post { logScroll.scrollTo(0, logText.height) }
+    /** Why there is no window, the program's output, Close and Relaunch. */
+    private inner class FailurePanel {
+        val view: LinearLayout
+        private val status = TextView(activity).apply {
+            setTextColor(if (light) Color.BLACK else Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(12))
+        }
+        private val logText = TextView(activity).apply {
+            setTextColor(if (light) 0xFF333333.toInt() else 0xFFCCCCCC.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        private val logScroll = ScrollView(activity).apply {
+            addView(logText, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        private val relaunchControls: LinearLayout
+        private val relaunchButton: View
+
+        init {
+            // The compositor theme isn't Material; the widgets need it.
+            val themed = ContextThemeWrapper(activity, R.style.Theme_Tawc)
+            val graphics = GraphicsDropdown(
+                themed,
+                launch.graphics,
+                GraphicsDropdown.defaultFor(themed, launch.chromium && !launch.terminal, Settings.graphicsBackend),
+            )
+            relaunchControls = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(12), 0, 0)
+                addView(TextView(themed).apply {
+                    text = activity.getString(R.string.launch_splash_cpu_hint)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(graphics.view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+            relaunchButton = themed.tonalButton(activity.getString(R.string.launch_splash_relaunch)) {
+                relaunch(graphics.value)
+            }
+            val buttons = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                addView(relaunchButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+                addView(themed.tonalButton(activity.getString(R.string.launch_splash_close)) { close() })
+            }
+            view = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+                addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+                addView(relaunchControls, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+            }
+        }
+
+        fun show(why: String, canRelaunch: Boolean) {
+            status.text = why
+            relaunchControls.visibility = if (canRelaunch) View.VISIBLE else View.GONE
+            relaunchButton.visibility = if (canRelaunch) View.VISIBLE else View.GONE
+            showLog()
+        }
+
+        fun showLog() {
+            val atEnd = !logScroll.canScrollVertically(1)
+            logText.text = launch.logText().ifEmpty { activity.getString(R.string.launch_splash_no_output) }
+            if (atEnd) logScroll.post { logScroll.scrollTo(0, logText.height) }
+        }
     }
 
     private fun show() {

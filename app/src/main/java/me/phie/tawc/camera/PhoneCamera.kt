@@ -11,13 +11,14 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
-import android.media.Image
+import android.hardware.display.DisplayManager
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.util.Range
 import android.util.Size
+import android.view.Display
 import android.view.OrientationEventListener
 import me.phie.tawc.session.Capture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -67,7 +68,7 @@ internal class PhoneCamera private constructor(
     private val streams = CopyOnWriteArrayList<Stream>()
 
     // Everything below belongs to the camera thread.
-    private class Out(val gather: YuvGather, val frame: ByteArray) {
+    private class Out(val gather: YuvGather) {
         var black: ByteArray? = null
     }
     private val outs = HashMap<Stream, Out>()
@@ -79,9 +80,6 @@ internal class PhoneCamera private constructor(
     private var lastTryNs = 0L
     private var lastFrameNs = 0L
     private var failureLogged = false
-    private var yBuf = ByteArray(0)
-    private var uBuf = ByteArray(0)
-    private var vBuf = ByteArray(0)
 
     override fun start(stream: Stream) {
         streams.add(stream)
@@ -239,41 +237,23 @@ internal class PhoneCamera private constructor(
         } ?: return
         val now = System.nanoTime()
         lastFrameNs = now
-        val ready = ArrayList<Pair<Stream, ByteArray>>(2)
         try {
             val want = streams.filter { it.wants(now) }
             if (want.isEmpty()) return
             val p = img.planes
-            yBuf = copy(p[0], yBuf)
-            uBuf = copy(p[1], uBuf)
-            vBuf = copy(p[2], vBuf)
-            val y = YuvGather.Plane(yBuf, p[0].rowStride, p[0].pixelStride)
-            val u = YuvGather.Plane(uBuf, p[1].rowStride, p[1].pixelStride)
-            val v = YuvGather.Plane(vBuf, p[2].rowStride, p[2].pixelStride)
+            val y = YuvGather.Plane(p[0].buffer, p[0].rowStride, p[0].pixelStride)
+            val u = YuvGather.Plane(p[1].buffer, p[1].rowStride, p[1].pixelStride)
+            val v = YuvGather.Plane(p[2].buffer, p[2].rowStride, p[2].pixelStride)
             val rot = rotation()
             for (s in want) {
-                val o = out(s)
-                o.gather.convert(img.width, img.height, y, u, v, rot, s.width, s.height, o.frame)
-                ready += s to o.frame
+                s.send(now) { out(s).gather.convert(img.width, img.height, y, u, v, rot, s.width, s.height, it) }
             }
         } finally {
             img.close()
         }
-        for ((s, f) in ready) s.send(f, now)
     }
 
-    private fun out(s: Stream) = outs.getOrPut(s) {
-        Out(YuvGather(), ByteArray(s.width * s.height * 3 / 2))
-    }
-
-    private fun copy(p: Image.Plane, cur: ByteArray): ByteArray {
-        val b = p.buffer
-        b.rewind()
-        val n = b.remaining()
-        val a = if (cur.size >= n) cur else ByteArray(n)
-        b.get(a, 0, n)
-        return a
-    }
+    private fun out(s: Stream) = outs.getOrPut(s) { Out(YuvGather()) }
 
     private fun rotation() = uprightTurn(facing, sensorOrientation, DeviceOrientation.degrees)
 
@@ -287,7 +267,8 @@ internal class PhoneCamera private constructor(
                 for (s in streams) {
                     if (!s.wants(now)) continue
                     val o = out(s)
-                    s.send(o.black ?: YuvGather.black(s.width, s.height).also { o.black = it }, now)
+                    val black = o.black ?: YuvGather.black(s.width, s.height).also { o.black = it }
+                    s.send(now) { it.put(black) }
                 }
             }
             handler.postDelayed(this, TICK_MS)
@@ -369,7 +350,8 @@ internal class PhoneCamera private constructor(
  * How the phone is held, from the accelerometer (so a locked screen
  * rotation doesn't matter): 0, 90, 180 or 270 as
  * [OrientationEventListener] counts, with some hysteresis. Lying flat
- * keeps the last value. Listens only while a camera is in use.
+ * gives no reading and keeps the last value; it starts as the way the
+ * screen is turned. Listens only while a camera is in use.
  */
 internal object DeviceOrientation {
     @Volatile
@@ -382,6 +364,8 @@ internal object DeviceOrientation {
     @Synchronized
     fun acquire(context: Context) {
         if (users++ > 0) return
+        context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+            ?.let { degrees = heldFor(it.rotation) }
         listener = object : OrientationEventListener(context.applicationContext) {
             override fun onOrientationChanged(o: Int) {
                 if (o == ORIENTATION_UNKNOWN) return
@@ -390,6 +374,9 @@ internal object DeviceOrientation {
             }
         }.also { if (it.canDetectOrientation()) it.enable() }
     }
+
+    /** The way of holding that a display [rotation] (`Surface.ROTATION_*`) is upright for: the opposite sense. */
+    fun heldFor(rotation: Int): Int = (4 - rotation) % 4 * 90
 
     @Synchronized
     fun release() {

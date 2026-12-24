@@ -4,10 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
+import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewTreeObserver
 import android.view.inputmethod.InputMethodManager
@@ -100,9 +102,6 @@ internal class TerminalPane(
             isFocusableInTouchMode = true
             // Out of touch mode the highlight greys the black terminal.
             defaultFocusHighlightEnabled = false
-            // Only applies while the view is visible, i.e. a terminal
-            // tab is selected.
-            keepScreenOn = true
         }
         view.addView(terminalView, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
@@ -139,6 +138,7 @@ internal class TerminalPane(
         detached = true
         if (current?.get() === this) current = null
         view.removeCallbacks(relabel)
+        view.removeCallbacks(endScreenHold)
         for (s in TerminalSessions.list(distroId)) {
             s.updateTerminalSessionClient(DetachedTerminalClient(distroId))
         }
@@ -274,6 +274,7 @@ internal class TerminalPane(
 
     // System keys (Back, volume) and bare modifiers write nothing.
     override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
+        if (!e.isSystem) holdScreen()
         if (keyCode == KeyEvent.KEYCODE_ENTER && !session.isRunning) {
             // Enter on a dead tab closes it (only reachable in the
             // race window before onSessionFinished lands).
@@ -302,6 +303,7 @@ internal class TerminalPane(
     override fun readFnKey(): Boolean = readSpecialButton(SpecialButton.FN)
 
     override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
+        holdScreen()
         snapToBottom()
         return false
     }
@@ -316,7 +318,31 @@ internal class TerminalPane(
 
     override fun onTextChanged(changedSession: TerminalSession) {
         if (changedSession !== activeSession) return
+        holdScreen()
         screenUpdated()
+    }
+
+    /**
+     * The screen stays on while the shown terminal gets input or its
+     * program writes something, then for Android's own timeout. A silent
+     * program (`sleep`, a compiler) changes nothing, and neither would a
+     * blinking cursor, which only redraws the view.
+     */
+    private val screenHold = ChangeHold(SCREEN_HOLD_MS)
+
+    private fun holdScreen() {
+        // Not for output nobody sees: behind another app, screen off.
+        if (detached || terminalView.windowVisibility != View.VISIBLE) return
+        if (!screenHold.changed(SystemClock.uptimeMillis())) return
+        terminalView.keepScreenOn = true
+        view.postDelayed(endScreenHold, SCREEN_HOLD_MS)
+    }
+
+    private val endScreenHold = object : Runnable {
+        override fun run() {
+            val left = screenHold.left(SystemClock.uptimeMillis())
+            if (left > 0) view.postDelayed(this, left) else terminalView.keepScreenOn = false
+        }
     }
 
     /**
@@ -372,6 +398,7 @@ internal class TerminalPane(
         val item = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return
         val text = item.coerceToText(activity).toString()
         if (text.isEmpty()) return
+        holdScreen()
         snapToBottom()
         terminalView.currentSession?.emulator?.paste(text)
     }
@@ -461,6 +488,10 @@ internal class TerminalPane(
 
         const val TAG = "tawc-terminal"
         const val TITLE_SETTLE_MS = 150L
+
+        /** How long the last change holds the screen on: long enough that
+         *  output every few seconds doesn't switch the flag each time. */
+        const val SCREEN_HOLD_MS = 5_000L
         const val TRANSCRIPT_ROWS = 4000
         const val DEFAULT_FONT_SIZE_SP = 13f
         // Termux's default extra-keys config and per-row height

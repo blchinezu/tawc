@@ -36,7 +36,8 @@ import kotlin.concurrent.thread
  * ([Settings.sessionBus]).
  *
  * [ensure] starts it before a program starts (waiting for it off the
- * main thread, so the program finds the notification service at once);
+ * main thread, so the program finds the notification service at once),
+ * [prepare] a little earlier still;
  * it stops once its distro has had nothing else running for two checks
  * in a row. It is a [GuestServices] entry, so it never counts as a
  * running program itself. Everything runs on one executor thread.
@@ -56,7 +57,12 @@ internal object SessionBus {
     private const val WAIT_MS = 4_000L
     /** How long the bus gets to come up at all. */
     private const val CONNECT_TIMEOUT_MS = 10_000L
-    /** Each check walks /proc (about 0.1 s of CPU), so not often. */
+    /** Connecting again to a daemon that runs: it answers at once or not at all. */
+    private const val RECONNECT_TIMEOUT_MS = 500L
+    /** The daemon needs about 30 ms to listen, and the program waits for it. */
+    private const val FAST_POLL_MS = 2L
+    private const val FAST_POLLS = 150
+    private const val SLOW_POLL_MS = 50L
     private const val IDLE_CHECK_MS = 60_000L
     /** A program may still be starting right after [ensure]. */
     private const val MIN_AGE_MS = 20_000L
@@ -74,7 +80,8 @@ internal object SessionBus {
         /** Last start or [ensure]: a program may be starting right after. */
         var lastUse = SystemClock.uptimeMillis()
         var idleRounds = 0
-        var reconnected = false
+        val reconnectDelay = ReconnectDelay()
+        var reconnect: ScheduledFuture<*>? = null
     }
 
     private lateinit var app: Context
@@ -86,6 +93,8 @@ internal object SessionBus {
     private val buses = ConcurrentHashMap<String, Bus>()
     /** distro -> (when, retry delay) after a bus failed to come up. */
     private val backoff = HashMap<String, Pair<Long, Long>>()
+    /** Distros whose leftovers were looked for: only an earlier app process leaves any. */
+    private val orphansStopped = HashSet<String>()
     private var idleTask: ScheduledFuture<*>? = null
 
     fun init(context: Context) {
@@ -102,6 +111,22 @@ internal object SessionBus {
         val f = executor.submit { start(distroId, method, rootfs) }
         if (Looper.myLooper() != Looper.getMainLooper()) {
             runCatching { f.get(WAIT_MS, TimeUnit.MILLISECONDS) }
+        }
+    }
+
+    /**
+     * A program of [rootfs] is about to start: bring the bus up while the
+     * rest is made ready, so that [ensure] has little left to wait for. Async.
+     */
+    fun prepare(method: InstallationMethod, rootfs: String) {
+        if (!::app.isInitialized || !Settings.sessionBus) return
+        val distroId = distroOfRootfs(rootfs) ?: return
+        executor.execute {
+            runCatching {
+                // Before anything is spawned, as in UserRootfsSession.
+                me.phie.tawc.compositor.CompositorService.ensureActivation(app)
+                start(distroId, method, rootfs)
+            }.onFailure { Log.w(TAG, "dbus: early start failed", it) }
         }
     }
 
@@ -206,10 +231,11 @@ internal object SessionBus {
         me.phie.tawc.launcher.X11InputMethod.install(app, File(rootfs))
         if (!Settings.sessionBus) return
         buses[distroId]?.let { b ->
-            if (b.proc.isAlive && b.server?.isOpen == true) {
+            if (b.proc.isAlive) {
                 b.lastUse = SystemClock.uptimeMillis()
                 b.idleRounds = 0
-                return
+                // Every GTK app on the bus quits when the daemon stops.
+                if (b.server?.isOpen == true || connect(b, RECONNECT_TIMEOUT_MS) || programsRun(distroId)) return
             }
             stop(b)
         }
@@ -223,9 +249,11 @@ internal object SessionBus {
             return
         }
         LinuxAppearance.writeGtk3(File(rootfs), me.phie.tawc.ui.ThemeMode.isDark(app))
-        stopOrphans(distroId)
+        if (orphansStopped.add(distroId)) stopOrphans(distroId)
+        // The next one to show up is the new daemon's.
+        File(rootfs, SOCKET).delete()
         val proc = try {
-            method.startInside(rootfs, "exec /bin/sh $GUEST_DIR/$SCRIPT")
+            method.startInside(rootfs, ". $GUEST_DIR/$SCRIPT")
         } catch (t: Throwable) {
             Log.w(TAG, "dbus: starting the session bus failed", t)
             return
@@ -241,24 +269,30 @@ internal object SessionBus {
             val code = runCatching { proc.waitFor() }.getOrDefault(-1)
             executor.execute { onExited(bus, code) }
         }
-        if (!connect(bus)) {
-            // Dead: onExited deals with it. Alive but unreachable: give up for a while.
+        if (idleTask == null) {
+            idleTask = executor.scheduleWithFixedDelay({ idleCheck() }, IDLE_CHECK_MS, IDLE_CHECK_MS, TimeUnit.MILLISECONDS)
+        }
+        if (!connect(bus, CONNECT_TIMEOUT_MS)) {
+            // Dead: onExited deals with it. Alive but unreachable: give up
+            // for a while, unless a program that didn't wait uses it.
             if (bus.proc.isAlive) {
-                backoff[distroId] = SystemClock.uptimeMillis() to FAILED_RETRY_MS
-                stop(bus)
+                if (programsRun(distroId)) {
+                    connectLater(bus)
+                } else {
+                    backoff[distroId] = SystemClock.uptimeMillis() to FAILED_RETRY_MS
+                    stop(bus)
+                }
             }
             return
         }
         backoff.remove(distroId)
-        if (idleTask == null) {
-            idleTask = executor.scheduleWithFixedDelay({ idleCheck() }, IDLE_CHECK_MS, IDLE_CHECK_MS, TimeUnit.MILLISECONDS)
-        }
     }
 
     /** True once the server owns its name on the bus. */
-    private fun connect(bus: Bus): Boolean {
+    private fun connect(bus: Bus, timeoutMs: Long): Boolean {
         val socket = File(bus.rootfs, SOCKET)
-        val deadline = SystemClock.uptimeMillis() + CONNECT_TIMEOUT_MS
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        var polls = 0
         var last: Throwable? = null
         while (SystemClock.uptimeMillis() < deadline && bus.proc.isAlive) {
             if (socket.exists()) {
@@ -285,15 +319,18 @@ internal object SessionBus {
                         ibus.close()
                         executor.execute { onServerClosed(bus) }
                     }
+                    // Dropped before onClosed was set.
+                    if (!conn.isOpen) throw java.io.IOException("the bus closed the connection")
                     bus.server = server
                     bus.portal = portal
+                    bus.reconnectDelay.connected(SystemClock.uptimeMillis())
                     return true
                 } catch (t: Throwable) {
                     conn?.close()
                     last = t
                 }
             }
-            Thread.sleep(50)
+            Thread.sleep(if (++polls <= FAST_POLLS) FAST_POLL_MS else SLOW_POLL_MS)
         }
         if (bus.proc.isAlive) Log.w(TAG, "dbus: no connection to the session bus of ${bus.distroId}", last)
         return false
@@ -334,18 +371,30 @@ internal object SessionBus {
     }
 
     private fun onServerClosed(bus: Bus) {
+        // Connected again already ([start]).
+        if (bus.server?.isOpen == true) return
         bus.server = null
         bus.portal = null
         LinuxNotifications.busGone(bus.distroId, bus.generation)
         if (buses[bus.distroId] !== bus || !bus.proc.isAlive) return
-        // Every GTK app on the bus quits when the daemon stops, so try
-        // once more before giving up on it.
-        if (!bus.reconnected) {
-            bus.reconnected = true
-            Log.w(TAG, "dbus: lost the session bus of ${bus.distroId}, connecting again")
-            if (connect(bus)) return
-        }
-        stop(bus)
+        Log.w(TAG, "dbus: lost the session bus of ${bus.distroId}, connecting again")
+        connectLater(bus)
+    }
+
+    /**
+     * Connect again, for as long as the daemon runs: every GTK app on the
+     * bus quits when it stops, so only [idleCheck] or an Exit stops it.
+     */
+    private fun connectLater(bus: Bus) {
+        if (bus.reconnect != null) return
+        bus.reconnect = executor.schedule({
+            bus.reconnect = null
+            if (buses[bus.distroId] === bus && bus.proc.isAlive && bus.server?.isOpen != true &&
+                !connect(bus, RECONNECT_TIMEOUT_MS)
+            ) {
+                connectLater(bus)
+            }
+        }, bus.reconnectDelay.next(SystemClock.uptimeMillis()), TimeUnit.MILLISECONDS)
     }
 
     private fun onExited(bus: Bus, code: Int) {
@@ -388,15 +437,7 @@ internal object SessionBus {
             idleTask = null
             return
         }
-        val busy = try {
-            val store = InstallationStore(app)
-            val installs = buses.keys.mapNotNull { store.load(it) }
-            GuestServices.withoutServices(ProcessScanner.scan(app, installs).processes)
-                .mapNotNull { it.ownerInstallId }.toSet()
-        } catch (t: Throwable) {
-            Log.w(TAG, "dbus: process scan failed", t)
-            return
-        }
+        val busy = busy(buses.keys) ?: return
         for (bus in buses.values.toList()) {
             if (bus.distroId in busy || SystemClock.uptimeMillis() - bus.lastUse < MIN_AGE_MS) {
                 bus.idleRounds = 0
@@ -408,6 +449,17 @@ internal object SessionBus {
             }
         }
     }
+
+    /** Which of [distroIds] run a program; null if that can't be told. */
+    private fun busy(distroIds: Set<String>): Set<String>? = try {
+        val store = InstallationStore(app)
+        ProcessScanner.busyInstalls(app, distroIds.mapNotNull { store.load(it) })
+    } catch (t: Throwable) {
+        Log.w(TAG, "dbus: process scan failed", t)
+        null
+    }
+
+    private fun programsRun(distroId: String): Boolean = busy(setOf(distroId))?.contains(distroId) != false
 
     /** A bus an earlier app process left behind holds the socket. */
     private fun stopOrphans(distroId: String) {

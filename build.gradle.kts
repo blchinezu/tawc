@@ -7,9 +7,8 @@ plugins {
 // deps/deps.list. Never up-to-date: out-of-band drift (HEAD moved, manifest
 // unchanged) leaves no Gradle-visible input, so caching would mask it.
 // Root-level and hooked into every module's preBuild so building a
-// termux-derived module alone still verifies — with a reused configuration
-// cache the settings-eval `dep_ensure termux-app` doesn't run, and an
-// :app-only task wouldn't be in that task graph.
+// termux-derived module alone still verifies: an :app-only task wouldn't be
+// in that task graph.
 val verifyDepsTask = tasks.register<Exec>("verifyDeps") {
     workingDir = rootDir
     commandLine("scripts/ensure-deps.sh", "--verify-all")

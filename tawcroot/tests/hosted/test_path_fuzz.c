@@ -19,6 +19,7 @@
 #include "hosted.h"
 #include "../integration/rootfs_helpers.h"
 
+#include "errno_neg.h"
 #include "path.h"
 #include "path_walk.h"
 
@@ -164,6 +165,95 @@ test(path_walk_matches_kernel_resolver)
 		th_teardown(&v);
 	}
 	/* The comparison is worth something only if both outcomes occur. */
+	test_true(opened > compared / 10 && opened < compared * 9 / 10);
+#endif
+}
+
+/* Relative paths, from the cwd and lifted off a dirfd, where the walk
+ * trusts the directory's own path: the kernel's answer to the whole. */
+test(path_walk_relative_matches_kernel_resolver)
+{
+#if defined(__ANDROID__)
+	printf("    skipping (openat2: not on every Android kernel)\n");
+	return;
+#else
+	static const char *const names[] = {
+		"..", "..", "..", "a", "b", "c", "a", "b", "f", "l0", "l1",
+		"l2", "l3", "missing", ".", "",
+	};
+	enum { TREES = 8, PATHS = 2000 };
+	int compared = 0, opened = 0;
+	for (int t = 0; t < TREES; t++) {
+		g_rng = 0xa0761d6478bd642full * (uint64_t)(t + 1);
+		th_view v;
+		th_setup(&v, "fuzz-rel");
+		random_tree(test_ctx, v.root);
+		int root_fd = open(v.root, O_PATH | O_DIRECTORY | O_CLOEXEC);
+		test_true(root_fd >= 0);
+		int probe = kernel_open(root_fd, "/", 0);
+		if (probe >= 0) close(probe);
+		int bad = 0;
+		for (int i = 0; probe >= 0 && i < PATHS && bad < 5; i++) {
+			char rel[256], whole[4500], suffix[4096], dir[4400];
+			random_path(rel, sizeof rel, names, N_OF(names), 6, 0);
+			const char *p = rel + strspn(rel, "/");
+			if (!*p) continue;
+			const char *d = g_dirs[rnd(N_OF(g_dirs))];
+			int nofollow = rnd(2) ? O_NOFOLLOW : 0;
+			tawcroot_path_mode mode = nofollow
+				? TAWCROOT_PATH_NOFOLLOW : TAWCROOT_PATH_FOLLOW;
+			snprintf(whole, sizeof whole, "/%s/%s", d, p);
+			int want = kernel_open(root_fd, whole, nofollow);
+			struct stat ws, gs;
+			if (want >= 0) fstat(want, &ws);
+			for (int lifted = 0; lifted < 2; lifted++) {
+				tawcroot_path_result r;
+				if (lifted) {
+					r = tawcroot_path_translate_under(
+						whole, strlen(d) + 1,
+						tawcroot_view_seq(), suffix,
+						sizeof suffix, mode,
+						TAWCROOT_PATH_INTENT_READ);
+				} else {
+					snprintf(dir, sizeof dir, "%s/%s",
+						 v.root, d);
+					test_int_eq(chdir(dir), 0);
+					r = tawcroot_path_translate(
+						p, suffix, sizeof suffix, mode,
+						TAWCROOT_PATH_INTENT_READ);
+				}
+				int got = (int)r.err;
+				if (!r.err) {
+					got = open_route(&r, suffix, O_NOFOLLOW);
+					if (got < 0) got = -errno;
+				}
+				int same = want < 0 || got < 0
+					? want == got
+					: fstat(got, &gs) == 0 &&
+					  ws.st_dev == gs.st_dev &&
+					  ws.st_ino == gs.st_ino;
+				if (r.missing && got != TAWC_ENOENT) same = 0;
+				if (!same) {
+					printf("    tree %d %s + %s%s: kernel "
+					       "%d, got %d\n", t, d, p,
+					       nofollow ? " (nofollow)" : "",
+					       want, got);
+					bad++;
+				}
+				if (got >= 0) close(got);
+				compared++;
+				opened += want >= 0;
+			}
+			if (want >= 0) close(want);
+		}
+		test_int_eq(bad, 0);
+		test_int_eq(close(root_fd), 0);
+		th_teardown(&v);
+		if (probe < 0) {
+			printf("    skipping (no openat2: %d)\n", probe);
+			return;
+		}
+	}
 	test_true(opened > compared / 10 && opened < compared * 9 / 10);
 #endif
 }

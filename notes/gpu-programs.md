@@ -32,7 +32,11 @@ Why not Zink for Chromium: on the S23 (Adreno 740, Mesa 25.3.6 Zink) render-to-t
 
 - chrome://gpu: the same features hardware accelerated; WebGPU names "Vulkan backend - Mali-G77 MC9".
 - Fast flings: no corrupt or undrawn frame.
-- Idle on about:blank: under 1% in total. Wikipedia's wide layout has a pulsing dot (a CSS animation), which keeps Chromium at about 90 frames per second: GPU route TAWC 120%, Chromium 158%, Xwayland 15% of a core; the software path on the same page TAWC 113%, Chromium 182%. Not the route's cost: every frame is a whole-window redraw either way ([plans/performance.md](../plans/performance.md) S5).
+- Idle on about:blank: under 1% in total. Wikipedia's wide layout has a pulsing dot (a CSS animation), which keeps Chromium at about 90 frames per second: GPU route TAWC 120%, Chromium 158%, Xwayland 15% of a core; the software path on the same page TAWC 113%, Chromium 182%. Not the route's cost: every frame is a whole-window redraw either way ([performance.md](performance.md) "Not tried", partial redraws).
+
+## Surface creation waits for the first configure
+
+libhybris holds up `vkCreateXcbSurfaceKHR`/`vkCreateXlibSurfaceKHR` until TAWC has resized a new window, so that the first picture isn't small and a program that ignores resizes gets the right size. Until 1.49.0 every window paid up to 750 ms for it. Chromium creates a child window for each surface, its menus and dialogs included, on its GPU process's main thread, so an opening menu froze the browser for 0.77 s and the first page came 0.7 s later (tablet, 2026-12-23). Now only windows that somebody else can resize wait, 200 ms where the program listens for resizes: `configure_wait_for` in `vulkanplatform_x11.cpp`, rules in `TAWC_FORK.md`.
 
 ## Resizes (tablet, 1.37.0, 2026-12-19)
 

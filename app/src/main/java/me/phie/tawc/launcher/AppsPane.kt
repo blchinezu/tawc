@@ -33,6 +33,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -274,9 +275,13 @@ internal class AppsPane(
     /** The entry editor for a new shortcut (the home `+` menu's Add entry). */
     fun addEntry() = openEditor(null)
 
+    private var rescanJob: Job? = null
+
     fun rescan() {
         val inst = installation
-        uiScope.launch {
+        // An older scan would undo what this one, or a Hide, shows.
+        rescanJob?.cancel()
+        rescanJob = uiScope.launch {
             allEntries = withContext(Dispatchers.IO) {
                 iconLoader.dropStale()
                 LauncherEntry.list(activity, inst)
@@ -558,6 +563,8 @@ internal class AppsPane(
             if (!ok) return@launch
             allEntries = allEntries.map { if (it.id == entry.id) it.copy(hidden = hidden) else it }
             applyFilter()
+            // A scan that runs may have read the store before.
+            if (rescanJob?.isActive == true) rescan()
         }
     }
 

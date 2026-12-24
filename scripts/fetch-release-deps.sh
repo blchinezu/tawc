@@ -34,6 +34,7 @@ scripts/ensure-deps.sh \
     libhybris android-headers `# scripts/build-libhybris.sh` \
     libxkbcommon      `# scripts/build-libxkbcommon.sh` \
     smithay rutabaga_gfx `# compositor/Cargo.toml path deps (app/build.gradle.kts)` \
+    zerotier          `# zerotier/build.rs` \
     openssh-portable  `# remote/sftp-server/build.sh`
 # Xwayland and its 22 deps, plus the libmd tarball.
 scripts/build-xwayland.sh --fetch-only

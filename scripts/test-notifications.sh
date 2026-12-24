@@ -34,7 +34,7 @@ trap cleanup EXIT
 docker run --rm -i --name "$container" \
     -v "$ROOT_DIR:$ROOT_DIR" -v "$ROOT_DIR/tmp/docker-home:/home/builder" -w "$ROOT_DIR" \
     -e TAWC_DBUS_TEST_SOCKET="$DIR/bus" -e TAWC_DBUS_TEST_DONE="$DIR/done" -e TAWC_DBUS_TEST_UID="$(id -u)" \
-    "$IMAGE" bash -c './gradlew -q -PtawcAbis=arm64-v8a -PtawcGraphics=libhybris,cpu :app:testDebugUnitTest --tests me.phie.tawc.notify.NotificationBusIT' \
+    "$IMAGE" bash -c './gradlew -q :app:testDebugUnitTest --tests me.phie.tawc.notify.NotificationBusIT' \
     >"$DIR/gradle.log" 2>&1 &
 docker_pid=$!
 

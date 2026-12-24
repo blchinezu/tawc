@@ -397,16 +397,35 @@ val xkbForAbi = mapOf(
 val tawcRootForSmithay = rootProject.projectDir
 val smithayCargoToml = "$tawcRootForSmithay/compositor/deps/smithay/Cargo.toml"
 
-// Working-tree fingerprint (HEAD + tracked-edit hash) for the named deps,
-// via `ensure-deps.sh --tree-state`. Declared as an input property on every
-// task whose artifact embodies dep *sources*, so local edits — and their
-// later discard by update-deps.sh — rebuild the artifact instead of letting
-// it ship stale. An arg ending in "/" selects every dep whose deps.list
-// dest lives under that prefix (no hardcoded list to drift).
-fun depTreeState(vararg deps: String): Provider<String> = providers.exec {
-    workingDir(rootDir)
-    commandLine(listOf("scripts/ensure-deps.sh", "--tree-state") + deps)
-}.standardOutput.asText
+// Inputs of a task that builds from the named deps: pin and working-tree
+// fingerprint of each (`ensure-deps.sh --tree-state`), so a moved pin or a
+// local edit, and its later discard by update-deps.sh, rebuild what uses
+// that dep and nothing else. An arg ending in "/" selects every dep whose
+// deps.list dest lives under that prefix (no hardcoded list to drift).
+//
+// Name every dep the task's script ensures: TAWC_DECLARED_DEPS makes
+// scripts/lib/deps.sh refuse any other, since its changes would go
+// unnoticed. verifyDeps goes first, so drift in an unrelated dep fails the
+// build even when the task itself is up to date.
+fun Exec.usesDeps(vararg deps: String) {
+    dependsOn(":verifyDeps")
+    environment("TAWC_DECLARED_DEPS", deps.joinToString(" "))
+    inputs.file("$rootDir/scripts/lib/deps.sh")
+    inputs.property("depTreeState", providers.exec {
+        workingDir(rootDir)
+        commandLine(listOf("scripts/ensure-deps.sh", "--tree-state") + deps)
+    }.standardOutput.asText)
+}
+
+// Everything built outside AGP: src/main/jniLibs and the packed assets.
+// Hooked onto the tasks that read those dirs rather than onto preBuild, so
+// compiling Kotlin and running the unit tests need none of it.
+val nativeParts = tasks.register("nativeParts")
+tasks.matching {
+    it.name.matches(Regex("merge(Debug|Release)(Assets|JniLibFolders)|.*Lint.*|lint.*"))
+}.configureEach {
+    dependsOn(nativeParts)
+}
 
 // Asset tars must be byte-identical across machines for reproducible
 // release builds (notes/release.md): fixed entry order, owner, modes and
@@ -433,8 +452,7 @@ val setupSmithayTask = tasks.register<Exec>("setupSmithay") {
     workingDir = tawcRootForSmithay
     commandLine("scripts/ensure-deps.sh", "smithay")
     inputs.file("$tawcRootForSmithay/scripts/ensure-deps.sh")
-    inputs.file("$tawcRootForSmithay/deps/deps.list")
-    inputs.file("$tawcRootForSmithay/scripts/lib/deps.sh")
+    usesDeps("smithay")
     outputs.file(smithayCargoToml)
 }
 
@@ -452,8 +470,7 @@ val setupZeroTierTask = tasks.register<Exec>("setupZeroTier") {
     workingDir = tawcRootForSmithay
     commandLine("scripts/ensure-deps.sh", "zerotier")
     inputs.file("$tawcRootForSmithay/scripts/ensure-deps.sh")
-    inputs.file("$tawcRootForSmithay/deps/deps.list")
-    inputs.file("$tawcRootForSmithay/scripts/lib/deps.sh")
+    usesDeps("zerotier")
     outputs.file(zeroTierObjects)
 }
 
@@ -463,8 +480,7 @@ val setupRutabagaTask = tasks.register<Exec>("setupRutabaga") {
     commandLine("scripts/ensure-deps.sh", "--patches", "rutabaga_gfx", "deps/rutabaga-patches/rutabaga_gfx")
     inputs.file("$tawcRootForSmithay/scripts/ensure-deps.sh")
     inputs.dir("$tawcRootForSmithay/deps/rutabaga-patches")
-    inputs.file("$tawcRootForSmithay/deps/deps.list")
-    inputs.file("$tawcRootForSmithay/scripts/lib/deps.sh")
+    usesDeps("rutabaga_gfx")
     // src/lib.rs only exists post-patch (03-kumquat-server-as-lib
     // creates it), so its presence is a valid up-to-date signal for
     // Gradle's incremental tracking.
@@ -487,12 +503,7 @@ tawcAbis.forEach { abi ->
         environment("ANDROID_NDK_HOME", "${android.ndkDirectory}")
         commandLine("scripts/build-libxkbcommon.sh", "--abi=$xkbAbiFlag")
         inputs.file("$tawcRoot/scripts/build-libxkbcommon.sh")
-        // Manifest + helper changes must invalidate the cache — otherwise a
-        // bumped pin in deps/deps.list silently no-ops while the .a stays
-        // built against the old commit. See AGENTS.md "Vendored deps".
-        inputs.file("$tawcRoot/deps/deps.list")
-        inputs.file("$tawcRoot/scripts/lib/deps.sh")
-        inputs.property("depTreeState", depTreeState("libxkbcommon"))
+        usesDeps("libxkbcommon")
         outputs.file(xkbStaticLib)
     }
 
@@ -525,9 +536,11 @@ tawcAbis.forEach { abi ->
             "${rootProject.projectDir}/remote/Cargo.toml",
             "${rootProject.projectDir}/zerotier/Cargo.toml",
             "${rootProject.projectDir}/zerotier/build.rs",
-            "$tawcRoot/deps/deps.list",
+            "$tawcRoot/rust-toolchain.toml",
             xkbStaticLib,
         )
+        // rutabaga_gfx without gfxstream too: cargo reads its manifests.
+        usesDeps("smithay", "zerotier", "rutabaga_gfx")
         inputs.dir("${rootProject.projectDir}/compositor/src")
         inputs.dir("${rootProject.projectDir}/remote/src")
         inputs.dir("${rootProject.projectDir}/zerotier/src")
@@ -554,7 +567,7 @@ tawcAbis.forEach { abi ->
         into("src/main/jniLibs/$abi/")
     }
 
-    tasks.named("preBuild") {
+    tasks.named("nativeParts") {
         dependsOn(copyTask)
     }
 
@@ -580,13 +593,10 @@ tawcAbis.forEach { abi ->
             environment("ANDROID_NDK_HOME", "${android.ndkDirectory}")
             commandLine("scripts/build-proot.sh", "--abi=$scriptAbi")
             inputs.file("$tawcRoot/scripts/build-proot.sh")
-            // Pin bumps in deps/deps.list must invalidate the cache.
-            inputs.file("$tawcRoot/deps/deps.list")
-            inputs.file("$tawcRoot/scripts/lib/deps.sh")
-            inputs.property("depTreeState", depTreeState("proot"))
+            usesDeps("proot")
             outputs.files(prootBin, prootLoader)
         }
-        tasks.named("preBuild") {
+        tasks.named("nativeParts") {
             dependsOn(buildProotTask)
         }
     }
@@ -606,7 +616,7 @@ tawcAbis.forEach { abi ->
         inputs.dir("$tawcRoot/tawcroot/include")
         outputs.file(tawcrootBin)
     }
-    tasks.named("preBuild") {
+    tasks.named("nativeParts") {
         dependsOn(buildTawcrootTask)
     }
 
@@ -621,7 +631,7 @@ tawcAbis.forEach { abi ->
         inputs.dir("$tawcRoot/tawcroot/ando/src")
         outputs.file(andoBin)
     }
-    tasks.named("preBuild") {
+    tasks.named("nativeParts") {
         dependsOn(buildAndoTask)
     }
 
@@ -633,12 +643,10 @@ tawcAbis.forEach { abi ->
         environment("ANDROID_NDK_HOME", "${android.ndkDirectory}")
         commandLine("remote/sftp-server/build.sh", "--abi=$scriptAbi")
         inputs.dir("$tawcRoot/remote/sftp-server")
-        inputs.file("$tawcRoot/deps/deps.list")
-        inputs.file("$tawcRoot/scripts/lib/deps.sh")
-        inputs.property("depTreeState", depTreeState("openssh-portable"))
+        usesDeps("openssh-portable")
         outputs.file(sftpServerBin)
     }
-    tasks.named("preBuild") {
+    tasks.named("nativeParts") {
         dependsOn(buildSftpServerTask)
     }
 }
@@ -669,10 +677,7 @@ tawcAbis.forEach { abi ->
             commandLine("scripts/build-gfxstream-backend.sh", "--abi=$scriptAbi")
             inputs.file("$tawcRoot/scripts/build-gfxstream-backend.sh")
             inputs.dir("$tawcRoot/deps/gfxstream-patches")
-            // Pin bumps in deps/deps.list (gfxstream) must invalidate.
-            inputs.file("$tawcRoot/deps/deps.list")
-            inputs.file("$tawcRoot/scripts/lib/deps.sh")
-            inputs.property("depTreeState", depTreeState("gfxstream"))
+            usesDeps("gfxstream")
             outputs.files(gfxstreamLib, libcppLib)
         }
 
@@ -690,7 +695,7 @@ tawcAbis.forEach { abi ->
         val deleteGfxstreamBackendTask = tasks.register<Delete>("deleteGfxstreamBackend$capAbi") {
             delete(gfxstreamLib, libcppLib)
         }
-        tasks.named("preBuild") {
+        tasks.named("nativeParts") {
             dependsOn(deleteGfxstreamBackendTask)
         }
     }
@@ -719,8 +724,7 @@ if (anyVariantPacksDebootstrap) {
         workingDir = tawcRoot
         commandLine("scripts/ensure-deps.sh", "debootstrap")
         inputs.file("$tawcRoot/scripts/ensure-deps.sh")
-        inputs.file("$tawcRoot/deps/deps.list")
-        inputs.file("$tawcRoot/scripts/lib/deps.sh")
+        usesDeps("debootstrap")
         outputs.file("$debootstrapDir/debootstrap")
     }
 
@@ -736,8 +740,7 @@ if (anyVariantPacksDebootstrap) {
         commandLine(listOf("tar") + deterministicTarArgs + listOf(
             "-cf", debootstrapAssetFile.absolutePath,
             "debootstrap", "functions", "scripts"))
-        inputs.file("$tawcRoot/deps/deps.list")
-        inputs.property("depTreeState", depTreeState("debootstrap"))
+        usesDeps("debootstrap")
         inputs.property("tarArgs", deterministicTarArgs)
         outputs.file(debootstrapAssetFile)
     }
@@ -749,7 +752,7 @@ if (anyVariantPacksDebootstrap) {
     for ((buildType, mergeAssetsTask) in packagesBuildTypes) {
         android.sourceSets.getByName(buildType).assets.srcDir(debootstrapAssetRoot)
         // The srcDir lives under build/, so the merge task needs the
-        // producer as an explicit dependency (preBuild alone doesn't
+        // producer as an explicit dependency (nativeParts alone doesn't
         // order it).
         tasks.matching { it.name == mergeAssetsTask }.configureEach {
             dependsOn(packDebootstrapTask)
@@ -764,7 +767,7 @@ if (anyVariantPacksDebootstrap) {
 val pruneStaleDebootstrapAssets = tasks.register<Delete>("pruneStaleDebootstrapAssets") {
     delete("src/main/assets/debootstrap")
 }
-tasks.named("preBuild") {
+tasks.named("nativeParts") {
     dependsOn(pruneStaleDebootstrapAssets)
 }
 
@@ -797,16 +800,11 @@ if ("arm64-v8a" in tawcAbis) {
         workingDir = tawcRoot
         commandLine("scripts/build-libhybris.sh")
         // The cross-compile script is itself incremental, but Gradle
-        // still has to know when to invoke it. Tracked inputs:
-        //   - the build script itself
-        //   - the dep manifest + helper (so a pin bump invalidates the
-        //     cache — otherwise a moved libhybris commit would silently
-        //     keep shipping the old .so set; see AGENTS.md "Vendored deps")
-        // The output dir snapshot covers the rest.
+        // still has to know when to invoke it. The output dir snapshot
+        // covers the rest.
         inputs.file("$tawcRoot/scripts/build-libhybris.sh")
-        inputs.file("$tawcRoot/deps/deps.list")
-        inputs.file("$tawcRoot/scripts/lib/deps.sh")
-        inputs.property("depTreeState", depTreeState("libhybris", "android-headers"))
+        inputs.dir("$tawcRoot/deps/libhybris-shims")
+        usesDeps("libhybris", "android-headers")
         outputs.dir(libhybrisInstallDir)
     }
 
@@ -819,8 +817,21 @@ if ("arm64-v8a" in tawcAbis) {
         inputs.dir("$tawcRoot/screenshare")
         outputs.file(shareHelperFile)
     }
-    tasks.named("preBuild") {
+    tasks.named("nativeParts") {
         dependsOn(buildShareHelperTask)
+    }
+
+    // tawc-audio (audiobridge/): the PipeWire end of the sound bridge, a
+    // glibc program for the distros, copied into place by AudioStack.
+    val audioHelperFile = "src/main/assets/audio/$libhybrisAbi/tawc-audio"
+    val buildAudioHelperTask = tasks.register<Exec>("buildAudioHelper") {
+        workingDir = tawcRoot
+        commandLine("audiobridge/build.sh", "${project.projectDir}/$audioHelperFile")
+        inputs.dir("$tawcRoot/audiobridge")
+        outputs.file(audioHelperFile)
+    }
+    tasks.named("nativeParts") {
+        dependsOn(buildAudioHelperTask)
     }
 
     // libtawc-vkredirect.so (vkredirect/): LD_AUDIT library that sends a
@@ -833,7 +844,7 @@ if ("arm64-v8a" in tawcAbis) {
         inputs.dir("$tawcRoot/vkredirect")
         outputs.file(vkRedirectFile)
     }
-    tasks.named("preBuild") {
+    tasks.named("nativeParts") {
         dependsOn(buildVkRedirectTask)
     }
 
@@ -848,7 +859,7 @@ if ("arm64-v8a" in tawcAbis) {
         inputs.file("$tawcRoot/compositor/protocols/tawc_x11_text_input_v1.xml")
         outputs.file(imTawcFile)
     }
-    tasks.named("preBuild") {
+    tasks.named("nativeParts") {
         dependsOn(buildImTawcTask)
     }
 
@@ -883,7 +894,7 @@ if ("arm64-v8a" in tawcAbis) {
         outputs.file(libhybrisAssetFile)
     }
 
-    tasks.named("preBuild") {
+    tasks.named("nativeParts") {
         dependsOn(packLibhybrisTask)
     }
 } // end libhybris (arm64-v8a in tawcAbis)
@@ -923,16 +934,13 @@ tawcAbis.forEach { abi ->
             if (!gfxstreamEnabled) args += "--no-gfxstream"
             if (!libhybrisZinkEnabled) args += "--no-zink"
             commandLine(args)
-            // Same incremental-input contract as buildLibhybris:
-            //   - the build script
-            //   - the patches dir (a patch edit must rebuild)
-            //   - dep manifest + helper (a Mesa pin bump must rebuild)
+            // Same incremental-input contract as buildLibhybris, plus the
+            // patches dir (a patch edit must rebuild).
             inputs.file("$tawcRoot/scripts/build-mesa-gfxstream.sh")
             inputs.file("$tawcRoot/scripts/build-host-sysroot.sh")
+            inputs.file("$tawcRoot/scripts/lib/repro.sh")
             inputs.dir("$tawcRoot/deps/mesa-patches")
-            inputs.file("$tawcRoot/deps/deps.list")
-            inputs.file("$tawcRoot/scripts/lib/deps.sh")
-            inputs.property("depTreeState", depTreeState("mesa", "wayland-protocols"))
+            usesDeps("mesa", "wayland-protocols", "wayland")
             inputs.property("gfxstreamEnabled", gfxstreamEnabled)
             inputs.property("libhybrisZinkEnabled", libhybrisZinkEnabled)
             val out = mutableListOf<Any>()
@@ -982,7 +990,7 @@ tawcAbis.forEach { abi ->
         }
     }
 
-    tasks.named("preBuild") {
+    tasks.named("nativeParts") {
         dependsOn(packMesaGfxstreamTask)
         dependsOn(packMesaZinkTask)
     }
@@ -1035,15 +1043,11 @@ if (xwaylandPackaged) {
             workingDir = tawcRoot
             environment("ANDROID_NDK_HOME", "${android.ndkDirectory}")
             commandLine("scripts/build-xwayland.sh", "--abi=$scriptAbi")
-            // Same incremental story as `buildLibhybris`. Tracked inputs:
-            //   - build script
-            //   - patches dir (a patch edit must rebuild)
-            //   - dep manifest + helper (a pin bump must rebuild)
+            // Same incremental story as `buildLibhybris`, plus the patches
+            // dir (a patch edit must rebuild).
             inputs.file("$tawcRoot/scripts/build-xwayland.sh")
             inputs.dir("$tawcRoot/deps/xwayland-patches")
-            inputs.file("$tawcRoot/deps/deps.list")
-            inputs.file("$tawcRoot/scripts/lib/deps.sh")
-            inputs.property("depTreeState", depTreeState("deps/xwayland-src/"))
+            usesDeps("deps/xwayland-src/")
             outputs.dir(xwaylandInstallDir)
         }
         xwaylandBuildTasks += buildXwaylandTask
@@ -1082,7 +1086,7 @@ if (xwaylandPackaged) {
         outputs.file(xwaylandShareAssetFile)
     }
 
-    tasks.named("preBuild") {
+    tasks.named("nativeParts") {
         dependsOn(xwaylandStageTasks)
         dependsOn(packXwaylandShareTask)
     }
@@ -1096,6 +1100,6 @@ if (xwaylandPackaged) {
 val pruneStaleXwaylandAssets = tasks.register<Delete>("pruneStaleXwaylandAssets") {
     delete(fileTree("src/main/assets/xwayland") { exclude("share.tar") })
 }
-tasks.named("preBuild") {
+tasks.named("nativeParts") {
     dependsOn(pruneStaleXwaylandAssets)
 }

@@ -16,8 +16,8 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 /**
- * Gives apps installed by an older TAWC the packages their install
- * scripts add today (`assets/apps/upkeep.sh`, notes/app-installer.md
+ * Gives apps installed by an older TAWC what their install scripts
+ * add today (`assets/apps/upkeep.sh`, notes/app-installer.md
  * "Upkeep"). Decided by what is in the rootfs, never by version, and
  * tried again on the next start of TAWC if it fails.
  *
@@ -49,7 +49,14 @@ internal object AppUpkeep {
     private val tried = ConcurrentHashMap.newKeySet<String>()
 
     /** Whether [rootfs] lacks something upkeep.sh would add. A few file checks. */
-    fun needed(rootfs: File, family: String): Boolean {
+    fun needed(rootfs: File, family: String): Boolean = thumbnailsNeeded(rootfs) || packagesNeeded(rootfs, family)
+
+    /** Files from before its thumbnail wrapper (`nautilus/thumbnails.sh`). */
+    private fun thumbnailsNeeded(rootfs: File): Boolean =
+        exists(File(rootfs, "usr/bin/nautilus")) && !exists(File(rootfs, "usr/local/bin/nautilus"))
+
+    /** The part that needs the package manager and the network. */
+    fun packagesNeeded(rootfs: File, family: String): Boolean {
         if (exists(File(rootfs, RUNNING_FILE))) return true
         val browsers = BROWSERS.filter { exists(File(rootfs, "$it/libxul.so")) }
         if (browsers.isEmpty()) return false
@@ -85,8 +92,9 @@ internal object AppUpkeep {
 
     private fun run(context: Context, method: InstallationMethod, rootfs: String, family: String) {
         AppCatalog.syncGuestFiles(context)
+        val what = if (packagesNeeded(File(rootfs), family)) "packages" else "files"
         val proc = UserRootfsSession.startInside(
-            context, method, rootfs, "bash ${AppCatalog.GUEST_DIR}/upkeep.sh $family </dev/null 2>&1",
+            context, method, rootfs, "bash ${AppCatalog.GUEST_DIR}/upkeep.sh $family $what </dev/null 2>&1",
             label = context.getString(R.string.upkeep_label),
         )
         // TAWC's own work, not a program that keeps the distro open.

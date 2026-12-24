@@ -1,6 +1,6 @@
-# IBus and the keyboard button: integration tests
+# IBus and the keyboard button have no integration tests
 
-Status: the feature is implemented (1.38.0 to 1.39.2, 2026-12-20) and documented in notes/text-input.md ("X11 programs", "IBus", "Keyboard button"), notes/gpu-programs.md and notes/launcher.md; it was tried by hand on the tablet and the IBus service has unit tests. What the plan had left: integration tests, which need the dev package (`me.phie.tawc.dev`), a test distro installed through the cache proxy, and a device run.
+The feature shipped in 1.38.0 to 1.39.2 (notes/text-input.md "X11 programs", "IBus", "Keyboard button"). It was tried by hand on the tablet and the IBus service has unit tests; what is missing is the part below. It needs the dev package (`me.phie.tawc.dev`), a test distro installed through the cache proxy, and a device run.
 
 ## Test client
 

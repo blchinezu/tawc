@@ -382,7 +382,7 @@ or is justified there.
 
 Three mechanisms, simplest first (`src/resume.c`, `include/resume.h`):
 
-- **Don't trap it.** Filter predicates (seccomp-filter.md) keep calls the handler has nothing to do for off it: `fcntl` traps only for reserved fds and the seal commands, `ioctl` only for its table. (Upstream leaves `accept4` untrapped too; this tree traps it for the ZeroTier net policy and hands it off, see below.)
+- **Don't trap it.** Filter predicates (seccomp-filter.md) keep calls the handler has nothing to do for off it: `fcntl` traps only for reserved fds and the seal commands, `dup`/`dup3` only for reserved fds, `ioctl` only for its table. (Upstream leaves `accept4` untrapped too; this tree traps it for the ZeroTier net policy and hands it off, see below.)
 - **Rewind.** For `ppoll`, `pselect6`, `epoll_pwait{,2}`,
   `rt_sigsuspend` and `io_pgetevents` (`syscalls_wait.c`), which trap
   only for a non-NULL mask (or `{mask, size}` pack) pointer outside

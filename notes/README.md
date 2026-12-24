@@ -8,6 +8,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [installation.md](installation.md) - in-app installer, distro state machine, install methods, shipped rootfs files, integrity policy.
 - [external-binds.md](external-binds.md) - per-install binds of host dirs (e.g. shared storage) into the rootfs; all-files-access gating.
 - [testing.md](testing.md) - integration-test layout, backend pins, test deps, debug app, input injection.
+- [performance.md](performance.md) - frame pacing, launch and power: numbers, what was tried with its verdict, how to measure.
 - [cache-proxy.md](cache-proxy.md) - dev mirror cache behavior and safety rules.
 - [emulator.md](emulator.md) - AVD setup, rooted/rootless workflows, x86_64 limitations.
 - [release.md](release.md) - versioning scheme, release prep/publish steps, keystore rules.
@@ -52,6 +53,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [clipboard.md](clipboard.md) - Android/Wayland clipboard bridge: announce-only syncs, paste-time fetch, eager client mirror.
 - [audio.md](audio.md) - PipeWire in the rootfs bridged to AudioTrack/AudioRecord over FIFOs: lifetime, microphone gating, device picks.
 - [camera.md](camera.md) - virtual `/dev/video*` webcams: tawcroot's V4L2 emulation and the app's camera server protocol.
+- [video.md](video.md) - hardware video in Firefox and Zen: why decoding and encoding were tried and dropped.
 - [gamepads.md](gamepads.md) - Android game controllers as `/dev/input/event*` joysticks: capture, the broker protocol, tawcroot's evdev emulation, the debug `gamepad` action.
 - [screen-sharing.md](screen-sharing.md) - sharing a Linux window or the Android screen from Firefox, Chromium, OBS: the ScreenCast portal, the picker, capture, `tawc-share` and PipeWire.
 - [notifications.md](notifications.md) - Linux app notifications as Android ones: per-distro session bus, the Kotlin notification server, taps raising the app's window.

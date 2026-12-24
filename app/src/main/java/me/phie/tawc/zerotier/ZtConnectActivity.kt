@@ -119,15 +119,17 @@ class ZtConnectActivity : AppCompatActivity() {
         dialog?.setMessage(getString(R.string.zt_checking_message, net.label))
         if (!ZtSelfTest.run(this, distroId, src)) return fail(getString(R.string.zt_err_selftest, net.label))
         dialog?.setMessage(getString(R.string.zt_exit_wait_message, net.label))
-        val exit = withTimeoutOrNull(EXIT_WAIT_MS) {
-            ZeroTier.state.first { it.node.networks[net.id]?.exitOk == true || net.id !in it.inTunnel }
+        val exit = withTimeoutOrNull(EXIT_WAIT_MS) { exitAnswers(net) } ?: run {
+            offerStartAnyway(net)
+            // Still waiting behind the question: starts by itself if it answers.
+            exitAnswers(net)
         }
-        when {
-            exit == null -> offerStartAnyway(net)
-            net.id !in exit.inTunnel -> fail(getString(R.string.zt_err_dropped, net.label))
-            else -> succeed()
-        }
+        if (net.id in exit.inTunnel) succeed() else fail(getString(R.string.zt_err_dropped, net.label))
     }
+
+    /** Waits until [net]'s exit node answers, or [net] left the tunnel. */
+    private suspend fun exitAnswers(net: ZtNetwork): ZeroTier.State =
+        ZeroTier.state.first { it.node.networks[net.id]?.exitOk == true || net.id !in it.inTunnel }
 
     private fun offerStartAnyway(net: ZtNetwork) {
         if (done) return

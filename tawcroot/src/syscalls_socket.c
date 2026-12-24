@@ -557,9 +557,9 @@ static long handle_bind(const tawcroot_syscall_args *args, ucontext_t *uc)
 static int sock_may_block(int fd, long flags)
 {
 	if (flags & TAWC_MSG_DONTWAIT) return 0;
-	if (tawcroot_stub_fd_is(TAWC_STUB_RTNL, fd)) return 0;
 	long fl = tawc_fcntl(fd, F_GETFL, 0);
-	return fl >= 0 && !(fl & O_NONBLOCK);
+	if (fl < 0 || (fl & O_NONBLOCK)) return 0;
+	return !tawcroot_stub_fd_is(TAWC_STUB_RTNL, fd);
 }
 
 static void sock_args(const tawcroot_syscall_args *x, long a[6])
@@ -1183,7 +1183,10 @@ static long handle_socket(const tawcroot_syscall_args *args, ucontext_t *uc)
 
 void tawcroot_socket_register(void)
 {
+	/* Only netlink sockets are looked at. */
 	tawcroot_dispatch_install(TAWC_SYS_socket,      handle_socket);
+	tawcroot_dispatch_trap_if(TAWC_SYS_socket, TAWC_TRAP_ARG_EQ, 0,
+				  AF_NETLINK_FAMILY);
 	tawcroot_dispatch_install(TAWC_SYS_bind,        handle_bind);
 	tawcroot_dispatch_install(TAWC_SYS_connect,     handle_connect);
 	tawcroot_dispatch_install(TAWC_SYS_accept,      handle_accept);

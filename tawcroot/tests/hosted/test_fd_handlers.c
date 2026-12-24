@@ -95,8 +95,7 @@ test(hosted_reserved_fd_dup_family_ebadf)
 }
 
 /* A guest fd above the base is the guest's, not ours: the dup/fcntl
- * handlers must not reject it just for being high. Regression for
- * issues/tawcroot-reserved-fd-base-collides-with-guest-fds.md, where the
+ * handlers must not reject it just for being high. Regression: the
  * whole half-space [base, ∞) was claimed and any guest that opened more
  * than ~1000 fds got -EBADF/-EINVAL on its own descriptors. */
 test(hosted_guest_fds_above_reserved_base_are_usable)

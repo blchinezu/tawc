@@ -54,6 +54,12 @@ fn main() {
         .include(prom.join("simpleapi/include"))
         .flag(format!("-isystem{}", zt.join("ext").display()))
         .files(&sources);
+    if target.starts_with("aarch64") {
+        // Without it the core's AES and GMAC code for these CPUs is not
+        // compiled in, and every packet is encrypted in software. As in
+        // upstream's make-linux.mk; the core asks the CPU at run time.
+        build.flag("-march=armv8-a+crypto");
+    }
     if target.contains("android") {
         // Release APKs don't ship libc++_shared.so; link libc++ statically.
         // Plain -l names resolve to the NDK's .a archives at final link.

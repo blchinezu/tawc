@@ -46,7 +46,7 @@ A `tawcroot` invocation is one Linux process:
 2. **`tawcroot_supervisor_init`** (`supervisor.c`, shared with
    `--exec-child`): open the rootfs `O_PATH|O_DIRECTORY` and reserve the
    fd (below), canonicalise its host path through `/proc/self/fd`, probe
-   usercopy, open each bind source, configure the link store, memoise well-known links, fill the
+   usercopy, open each bind source, configure the link store, fill the
    dispatch table, install the SIGSYS handler, set the signal mask, and
    stash our own `/proc/self/exe`. Failures exit 90–95.
 3. **`PR_SET_NO_NEW_PRIVS`**, then **the seccomp filter**, generated
@@ -65,15 +65,11 @@ After the jump the guest runs in tawcroot's address space; the handler,
 bind table and rootfs fd are tawcroot globals the handler reads on every
 trap.
 
-**FD inheritance rule.** fds tawcroot opens for itself (rootfs, bind
-sources, link-store dirs, the `/proc/self/exe` fd used for the re-exec)
-are `O_CLOEXEC`; `--exec-child` re-opens them from the exec state. Two
-deliberate exceptions survive the re-exec: the exec-state memfd and the
-probed ELF fd (the child loads from it, so the file can't change between
-probe and load), plus the IPC broker connection (ipc-broker.md), which
-keeps its number.
-The guest's own fds are not tawcroot's to mark; its `O_CLOEXEC`
-discipline decides what survives.
+**FD inheritance rule.** The directories of the view (rootfs, active bind sources, the four link-store dirs once the store is READY) are handed to the re-exec under their numbers, so `--exec-child` does not open, re-reserve and `readlink` each of them again (that was about 90 of its 150 startup calls). They lose `O_CLOEXEC` once, when opened (`tawcroot_fd_keep_on_exec`), not around each exec: nothing to undo when an exec fails, no window for a sibling thread, no write in a vfork child. That is safe because every guest exec goes through the re-exec and the IPC broker closes everything it inherits. Everything else tawcroot opens for itself stays `O_CLOEXEC`: socket parents, wake fds, the store's lock, the V4L2 memfds, the `/proc/self/exe` fd, a root set by `chroot` (its next image opens it by path and hands it on from there), and whatever a chroot drops from the view.
+
+The re-exec also inherits the exec-state memfd, the probed ELF fd and its ld.so's (it loads from them, so neither file can change between probe and load) and the IPC broker connection (ipc-broker.md), which keeps its number. The guest's own fds are not tawcroot's to mark; its `O_CLOEXEC` discipline decides what survives.
+
+**Taking a directory over is checked, per fd.** `tawcroot_fd_adopt`: at or above the reserved base, and `fstat` of it and `lstat` of the canonical path in the state name the same inode. That costs two calls instead of the seven of an open, and catches a source replaced meanwhile (an app update re-extracting the libhybris dir, a shared folder recreated). Any mismatch closes the inherited fd and opens that one path as before; a source `fstat` is refused for (SELinux) is marked `TAWCROOT_FD_NOSTAT` and always opened by path. The store is taken over as a whole or not at all. `test_exec_handover.c` runs both sides.
 
 **Internal fd protection rule.** After the jump the guest shares our fd
 table, and many runtimes close every unknown fd after fork. So
@@ -86,8 +82,8 @@ tawcroot's long-lived fds are reserved (`include/fdtab.h`):
   kernel keeps the two sets disjoint by never handing out an open
   number.
 - `close`, `close_range`, `dup`, `dup2`, `dup3`, `fcntl`, `fchdir` and
-  `getdents*` are trapped (`close` only for fds ≥ the base, via a filter
-  predicate). Guest operations on a reserved fd behave as if it did not
+  `getdents*` are trapped (`close`, `dup` and `dup3` only for fds ≥ the
+  base, via filter predicates). Guest operations on a reserved fd behave as if it did not
   exist (`-EBADF`); `close` of one fakes success and leaves it open.
   `dup2`/`dup3` onto a reserved number are `-EBADF`; `F_DUPFD*` needs no
   guard.
@@ -111,15 +107,7 @@ translated `openat`.
 memfd (`include/exec_state.h`): a fixed versioned header,
 then a string pool with the exec path, a zero hole the shebang argv
 prefix is written back into, the final argv and envp back to back
-(regions, so nothing caps argc/envc), and the extras — rootfs and
-store host paths, every bind (src, dst, ro), the IPC namespace key and
-broker connection, the virtual identity, the probed ELF fd, and the guest's signal mask with
-SIGSYS as a shadow bit. Writer and reader are the same binary, so there
-is no back-compat; bump the version on any change. The memfd and the probed
-ELF fd stay CLOEXEC until just before the `execveat`, so a sibling
-thread's fork child does not carry them into its own exec. They are not
-reserved fds: a sibling that closes or `dup2`s onto one in that window
-still breaks the exec.
+(regions, so nothing caps argc/envc), and the extras: rootfs and store host paths, every bind (src, dst, ro), the IPC namespace key and broker connection, the virtual identity, the probed ELF fd, the block of handed-over fds, and the guest's signal mask with SIGSYS as a shadow bit. Writer and reader are the same binary, also after an app update: `/proc/self/exe` keeps naming the old, deleted file, so a program that was running goes on with the old tawcroot and so does all it starts. There is no back-compat; bump the version on any change. The fd block has a version of its own, and a reader that doesn't know it opens everything by path. The memfd, the ELF fd and the ld.so fd stay CLOEXEC until just before the `execveat`, so a sibling thread's fork child does not carry them into its own exec. They are not reserved fds: a sibling that closes or `dup2`s onto one in that window still breaks the exec. An exec needs three free fds as before: when the fourth (`/proc/self/exe`) can't be opened, the ld.so fd is given up and the child opens it by path.
 
 The re-exec argv is `[t0, "--exec-child", "<fd>", t1, t2, ...]`: the
 title pieces `tN` size the kernel arg region to exactly the guest's
@@ -143,7 +131,9 @@ available RAM, before spawning `bwrap`); native exec only charges the
 new mm. So the scratch comes from two static CAS-claimed slots
 (an `mmap` only when both are busy, or leaked claimed into a fork
 child), the state is `pwrite`n into the memfd from a small buffer, and
-the title buffer is static. Checked by `exec_limits_match_kernel`'s
+the title buffer is static (128 KiB, of which an exec writes only the
+bytes its title needs: a forked child starts from an empty copy).
+Checked by `exec_limits_match_kernel`'s
 `glycin_as*` cases.
 
 **Environment rule.** tawcroot never reads its own configuration from

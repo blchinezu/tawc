@@ -113,7 +113,7 @@ test(translate_table)
 		snprintf(tgt, sizeof tgt, "c%d", i + 1);
 		mklink(test_ctx, &v, i == 40 ? "etc/probe" : tgt, name);
 	}
-	tawcroot_path_memoize_well_known();
+	tawcroot_path_memo_init();
 
 	static const struct row T[] = {
 		{ "/etc/probe",             F, R, 0, -1, "etc/probe", 0 },
@@ -430,8 +430,8 @@ static bool count_readlink_hook(long nr, const long args[6], long *ret)
 	return false;
 }
 
-/* readlinkat calls per translation: the memo answers the well-known
- * links without a syscall. */
+/* readlinkat calls per translation: after its first read the memo answers
+ * a well-known link without a syscall. */
 test(translate_readlink_counts)
 {
 	th_view v;
@@ -449,7 +449,8 @@ test(translate_readlink_counts)
 	} T[] = {
 		{ "/etc/probe",            N, 1 },
 		{ "/usr/lib/probe.so",     F, 3 },
-		{ "/lib/probe.so",         F, 3 },   /* "lib" memoized */
+		{ "/lib/probe.so",         F, 4 },   /* reads "lib" ... */
+		{ "/lib/probe.so",         F, 3 },   /* ... only once */
 		/* A leaf chain re-probes only the new leaf. */
 		{ "/usr/lib/libfoo.so",    F, 5 },
 		/* "../d" keeps "a/" walked. */
@@ -473,6 +474,36 @@ test(translate_readlink_counts)
 	th_teardown(&v);
 }
 
+/* A relative path costs its own components, not those of the cwd. */
+test(translate_relative_readlink_counts)
+{
+	th_view v;
+	th_setup(&v, "xlate-rel");
+	mkdirs(test_ctx, &v, "a/b/c/d/e");
+	char p[4300], out[4096];
+	snprintf(p, sizeof p, "%s/a/b/c/d", v.root);
+	test_int_eq(chdir(p), 0);
+	static const struct {
+		const char *path;
+		tawcroot_path_mode mode;
+		int readlinks;
+	} T[] = {
+		{ "e", N, 0 }, { "e", F, 1 }, { "e/x", N, 1 },
+		{ "../d/e", F, 2 }, { "nope", F, 1 },
+	};
+	tawcroot_test_raw_hook = count_readlink_hook;
+	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+		g_readlinks = 0;
+		tawcroot_path_result r = tawcroot_path_translate(
+			T[i].path, out, sizeof out, T[i].mode, R);
+		test_int_eq(r.err, 0);
+		test_int_eq(r.missing, (i == 4));
+		test_int_eq(g_readlinks, T[i].readlinks);
+	}
+	tawcroot_test_raw_hook = NULL;
+	th_teardown(&v);
+}
+
 /* Memoized links that loop still ELOOP instead of spinning. */
 test(translate_memoized_link_loop_is_eloop)
 {
@@ -483,7 +514,7 @@ test(translate_memoized_link_loop_is_eloop)
 	test_int_eq(unlink(p), 0);
 	mklink(test_ctx, &v, "lib64", "lib");
 	mklink(test_ctx, &v, "lib", "lib64");
-	tawcroot_path_memoize_well_known();
+	tawcroot_path_memo_init();
 	static const struct row T[] = {
 		{ "/lib/x", F, R, TAWC_ELOOP, 0, 0, 0 },
 	};

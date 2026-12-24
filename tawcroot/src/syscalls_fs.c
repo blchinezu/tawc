@@ -78,16 +78,19 @@ long tawcroot_fs_path_is_empty(const char *gpath)
 	return first == 0;
 }
 
-static long translate_abs(const char *abs, tawcroot_path_mode mode,
-			  tawcroot_path_intent intent, struct fs_path *out)
+static long translate_abs(const char *abs, size_t known, uint32_t view,
+			  tawcroot_path_mode mode, tawcroot_path_intent intent,
+			  struct fs_path *out)
 {
 	char *suffix = (char *)out->path;
-	tawcroot_path_result r = tawcroot_path_translate(
-		abs, suffix, TAWCROOT_PATH_SCRATCH_SIZE, mode, intent);
+	tawcroot_path_result r = tawcroot_path_translate_under(
+		abs, known, view, suffix, TAWCROOT_PATH_SCRATCH_SIZE, mode,
+		intent);
 	if (r.err) return r.err;
 	out->fd      = r.base_fd;
 	out->is_root = (suffix[0] == 0);
 	out->ro      = r.ro;
+	out->missing = r.missing;
 	return 0;
 }
 
@@ -178,6 +181,7 @@ static int dirfd_leaf_shortcut(int dirfd, char *abs, size_t al,
 		long n = TAWC_RAW(TAWC_SYS_readlinkat, dirfd, (long)name,
 				  (long)&c, 1, 0, 0);
 		if (n != TAWC_EINVAL && n != TAWC_ENOENT) return 0;
+		out->missing = n == TAWC_ENOENT;
 	}
 	char *suffix = (char *)out->path;
 	memcpy(suffix, name, nl + 1);
@@ -203,15 +207,17 @@ long tawcroot_fs_translate_local(struct tawcroot_path_scratch *scratch,
 	char *suffix   = scratch->buf[slot + 1];
 	out->path = suffix;
 	out->ro   = 0;
+	out->missing = 0;
 	/* The kernel ignores dirfd for absolute paths, even invalid ones. */
 	if (dirfd == AT_FDCWD || path_buf[0] == '/')
-		return translate_abs(path_buf, mode, intent, out);
+		return translate_abs(path_buf, 0, 0, mode, intent, out);
 
 	/* Reserved fds are EBADF (fdtab.h), never anchors. */
 	if (tawcroot_fd_is_reserved(dirfd)) return TAWC_EBADF;
 	if (path_buf[0]) {
 		TAWCROOT_PATH_SCRATCH_AUTO(lift);
 		char *abs = lift->buf[0];
+		uint32_t view = tawcroot_view_seq();
 		long al = tawcroot_fd_to_guest_abs(dirfd, abs,
 						   TAWCROOT_PATH_SCRATCH_SIZE);
 		if (al > 0 && dirfd_leaf_shortcut(dirfd, abs, (size_t)al,
@@ -220,7 +226,9 @@ long tawcroot_fs_translate_local(struct tawcroot_path_scratch *scratch,
 		if (al >= 0) {
 			long je = tawcroot_path_join(
 				abs, TAWCROOT_PATH_SCRATCH_SIZE, path_buf);
-			return je ? je : translate_abs(abs, mode, intent, out);
+			return je < 0 ? je
+				: translate_abs(abs, (size_t)je, view, mode,
+						intent, out);
 		}
 		/* Only a dirfd outside the view (or closed: ENOENT) or a
 		 * non-path fd (EINVAL — the kernel's ENOTDIR/EBADF must
@@ -534,7 +542,7 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	}
 
 	/* Blocking opens wait in guest context. */
-	if (open_may_block(t.fd, p, flags)) {
+	if (!t.missing && open_may_block(t.fd, p, flags)) {
 		long h = open_handoff(uc, &t, p, flags, mode, erofs_creat_retry);
 		if (h != 0) return h;
 	}

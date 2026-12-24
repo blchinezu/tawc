@@ -1871,16 +1871,16 @@ test(hosted_chroot_releases_old_root_slot)
 }
 
 /* A translation racing a chroot sees one view or the other: it waits
- * out the swap (paused here in the memo rebuild) rather than finishing
- * on a half-written view. */
+ * out the swap (paused here where the old root becomes close-on-exec)
+ * rather than finishing on a half-written view. */
 static pid_t g_writer_tid;
 static int   g_paused, g_reader_go, g_reader_rv = 1, g_reader_saw_pause = -1;
 
 static bool pause_swap_hook(long nr, const long args[6], long *ret)
 {
 	(void)ret;
-	if (nr != TAWC_SYS_readlinkat || gettid() != g_writer_tid ||
-	    strcmp((const char *)args[1], "lib") != 0 ||
+	if (nr != TAWC_SYS_fcntl || gettid() != g_writer_tid ||
+	    args[1] != F_SETFD || args[2] != FD_CLOEXEC ||
 	    __atomic_load_n(&g_reader_go, __ATOMIC_ACQUIRE))
 		return false;
 	__atomic_store_n(&g_paused, 1, __ATOMIC_RELEASE);
@@ -1953,8 +1953,8 @@ test(hosted_chroot_swap_is_atomic_for_exec_snapshot)
 	th_teardown(&v);
 }
 
-/* A fork from another thread while the chroot is mid-swap (paused in
- * the memo rebuild, view half-written): the child inherits an odd view
+/* A fork from another thread while the chroot is mid-swap (paused as
+ * above, view half-written): the child inherits an odd view
  * sequence with no writer. It rolls the view back to the old root
  * instead of spinning forever. */
 static int g_fork_status = -1;
@@ -2002,6 +2002,34 @@ test(hosted_chroot_fork_mid_swap_child_rolls_back)
 	test_int_eq(WEXITSTATUS(g_fork_status), 0);
 	test_str_eq(tawcroot_guest_exe_path, "/lib/probe.so");
 	tawcroot_set_guest_exe_path(NULL);
+	th_teardown(&v);
+}
+
+/* The well-known links of the old root say nothing about the new one. */
+test(hosted_chroot_forgets_memoized_links)
+{
+	th_view v;
+	th_setup(&v, "chroot-memo");
+	char p[4300];
+	snprintf(p, sizeof p, "%s/new/other", v.root);
+	test_true(rh_mkdir_p(p, 0755));
+	snprintf(p, sizeof p, "%s/new/other/mine", v.root);
+	test_true(rh_write_text(p, "x"));
+	snprintf(p, sizeof p, "%s/new/lib", v.root);
+	test_int_eq(symlink("other", p), 0);
+	for (int i = 0; i < 2; i++) {
+		long fd = th_sys(TAWC_SYS_openat, AT_FDCWD, "/lib/probe.so",
+				 O_RDONLY, 0, 0, 0);
+		test_true(fd >= 0);
+		test_int_eq(close((int)fd), 0);
+	}
+	test_int_eq(sys_chroot("/new"), 0);
+	for (int i = 0; i < 2; i++) {
+		long fd = th_sys(TAWC_SYS_openat, AT_FDCWD, "/lib/mine",
+				 O_RDONLY, 0, 0, 0);
+		test_true(fd >= 0);
+		test_int_eq(close((int)fd), 0);
+	}
 	th_teardown(&v);
 }
 

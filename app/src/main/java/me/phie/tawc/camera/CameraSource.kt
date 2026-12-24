@@ -1,5 +1,7 @@
 package me.phie.tawc.camera
 
+import java.nio.ByteBuffer
+
 /** One camera as [CameraServer] offers it to Linux (`/dev/videoN`). */
 internal interface CameraSource {
     /** The V4L2 card name Linux apps show. */
@@ -24,6 +26,10 @@ internal interface Stream {
     /** The client has a free buffer and the frame rate allows a frame at [nowNs]. */
     fun wants(nowNs: Long): Boolean
 
-    /** Hand over one frame (width * height * 3 / 2 bytes). Dropped if no longer wanted. */
-    fun send(frame: ByteArray, nowNs: Long)
+    /**
+     * Hand over one frame: [paint] writes it (width * height * 3 / 2
+     * bytes) into the buffer it gets, usually the Linux program's own,
+     * and doesn't keep that. Not called if no frame is wanted any more.
+     */
+    fun send(nowNs: Long, paint: (ByteBuffer) -> Unit)
 }

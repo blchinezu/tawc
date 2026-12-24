@@ -16,7 +16,6 @@ import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
 import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.RunningApp
-import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.terminal.TerminalSessions
 import java.util.concurrent.ConcurrentHashMap
@@ -75,8 +74,7 @@ object DistroLock {
      * is gone: a process scan, TAWC's own helpers left out. Blocking.
      */
     fun hasPrograms(context: Context, inst: Installation): Boolean = try {
-        GuestServices.withoutServices(ProcessScanner.scan(context, listOf(inst)).processes)
-            .any { it.ownerInstallId == inst.id }
+        inst.id in ProcessScanner.busyInstalls(context, listOf(inst))
     } catch (t: Throwable) {
         Log.w(TAG, "lock: process scan failed", t)
         false

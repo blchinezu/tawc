@@ -14,6 +14,10 @@
  * init; handlers use the tawcroot_view_* accessors. */
 extern int tawcroot_rootfs_fd;
 
+/* What an exec hands on for it (fdtab.h): the fd itself, or
+ * TAWCROOT_FD_OPEN / TAWCROOT_FD_NOSTAT. */
+extern int tawcroot_rootfs_keep;
+
 /* chroot.c's root-view swap: between these, every view-reading entry
  * point here (translate, reverse translation, the RO checks) waits and
  * retries, so readers see the old view or the new one, never a mix.
@@ -71,6 +75,7 @@ typedef struct {
 	int   ro;        /* final route is read-only. Fidelity only (statfs
 	                  * ST_RDONLY, linkat EXDEV): enforcement already
 	                  * happened in the translator. */
+	int   missing;   /* the walk found no such leaf (FOLLOW only) */
 } tawcroot_path_result;
 
 /* How the FINAL component is treated; parents are always followed.
@@ -118,12 +123,25 @@ tawcroot_path_result tawcroot_path_translate(const char *guest_path,
 					     tawcroot_path_mode mode,
 					     tawcroot_path_intent intent);
 
+/* The same for an absolute path whose first `known` bytes the kernel
+ * itself just named as a directory (a dirfd's /proc link): no links in
+ * there, so the walk starts behind them. Only while the view still is
+ * the one of `view`, from tawcroot_view_seq before that lookup. */
+uint32_t tawcroot_view_seq(void);
+tawcroot_path_result tawcroot_path_translate_under(const char *guest_path,
+						   size_t known, uint32_t view,
+						   char *out_suffix,
+						   size_t out_cap,
+						   tawcroot_path_mode mode,
+						   tawcroot_path_intent intent);
+
 /* Bind table, one entry per `-b src:dst[:ro]`. Fixed size: no malloc
  * reachable from the handler. */
 #define TAWCROOT_MAX_BINDS 32
 
 struct tawcroot_bind {
 	int    src_fd;     /* O_PATH | O_DIRECTORY of the host src, reserved */
+	int    keep;       /* what an exec hands on for it (fdtab.h) */
 	int    read_only;
 	int    active;     /* 0: dropped by a chroot; routes nothing */
 	size_t dst_len;
@@ -141,11 +159,13 @@ struct tawcroot_view_snap {
 	size_t host_len;
 	char   host[4096];
 	int    root_ro;
+	int    keep;          /* the rootfs fd to hand on (fdtab.h) */
 	size_t n_binds;
 	struct {
 		char src[256];
 		char dst[256];
 		int  read_only;
+		int  keep;
 	} binds[TAWCROOT_MAX_BINDS];
 };
 void tawcroot_view_snapshot(struct tawcroot_view_snap *out);
@@ -155,6 +175,12 @@ void tawcroot_view_snapshot(struct tawcroot_view_snap *out);
  * or dst is too long or folds to the root. */
 long tawcroot_path_add_bind(const char *src_host, const char *dst_guest,
                             int read_only);
+
+/* The same in a re-exec'd image: `inherited` is what the exec state
+ * hands on for the src (fdtab.h), taken over when it still is the
+ * directory at `src_host`, which must be canonical then. */
+long tawcroot_path_add_bind_from(const char *src_host, const char *dst_guest,
+				 int read_only, int inherited);
 
 /* Re-anchor the bind table for a chroot to guest directory `new_root`
  * (guest-absolute, in the pre-chroot view). Binds are mount points, so
@@ -166,15 +192,14 @@ long tawcroot_path_add_bind(const char *src_host, const char *dst_guest,
 void tawcroot_path_binds_reanchor(struct tawcroot_bind *binds, size_t n_binds,
 				  const char *new_root);
 
-/* (Re)build the well-known-symlink memo (lib, lib64, bin, sbin,
- * var/run, ...) for the current rootfs fd: the resolver then skips the
- * readlink for those prefixes. At init and after every chroot. */
-void tawcroot_path_memoize_well_known(void);
-
-/* The memo in use, and putting a saved one back (path.c's fork repair
- * of a chroot write). */
-const void *tawcroot_path_memo_current(void);
-void tawcroot_path_memo_restore(const void *memo);
+/* The well-known-symlink memo (lib, lib64, bin, sbin, var/run, ...): the
+ * walk reads each of those links once and then skips the syscall. init
+ * empties it and turns it on, for the root view just set up; chroot turns
+ * it off for the rest of the process. get/set save and restore that for
+ * path.c's fork repair of a chroot write. */
+void tawcroot_path_memo_init(void);
+int  tawcroot_path_memo_get(void);
+void tawcroot_path_memo_set(int on);
 
 /* Lexical fold of an absolute path: `.` dropped, `..` clamped at the
  * root, '/' runs collapsed. Output has no leading '/'. -ENOENT for a
@@ -185,7 +210,8 @@ long tawcroot_path_fold_absolute(const char *path, char *out, size_t out_cap);
  * of a directory, in place. Leading `..` in `rel` pop `dir`'s own
  * components, clamped at the root, so they work for a directory that
  * has since been deleted; a last one leaves "/.", so the result still
- * ends in a dot component. -ENAMETOOLONG on overflow. */
+ * ends in a dot component. The bytes of `dir` left in front of `rel`
+ * (0: the root), or -ENAMETOOLONG on overflow. */
 long tawcroot_path_join(char *dir, size_t cap, const char *rel);
 
 /* Kernel-canonical host path of `fd` (its /proc/self/fd link, trailing

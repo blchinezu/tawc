@@ -52,20 +52,43 @@ tawc_wait_for() {
 # --- installing packages -----------------------------------------------------
 TAWC_APT_OPTS=(-o DPkg::Lock::Timeout=600)
 
+# Debian: let apt keep its package cache while this script runs. The Docker image
+# the distro comes from turns that off, so every start of apt would read all
+# package lists again. Only the part made from the lists is kept (about 53 MB):
+# the other one is out of date after each dpkg run. Called by run.sh, uninstall.sh
+# and upkeep.sh; takes the shell's EXIT trap.
+tawc_apt_cache() {
+    local d
+    [ "$TAWC_FAMILY" = debian ] || return 0
+    # Left by scripts that were killed (the last part of the name is their pid).
+    for d in /tmp/tawc-apt.*; do
+        [ -d "/proc/${d##*.}" ] || rm -rf "$d"
+    done
+    # On where the image didn't turn it off.
+    [ -z "$(apt-config dump --no-empty Dir::Cache::srcpkgcache)" ] || return 0
+    # apt fails when it can't write the file, also where it only removes something.
+    (($(stat -f -c '%a * %S / 1048576' /tmp || echo 0) >= 500)) || return 0
+    d=/tmp/tawc-apt.$$
+    rm -rf "$d"
+    mkdir -m 700 "$d" || return 0
+    # shellcheck disable=SC2064
+    trap "rm -rf $d" EXIT
+    TAWC_APT_OPTS+=(-o "Dir::Cache::srcpkgcache=$d/srcpkgcache.bin")
+}
+
 # apt family: install packages. Answers apt's question itself unless the install
 # would remove packages; then the user sees the list and decides.
 tawc_apt_install() {
-    local sim
-    if ! sim=$(apt-get -s "${TAWC_APT_OPTS[@]}" install "$@" 2>&1); then
-        printf '%s\n' "$sim" >&2
-        return 1
+    local sim rc=0
+    apt "${TAWC_APT_OPTS[@]}" install -y --no-remove "$@" || rc=$?
+    [ $rc -ne 0 ] || return 0
+    # Refused because of a removal, or a real error, which apt has shown by now.
+    if ! sim=$(apt-get -s "${TAWC_APT_OPTS[@]}" install "$@" 2>&1) || ! grep -q '^Remv ' <<<"$sim"; then
+        return $rc
     fi
-    if printf '%s\n' "$sim" | grep -q '^Remv '; then
-        tawc_note "Installing this removes other packages. Check apt's list below before answering."
-        apt "${TAWC_APT_OPTS[@]}" install "$@"
-    else
-        apt "${TAWC_APT_OPTS[@]}" install -y "$@"
-    fi
+    echo
+    tawc_note "Installing this removes other packages. Check apt's list below before answering."
+    apt "${TAWC_APT_OPTS[@]}" install "$@"
 }
 
 # Arch: install packages. Conflicts make pacman stop with its own message.
@@ -103,7 +126,7 @@ tawc_browser_codecs() {
     done
     for v in $versions; do
         # No "| grep -q": it would fail under the app scripts' pipefail.
-        if [[ $(LC_ALL=C apt-cache policy "libavcodec$v") == *"Candidate: "[0-9]* ]]; then
+        if [[ $(LC_ALL=C apt-cache "${TAWC_APT_OPTS[@]}" policy "libavcodec$v") == *"Candidate: "[0-9]* ]]; then
             tawc_install "libavcodec$v"
             return
         fi

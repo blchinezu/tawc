@@ -36,6 +36,7 @@ import android.view.inputmethod.InputConnection
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.widget.FrameLayout
+import androidx.annotation.RequiresApi
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -224,7 +225,12 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         surfaceView.isFocusable = true
         surfaceView.isFocusableInTouchMode = true
         surfaceView.requestFocus()
-        surfaceView.setOnTouchListener { _, event -> dispatchTouchToCompositor(event) }
+        surfaceView.setOnTouchListener { _, event ->
+            dispatchTouchToCompositor(event).also {
+                // A movement may start: don't wait for the compositor to say so.
+                if (displayRests) frameRateChanged()
+            }
+        }
         applyPenHandwriting()
         surfaceView.setOnCapturedPointerListener { _, event -> dispatchCapturedPointer(event) }
         hideBars = launch?.fullscreen == StartFullscreen.BARS
@@ -488,9 +494,12 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      * the app at 60 Hz on a faster panel. The compositor renders on demand
      * from vsync, so an idle window still costs nothing per frame. An app
      * throttled on screen asks for half of it, and draws no more than that
-     * even if Android doesn't follow (notes/battery.md).
+     * even if Android doesn't follow (notes/battery.md). A still window
+     * asks for nothing ([setDisplayRests]).
      */
     private fun requestMaxRefreshRate(holder: SurfaceHolder) {
+        val rested = displayRests
+        displayRests = false
         val display = currentDisplay() ?: return
         val modes = display.supportedModes
         val maxMhz = RefreshRate.maxUsableMhz(modes.map { it.refreshRate }) ?: return
@@ -509,17 +518,38 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 ?.let { attributes.preferredDisplayModeId = it.modeId }
         }
         window.attributes = attributes
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // The surface can be released under us; setFrameRate throws then.
-            try {
-                holder.surface.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-            } catch (e: IllegalStateException) {
-                Log.w(TAG, "setFrameRate($hz) on a released surface", e)
-            } catch (e: IllegalArgumentException) {
-                Log.w(TAG, "setFrameRate($hz) rejected", e)
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setSurfaceFrameRate(holder.surface, hz)
+        if (rested) {
+            // The display is only on its way back to that rate.
+            surfaceView.postDelayed({ reportRefreshRate() }, 1000)
+        } else {
+            reportRefreshRate()
         }
-        reportRefreshRate()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun setSurfaceFrameRate(surface: Surface, hz: Float) {
+        // The surface can be released under us; setFrameRate throws then.
+        try {
+            surface.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "setFrameRate($hz) on a released surface", e)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "setFrameRate($hz) rejected", e)
+        }
+    }
+
+    /** The window is still: Android may choose the display's rate. */
+    private var displayRests = false
+
+    /** The compositor saw the window become still, or no longer be. */
+    fun setDisplayRests(rests: Boolean) {
+        if (rests == displayRests || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (!rests) return frameRateChanged()
+        if (!initialized || surfaceAwaitsCompositor || !surfaceView.holder.surface.isValid) return
+        displayRests = true
+        window.attributes = window.attributes.apply { preferredRefreshRate = 0f }
+        setSurfaceFrameRate(surfaceView.holder.surface, 0f)
     }
 
     fun frameRateChanged() {
@@ -532,6 +562,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      * changes later when the mode switch lands.
      */
     private fun reportRefreshRate() {
+        // Slower for a moment, not a slower display.
+        if (displayRests) return
         val mhz = currentDisplay()?.let { RefreshRate.usableMhz(it.refreshRate) } ?: return
         Settings.outputRefreshMhz = mhz
         NativeBridge.nativeSetOutputRefreshRate(mhz)
@@ -929,18 +961,20 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 touchSlop.down(event.getPointerId(idx), event.getX(idx), event.getY(idx))
                 NativeBridge.nativeOnTouchEvent(
                     activityId, actionMasked, event.getPointerId(idx),
-                    event.getX(idx), event.getY(idx), event.eventTime
+                    event.getX(idx), event.getY(idx), event.eventTime, false
                 )
             }
             MotionEvent.ACTION_MOVE -> {
                 keyboardTapMoved(event.x, event.y)
+                // Each finger goes out once it is known whether another
+                // follows: the program gets them as one frame.
+                var next = -1
                 for (i in 0 until event.pointerCount) {
                     if (!touchSlop.moved(event.getPointerId(i), event.getX(i), event.getY(i))) continue
-                    NativeBridge.nativeOnTouchEvent(
-                        activityId, actionMasked, event.getPointerId(i),
-                        event.getX(i), event.getY(i), event.eventTime
-                    )
+                    if (next >= 0) forwardTouchMove(event, next, more = true)
+                    next = i
                 }
+                if (next >= 0) forwardTouchMove(event, next, more = false)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val idx = event.actionIndex
@@ -948,7 +982,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 touchSlop.up(event.getPointerId(idx))
                 NativeBridge.nativeOnTouchEvent(
                     activityId, actionMasked, event.getPointerId(idx),
-                    event.getX(idx), event.getY(idx), event.eventTime
+                    event.getX(idx), event.getY(idx), event.eventTime, false
                 )
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -957,12 +991,19 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 for (i in 0 until event.pointerCount) {
                     NativeBridge.nativeOnTouchEvent(
                         activityId, actionMasked, event.getPointerId(i),
-                        event.getX(i), event.getY(i), event.eventTime
+                        event.getX(i), event.getY(i), event.eventTime, false
                     )
                 }
             }
         }
         return true
+    }
+
+    private fun forwardTouchMove(event: MotionEvent, i: Int, more: Boolean) {
+        NativeBridge.nativeOnTouchEvent(
+            activityId, MotionEvent.ACTION_MOVE, event.getPointerId(i),
+            event.getX(i), event.getY(i), event.eventTime, more
+        )
     }
 
     /** A client locked the pointer (or let it go): capture the mouse.

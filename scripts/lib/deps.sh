@@ -29,10 +29,10 @@
 #                         dep, trying mirrors in order. For the few deps
 #                         that ship as release tarballs instead of git repos.
 #   deps_tree_state <name|dest-prefix/>...
-#                      -- emit a working-tree fingerprint line per dep
-#                         (HEAD + tracked-edit hash). Read-only; used by
-#                         Gradle as an input property so dep-built
-#                         artifacts track checkout content.
+#                      -- emit a line per dep: pin, HEAD and tracked-edit
+#                         hash. Read-only; used by Gradle as an input
+#                         property so dep-built artifacts track their own
+#                         deps' pins and checkout content.
 #   deps_names_with_dest_prefix <dest-prefix/>
 #                      -- echo the names whose dest starts with the prefix.
 #
@@ -45,6 +45,10 @@
 # dep_ensure and dep_apply_patches run deps_verify_all first (once per
 # process), so any build that touches one dep fails on drift in any other.
 # dep_reset is exempt — update-deps.sh exists to fix exactly that drift.
+#
+# Gradle tasks set TAWC_DECLARED_DEPS to the deps they declared as inputs
+# (`usesDeps` in app/build.gradle.kts); ensuring any other dep fails then,
+# because a change of that dep would not rebuild the artifact.
 #
 # Concurrency: callers serialise clone/checkout via flock on
 # `$DEPS_REPO_DIR/build/.deps.lock` so two parallel `dep_ensure` calls
@@ -245,21 +249,21 @@ deps_verify_all() {
     _dep_with_lock _deps_verify_all_inner
 }
 
-# One fingerprint line: "<name> <head> <diffhash>". <diffhash> is a
+# One fingerprint line: "<name> <pin> <head> <diffhash>". <diffhash> is a
 # short sha1 of `git diff-index -p HEAD` (staged + unstaged edits to
 # tracked files) or "-" when clean; diff-index is plumbing, so user
 # diff config (external drivers, noprefix) can't skew the hash.
 # Untracked files are deliberately excluded: they survive `dep_reset`,
 # so they can't make an artifact stale the way discarded tracked edits
 # can, and including them would churn on in-tree build dirs.
-# A missing checkout reports "<pin> -" — identical to the fresh clone
+# A missing checkout reports the pin as HEAD, identical to the fresh clone
 # dep_ensure produces, so absence alone never invalidates a build,
 # while deleting a *drifted* checkout stops matching the recorded
 # state and the artifact rebuilds from the pin.
 _dep_tree_state_one() {
     _dep_lookup "$1" || return 1
     if [ ! -d "$DEP_DEST/.git" ]; then
-        printf '%s %s -\n' "$DEP_NAME" "$DEP_COMMIT"
+        printf '%s %s %s -\n' "$DEP_NAME" "$DEP_COMMIT" "$DEP_COMMIT"
         return 0
     fi
     local head hash
@@ -269,7 +273,7 @@ _dep_tree_state_one() {
     git -C "$DEP_DEST" update-index -q --refresh >/dev/null 2>&1 || true
     hash="$(git -C "$DEP_DEST" diff-index -p HEAD -- | sha1sum | cut -c1-12)"
     [ "$hash" = "da39a3ee5e6b" ] && hash='-'  # sha1("") prefix == clean
-    printf '%s %s %s\n' "$DEP_NAME" "$head" "$hash"
+    printf '%s %s %s %s\n' "$DEP_NAME" "$DEP_COMMIT" "$head" "$hash"
 }
 
 # deps_tree_state <name|dest-prefix/>... -- fingerprint one line per
@@ -309,6 +313,19 @@ _deps_verify_all_once() {
     fi
 }
 
+_dep_check_declared() {
+    [ -n "${TAWC_DECLARED_DEPS:-}" ] || return 0
+    local d
+    for d in $TAWC_DECLARED_DEPS; do
+        [ "$d" = "$DEP_NAME" ] && return 0
+        case "$d" in
+            */) case "$DEP_DEST/" in "$DEPS_REPO_DIR/$d"*) return 0 ;; esac ;;
+        esac
+    done
+    echo "ERROR: dep '$DEP_NAME' is missing from this task's usesDeps(...) in app/build.gradle.kts." >&2
+    return 1
+}
+
 _dep_ensure_inner() {
     if [ ! -d "$DEP_DEST/.git" ]; then
         _deps_check_online "dep '$DEP_NAME'" || return 1
@@ -327,6 +344,7 @@ _dep_ensure_inner() {
 
 dep_ensure() {
     _dep_lookup "$1" || return 1
+    _dep_check_declared || return 1
     _deps_verify_all_once || return 1
     _dep_with_lock _dep_ensure_inner
 }
@@ -365,6 +383,7 @@ _dep_apply_patches_inner() {
 
 dep_apply_patches() {
     _dep_lookup "$1" || return 1
+    _dep_check_declared || return 1
     _deps_verify_all_once || return 1
     _dep_with_lock _dep_apply_patches_inner "$2" "${3:-}"
 }

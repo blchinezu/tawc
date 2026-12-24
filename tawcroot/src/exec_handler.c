@@ -14,6 +14,7 @@
 #include "errno_neg.h"
 #include "exec_handler.h"
 #include "exec_state.h"
+#include "fdtab.h"
 #include "identity.h"
 #include "io.h"
 #include "ipc.h"
@@ -42,6 +43,8 @@
 
 _Static_assert(TAWCROOT_EXEC_STATE_MAX_BINDS == TAWCROOT_MAX_BINDS,
                "exec_state must carry every bind");
+_Static_assert(TAWCROOT_EXEC_STORE_FDS == TAWCROOT_STORE_FDS,
+               "exec_state must carry every link store fd");
 
 /* Everything prepare() stages, in a slot claimed per exec (handlers
  * run concurrently on several threads, and a CLONE_VM child shares our
@@ -68,6 +71,7 @@ struct exec_scratch {
 	unsigned char bind_ro[TAWCROOT_MAX_BINDS];
 	struct tawcroot_view_snap view;
 	tawcroot_exec_state_header hdr;
+	tawcroot_exec_fds fds;
 	/* Buffered writes to the state memfd: out[0] lands at out_off. */
 	int           out_fd;
 	size_t        out_off, out_n;
@@ -86,6 +90,7 @@ static uint8_t g_slot_busy[EXEC_SLOTS];
  * is charged for besides. */
 struct exec_prep {
 	int     exec_fd;  /* the ELF to load, O_CLOEXEC until commit */
+	int     interp_fd;  /* its ld.so, likewise; < 0: none */
 	int     mfd;
 	size_t  argv_bytes;
 	size_t  envc, envp_bytes;
@@ -193,7 +198,8 @@ static long probe_elf(struct exec_scratch *s, int fd)
 
 /* The file must be an ELF the loader can run, with its PT_INTERP, as
  * binfmt_elf would check them: bad headers are ENOEXEC (a shell then
- * falls back to `sh file`), a missing ld.so is ENOENT. */
+ * falls back to `sh file`), a missing ld.so is ENOENT. The checked ld.so
+ * stays open in s->fds.interp for the loader. */
 static long classify_elf(struct exec_scratch *s, int fd)
 {
 	long r = probe_elf(s, fd);
@@ -207,7 +213,10 @@ static long classify_elf(struct exec_scratch *s, int fd)
 	/* The loader maps ld.so as a plain ET_DYN. */
 	if (r == 0 && (s->img.e_type != TAWC_ET_DYN || s->img.interp_present))
 		r = TAWC_ENOEXEC;
-	tawc_close((int)ld);
+	if (r == 0)
+		s->fds.interp = (int)ld;
+	else
+		tawc_close((int)ld);
 	return r;
 }
 
@@ -508,6 +517,7 @@ static long prepare(struct exec_scratch *s, const char *path,
 	/* (4) Binary format, after the size checks like the kernel's
 	 * search_binary_handler; then the argv the loader installs. */
 	int fd = (int)probe;
+	tawcroot_exec_fds_init(&s->fds);
 	if (r == 0) {
 		r = classify_loadable(s, &fd, left, argv0_bytes, path_bytes);
 		long bd = 0;
@@ -531,6 +541,7 @@ static long prepare(struct exec_scratch *s, const char *path,
 		/* The connection is ours only if we own it (not a vfork
 		 * child of its owner); commit makes it inheritable. */
 		.ipc_fd   = tawcroot_ipc_conn_fd(),
+		.fds      = &s->fds,
 	};
 	tawcroot_ipc_get_key(&extras.ipc_key_dev, &extras.ipc_key_ino);
 
@@ -539,6 +550,8 @@ static long prepare(struct exec_scratch *s, const char *path,
 	tawcroot_view_snapshot(&s->view);
 	if (s->view.host_len > 0) {
 		extras.rootfs_host = s->view.host;
+		s->fds.rootfs = s->view.keep;
+		tawcroot_linkstore_handover(s->fds.store);
 		/* The original store path: after a guest chroot the rootfs
 		 * is no longer the store's sibling. */
 		extras.store_host = tawcroot_store_host_path_len > 0
@@ -550,6 +563,7 @@ static long prepare(struct exec_scratch *s, const char *path,
 			s->bind_dst[i] = s->view.binds[i].dst;
 			s->bind_ro[i]  = (unsigned char)
 				s->view.binds[i].read_only;
+			s->fds.bind[i] = s->view.binds[i].keep;
 		}
 		extras.n_binds  = nb;
 		extras.bind_src = s->bind_src;
@@ -571,10 +585,12 @@ static long prepare(struct exec_scratch *s, const char *path,
 	if (r == 0) r = out_flush(s);
 	if (r < 0) {
 		tawc_close(s->out_fd);
+		if (s->fds.interp >= 0) tawc_close(s->fds.interp);
 		tawc_close(fd);
 		return r;
 	}
 	prep->exec_fd    = fd;
+	prep->interp_fd  = s->fds.interp;
 	prep->mfd        = s->out_fd;
 	prep->argv_bytes = argv_bytes;
 	prep->envc       = envc;
@@ -586,6 +602,7 @@ static long prepare(struct exec_scratch *s, const char *path,
 static void prep_release(struct exec_prep *prep)
 {
 	tawc_close(prep->mfd);
+	if (prep->interp_fd >= 0) tawc_close(prep->interp_fd);
 	tawc_close(prep->exec_fd);
 }
 
@@ -596,21 +613,17 @@ static void prep_release(struct exec_prep *prep)
  * at 6 MiB. */
 #define TITLE_MAX_PIECES 48
 
-/* TITLE_PIECE - 1 spaces and a NUL: every title piece of n bytes is its
- * last n. Static, like the exec slots, so an exec maps nothing; filled
- * once per process with the same bytes by whichever thread gets there,
- * so threads and CLONE_VM children share it. */
+/* Spaces and a final NUL: every title piece of n bytes is the last n of
+ * this. Static, like the exec slots, so an exec maps nothing. Each exec
+ * fills just what it uses (a forked child starts with its parent's empty
+ * copy, and most titles are short); threads and CLONE_VM children share
+ * it, but only ever write the same byte to the same place. */
 static char g_title[TITLE_PIECE];
-static int g_title_ready;
 
 static char *title_buf(size_t n)
 {
-	if (!__atomic_load_n(&g_title_ready, __ATOMIC_ACQUIRE)) {
-		volatile char *v = g_title;
-		for (size_t i = 0; i + 1 < TITLE_PIECE; i++) v[i] = ' ';
-		v[TITLE_PIECE - 1] = 0;
-		__atomic_store_n(&g_title_ready, 1, __ATOMIC_RELEASE);
-	}
+	volatile char *v = g_title;
+	for (size_t i = TITLE_PIECE - n; i + 1 < TITLE_PIECE; i++) v[i] = ' ';
 	return g_title + TITLE_PIECE - n;
 }
 
@@ -623,6 +636,18 @@ static long commit(struct exec_prep *prep, const char *const *envp)
 	 * tawcroot was invoked. */
 	long exe_fd = tawc_openat(AT_FDCWD, "/proc/self/exe",
 	                          O_RDONLY | O_CLOEXEC, 0);
+	if (exe_fd < 0 && prep->interp_fd >= 0) {
+		/* At the fd limit: give up the ld.so fd, the child then
+		 * opens it by path. */
+		const int32_t none = TAWCROOT_FD_OPEN;
+		tawc_close(prep->interp_fd);
+		prep->interp_fd = -1;
+		if (tawc_pwrite64(prep->mfd, &none, sizeof none,
+		                  offsetof(tawcroot_exec_state_header,
+		                           fds.interp)) == (long)sizeof none)
+			exe_fd = tawc_openat(AT_FDCWD, "/proc/self/exe",
+			                     O_RDONLY | O_CLOEXEC, 0);
+	}
 	if (exe_fd < 0) {
 		prep_release(prep);
 		return TAWC_ENOEXEC;
@@ -684,13 +709,15 @@ static long commit(struct exec_prep *prep, const char *const *envp)
 	new_argv[2] = fdstr;
 	new_argv[npieces + 2] = (char *)0;
 
-	/* The child loads from the probed fd: no re-open by path, so no
-	 * window for the file to change. Both fds lose CLOEXEC only here,
-	 * so a sibling's fork can catch them only in this window. The
+	/* The child loads from the probed fds: no re-open by path, so no
+	 * window for the files to change. They lose CLOEXEC only here, so
+	 * a sibling's fork can catch them only in this window. The
 	 * guest's envp makes the kernel's env region (/proc/<pid>/environ,
 	 * ps e) the guest's; the new tawcroot reads the copy in the state. */
 	long er = tawc_fcntl(prep->exec_fd, F_SETFD, 0);
 	if (er == 0) er = tawc_fcntl(prep->mfd, F_SETFD, 0);
+	if (er == 0 && prep->interp_fd >= 0)
+		er = tawc_fcntl(prep->interp_fd, F_SETFD, 0);
 	if (er == 0) tawcroot_ipc_before_exec();
 	if (er == 0)
 		er = tawc_execveat((int)exe_fd, "", new_argv,

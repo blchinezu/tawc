@@ -115,7 +115,7 @@ two transfers; each call prompts the user.
 
 ## Debuggability over size
 
-Release builds run R8 (shrink + optimize, `isMinifyEnabled`/`isShrinkResources` in `app/build.gradle.kts`) because F-Droid review asked for it; the APK drops ~29 → ~15 MB. `proguard-rules.pro` sets `-dontobfuscate` and keeps `LineNumberTable`, so user-reported Java traces stay readable without mapping.txt (inlined frames may need `retrace` with the build's mapping to expand). Native libs still ship unstripped (`packaging.jniLibs.keepDebugSymbols`) so device tombstones come out symbolized. New JNI/reflection entry points need keep rules in `proguard-rules.pro`.
+Release builds run R8 (shrink + optimize, `isMinifyEnabled`/`isShrinkResources` in `app/build.gradle.kts`) because F-Droid review asked for it; the APK drops ~29 → ~15 MB. `proguard-rules.pro` sets `-dontobfuscate` and keeps `LineNumberTable`, so user-reported Java traces stay readable without mapping.txt (inlined frames may need `retrace` with the build's mapping to expand). Native libs still ship unstripped (`packaging.jniLibs.keepDebugSymbols`) so device tombstones come out symbolized. New JNI/reflection entry points need keep rules in `proguard-rules.pro`. R8 also removes fields that are written but never read, so a field cannot keep an object alive by itself: a `LocalSocket` whose descriptor a `LocalServerSocket` uses was collected that way and its finalizer closed the listening socket (hardware video prototype, S23, 2026-12-23; `usage.txt` listed the field). Use such an object after its last need, for example close it when the accept loop ends; `CameraServer.bound` is safe because `stop()` reads it.
 
 ## Keystore
 

@@ -21,6 +21,7 @@ debian | arch) ;;
 esac
 export TAWC_FAMILY
 case ":$PATH:" in *:/usr/sbin:*) ;; *) PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH ;; esac
+tawc_apt_cache
 
 names=()
 for id; do names+=("$(tawc_app_name "$id")"); done

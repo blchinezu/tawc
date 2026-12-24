@@ -10,9 +10,6 @@
 //! refresh, and it stays locked to the tick. A client that was idle is
 //! not either, or its first frame would be answered early and every later
 //! one would sit a refresh longer in the frame queue.
-//!
-//! `touch /usr/share/tawc/late-callback.off` turns it off (polled with
-//! the frame counters' control files), for comparisons.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -20,27 +17,40 @@ use std::time::Duration;
 use smithay::reexports::wayland_server::backend::ObjectId;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::Resource;
-use smithay::wayland::compositor::{with_states, SurfaceAttributes};
+use smithay::wayland::compositor::{get_parent, with_states, SurfaceAttributes};
 
 use crate::compositor::TawcState;
-
-pub const OFF_FILE: &str = "late-callback.off";
 
 /// A client silent for this many refreshes was idle, not behind.
 const IDLE_REFRESHES: i64 = 6;
 /// An entry unused this long is dropped (its surface is likely gone).
 const FORGET_NS: i64 = 10_000_000_000;
 
+#[derive(Default)]
 pub struct LateCallbacks {
-    pub enabled: bool,
     /// When each window's root surface last had a frame callback sent.
     last_sent_ns: HashMap<ObjectId, i64>,
 }
 
-impl Default for LateCallbacks {
-    fn default() -> Self {
-        Self { enabled: true, last_sent_ns: HashMap::new() }
+impl LateCallbacks {
+    /// `window`'s last frame callback went out more than one refresh ago,
+    /// and not so long ago that it was idle.
+    fn behind(&self, window: &WlSurface, now_ns: i64, period_ns: i64) -> bool {
+        self.last_sent_ns
+            .get(&window.id())
+            .is_some_and(|sent| (period_ns + 1..IDLE_REFRESHES * period_ns).contains(&(now_ns - sent)))
     }
+}
+
+/// Whether a commit to `surface` would be answered at once ([`committed`]),
+/// so that it shouldn't wait for the next refresh.
+pub fn is_behind(state: &TawcState, surface: &WlSurface) -> bool {
+    let mut root = surface.clone();
+    while let Some(parent) = get_parent(&root) {
+        root = parent;
+    }
+    let period_ns = state.output_refresh_period().as_nanos() as i64;
+    state.late_callbacks.behind(&root, crate::frame_stats::monotonic_ns(), period_ns)
 }
 
 fn wants_callback(surface: &WlSurface) -> bool {
@@ -50,11 +60,9 @@ fn wants_callback(surface: &WlSurface) -> bool {
 }
 
 /// Before the tick's callbacks go out: note the windows that get one.
-/// `time_ns` is the refresh they are sent for.
+/// `time_ns` is the refresh they are sent for, or now if they had to wait
+/// within it.
 pub fn before_tick(state: &mut TawcState, time_ns: i64) {
-    if !state.late_callbacks.enabled {
-        return;
-    }
     let roots: Vec<ObjectId> = state
         .desktop
         .shown_host_ids(&state.hosts)
@@ -66,23 +74,22 @@ pub fn before_tick(state: &mut TawcState, time_ns: i64) {
         .filter(|root| wants_callback(root))
         .map(|root| root.id())
         .collect();
+    let sent = &mut state.late_callbacks.last_sent_ns;
     for id in roots {
-        state.late_callbacks.last_sent_ns.insert(id, time_ns);
+        if sent.insert(id, time_ns).is_none() {
+            // Not once per tick: only a new window makes the list longer.
+            sent.retain(|_, sent| time_ns - *sent < FORGET_NS);
+        }
     }
 }
 
 /// A commit was applied. If it is a shown window's and the refresh after
 /// its last callback has passed, answer its frame request now.
 pub fn committed(state: &mut TawcState, surface: &WlSurface) {
-    if !state.late_callbacks.enabled {
-        return;
-    }
     let Some(window) = state.desktop.window(surface).cloned() else { return };
-    let Some(&last_ns) = state.late_callbacks.last_sent_ns.get(&surface.id()) else { return };
     let now_ns = crate::frame_stats::monotonic_ns();
-    let period = state.output_refresh_period().as_nanos() as i64;
-    let since = now_ns - last_ns;
-    if since <= period || since >= IDLE_REFRESHES * period || !wants_callback(surface) {
+    let period_ns = state.output_refresh_period().as_nanos() as i64;
+    if !state.late_callbacks.behind(surface, now_ns, period_ns) || !wants_callback(surface) {
         return;
     }
     let shown = state
@@ -98,16 +105,4 @@ pub fn committed(state: &mut TawcState, surface: &WlSurface) {
     window.send_frame(&output, Duration::from_nanos(now_ns.max(0) as u64), None, |_, _| {
         Some(output.clone())
     });
-}
-
-/// Housekeeping: forget surfaces long gone and read the off switch.
-pub fn expire(state: &mut TawcState) {
-    let now_ns = crate::frame_stats::monotonic_ns();
-    let enabled = !std::path::Path::new(&crate::app_paths::get().share_dir).join(OFF_FILE).exists();
-    let late = &mut state.late_callbacks;
-    if enabled != late.enabled {
-        log::info!("late frame callbacks: {}", if enabled { "on" } else { "off" });
-        late.enabled = enabled;
-    }
-    late.last_sent_ns.retain(|_, sent| now_ns - *sent < FORGET_NS);
 }

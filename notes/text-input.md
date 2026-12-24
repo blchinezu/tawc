@@ -10,7 +10,7 @@ Text-input-v3 is a double-buffered, serial-synchronized protocol.
 
 **Client → compositor (requests), applied atomically on `commit`:**
 - `enable` / `disable`: Whether client wants IME input. Enable resets ALL associated state.
-- `set_surrounding_text(text, cursor, anchor)`: UTF-8 text around cursor, byte offsets.
+- `set_surrounding_text(text, cursor, anchor)`: UTF-8 text around cursor, byte offsets. A client may send an offset inside a character or past the end; `text_offset.rs` moves it back to where the text can be cut, and everything that slices a client's text goes through it.
 - `set_text_change_cause(cause)`: Why text changed — `input_method` (IME did it) or `other` (user touch, arrow keys, etc.).
 - `set_content_type(hint, purpose)`: What kind of text field.
 - `set_cursor_rectangle(x, y, w, h)`: Cursor position in surface coords.

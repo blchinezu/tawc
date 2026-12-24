@@ -13,7 +13,10 @@ Touch events flow: Android `onTouchEvent` -> JNI `nativeOnTouchEvent` -> `calloo
   Uses Mutex instead of OnceLock so the channel can be replaced on compositor restart.
 - `event_loop.rs` has a calloop channel source that converts `TouchEvent` into Smithay
   `DownEvent`/`MotionEvent`/`UpEvent` and calls `touch.down()`/`.motion()`/`.up()` +
-  `.frame()`. Events are flushed immediately to minimize latency.
+  `.frame()`. Events are flushed immediately to minimize latency. The moves
+  of all fingers in one Android event share one `.frame()` (`more` in
+  `nativeOnTouchEvent`), and a refresh's frame callbacks wait briefly for
+  its move ([rendering.md](rendering.md) "Frame clock").
 - Coordinates arrive in physical pixels from Android and are divided by the current
   output scale to get logical Wayland coordinates.
 - Touch-down hit-tests the host's windows top-down through each window's

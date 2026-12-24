@@ -684,13 +684,15 @@ fn draw_elements(
 /// its windows at their placements, with a scrim under the topmost dialog.
 /// `size` is the target's, `scale` its pixels per logical point and `at`
 /// where the host's top left corner goes. `shaders` are the plain one and,
-/// to tint buffers by type, the tinting one.
+/// to tint buffers by type, the tinting one. `scrim_id` is the host's own:
+/// with a new one each time the damage trackers see a change every time.
 #[allow(clippy::too_many_arguments)]
 fn host_elements<'a>(
     desktop: &crate::desktop::DesktopRegistry,
     renderer: &mut GlesRenderer,
     shaders: (Option<&'a GlesTexProgram>, Option<&'a GlesTexProgram>),
     host_id: &ActivityId,
+    scrim_id: &RenderElementId,
     logical_size: (i32, i32),
     size: Size<i32, Physical>,
     scale: f64,
@@ -719,7 +721,7 @@ fn host_elements<'a>(
         }));
         if layout.scrim_below == Some(i) {
             elements.push(TawcRenderElement::Solid(SolidColorRenderElement::new(
-                RenderElementId::new(),
+                scrim_id.clone(),
                 Rectangle::from_size(size),
                 CommitCounter::default(),
                 SCRIM_COLOR,
@@ -751,7 +753,8 @@ pub fn draw_shared_host(
     source: ((i32, i32), f64),
     damage: &mut smithay::backend::renderer::damage::OutputDamageTracker,
 ) -> Result<Option<SyncPoint>, Box<dyn std::error::Error>> {
-    let logical_size = state.hosts.get(host_id).ok_or("window gone")?.logical_size;
+    let host = state.hosts.get(host_id).ok_or("window gone")?;
+    let (logical_size, scrim_id) = (host.logical_size, host.scrim_id.clone());
     let (fit, at) = crate::share_frame::fit(source.0, size);
     let scale = source.1 * fit;
     let size = Size::from(size);
@@ -761,6 +764,7 @@ pub fn draw_shared_host(
         &mut render.renderer,
         (render.plain_shader.as_ref(), None),
         host_id,
+        &scrim_id,
         logical_size,
         size,
         scale,
@@ -790,6 +794,7 @@ pub fn render_frame(
 
     let output_size = host.physical_size;
     let scale = host.scale;
+    let refresh = (state.frame_clock.last_vsync_ns, state.output_refresh_period().as_nanos() as i64);
 
     let render = state.render.get().ok_or("renderer unavailable")?;
     let tint = TINT_BUFFERS_BY_TYPE.load(Ordering::Relaxed);
@@ -799,6 +804,7 @@ pub fn render_frame(
         &mut render.renderer,
         shaders,
         &host.activity_id,
+        &host.scrim_id,
         host.logical_size,
         output_size,
         scale.fractional(),
@@ -839,7 +845,20 @@ pub fn render_frame(
         )
     });
     let changed = last_frame.damage_output(1, &elements).map_or(true, |(damage, _)| damage.is_some());
-    if !changed && state.skip_unchanged_frames {
+    // The app frames this shows, for the queue behind them.
+    let now_ns = crate::frame_stats::monotonic_ns();
+    for element in &elements {
+        let TawcRenderElement::Wayland(surface) = element else { continue };
+        let buffer: &WlBuffer = surface.inner.buffer();
+        if wlegl_buffer_data(buffer).is_some() {
+            let (id, commit) = (surface.inner.id(), surface.inner.current_commit());
+            state.frame_queue.drawn(id, commit, buffer, now_ns, refresh);
+            if changed {
+                state.frame_stats.app_surface(id, commit);
+            }
+        }
+    }
+    if !changed {
         state.frame_stats.skipped();
         return Ok(false);
     }
@@ -856,16 +875,6 @@ pub fn render_frame(
     draw_elements(&elements, &mut frame, scale.fractional(), output_size)?;
 
     let sync = frame.finish()?;
-    let drawn_ns = crate::frame_stats::monotonic_ns();
-    for element in &elements {
-        if let TawcRenderElement::Wayland(surface) = element {
-            if wlegl_buffer_data(surface.inner.buffer()).is_some() {
-                let (id, commit) = (surface.inner.id(), surface.inner.current_commit());
-                state.frame_stats.app_surface(id, commit);
-                state.frame_queue.drawn(id, commit, drawn_ns);
-            }
-        }
-    }
     drop(target);
     let display_raw = **render.egl_display.get_display_handle() as *const c_void;
     let surface_raw = egl_surface.get_surface_handle() as *const c_void;

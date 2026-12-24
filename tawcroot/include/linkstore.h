@@ -57,6 +57,19 @@ extern unsigned long tawcroot_store_dev;
  * link. Errors degrade to OFF. */
 void tawcroot_linkstore_configure(const char *store_host_path);
 
+/* The open store's fds an exec hands on (fdtab.h), or TAWCROOT_FD_OPEN
+ * for all of them while it isn't READY. */
+#define TAWCROOT_STORE_FDS 4
+void tawcroot_linkstore_handover(int fd[TAWCROOT_STORE_FDS]);
+
+/* The other side, instead of configure: take over a READY store at the
+ * canonical `store_host_path`. 0, with nothing set and the inherited fds
+ * closed, when one of them isn't what it was: configure it is then. The
+ * version is left to the next mutation, which re-reads it under the lock
+ * for any long-lived process anyway. */
+int tawcroot_linkstore_adopt(const char *store_host_path,
+			     const int fd[TAWCROOT_STORE_FDS]);
+
 int tawcroot_linkstore_state(void);
 
 /* tmp/ dirfd (store created on demand) for O_TMPFILE scratch that

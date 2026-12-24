@@ -2,9 +2,6 @@ package me.phie.tawc.zerotier
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import android.system.Os
@@ -91,6 +88,7 @@ object ZeroTier {
     private lateinit var app: Context
     private lateinit var store: ZtStore
     private lateinit var wifiWatch: ZtWifi
+    private lateinit var uplink: ZtUplink
     lateinit var history: ZtHistory
         private set
     private val main = Handler(Looper.getMainLooper())
@@ -113,6 +111,7 @@ object ZeroTier {
         history = ZtHistory(File(dir, "history.jsonl"))
         _state.value = State(networks = store.load())
         wifiWatch = ZtWifi(app) { now, moved -> onWifi(now, moved) }
+        uplink = ZtUplink(app) { moved -> onUplink(moved) }
         watchWifi()
         // Leftovers from a previous process: no tunnel now.
         writePolicies()
@@ -430,6 +429,7 @@ object ZeroTier {
             return
         }
         nodeRunning = true
+        uplink.watch(true)
         _state.update { it.copy(nodeError = null) }
         for (n in _state.value.networks) NativeBridge.nativeZtJoin(n.id)
         refresh()
@@ -439,6 +439,7 @@ object ZeroTier {
         if (!nodeNeeded() && nodeRunning) {
             NativeBridge.nativeZtStop()
             nodeRunning = false
+            uplink.watch(false)
             _state.update { it.copy(node = ZtNodeStatus()) }
         }
     }
@@ -621,7 +622,7 @@ object ZeroTier {
 
     // --- TAWC's own traffic ------------------------------------------------
 
-    private var bypass: ConnectivityManager.NetworkCallback? = null
+    private var bypass = false
 
     /**
      * While the tunnel carries a default route, TAWC's own process (its
@@ -630,43 +631,20 @@ object ZeroTier {
      * owner may do this; ZeroTier's own sockets are protected anyway.
      */
     private fun setAppBypass(on: Boolean) {
-        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
-        if (on && bypass == null) {
-            val nets = LinkedHashMap<Network, NetworkCapabilities>()
-            fun rebind() {
-                val best = nets.entries.maxByOrNull { (_, caps) ->
-                    when {
-                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 3
-                        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 2
-                        else -> 1
-                    }
-                }?.key
-                runCatching { cm.bindProcessToNetwork(best) }
-            }
-            val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    nets[network] = caps
-                    rebind()
-                }
+        if (on == bypass) return
+        bypass = on
+        bindApp()
+    }
 
-                override fun onLost(network: Network) {
-                    nets.remove(network)
-                    rebind()
-                }
-            }
-            val req = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                .build()
-            runCatching {
-                cm.registerNetworkCallback(req, cb, main)
-                bypass = cb
-            }.onFailure { Log.w(TAG, "zerotier: app bypass unavailable", it) }
-        } else if (!on && bypass != null) {
-            runCatching { cm.unregisterNetworkCallback(bypass!!) }
-            runCatching { cm.bindProcessToNetwork(null) }
-            bypass = null
-        }
+    private fun bindApp() {
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { cm.bindProcessToNetwork(if (bypass) uplink.network else null) }
+    }
+
+    /** From [ZtUplink], while the node runs. */
+    private fun onUplink(moved: Boolean) {
+        if (bypass) bindApp()
+        if (moved && nodeRunning) NativeBridge.nativeZtNetworkChanged()
     }
 
     // --- Exit nodes --------------------------------------------------------
@@ -785,8 +763,7 @@ object ZeroTier {
                 val installs = distros.mapNotNull { installStore.load(it) }
                 // TAWC's helpers (audio, session bus) don't keep a distro busy;
                 // Syncthing does, since it syncs over the network.
-                me.phie.tawc.tasks.GuestServices.withoutServices(ProcessScanner.scan(app, installs).processes)
-                    .mapNotNull { it.ownerInstallId }.toSet() + me.phie.tawc.syncthing.Syncthing.runningIds()
+                ProcessScanner.busyInstalls(app, installs) + me.phie.tawc.syncthing.Syncthing.runningIds()
             } catch (t: Throwable) {
                 Log.w(TAG, "zerotier: process scan failed", t)
                 return@thread

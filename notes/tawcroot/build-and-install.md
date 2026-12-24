@@ -7,7 +7,7 @@ One build description, `tawcroot/Makefile`, parameterised by
 `tawcroot/build.sh` is the driver: arg parsing, NDK discovery,
 `dep_ensure cleat` when tests are built, `make`, and staging the
 production binary into `app/src/main/jniLibs/<abi>/libtawcroot.so`.
-Gradle's `buildTawcroot<Abi>` (a `preBuild` dependency) runs
+Gradle's `buildTawcroot<Abi>` (a `nativeParts` dependency) runs
 `build.sh --abi=<abi>` with `EXTRA_CFLAGS` cleared.
 
 - **Production `tawcroot`**: static, non-PIE, freestanding

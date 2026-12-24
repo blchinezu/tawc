@@ -252,6 +252,29 @@ test(filter_registered_predicates)
 		d.args[4] = M[i].fd;
 		test_int_eq(run(g_prog, (size_t)len, &d, 0, 0), M[i].want);
 	}
+	/* What their handlers only forward stays native. */
+	static const struct { int nr, arg; uint64_t v; uint32_t want; } P[] = {
+		{ TAWC_SYS_dup, 0, 999, SECCOMP_RET_ALLOW },
+		{ TAWC_SYS_dup, 0, 1000, TRAP },
+		{ TAWC_SYS_dup, 0, 0xffffffffffffffffULL, TRAP },
+		{ TAWC_SYS_dup3, 0, 999, SECCOMP_RET_ALLOW },
+		{ TAWC_SYS_dup3, 0, 1000, TRAP },
+		{ TAWC_SYS_dup3, 1, 999, SECCOMP_RET_ALLOW },
+		{ TAWC_SYS_dup3, 1, 1000, TRAP },
+		{ TAWC_SYS_dup3, 2, 02000000, SECCOMP_RET_ALLOW },
+		{ TAWC_SYS_prctl, 0, 15, SECCOMP_RET_ALLOW },  /* SET_NAME */
+		{ TAWC_SYS_prctl, 0, 22, TRAP },  /* SET_SECCOMP */
+		{ TAWC_SYS_prctl, 0, 0x100000000ULL | 22, TRAP },
+		{ TAWC_SYS_socket, 0, 1, SECCOMP_RET_ALLOW },  /* UNIX */
+		{ TAWC_SYS_socket, 0, 2, SECCOMP_RET_ALLOW },  /* INET */
+		{ TAWC_SYS_socket, 0, 16, TRAP },  /* NETLINK */
+	};
+	for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) {
+		memset(d.args, 0, sizeof d.args);
+		d.nr = P[i].nr;
+		d.args[P[i].arg] = P[i].v;
+		test_int_eq(run(g_prog, (size_t)len, &d, 0, 0), P[i].want);
+	}
 	/* ioctl: every V4L2 ('V') cmd. */
 	memset(d.args, 0, sizeof d.args);
 	d.nr = TAWC_SYS_ioctl;

@@ -48,7 +48,9 @@ import me.phie.tawc.ui.verticalLp
  * MVP scope: scan + render + kill. The screen polls every
  * [REFRESH_INTERVAL_MS] while visible — discovery is one `/proc` walk
  * plus (only when chroot installs are present) one `su`-shell pass, so
- * the cost is millisecond-scale even with hundreds of processes.
+ * the cost is millisecond-scale even with hundreds of processes. A
+ * refresh replaces only the rows that look different ([TaskRow]), so a
+ * button under a finger stays there.
  */
 class TaskManagerActivity : AppCompatActivity() {
 
@@ -75,6 +77,8 @@ class TaskManagerActivity : AppCompatActivity() {
     private var onlyDistro: String? = null
     private var showAll = false
     private var lastResult = ProcessScanner.ScanResult(emptyList())
+    /** What [listContainer] shows, in its order; empty: [emptyView]. */
+    private val cards = ArrayList<GroupCard>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -169,74 +173,102 @@ class TaskManagerActivity : AppCompatActivity() {
         lastResult = result
         updateOpenDetailButtons()
         collapsedPids.retainAll(result.processes.mapTo(HashSet()) { it.pid })
-        listContainer.removeAllViews()
+        val groups = taskGroups(
+            installs, result, onlyDistro.takeUnless { showAll }, marks(), ::installLabel,
+        ) { getString(R.string.task_manager_uninstalled_group, it) }
 
-        val only = onlyDistro.takeUnless { showAll }
-        val byInstall = result.groupedByInstall().let { all -> if (only == null) all else all.filterKeys { it == only } }
-        val orphans = if (only == null) result.orphans() else emptyList()
-
-        if (byInstall.isEmpty() && orphans.isEmpty()) {
-            listContainer.addView(emptyView, verticalLp(MATCH_PARENT, WRAP_CONTENT))
-            return
+        if (groups.isEmpty() != cards.isEmpty()) {
+            if (groups.isEmpty()) {
+                listContainer.removeAllViews()
+                cards.clear()
+                listContainer.addView(emptyView, verticalLp(MATCH_PARENT, WRAP_CONTENT))
+            } else {
+                listContainer.removeView(emptyView)
+            }
         }
-
-        for (inst in installs) {
-            val procs = byInstall[inst.id] ?: continue
-            listContainer.addView(
-                buildGroupCard(installLabel(inst), procs, inst),
-                verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = cardMargin),
-            )
+        val old = cards.associateBy { it.group.key }
+        for (edit in listEdits(cards.map { it.group.key }, groups.map { it.key })) {
+            when (edit) {
+                is ListEdit.Remove -> {
+                    listContainer.removeViewAt(edit.at)
+                    cards.removeAt(edit.at)
+                }
+                is ListEdit.Insert -> {
+                    val group = groups[edit.item]
+                    val card = old[group.key] ?: GroupCard(group)
+                    listContainer.addView(
+                        card.view, edit.at, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = cardMargin),
+                    )
+                    cards.add(edit.at, card)
+                }
+            }
         }
-        // Stable order across ticks — groupBy preserves insertion order
-        // but the underlying scanner doesn't guarantee orphan ordering.
-        val byOrphanId = orphans.groupBy { it.orphanRootfsId ?: "?" }.toSortedMap()
-        for ((id, procs) in byOrphanId) {
-            listContainer.addView(
-                buildGroupCard(getString(R.string.task_manager_uninstalled_group, id), procs),
-                verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = cardMargin),
-            )
-        }
+        for ((card, group) in cards.zip(groups)) card.show(group)
     }
+
+    private fun marks() = TaskMarks(collapsedPids, stoppingPids, stoppingInstallIds)
+
+    /** The process as last seen: a row outlives the scan it was built from. */
+    private fun process(pid: Int): ProcessInfo? = lastResult.processes.firstOrNull { it.pid == pid }
 
     private fun installLabel(inst: Installation): String =
         DistroRegistry.displayLabel(inst)
 
-    private fun buildGroupCard(
-        title: String,
-        procs: List<ProcessInfo>,
-        install: Installation? = null,
-    ): View {
-        val card = tawcCard()
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(cardPad, cardPad, cardPad, cardPad)
-        }
-        column.addView(TextView(this).apply {
-            text = title
+    /** One [TaskGroup]'s card: title, a view per row, "Stop all". */
+    private inner class GroupCard(var group: TaskGroup) {
+        val view: View
+        private val title = TextView(this@TaskManagerActivity).apply {
+            text = group.title
             textSize = 16f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-        })
-        for (row in processTreeRows(procs)) {
-            column.addView(
-                buildProcessRow(row),
-                verticalLp(MATCH_PARENT, WRAP_CONTENT),
-            )
         }
-        if (install != null) {
-            column.addView(
-                buildStopAllControl(install),
-                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                    gravity = Gravity.END
-                    topMargin = cardPad
-                },
-            )
+        private val rows = LinearLayout(this@TaskManagerActivity).apply { orientation = LinearLayout.VERTICAL }
+        private val stopAll = FrameLayout(this@TaskManagerActivity)
+
+        init {
+            val column = LinearLayout(this@TaskManagerActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(cardPad, cardPad, cardPad, cardPad)
+            }
+            column.addView(title)
+            column.addView(rows, verticalLp(MATCH_PARENT, WRAP_CONTENT))
+            for (row in group.rows) rows.addView(buildProcessRow(row), verticalLp(MATCH_PARENT, WRAP_CONTENT))
+            if (group.installId != null) {
+                column.addView(
+                    stopAll,
+                    LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                        gravity = Gravity.END
+                        topMargin = cardPad
+                    },
+                )
+                showStopAll()
+            }
+            view = tawcCard().apply { addView(column) }
         }
-        card.addView(column)
-        return card
+
+        /** Replace what differs from what is shown. */
+        fun show(new: TaskGroup) {
+            if (new == group) return
+            val old = group
+            group = new
+            if (new.title != old.title) title.text = new.title
+            // A row that changed is a new one with the same place.
+            for (edit in listEdits(old.rows, new.rows)) when (edit) {
+                is ListEdit.Remove -> rows.removeViewAt(edit.at)
+                is ListEdit.Insert -> rows.addView(
+                    buildProcessRow(new.rows[edit.item]), edit.at, verticalLp(MATCH_PARENT, WRAP_CONTENT),
+                )
+            }
+            if (new.stopping != old.stopping) showStopAll()
+        }
+
+        private fun showStopAll() {
+            stopAll.removeAllViews()
+            group.installId?.let { stopAll.addView(buildStopAllControl(it)) }
+        }
     }
 
-    private fun buildProcessRow(treeRow: ProcessTreeRow): View {
-        val p = treeRow.process
+    private fun buildProcessRow(treeRow: TaskRow): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -250,17 +282,17 @@ class TaskManagerActivity : AppCompatActivity() {
             } finally {
                 ta.recycle()
             }
-            setOnClickListener { showProcessDetails(p) }
+            setOnClickListener { process(treeRow.pid)?.let(::showProcessDetails) }
         }
 
         val toggle = ImageButton(this).apply {
             if (treeRow.hasChildren) {
                 setImageResource(
-                    if (treeRow.isCollapsed) me.phie.tawc.R.drawable.ic_tree_collapsed
+                    if (treeRow.collapsed) me.phie.tawc.R.drawable.ic_tree_collapsed
                     else me.phie.tawc.R.drawable.ic_tree_expanded,
                 )
                 imageTintList = ColorStateList.valueOf(defaultTextColor())
-                contentDescription = if (treeRow.isCollapsed) {
+                contentDescription = if (treeRow.collapsed) {
                     getString(R.string.action_expand)
                 } else {
                     getString(R.string.action_collapse)
@@ -279,7 +311,7 @@ class TaskManagerActivity : AppCompatActivity() {
             isFocusable = treeRow.hasChildren
             if (treeRow.hasChildren) {
                 setOnClickListener {
-                    if (!collapsedPids.add(p.pid)) collapsedPids.remove(p.pid)
+                    if (!collapsedPids.add(treeRow.pid)) collapsedPids.remove(treeRow.pid)
                     render(lastInstalls, lastResult)
                 }
             }
@@ -297,7 +329,7 @@ class TaskManagerActivity : AppCompatActivity() {
         }
         labelColumn.addView(
             TextView(this@TaskManagerActivity).apply {
-                text = p.displayCommand.ifBlank { getString(R.string.task_manager_unknown_command) }
+                text = treeRow.label.ifBlank { getString(R.string.task_manager_unknown_command) }
                 textSize = 16.5f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -306,7 +338,7 @@ class TaskManagerActivity : AppCompatActivity() {
         )
         row.addView(labelColumn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
 
-        val stop = buildStopControl(p)
+        val stop = buildStopControl(treeRow)
         row.addView(
             stop,
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
@@ -380,13 +412,11 @@ class TaskManagerActivity : AppCompatActivity() {
     }
 
     private fun canStop(pid: Int): Boolean {
-        val proc = lastResult.processes.firstOrNull { it.pid == pid } ?: return false
+        val proc = process(pid) ?: return false
         return !isProcessStopping(proc)
     }
 
-    private fun isProcessStopping(p: ProcessInfo): Boolean =
-        p.pid in stoppingPids ||
-            (p.ownerInstallId != null && p.ownerInstallId in stoppingInstallIds)
+    private fun isProcessStopping(p: ProcessInfo): Boolean = marks().isStopping(p)
 
     private fun updateOpenDetailButtons() {
         for ((pid, button) in openDetailButtons) {
@@ -453,9 +483,9 @@ class TaskManagerActivity : AppCompatActivity() {
         return "${installLabel(inst)} ($id)"
     }
 
-    private fun buildStopControl(p: ProcessInfo): View {
-        if (!isProcessStopping(p)) {
-            return destructiveButton(getString(R.string.action_stop)) { stopProcess(p) }.apply {
+    private fun buildStopControl(row: TaskRow): View {
+        if (!row.stopping) {
+            return destructiveButton(getString(R.string.action_stop)) { process(row.pid)?.let(::stopProcess) }.apply {
                 minWidth = stopSlotWidth
                 minimumWidth = stopSlotWidth
                 minHeight = 0
@@ -480,10 +510,10 @@ class TaskManagerActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildStopAllControl(inst: Installation): View {
-        val active = inst.id in stoppingInstallIds
+    private fun buildStopAllControl(installId: String): View {
+        val active = installId in stoppingInstallIds
         return destructiveButton(if (active) getString(R.string.action_stopping) else getString(R.string.action_stop_all)) {
-            stopAllInInstall(inst)
+            lastInstalls.firstOrNull { it.id == installId }?.let(::stopAllInInstall)
         }.apply {
             isEnabled = !active
             minHeight = 0
@@ -496,48 +526,6 @@ class TaskManagerActivity : AppCompatActivity() {
                 setTextColor(getColor(me.phie.tawc.R.color.tawc_on_tonal))
             }
         }
-    }
-
-    private fun processTreeRows(procs: List<ProcessInfo>): List<ProcessTreeRow> {
-        if (procs.isEmpty()) return emptyList()
-        val byPid = procs.associateBy { it.pid }
-        val childrenByParent = procs
-            .filter { it.parentPid in byPid && it.parentPid != it.pid }
-            .groupBy { it.parentPid }
-            .mapValues { (_, children) -> children.sortedBy { it.pid } }
-        val roots = procs
-            .filter { it.parentPid !in byPid || it.parentPid == it.pid }
-            .sortedBy { it.pid }
-        val rows = ArrayList<ProcessTreeRow>(procs.size)
-        val visited = HashSet<Int>(procs.size)
-
-        fun append(process: ProcessInfo, depth: Int) {
-            if (!visited.add(process.pid)) return
-            val children = childrenByParent[process.pid].orEmpty()
-            val isCollapsed = process.pid in collapsedPids
-            rows += ProcessTreeRow(process, depth, children.isNotEmpty(), isCollapsed)
-            if (!isCollapsed) {
-                for (child in children) append(child, depth + 1)
-            }
-        }
-
-        fun hiddenByCollapsedAncestor(process: ProcessInfo): Boolean {
-            val seen = HashSet<Int>()
-            var parentPid = process.parentPid
-            while (seen.add(parentPid)) {
-                if (parentPid in collapsedPids) return true
-                val parent = byPid[parentPid] ?: return false
-                if (parent.parentPid == parent.pid) return false
-                parentPid = parent.parentPid
-            }
-            return false
-        }
-
-        for (root in roots) append(root, 0)
-        for (p in procs.sortedBy { it.pid }) {
-            if (!hiddenByCollapsedAncestor(p)) append(p, 0)
-        }
-        return rows
     }
 
     /**
@@ -603,11 +591,4 @@ class TaskManagerActivity : AppCompatActivity() {
         fun intent(context: android.content.Context, distroId: String): android.content.Intent =
             android.content.Intent(context, TaskManagerActivity::class.java).putExtra(EXTRA_DISTRO, distroId)
     }
-
-    private data class ProcessTreeRow(
-        val process: ProcessInfo,
-        val depth: Int,
-        val hasChildren: Boolean,
-        val isCollapsed: Boolean,
-    )
 }

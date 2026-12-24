@@ -4,6 +4,9 @@
 // Rust side never depends on their layout. Every call happens on the
 // driver's single thread; callbacks run synchronously inside those calls.
 
+#include <AES.hpp>
+#include <Network.hpp>
+#include <Node.hpp>
 #include <ZeroTierOne.h>
 
 #include <arpa/inet.h>
@@ -247,6 +250,17 @@ int tzt_join(void* node, uint64_t nwid)
 	return static_cast<int>(ZT_Node_join(static_cast<ZT_Node*>(node), nwid, nullptr, nullptr));
 }
 
+void tzt_request_config(void* node, uint64_t nwid)
+{
+	try {
+		ZeroTier::SharedPtr<ZeroTier::Network> n(static_cast<ZeroTier::Node*>(node)->network(nwid));
+		if (n)
+			n->requestConfiguration(nullptr);
+	}
+	catch (...) {
+	} // asked again within 5 s
+}
+
 int tzt_leave(void* node, uint64_t nwid)
 {
 	return static_cast<int>(ZT_Node_leave(static_cast<ZT_Node*>(node), nwid, nullptr, nullptr));
@@ -302,6 +316,11 @@ int tzt_peer_latency(void* node, uint64_t address)
 	}
 	ZT_Node_freeQueryResult(static_cast<ZT_Node*>(node), pl);
 	return result;
+}
+
+int tzt_hardware_aes(void)
+{
+	return ZeroTier::AES::accelerated();
 }
 
 unsigned int tzt_netinfo_size(void)

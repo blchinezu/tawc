@@ -1,16 +1,15 @@
 package me.phie.tawc.tasks
 
-import android.system.Os
-import java.io.File
-
 /**
  * Walks `/proc` from the app uid (no `su`) and reports every process
  * whose kernel-side `/proc` paths point into a rootfs. The normal
  * task-manager scan classifies paths under `<distros>/<id>/rootfs`
  * first, then maps `<id>` to either a known install or an orphan slot.
- * Tawcroot guests can hide the real guest binary from `/proc/<pid>/exe`,
- * so executable file mappings from `/proc/<pid>/maps` are used as a
- * fallback after the cheap `cwd` / `exe` / `root` links.
+ * The cheap `cwd` / `exe` / `root` links nearly always name the rootfs.
+ * A tawcroot guest whose `cwd` is outside it (an Android bind such as
+ * `/sdcard`) has only its mapped files to tell, since `exe` is tawcroot:
+ * those are read from `/proc/<pid>/maps`, which is long for a browser, so
+ * only when the links don't answer.
  *
  * Does not see real-`chroot(2)` guests on stock Android — those live
  * under uid 0 and the proc files are masked by hidepid. [SuProcfsScanner]
@@ -53,9 +52,52 @@ internal object AppUidProcfsScanner {
         ownPid: Int,
         extraCmdlinePath: String? = null,
         extraCmdlineId: String? = null,
-    ): List<ProcessInfo> {
+        proc: ProcFs = RealProcFs,
+    ): List<ProcessInfo> =
+        walk(installs, orphanPattern, ownPid, extraCmdlinePath, extraCmdlineId, proc).toList()
+
+    /**
+     * Which of [installs] run a program, TAWC's services and helpers not
+     * counted ([GuestServices.isProgram]): never one that [scan] and
+     * [GuestServices.withoutServices] would not name. Stops at the first
+     * one of each, so it costs next to nothing while programs run.
+     */
+    fun busy(
+        installs: List<Pair<String, String>>,
+        orphanPattern: OrphanPattern,
+        ownPid: Int,
+        proc: ProcFs = RealProcFs,
+    ): Set<String> {
+        val busy = HashSet<String>()
+        if (installs.isEmpty()) return busy
+        for (p in walk(installs, orphanPattern, ownPid, null, null, proc)) {
+            val id = p.ownerInstallId ?: continue
+            if (id in busy || !GuestServices.isProgram(p) { readParentPid(proc, it) }) continue
+            busy += id
+            if (busy.size == installs.size) break
+        }
+        return busy
+    }
+
+    /**
+     * tawcroot's helpers that hold shared memory and the like
+     * (notes/tawcroot/ipc-broker.md). Nothing in `/proc` says whose rootfs
+     * they serve, so [scan] doesn't report them.
+     */
+    fun ipcHelpers(proc: ProcFs = RealProcFs): List<Int> =
+        proc.pids().filter { readCmdline(proc, it).startsWith("tawcroot-ipc --ipc-broker") }
+
+    /** [scan], reading each process only when it is asked for. */
+    private fun walk(
+        installs: List<Pair<String, String>>,
+        orphanPattern: OrphanPattern?,
+        ownPid: Int,
+        extraCmdlinePath: String?,
+        extraCmdlineId: String?,
+        proc: ProcFs,
+    ): Sequence<ProcessInfo> = sequence {
         if (installs.isEmpty() && orphanPattern == null && extraCmdlinePath == null) {
-            return emptyList()
+            return@sequence
         }
 
         // Sort longest-first so the scoped fallback remains robust for
@@ -72,18 +114,12 @@ internal object AppUidProcfsScanner {
             scopedInstalls = sortedInstalls,
         )
 
-        val out = mutableListOf<ProcessInfo>()
-        val procDir = File("/proc")
-        val entries = procDir.list() ?: return emptyList()
-
-        for (name in entries) {
-            val pid = name.toIntOrNull() ?: continue
+        for (pid in proc.pids()) {
             if (pid == ownPid) continue
-            val procEntry = "/proc/$pid"
 
             var matchedInstall: String? = null
             var matchedOrphan: String? = null
-            val match = classify(procEntry, classifier)
+            val match = classify(proc, pid, classifier)
             if (match != null) {
                 matchedInstall = match.ownerInstallId
                 matchedOrphan = match.orphanRootfsId
@@ -92,7 +128,7 @@ internal object AppUidProcfsScanner {
             // (a path match hit) or for the cmdline substring filter.
             val needCmdline = matchedInstall != null || matchedOrphan != null ||
                 extraCmdlinePath != null
-            val cmdline = if (needCmdline) readCmdline("$procEntry/cmdline") else ""
+            val cmdline = if (needCmdline) readCmdline(proc, pid) else ""
             if (matchedInstall == null && matchedOrphan == null && extraCmdlinePath != null) {
                 if (cmdline.contains(extraCmdlinePath)) {
                     matchedInstall = extraCmdlineId
@@ -100,13 +136,19 @@ internal object AppUidProcfsScanner {
             }
             if (matchedInstall == null && matchedOrphan == null) continue
 
-            val comm = readSmall("$procEntry/comm")?.trim().orEmpty()
-            val parentPid = readParentPid("$procEntry/stat")
-            val guestCommand = guestCommand(cmdline, comm, match?.commandPath)
-            val cwd = guestCwd(procEntry, classifier)
-            out += ProcessInfo(
+            val comm = proc.small(pid, "comm")?.trim().orEmpty()
+            // tawcroot puts the guest's own command line there before the
+            // program runs; until then only its files name it.
+            val mapped = if (match != null && (cmdline.isBlank() || isTawcrootExecChild(cmdline))) {
+                firstMapsMatch(proc, pid, classifier)?.takeIf { it.sameOwner(match) }?.commandPath ?: match.commandPath
+            } else {
+                null
+            }
+            val guestCommand = guestCommand(cmdline, comm, mapped)
+            val cwd = guestCwd(proc, pid, classifier)
+            yield(ProcessInfo(
                 pid = pid,
-                parentPid = parentPid,
+                parentPid = readParentPid(proc, pid) ?: 0,
                 ownerInstallId = matchedInstall,
                 orphanRootfsId = matchedOrphan,
                 comm = comm,
@@ -115,77 +157,42 @@ internal object AppUidProcfsScanner {
                 guestCommand = guestCommand,
                 displayCommand = binaryName(guestCommand),
                 requiresSu = false,
-            )
+            ))
         }
-        return out
     }
 
-    private fun readParentPid(path: String): Int {
-        val stat = readSmall(path) ?: return 0
+    private fun readParentPid(proc: ProcFs, pid: Int): Int? {
+        val stat = proc.small(pid, "stat") ?: return null
         val afterComm = stat.substringAfterLast(") ", missingDelimiterValue = "")
-        if (afterComm.isBlank()) return 0
-        val parts = afterComm.trim().split(WHITESPACE, limit = 3)
-        return parts.getOrNull(1)?.toIntOrNull() ?: 0
+        return afterComm.trim().split(' ', limit = 3).getOrNull(1)?.toIntOrNull()
     }
 
-    private fun guestCwd(procEntry: String, classifier: RootfsClassifier): String {
-        val cwd = readlinkOrNull("$procEntry/cwd") ?: return ""
+    private fun guestCwd(proc: ProcFs, pid: Int, classifier: RootfsClassifier): String {
+        val cwd = readlink(proc, pid, "cwd") ?: return ""
         return classifier.match(cwd)?.commandPath ?: cwd
     }
 
-    /**
-     * Installed slots beat orphan slots across all signals. Link checks
-     * are the cheap ownership path; maps gives tawcroot rows the guest
-     * executable because kernel cmdline still names the wrapper.
-     */
-    private fun classify(
-        procEntry: String,
-        classifier: RootfsClassifier,
-    ): RootfsMatch? {
-        val paths = arrayOf(
-            readlinkOrNull("$procEntry/cwd"),
-            readlinkOrNull("$procEntry/exe"),
-            readlinkOrNull("$procEntry/root"),
-        )
-        val linkMatch = firstRootfsMatch(paths.asSequence(), classifier)
-        val mapsMatch = firstMapsMatch("$procEntry/maps", classifier)
-
-        if (linkMatch != null) {
-            if (mapsMatch != null &&
-                mapsMatch.ownerInstallId == linkMatch.ownerInstallId &&
-                mapsMatch.orphanRootfsId == linkMatch.orphanRootfsId
-            ) {
-                return linkMatch.copy(commandPath = mapsMatch.commandPath)
-            }
-            return linkMatch
+    /** Installed slots beat orphan slots among the links; maps only when
+     *  no link is in a rootfs. */
+    private fun classify(proc: ProcFs, pid: Int, classifier: RootfsClassifier): RootfsMatch? {
+        var orphan: RootfsMatch? = null
+        for (name in LINKS) {
+            val match = classifier.match(readlink(proc, pid, name) ?: continue) ?: continue
+            if (match.ownerInstallId != null) return match
+            if (orphan == null) orphan = match
         }
-        return mapsMatch
+        return orphan ?: firstMapsMatch(proc, pid, classifier)
     }
 
-    private fun readlinkOrNull(path: String): String? = try {
-        val raw = Os.readlink(path) ?: return null
-        // The kernel appends " (deleted)" to readlink output for
-        // unlinked-but-still-open files. Strip it so prefix matching
-        // still works for orphans whose rootfs has been wiped.
-        if (raw.endsWith(" (deleted)")) raw.removeSuffix(" (deleted)") else raw
-    } catch (_: Throwable) {
-        null
-    }
-
-    /** Up to 4 KiB; comm is short, cmdline is bounded by ARG_MAX. */
-    private fun readSmall(path: String): String? = try {
-        File(path).inputStream().use { s ->
-            val buf = ByteArray(4096)
-            val n = s.read(buf)
-            if (n <= 0) "" else String(buf, 0, n, Charsets.UTF_8)
-        }
-    } catch (_: Throwable) {
-        null
-    }
+    // The kernel appends " (deleted)" to the target of an unlinked file
+    // that is still open. Strip it so prefix matching still works for
+    // orphans whose rootfs has been wiped.
+    private fun readlink(proc: ProcFs, pid: Int, name: String): String? =
+        proc.link(pid, name)?.removeSuffix(" (deleted)")
 
     /** `/proc/<pid>/cmdline` is NUL-separated; render as space-separated. */
-    private fun readCmdline(path: String): String {
-        val raw = readSmall(path) ?: return ""
+    private fun readCmdline(proc: ProcFs, pid: Int): String {
+        val raw = proc.small(pid, "cmdline") ?: return ""
         return raw.trimEnd('\u0000').replace('\u0000', ' ')
     }
 
@@ -230,24 +237,25 @@ internal object AppUidProcfsScanner {
     private fun isTawcrootArg(arg: String): Boolean =
         arg == "tawcroot" || arg.endsWith("/libtawcroot.so")
 
-    private fun firstMapsMatch(path: String, classifier: RootfsClassifier): RootfsMatch? = try {
-        var firstOrphan: RootfsMatch? = null
-        var firstInstalled: RootfsMatch? = null
-        File(path).bufferedReader().use { reader ->
-            while (true) {
-                val line = reader.readLine() ?: break
-                val candidate = executableMapsPath(line) ?: continue
-                val match = classifier.match(candidate) ?: continue
-                if (match.ownerInstallId != null) {
-                    if (isPrimaryExecutablePath(match.commandPath)) return match
-                    if (firstInstalled == null) firstInstalled = match
-                    continue
+    /**
+     * The first program (not a library) mapped from a rootfs, else the
+     * first library, an installed slot's first.
+     */
+    private fun firstMapsMatch(proc: ProcFs, pid: Int, classifier: RootfsClassifier): RootfsMatch? = try {
+        var installed: RootfsMatch? = null
+        var orphan: RootfsMatch? = null
+        var program: RootfsMatch? = null
+        proc.maps(pid)?.use { maps ->
+            executableMappings(maps) { path ->
+                val match = classifier.match(path)
+                if (match != null) {
+                    if (match.ownerInstallId == null) orphan = orphan ?: match else installed = installed ?: match
+                    if (isPrimaryExecutablePath(match.commandPath)) program = match
                 }
-                if (isPrimaryExecutablePath(match.commandPath)) return match
-                if (firstOrphan == null) firstOrphan = match
+                program != null
             }
         }
-        firstInstalled ?: firstOrphan
+        program ?: installed ?: orphan
     } catch (_: Throwable) {
         null
     }
@@ -266,28 +274,6 @@ internal object AppUidProcfsScanner {
         return first.substringAfterLast('/').ifBlank { UNKNOWN_COMMAND }
     }
 
-    private fun executableMapsPath(line: String): String? {
-        val parts = line.trimStart().split(MAPS_FIELD_SPLIT, limit = 6)
-        if (parts.size < 6) return null
-        val perms = parts[1]
-        if (perms.length < 3 || perms[2] != 'x') return null
-        val path = stripDeletedSuffix(parts[5])
-        return if (path.startsWith("/") && !path.startsWith("[")) path else null
-    }
-
-    private fun firstRootfsMatch(
-        paths: Sequence<String?>,
-        classifier: RootfsClassifier,
-    ): RootfsMatch? {
-        var firstOrphan: RootfsMatch? = null
-        for (path in paths) {
-            val match = classifier.match(path ?: continue) ?: continue
-            if (match.ownerInstallId != null) return match
-            if (firstOrphan == null) firstOrphan = match
-        }
-        return firstOrphan
-    }
-
     private fun stripDeletedSuffix(path: String): String =
         if (path.endsWith(" (deleted)")) path.removeSuffix(" (deleted)") else path
 
@@ -300,7 +286,10 @@ internal object AppUidProcfsScanner {
         val ownerInstallId: String?,
         val orphanRootfsId: String?,
         val commandPath: String?,
-    )
+    ) {
+        fun sameOwner(other: RootfsMatch) =
+            ownerInstallId == other.ownerInstallId && orphanRootfsId == other.orphanRootfsId
+    }
 
     private class RootfsClassifier(
         private val distrosParent: String?,
@@ -361,7 +350,7 @@ internal object AppUidProcfsScanner {
     /** See [scan]. */
     data class OrphanPattern(val parentPath: String, val knownIds: Set<String>)
 
-    private val MAPS_FIELD_SPLIT = Regex("\\s+")
+    private val LINKS = arrayOf("cwd", "exe", "root")
     private val WHITESPACE = Regex("\\s+")
     private val ROOTFS_ENV_ASSIGNMENT = Regex("[A-Za-z_][A-Za-z0-9_]*=.*")
     private const val UNKNOWN_COMMAND = "unknown command"

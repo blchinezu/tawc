@@ -25,6 +25,7 @@
 #include "tawc_uapi.h"
 
 int    tawcroot_rootfs_fd               = -1;
+int    tawcroot_rootfs_keep             = TAWCROOT_FD_OPEN;
 int    tawcroot_root_ro                 = 0;
 char   tawcroot_rootfs_host_path[4096]  = {0};
 size_t tawcroot_rootfs_host_path_len    = 0;
@@ -157,11 +158,10 @@ static size_t view_match(const char *host, size_t n,
 static uint32_t g_view_seq;
 static uint32_t g_view_backed;  /* odd seq whose old view g_view_bak holds */
 static struct {
-	int         rootfs_fd, root_ro;
+	int         rootfs_fd, rootfs_keep, root_ro, memo;
 	size_t      host_len, n_binds;
 	char        host[sizeof tawcroot_rootfs_host_path];
 	struct tawcroot_bind binds[TAWCROOT_MAX_BINDS];
-	const void *memo;
 	size_t      exe_len;
 	char        exe[sizeof tawcroot_guest_exe_path];
 } g_view_bak;
@@ -176,15 +176,16 @@ static void view_repair(void)
 	if (__atomic_compare_exchange_n(&g_view_seq, &s, s + 2, 0,
 					__ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
 		if (__atomic_load_n(&g_view_backed, __ATOMIC_ACQUIRE) == s) {
-			tawcroot_rootfs_fd = g_view_bak.rootfs_fd;
-			tawcroot_root_ro   = g_view_bak.root_ro;
+			tawcroot_rootfs_fd   = g_view_bak.rootfs_fd;
+			tawcroot_rootfs_keep = g_view_bak.rootfs_keep;
+			tawcroot_root_ro     = g_view_bak.root_ro;
 			tawcroot_rootfs_host_path_len = g_view_bak.host_len;
 			memcpy(tawcroot_rootfs_host_path, g_view_bak.host,
 			       sizeof g_view_bak.host);
 			tawcroot_n_binds = g_view_bak.n_binds;
 			memcpy(tawcroot_binds, g_view_bak.binds,
 			       sizeof g_view_bak.binds);
-			tawcroot_path_memo_restore(g_view_bak.memo);
+			tawcroot_path_memo_set(g_view_bak.memo);
 			tawcroot_guest_exe_path_len = g_view_bak.exe_len;
 			memcpy(tawcroot_guest_exe_path, g_view_bak.exe,
 			       sizeof g_view_bak.exe);
@@ -229,14 +230,15 @@ void tawcroot_view_write_begin(void)
 		}
 		__atomic_fetch_sub(tawc_seq_writers, 1, __ATOMIC_SEQ_CST);
 	}
-	g_view_bak.rootfs_fd = tawcroot_rootfs_fd;
-	g_view_bak.root_ro   = tawcroot_root_ro;
-	g_view_bak.host_len  = tawcroot_rootfs_host_path_len;
+	g_view_bak.rootfs_fd   = tawcroot_rootfs_fd;
+	g_view_bak.rootfs_keep = tawcroot_rootfs_keep;
+	g_view_bak.root_ro     = tawcroot_root_ro;
+	g_view_bak.host_len    = tawcroot_rootfs_host_path_len;
 	memcpy(g_view_bak.host, tawcroot_rootfs_host_path,
 	       sizeof g_view_bak.host);
 	g_view_bak.n_binds = tawcroot_n_binds;
 	memcpy(g_view_bak.binds, tawcroot_binds, sizeof g_view_bak.binds);
-	g_view_bak.memo = tawcroot_path_memo_current();
+	g_view_bak.memo = tawcroot_path_memo_get();
 	g_view_bak.exe_len = tawcroot_guest_exe_path_len;
 	memcpy(g_view_bak.exe, tawcroot_guest_exe_path, sizeof g_view_bak.exe);
 	__atomic_store_n(&g_view_backed, g_view_write_s + 1, __ATOMIC_RELEASE);
@@ -461,6 +463,7 @@ static void view_snapshot_once(struct tawcroot_view_snap *out)
 		? tawcroot_rootfs_host_path_len : 0;
 	memcpy(out->host, tawcroot_rootfs_host_path, sizeof out->host);
 	out->root_ro = tawcroot_root_ro;
+	out->keep = tawcroot_rootfs_keep;
 	size_t nb = 0;
 	for (size_t i = 0; i < tawcroot_n_binds; i++) {
 		const struct tawcroot_bind *b = &tawcroot_binds[i];
@@ -468,6 +471,7 @@ static void view_snapshot_once(struct tawcroot_view_snap *out)
 		memcpy(out->binds[nb].src, b->src, sizeof b->src);
 		memcpy(out->binds[nb].dst, b->dst, sizeof b->dst);
 		out->binds[nb].read_only = b->read_only;
+		out->binds[nb].keep = b->keep;
 		nb++;
 	}
 	out->n_binds = nb;
@@ -575,8 +579,41 @@ long tawcroot_fd_deep_owner(int fd, int *ro)
 	return TAWC_ENAMETOOLONG;
 }
 
+/* Open `src_host` as `b`'s source, and learn its canonical name (what
+ * /proc/self/fd will report for fds opened through the bind): that is
+ * what reverse translation matches. */
+static long bind_open_src(struct tawcroot_bind *b, const char *src_host,
+			  int keep)
+{
+	long fd = tawc_openat(AT_FDCWD, src_host,
+			      O_PATH | O_DIRECTORY | O_CLOEXEC, 0);
+	if (fd < 0) return fd;
+
+	long resv = tawcroot_fd_reserve((int)fd);
+	if (resv < 0) {
+		tawc_close((int)fd);
+		return resv;
+	}
+	b->src_fd = (int)resv;
+	b->keep   = keep ? tawcroot_fd_keep_on_exec(b->src_fd)
+			 : TAWCROOT_FD_NOSTAT;
+
+	long pn = tawcroot_proc_fd_to_host_path(b->src_fd, b->src,
+						sizeof b->src);
+	if (pn <= 0) pn = tawc_str_copy(b->src, sizeof b->src, src_host);
+	b->src_len = pn > 0 ? (size_t)pn : 0;
+	return 0;
+}
+
 long tawcroot_path_add_bind(const char *src_host, const char *dst_guest,
                             int read_only)
+{
+	return tawcroot_path_add_bind_from(src_host, dst_guest, read_only,
+					   TAWCROOT_FD_OPEN);
+}
+
+long tawcroot_path_add_bind_from(const char *src_host, const char *dst_guest,
+				 int read_only, int inherited)
 {
 	if (tawcroot_n_binds >= TAWCROOT_MAX_BINDS) return TAWC_ENOSPC;
 	struct tawcroot_bind *b = &tawcroot_binds[tawcroot_n_binds];
@@ -598,31 +635,19 @@ long tawcroot_path_add_bind(const char *src_host, const char *dst_guest,
 	size_t n = tawc_strlen(b->dst);
 	if (n == 0) return TAWC_EINVAL;
 
-	long fd = tawc_openat(AT_FDCWD, src_host,
-			      O_PATH | O_DIRECTORY | O_CLOEXEC, 0);
-	if (fd < 0) return fd;
-
-	long resv = tawcroot_fd_reserve((int)fd);
-	if (resv < 0) {
-		tawc_close((int)fd);
-		return resv;
+	long sn = tawc_str_copy(b->src, sizeof b->src, src_host);
+	if (sn >= 0 && tawcroot_fd_adopt(inherited, src_host)) {
+		b->src_fd  = inherited;
+		b->keep    = inherited;
+		b->src_len = (size_t)sn;
+	} else {
+		long e = bind_open_src(b, src_host,
+				       inherited != TAWCROOT_FD_NOSTAT);
+		if (e < 0) return e;
 	}
-
-	b->src_fd    = (int)resv;
 	b->read_only = read_only ? 1 : 0;
 	b->active    = 1;
 	b->dst_len   = n;
-
-	/* The kernel-canonical src (what /proc/self/fd will report for fds
-	 * opened through the bind) is what reverse translation matches;
-	 * it is also re-openable for the --exec-child ferry. */
-	{
-		long pn = tawcroot_proc_fd_to_host_path(b->src_fd, b->src,
-		                                        sizeof b->src);
-		if (pn <= 0)
-			pn = tawc_str_copy(b->src, sizeof b->src, src_host);
-		b->src_len = pn > 0 ? (size_t)pn : 0;
-	}
 	tawcroot_n_binds++;
 	return 0;
 }
@@ -986,7 +1011,7 @@ static int ends_in_dots(const char *path)
 	       (dots == n || path[n - 1 - dots] == '/');
 }
 
-static tawcroot_path_result translate_once(const char *guest_path,
+static tawcroot_path_result translate_once(const char *guest_path, size_t known,
 					   char *out_suffix, size_t out_cap,
 					   tawcroot_path_mode mode,
 					   tawcroot_path_intent intent)
@@ -1016,7 +1041,8 @@ static tawcroot_path_result translate_once(const char *guest_path,
 	size_t ml = 0;
 	int kind = TAWCROOT_PROC_MAGIC_NONE;
 	for (int hop = 0; ; hop++) {
-		r = tawcroot_path_walk(path, out_suffix, out_cap, mode, intent);
+		r = tawcroot_path_walk(path, hop ? 0 : known, out_suffix,
+				       out_cap, mode, intent);
 		ml = 0;
 		kind = TAWCROOT_PROC_MAGIC_NONE;
 		if (r.err || r.base_fd == tawcroot_rootfs_fd) break;
@@ -1047,10 +1073,26 @@ static tawcroot_path_result translate_once(const char *guest_path,
 	return r;
 }
 
+uint32_t tawcroot_view_seq(void)
+{
+	return view_read_begin();
+}
+
 tawcroot_path_result tawcroot_path_translate(const char *guest_path,
 					     char *out_suffix, size_t out_cap,
 					     tawcroot_path_mode mode,
 					     tawcroot_path_intent intent)
+{
+	return tawcroot_path_translate_under(guest_path, 0, 0, out_suffix,
+					     out_cap, mode, intent);
+}
+
+tawcroot_path_result tawcroot_path_translate_under(const char *guest_path,
+						   size_t known, uint32_t view,
+						   char *out_suffix,
+						   size_t out_cap,
+						   tawcroot_path_mode mode,
+						   tawcroot_path_intent intent)
 {
 	tawcroot_path_result r = { .base_fd = -1 };
 	if (!guest_path || !out_suffix || out_cap == 0) {
@@ -1060,8 +1102,8 @@ tawcroot_path_result tawcroot_path_translate(const char *guest_path,
 	uint32_t s;
 	do {
 		s = view_read_begin();
-		r = translate_once(guest_path, out_suffix, out_cap, mode,
-				   intent);
+		r = translate_once(guest_path, s == view ? known : 0,
+				   out_suffix, out_cap, mode, intent);
 	} while (view_read_retry(s));
 	/* THE recording point for the DAC-override rescue (rescue.h):
 	 * every path-bearing handler funnels through here. */

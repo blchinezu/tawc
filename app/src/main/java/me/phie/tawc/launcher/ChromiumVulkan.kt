@@ -50,15 +50,21 @@ internal object ChromiumVulkan {
         return File(real.parentFile, PAK).isFile || File(rootfs, "usr/lib/${real.name}/$PAK").isFile
     }
 
+    /** The library in the shared dir is this APK's: looked at once per process. */
+    @Volatile private var current = false
+
     /** Puts the redirect library in the shared dir, if it isn't there already. */
     fun install(context: Context): Boolean = try {
-        val abi = android.os.Build.SUPPORTED_ABIS.first()
-        val bytes = context.assets.open("vkredirect/$abi/$ASSET").use { it.readBytes() }
         val dest = File(AppPaths.from(context).shareDir, ASSET)
-        if (!(dest.isFile && dest.readBytes().contentEquals(bytes))) {
-            val fresh = File(dest.path + ".new")
-            fresh.writeBytes(bytes)
-            if (!fresh.renameTo(dest)) throw IOException("cannot write $dest")
+        if (!current || !dest.isFile) {
+            val abi = android.os.Build.SUPPORTED_ABIS.first()
+            val bytes = context.assets.open("vkredirect/$abi/$ASSET").use { it.readBytes() }
+            if (!(dest.isFile && dest.readBytes().contentEquals(bytes))) {
+                val fresh = File(dest.path + ".new")
+                fresh.writeBytes(bytes)
+                if (!fresh.renameTo(dest)) throw IOException("cannot write $dest")
+            }
+            current = true
         }
         true
     } catch (e: IOException) {

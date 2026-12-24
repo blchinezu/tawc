@@ -24,9 +24,9 @@ include(":app")
 // They're wired in as included projects straight from the vendored
 // checkout, so the dep must exist at settings-evaluation time — clone/
 // verify it here instead of in a build task. Pin lives in deps/deps.list.
-// providers.exec (not ProcessBuilder) so the configuration cache works:
-// Gradle records the output as a configuration input and re-runs the
-// script even on cache-hit builds, keeping pin verification on every build.
+// providers.exec (not ProcessBuilder) so that Gradle's configuration cache
+// (not turned on today) would record the output as an input and still run
+// the script on every build.
 run {
     val ensure = providers.exec {
         workingDir(rootDir)

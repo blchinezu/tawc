@@ -502,6 +502,70 @@ ls_test(linkstore_dirent_dtype_rewrite_in_bind)
 	test_int_eq(th_dirent_type(buf, n, "probe.txt", 0), DT_REG);
 }
 
+/* An exec hands a READY store on, and only that; the next image goes on
+ * with it (here: this one, after forgetting it). */
+ls_test(linkstore_handover_and_adopt)
+{
+	int fd[TAWCROOT_STORE_FDS];
+	tawcroot_linkstore_handover(fd);
+	for (int i = 0; i < TAWCROOT_STORE_FDS; i++)
+		test_int_eq(fd[i], TAWCROOT_FD_OPEN);
+	test_int_eq(tawcroot_linkstore_adopt(g_store, fd), 0);
+	test_int_eq((long)tawcroot_linkstore_state(),
+		    (long)TAWCROOT_STORE_LATENT);
+
+	write_file(test_ctx, "/run/f", "h\n");
+	make_pair(test_ctx, "/run/f", "/run/l1");
+	tawcroot_linkstore_handover(fd);
+	for (int i = 0; i < TAWCROOT_STORE_FDS; i++) {
+		test_true(tawcroot_fd_is_reserved(fd[i]));
+		test_int_eq(fcntl(fd[i], F_GETFD), 0);
+		tawcroot_fd_forget_reserved(fd[i]);
+	}
+	tawcroot_linkstore_configure(NULL);
+	test_int_eq(tawcroot_linkstore_adopt(g_store, fd), 1);
+	for (int i = 0; i < TAWCROOT_STORE_FDS; i++)
+		test_true(tawcroot_fd_is_reserved(fd[i]));
+	make_pair(test_ctx, "/run/l1", "/run/l2");
+	struct stat st;
+	test_int_eq(lstat_guest("/run/l2", &st), 0);
+	test_int_eq((long)st.st_nlink, 3);
+	check_content(test_ctx, "/run/l2", "h\n");
+
+	/* The version it skipped is read at the next mutation; a store
+	 * that turns DEGRADED is not handed on any more. */
+	char vp[4400];
+	snprintf(vp, sizeof vp, "%s/version", g_store);
+	test_true(rh_write_text(vp, "2\n"));
+	install_eperm_linkat();
+	test_int_eq(th_sys(TAWC_SYS_linkat, AT_FDCWD, "/run/l1", AT_FDCWD,
+			   "/run/l3", 0, 0), TAWC_EPERM);
+	tawcroot_test_raw_hook = NULL;
+	test_int_eq(fcntl(fd[0], F_GETFD), FD_CLOEXEC);
+	test_int_eq(fcntl(fd[3], F_GETFD), FD_CLOEXEC);
+	tawcroot_linkstore_handover(fd);
+	test_int_eq(fd[0], TAWCROOT_FD_OPEN);
+}
+
+/* A mutation that was cut short (its intent file is still there) is
+ * repaired by the next image, handed over or not. */
+ls_test(linkstore_adopt_recovers)
+{
+	write_file(test_ctx, "/run/f", "r\n");
+	make_pair(test_ctx, "/run/f", "/run/l1");
+	int fd[TAWCROOT_STORE_FDS];
+	tawcroot_linkstore_handover(fd);
+	for (int i = 0; i < TAWCROOT_STORE_FDS; i++)
+		tawcroot_fd_forget_reserved(fd[i]);
+	tawcroot_linkstore_configure(NULL);
+	char ip[4400];
+	snprintf(ip, sizeof ip, "%s/intent", g_store);
+	test_true(rh_write_text(ip, ""));
+	test_int_eq(tawcroot_linkstore_adopt(g_store, fd), 1);
+	test_int_eq(access(ip, F_OK), -1);
+	check_content(test_ctx, "/run/l1", "r\n");
+}
+
 ls_test(linkstore_version_gate_newer_store_goes_degraded)
 {
 	write_file(test_ctx, "/run/f", "vg\n");

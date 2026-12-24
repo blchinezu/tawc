@@ -3,22 +3,25 @@
 //! before any refresh shows them. A guest starts a measurement with
 //! `touch /usr/share/tawc/frame-stats.start` and ends it with
 //! `touch /usr/share/tawc/frame-stats.stop`, which writes
-//! `/usr/share/tawc/frame-stats.txt` (the share dir; the housekeeping
-//! timer polls for the files). Off, nothing is measured.
+//! `/usr/share/tawc/frame-stats.txt` (the share dir, watched with
+//! inotify). Off, nothing is measured.
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_void, CString};
 use std::fmt::Write as _;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 use smithay::backend::egl::ffi as egl_ffi;
 use smithay::backend::renderer::element::Id;
 use smithay::backend::renderer::utils::CommitCounter;
+use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
+
+use crate::compositor::TawcState;
 
 const START_FILE: &str = "frame-stats.start";
 const STOP_FILE: &str = "frame-stats.stop";
 const REPORT_FILE: &str = "frame-stats.txt";
-/// Trial switch: `frame-skip.off` redraws every tick again.
-const SKIP_OFF_FILE: &str = "frame-skip.off";
 const MAX_SAMPLES: usize = 50_000;
 
 // EGL_ANDROID_get_frame_timestamps.
@@ -133,6 +136,19 @@ pub struct FrameStats {
     /// App frames held for the refresh after their predecessor's.
     queued: u64,
     late_callbacks: u64,
+    /// Fences found signaled when a refresh looked at them.
+    at_refresh: u64,
+    /// Draws put off within their refresh.
+    late_draws: u64,
+    /// App frames skipped to shorten a queue.
+    shortened: u64,
+    /// How long callbacks waited for the finger's move, and how often none
+    /// came.
+    touch_wait: Samples,
+    touch_missed: u64,
+    /// Finger moves that got out before their refresh's callbacks, and
+    /// right after them.
+    touch_moves: [u64; 2],
     /// Arrival times of each surface's frames not drawn yet, oldest first.
     arrivals: HashMap<Id, VecDeque<i64>>,
     tick_arrival: Option<i64>,
@@ -245,6 +261,37 @@ impl FrameStats {
         }
     }
 
+    pub fn fence_at_refresh(&mut self) {
+        if self.enabled {
+            self.at_refresh += 1;
+        }
+    }
+
+    pub fn late_draw(&mut self) {
+        if self.enabled {
+            self.late_draws += 1;
+        }
+    }
+
+    pub fn shortened(&mut self) {
+        if self.enabled {
+            self.shortened += 1;
+        }
+    }
+
+    pub fn touch_waited(&mut self, ns: i64, came: bool) {
+        if self.enabled {
+            self.touch_wait.add(ns);
+            self.touch_missed += !came as u64;
+        }
+    }
+
+    pub fn touch_move(&mut self, before_callbacks: bool) {
+        if self.enabled {
+            self.touch_moves[!before_callbacks as usize] += 1;
+        }
+    }
+
     pub fn fence_ready(&mut self) {
         if self.enabled {
             self.not_held += 1;
@@ -311,7 +358,8 @@ impl FrameStats {
                 break;
             }
             self.pending.pop_front();
-            if !ok || value[0] <= 0 {
+            // Now and then Android gives a time hours ahead.
+            if !ok || value[0] <= 0 || value[0] - vsync > 1_000_000_000 {
                 self.present_lost += 1;
                 continue;
             }
@@ -358,9 +406,13 @@ impl FrameStats {
         let [one, two, more] = self.app_cadence;
         let _ = writeln!(s, "new app frame on screen after 1 refresh: {one}, 2: {two}, 3+: {more}; replaced unseen: {}", self.app_unseen);
         let _ = writeln!(s, "app frames arrive after the refresh started by: {}", self.arrival.summary());
-        let _ = writeln!(s, "app frames held for their GPU: {}; ready at commit: {}", self.held.summary(), self.not_held);
+        let _ = writeln!(s, "app frames held for their GPU: {}; ready at commit: {}, at the next refresh: {}", self.held.summary(), self.not_held, self.at_refresh);
         let _ = writeln!(s, "still on the GPU when a refresh started, ready after it by: {}", self.late.summary());
         let _ = writeln!(s, "app frames queued behind an undrawn one: {}", self.queued);
+        let _ = writeln!(s, "app frames skipped to shorten the queue: {}; draws put off within the refresh: {}", self.shortened, self.late_draws);
+        let [before, after] = self.touch_moves;
+        let _ = writeln!(s, "finger moves sent before their refresh's callbacks: {before}, after them: {after}");
+        let _ = writeln!(s, "callbacks waited for the finger's move: {}; none came: {}", self.touch_wait.summary(), self.touch_missed);
         let _ = writeln!(s, "frame callbacks sent early to a client that was behind: {}", self.late_callbacks);
         let _ = writeln!(s, "TAWC frame on screen after its vsync by: {}", self.present_after_vsync.summary());
         let _ = writeln!(s, "app frame on screen after it arrived by: {}", self.app_latency.summary());
@@ -368,8 +420,43 @@ impl FrameStats {
     }
 }
 
-/// Housekeeping: act on the control files a guest touched.
-pub fn poll_control(state: &mut crate::compositor::TawcState) {
+/// Act on the control files when a guest touches them.
+pub fn watch_control(handle: &LoopHandle<'static, TawcState>, state: &mut TawcState) {
+    let watch = || -> Result<OwnedFd, Box<dyn std::error::Error>> {
+        let dir = CString::new(crate::app_paths::get().share_dir.as_str())?;
+        // SAFETY: plain libc calls; the new fd is owned right away.
+        unsafe {
+            let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            let fd = OwnedFd::from_raw_fd(fd);
+            let events = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_TO;
+            if libc::inotify_add_watch(fd.as_raw_fd(), dir.as_ptr(), events) < 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            Ok(fd)
+        }
+    };
+    let watched = watch().and_then(|fd| {
+        let source = Generic::new(fd, Interest::READ, Mode::Level);
+        handle
+            .insert_source(source, |_, fd, state: &mut TawcState| {
+                // Which file it was doesn't matter: they are looked at anyway.
+                let mut events = [0u8; 4096];
+                while unsafe { libc::read(fd.as_raw_fd(), events.as_mut_ptr().cast(), events.len()) } > 0 {}
+                read_control(state);
+                Ok(PostAction::Continue)
+            })
+            .map_err(|e| e.error.into())
+    });
+    if let Err(e) = watched {
+        log::warn!("frame stats: cannot watch the share dir: {e}");
+    }
+    read_control(state);
+}
+
+fn read_control(state: &mut TawcState) {
     let dir = std::path::Path::new(&crate::app_paths::get().share_dir);
     let now_ns = monotonic_ns();
     if std::fs::remove_file(dir.join(START_FILE)).is_ok() {
@@ -377,12 +464,6 @@ pub fn poll_control(state: &mut crate::compositor::TawcState) {
         let period = state.output_refresh_period().as_nanos() as i64;
         state.frame_stats.start(now_ns, period);
         log::info!("frame stats: started");
-    }
-    let skip = !dir.join(SKIP_OFF_FILE).exists();
-    if skip != state.skip_unchanged_frames {
-        log::info!("skip unchanged frames: {}", if skip { "on" } else { "off" });
-        state.skip_unchanged_frames = skip;
-        state.needs_render = true;
     }
     if std::fs::remove_file(dir.join(STOP_FILE)).is_ok() && state.frame_stats.enabled {
         let report = state.frame_stats.report(now_ns);

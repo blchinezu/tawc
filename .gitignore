@@ -19,6 +19,9 @@ app/src/main/assets/libhybris/
 # tawc-share asset (built by the buildShareHelper Gradle task)
 app/src/main/assets/screenshare/
 
+# tawc-audio asset (built by the buildAudioHelper Gradle task)
+app/src/main/assets/audio/arm64-v8a/
+
 # vkredirect asset (built by the buildVkRedirect Gradle task)
 app/src/main/assets/vkredirect/
 

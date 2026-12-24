@@ -96,9 +96,10 @@ internal object ArchPacmanCommon {
      *   /usr/share/man           36 MB
      *   /usr/share/doc           13 MB
      *   /usr/share/info           8 MB
-     *   /var/cache/pacman/pkg   197 MB (bootstrap-bundled .pkg.tar.xz)
      *
-     * That's ~1.8 GB of immediate reclaim before we even run pacman.
+     * (/var/cache/pacman/pkg had 197 MB of bundled .pkg.tar.xz then, and
+     * nothing by 2026-12.) That's ~1.6 GB of immediate reclaim before we
+     * even run pacman.
      */
     private val POST_EXTRACT_PURGE_PATHS: List<String> = listOf(
         // kernel & boot artefacts — no kernel runs in the chroot

@@ -19,20 +19,18 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
 use crate::bridge::{Bridge, NetState, OutFrame, Prefix4, Route4};
+use crate::exits::Exit;
 use crate::ffi::{self, TztAddr, TztCallbacks, TztNetinfo};
+use crate::uplink::{Families, Rescue};
 
 const SOCK_V4: i64 = 1;
 const SOCK_V6: i64 = 2;
 const MTU_DEFAULT: u32 = 2800;
-/// An exit node silent this long counts as unreachable.
-pub const EXIT_WINDOW_MS: i64 = 30_000;
-/// How often route-all exit nodes are probed (ARP).
-const PROBE_MS: i64 = 10_000;
 /// `_IOR('T', 210, unsigned int)`.
 const TUNGETIFF: libc::c_ulong = 0x8004_54d2;
 
@@ -50,6 +48,8 @@ enum Cmd {
     Tunnel(Option<OwnedFd>, Vec<u64>, Vec<u64>),
     /// Closes the tunnel fd.
     Detach,
+    /// The phone's traffic takes another network, or its address changed.
+    NetworkChanged,
     Stop,
 }
 
@@ -70,8 +70,8 @@ pub struct NetSnapshot {
     pub routes: Vec<RouteSnapshot>,
     pub dns_domain: String,
     pub dns_servers: Vec<String>,
-    /// Route-all networks: the exit node's address, and whether it was
-    /// heard from within the last [`EXIT_WINDOW_MS`].
+    /// Route-all networks: the exit node's address, and whether it
+    /// answers (see `exits.rs`).
     pub exit: String,
     pub exit_ok: bool,
 }
@@ -154,6 +154,12 @@ impl Node {
 
     pub fn clear_tunnel(&self) {
         self.send(Cmd::Detach);
+    }
+
+    /// The phone's own traffic (not a VPN's) takes another network now, or
+    /// has another address in it: the core starts over, see `renew`.
+    pub fn network_changed(&self) {
+        self.send(Cmd::NetworkChanged);
     }
 
     /// The UDP socket fds, for `VpnService.protect`.
@@ -390,6 +396,9 @@ struct Ctx {
     bridge: Bridge,
     /// Frames to hand to the core once the current call returns.
     out: Vec<OutFrame>,
+    families: Families,
+    /// The core is being replaced: what the old one says doesn't count.
+    renewing: bool,
     online: bool,
     nets: HashMap<u64, NetSnapshot>,
     /// Networks whose multicast subscriptions need refreshing.
@@ -458,7 +467,7 @@ extern "C" fn cb_wire_send(c: *mut c_void, sock: i64, to: *const TztAddr, data: 
     let to = unsafe { &*to };
     let fd = match (to.family, sock) {
         (4, _) => c.udp4.as_ref(),
-        (6, _) => c.udp6.as_ref(),
+        (6, _) if c.families.v6() => c.udp6.as_ref(),
         _ => None,
     };
     let Some(fd) = fd else { return -1 };
@@ -470,6 +479,9 @@ extern "C" fn cb_wire_send(c: *mut c_void, sock: i64, to: *const TztAddr, data: 
         unsafe { libc::setsockopt(fd, libc::IPPROTO_IP, libc::IP_TTL, &t as *const _ as *const c_void, 4) };
     }
     let r = unsafe { libc::sendto(fd, data, len as usize, 0, &ss as *const _ as *const libc::sockaddr, sl) };
+    if r < 0 && to.family == 4 {
+        c.families.v4_failed(&io::Error::last_os_error());
+    }
     if set_ttl {
         let t: c_int = 64;
         unsafe { libc::setsockopt(fd, libc::IPPROTO_IP, libc::IP_TTL, &t as *const _ as *const c_void, 4) };
@@ -493,6 +505,9 @@ extern "C" fn cb_frame(c: *mut c_void, nwid: u64, src: u64, _dst: u64, ethertype
 
 extern "C" fn cb_net_config(c: *mut c_void, nwid: u64, op: c_int, info: *const TztNetinfo) {
     let c = ctx(c);
+    if c.renewing {
+        return;
+    }
     if op == ffi::op::DESTROY || op == ffi::op::DOWN || info.is_null() {
         c.nets.remove(&nwid);
         c.bridge.remove_net(nwid);
@@ -501,6 +516,11 @@ extern "C" fn cb_net_config(c: *mut c_void, nwid: u64, op: c_int, info: *const T
     }
     let info = unsafe { &*info };
     let (snap, state) = convert(info);
+    // A renewed core without a saved configuration: the network goes on
+    // with what is known until the controller answers.
+    if snap.status == ffi::status_name(0) && c.nets.get(&nwid).is_some_and(|old| old.status == ffi::status_name(1)) {
+        return;
+    }
     c.nets.insert(nwid, snap);
     c.bridge.set_net(state);
     c.resubscribe.insert(nwid);
@@ -509,6 +529,9 @@ extern "C" fn cb_net_config(c: *mut c_void, nwid: u64, op: c_int, info: *const T
 
 extern "C" fn cb_event(c: *mut c_void, event: c_int) {
     let c = ctx(c);
+    if c.renewing {
+        return;
+    }
     match event {
         ffi::event::ONLINE => c.online = true,
         ffi::event::OFFLINE | ffi::event::DOWN => c.online = false,
@@ -520,7 +543,8 @@ extern "C" fn cb_event(c: *mut c_void, event: c_int) {
 
 extern "C" fn cb_path_check(c: *mut c_void, addr: *const TztAddr) -> c_int {
     let c = ctx(c);
-    if c.inside_networks(unsafe { &*addr }) {
+    let addr = unsafe { &*addr };
+    if c.inside_networks(addr) || (addr.family == 6 && !c.families.v6()) {
         0
     } else {
         1
@@ -584,6 +608,8 @@ fn run(
         tun_index: 0,
         bridge: Bridge::default(),
         out: Vec::new(),
+        families: Families::new(0),
+        renewing: false,
         online: false,
         nets: HashMap::new(),
         resubscribe: HashSet::new(),
@@ -600,7 +626,7 @@ fn run(
         path_check: cb_path_check,
     });
     let mut rc: c_int = 0;
-    let node = unsafe { ffi::tzt_node_new(&*callbacks, now_ms(), &mut rc) };
+    let mut node = unsafe { ffi::tzt_node_new(&*callbacks, now_ms(), &mut rc) };
     if node.is_null() {
         drop(callbacks);
         drop(unsafe { Box::from_raw(cp) });
@@ -609,17 +635,27 @@ fn run(
     }
     let _ = ready.send(Ok(()));
     let address = format!("{:010x}", unsafe { ffi::tzt_address(node) });
-    log::info!("zerotier: node {address} on port {port}");
+    let aes = if unsafe { ffi::tzt_hardware_aes() } != 0 { "hardware" } else { "software" };
+    log::info!("zerotier: node {address} on port {port}, {aes} AES");
 
     let mut next: i64 = 0;
+    let mut joined: Vec<u64> = Vec::new();
+    let mut rescue = Rescue::default();
     let mut subscribed: HashMap<u64, Vec<(u64, u32)>> = HashMap::new();
     let mut last_tick: i64 = 0;
-    let mut last_probe: i64 = 0;
+    let mut exits: HashMap<u64, Exit> = HashMap::new();
+    // Stands still while the phone sleeps (CLOCK_MONOTONIC).
+    let started = Instant::now();
     let mut published_exits: Vec<(u64, String, bool)> = Vec::new();
     let mut published_selftest: Option<(Ipv4Addr, i64)> = None;
     let mut last_locals: i64 = i64::MIN / 2;
     let mut locals: Vec<TztAddr> = Vec::new();
+    // Whether the IPv6 ones are among them.
+    let mut local_v6 = false;
     let mut buf = vec![0u8; 65536];
+    // Cleared when Android has taken the tunnel away: its fd then reports
+    // an error for good, and polling it would spin.
+    let mut tun_ok = true;
 
     'main: loop {
         let now = now_ms();
@@ -629,7 +665,7 @@ fn run(
             (
                 c.udp4.as_ref().map(|f| f.as_raw_fd()).unwrap_or(-1),
                 c.udp6.as_ref().map(|f| f.as_raw_fd()).unwrap_or(-1),
-                c.tun.as_ref().map(|f| f.as_raw_fd()).unwrap_or(-1),
+                c.tun.as_ref().filter(|_| tun_ok).map(|f| f.as_raw_fd()).unwrap_or(-1),
             )
         };
         let mut fds = [
@@ -640,15 +676,20 @@ fn run(
         ];
         unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
 
+        let mut start_over = None;
         if fds[0].revents != 0 {
             let mut v: u64 = 0;
             unsafe { libc::read(wake.as_raw_fd(), &mut v as *mut u64 as *mut c_void, 8) };
             while let Ok(cmd) = rx.try_recv() {
                 match cmd {
                     Cmd::Join(n) => {
-                        unsafe { ffi::tzt_join(node, n) };
+                        join(node, n);
+                        if !joined.contains(&n) {
+                            joined.push(n);
+                        }
                     }
                     Cmd::Leave(n) => {
+                        joined.retain(|j| *j != n);
                         unsafe { ffi::tzt_leave(node, n) };
                         subscribed.remove(&n);
                     }
@@ -663,11 +704,12 @@ fn run(
                             c.tun_name = name;
                             c.tun_index = index;
                             c.tun = Some(f);
+                            tun_ok = true;
                         }
                         c.bridge.set_in_tunnel(nets);
                         c.bridge.set_route_all(route_all);
-                        let probes = c.bridge.probe_exits();
-                        c.out.extend(probes);
+                        exits.retain(|n, _| c.bridge.exits().contains(n));
+                        ask_exits(c, &mut exits, now_ms(), started.elapsed().as_millis() as i64, true);
                         c.dirty = true;
                     }
                     Cmd::Detach => {
@@ -677,7 +719,14 @@ fn run(
                         c.tun_index = 0;
                         c.bridge.set_in_tunnel([]);
                         c.bridge.set_route_all([]);
+                        exits.clear();
                         c.dirty = true;
+                    }
+                    Cmd::NetworkChanged => {
+                        let awake = started.elapsed().as_millis() as i64;
+                        ctx(cp as *mut c_void).families = Families::new(awake);
+                        rescue.restarted(silence(&exits, awake));
+                        start_over = Some("another network");
                     }
                     Cmd::Stop => break 'main,
                 }
@@ -685,7 +734,9 @@ fn run(
         }
 
         for (i, (fd, sock)) in [(u4, SOCK_V4), (u6, SOCK_V6)].into_iter().enumerate() {
-            if fds[i + 1].revents & libc::POLLIN == 0 {
+            // Any event: an error without data (Android ends sockets when
+            // the network changes) is cleared by reading it.
+            if fds[i + 1].revents == 0 {
                 continue;
             }
             for _ in 0..256 {
@@ -698,15 +749,25 @@ fn run(
                     break;
                 }
                 if let Some(from) = tzt_from(&ss) {
+                    if from.family == 4 {
+                        ctx(cp as *mut c_void).families.heard_v4();
+                    }
                     unsafe { ffi::tzt_process_wire(node, now_ms(), sock, &from, buf.as_ptr() as *const c_void, n as c_uint, &mut next) };
                 }
             }
         }
 
-        if tun >= 0 && fds[3].revents & libc::POLLIN != 0 {
+        // A command above may have replaced the tunnel since the poll; its
+        // old fd is closed then.
+        let same_tun = ctx(cp as *mut c_void).tun.as_ref().is_some_and(|f| f.as_raw_fd() == tun);
+        if same_tun && fds[3].revents != 0 {
             for _ in 0..256 {
                 let n = unsafe { libc::read(tun, buf.as_mut_ptr() as *mut c_void, buf.len()) };
                 if n <= 0 {
+                    let e = io::Error::last_os_error().kind();
+                    if n == 0 || (e != io::ErrorKind::WouldBlock && e != io::ErrorKind::Interrupted) {
+                        tun_ok = false;
+                    }
                     break;
                 }
                 let frames = ctx(cp as *mut c_void).bridge.from_tunnel(&buf[..n as usize], now_ms());
@@ -724,15 +785,20 @@ fn run(
             let c = ctx(cp as *mut c_void);
             let frames = c.bridge.tick(now);
             c.out.extend(frames);
-            if now - last_probe >= PROBE_MS {
-                last_probe = now;
-                let probes = c.bridge.probe_exits();
-                c.out.extend(probes);
+            let awake = started.elapsed().as_millis() as i64;
+            c.families.tick(awake);
+            if c.families.v6() != local_v6 {
+                local_v6 = c.families.v6();
+                last_locals = i64::MIN / 2;
+            }
+            ask_exits(c, &mut exits, now, awake, false);
+            if rescue.due(silence(&exits, awake)) {
+                start_over = start_over.or(Some("no exit node answers"));
             }
             // Exit liveness and the self-test only reach the snapshot on change.
-            let exits = exit_states(c, now);
-            if exits != published_exits {
-                published_exits = exits;
+            let states = exit_states(c, &exits, awake);
+            if states != published_exits {
+                published_exits = states;
                 c.dirty = true;
             }
             if c.bridge.selftest() != published_selftest {
@@ -740,11 +806,23 @@ fn run(
                 c.dirty = true;
             }
         }
+        if let Some(why) = start_over {
+            log::info!("zerotier: {why}, starting over");
+            if renew(&mut node, &callbacks, cp, &joined) {
+                next = 0;
+                subscribed.clear();
+                locals.clear();
+                last_locals = i64::MIN / 2;
+            }
+            let c = ctx(cp as *mut c_void);
+            ask_exits(c, &mut exits, now_ms(), started.elapsed().as_millis() as i64, true);
+        }
         send_frames(node, cp, &mut next);
 
         if now - last_locals >= 60_000 {
             last_locals = now;
-            let found = local_addresses(port, |a| ctx(cp as *mut c_void).inside_networks(a));
+            let c = ctx(cp as *mut c_void);
+            let found = local_addresses(port, |a| c.inside_networks(a) || (a.family == 6 && !c.families.v6()));
             if found != locals {
                 unsafe { ffi::tzt_clear_local_addresses(node) };
                 for a in &found {
@@ -812,15 +890,69 @@ fn run(
     (cfg.on_change)();
 }
 
-/// Per carried route-all network: its exit node and whether it was heard
-/// from recently.
-fn exit_states(c: &Ctx, now: i64) -> Vec<(u64, String, bool)> {
+fn join(node: *mut c_void, nwid: u64) {
+    unsafe { ffi::tzt_join(node, nwid) };
+    // The core starts with the saved configuration and would ask for the
+    // current one only 5 s from now. Until then other members may refuse
+    // everything: the certificate in it is good for 30 minutes.
+    unsafe { ffi::tzt_request_config(node, nwid) };
+}
+
+/// Starts the core over, as an app restart would: it forgets the old
+/// network's paths and tells every root at once where the phone is now (by
+/// itself it contacts them every 224 s, and members that use another root
+/// than the phone can't reach it until then). The networks, the tunnel and
+/// the learned MACs stay. False when a new core can't start: the old one
+/// goes on.
+fn renew(node: &mut *mut c_void, callbacks: &TztCallbacks, cp: *mut Ctx, joined: &[u64]) -> bool {
+    let mut rc: c_int = 0;
+    let new = unsafe { ffi::tzt_node_new(callbacks, now_ms(), &mut rc) };
+    if new.is_null() {
+        log::warn!("zerotier: the core didn't start over ({rc})");
+        return false;
+    }
+    ctx(cp as *mut c_void).renewing = true;
+    unsafe { ffi::tzt_node_delete(*node) };
+    let c = ctx(cp as *mut c_void);
+    c.renewing = false;
+    c.online = false;
+    c.dirty = true;
+    *node = new;
+    for &n in joined {
+        join(new, n);
+    }
+    true
+}
+
+/// How long every exit node has owed an answer; 0 when one doesn't.
+fn silence(exits: &HashMap<u64, Exit>, awake: i64) -> i64 {
+    exits.values().map(|e| e.silence(awake)).min().unwrap_or(0)
+}
+
+/// Asks the exit nodes of the carried route-all networks for a sign of
+/// life: those that are due, or all (`every`).
+fn ask_exits(c: &mut Ctx, exits: &mut HashMap<u64, Exit>, now: i64, awake: i64, every: bool) {
+    for nwid in c.bridge.exits() {
+        let heard = c.bridge.exit_heard(nwid);
+        let e = exits.entry(nwid).or_insert_with(|| Exit::new(heard));
+        e.note(heard);
+        if every || e.due(now) {
+            if let Some(f) = c.bridge.probe_exit(nwid) {
+                e.ask(now, awake);
+                c.out.push(f);
+            }
+        }
+    }
+}
+
+/// Per route-all network: its exit node and whether it answers.
+fn exit_states(c: &Ctx, exits: &HashMap<u64, Exit>, awake: i64) -> Vec<(u64, String, bool)> {
     let mut v: Vec<(u64, String, bool)> = c
         .nets
         .keys()
         .filter_map(|&nwid| {
             let exit = c.bridge.exit_of(nwid)?;
-            let ok = c.bridge.exit_heard(nwid).is_some_and(|t| now - t < EXIT_WINDOW_MS);
+            let ok = exits.get(&nwid).is_some_and(|e| e.ok(awake));
             Some((nwid, exit.to_string(), ok))
         })
         .collect();

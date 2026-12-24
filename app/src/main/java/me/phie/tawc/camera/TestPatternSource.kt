@@ -45,7 +45,7 @@ internal class TestPatternSource : CameraSource {
                 val ts = System.nanoTime()
                 if (!stream.wants(ts)) continue
                 pattern.render(n++, frame)
-                stream.send(frame, ts)
+                stream.send(ts) { it.put(frame) }
             }
         } catch (_: InterruptedException) {
         }

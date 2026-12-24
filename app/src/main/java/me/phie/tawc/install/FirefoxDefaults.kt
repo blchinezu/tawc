@@ -16,6 +16,8 @@ import java.nio.file.attribute.PosixFilePermissions
  *   for calls here, and without it a site like Teams gets no picture
  *   from the camera.
  * - Compiled shaders kept on disk ([PROGRAM_FILE]).
+ * - Less memory ([BROWSER_FILE], the place for further prefs that both
+ *   browsers get).
  * - Zen: no borders around the page, and no top bar in fullscreen
  *   ([ZEN_FILES]).
  */
@@ -52,9 +54,30 @@ internal object FirefoxDefaults {
         pref("gfx.webrender.program-binary-disk", true);
     """.trimIndent() + "\n"
 
-    private const val ZEN = "opt/zen"
-
     private const val KEPT = "// Written by TAWC, which also puts it back: change things in about:config, it wins.\n"
+
+    /** Next to [PROGRAM_FILE], but rewritten when it differs, so what is added here reaches every install. */
+    const val BROWSER_FILE = "browser/defaults/preferences/tawc-browser.js"
+
+    /**
+     * The level at which tabs go: Firefox's own is 5% of the memory, but
+     * by then Android has closed its other apps and may go on with TAWC.
+     * It looks every 5 s while the browser is being used
+     * (`AvailableMemoryWatcherLinux.cpp`), and `/proc/meminfo` in the
+     * guest is Android's.
+     */
+    val BROWSER_CONTENT = KEPT + """
+        // When memory runs low, unload tabs not looked at for 10 minutes, one after
+        // the other; they load again when opened. Never one with sound or a call, or
+        // in a private window. Firefox does this by itself only on Windows and Mac.
+        pref("browser.tabs.unloadOnLowMemory", true);
+        // Low: less than this much of the memory (in percent) is available.
+        pref("browser.low_commit_space_threshold_percent", 10);
+        // Processes kept ready for the next site: 1 as on Android, not 3.
+        pref("dom.ipc.processPrelaunch.fission.number", 1);
+    """.trimIndent() + "\n"
+
+    private const val ZEN = "opt/zen"
 
     /**
      * What Zen's own style sheets leave out. Its top bar isn't part of the
@@ -112,8 +135,9 @@ internal object FirefoxDefaults {
     fun apply(rootfs: File): Boolean {
         val plugin = PACKAGES.count { applyTo(File(rootfs, "etc/$it"), "$it.js") }
         val program = PROGRAMS.count { put(File(rootfs, it), PROGRAM_FILE, PROGRAM_CONTENT, replace = false) }
+        val browser = PROGRAMS.count { put(File(rootfs, it), BROWSER_FILE, BROWSER_CONTENT, replace = true) }
         val zen = applyToZen(File(rootfs, ZEN))
-        return zen || plugin + program > 0
+        return zen || plugin + program + browser > 0
     }
 
     private fun applyToZen(dir: File): Boolean {

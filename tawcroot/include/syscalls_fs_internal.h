@@ -17,6 +17,7 @@ struct fs_path {
 	int         is_root;
 	int         ro;    /* in an RO part of the view; fidelity only
 	                    * (statfs, linkat src), never enforcement */
+	int         missing;  /* the lookup found no such leaf just now */
 	const char *path;
 };
 

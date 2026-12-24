@@ -97,6 +97,29 @@ long tawcroot_fd_reserve(int fd)
 	return r;
 }
 
+int tawcroot_fd_keep_on_exec(int fd)
+{
+	struct stat st;
+	if (TAWC_RAW(TAWC_SYS_fstat, fd, (long)&st, 0, 0, 0, 0) != 0)
+		return TAWCROOT_FD_NOSTAT;
+	return tawc_fcntl(fd, F_SETFD, 0) == 0 ? fd : TAWCROOT_FD_OPEN;
+}
+
+int tawcroot_fd_adopt(int fd, const char *path)
+{
+	struct stat f, p;
+	if (fd < TAWCROOT_RESERVED_FD_BASE) return 0;
+	if (TAWC_RAW(TAWC_SYS_fstat, fd, (long)&f, 0, 0, 0, 0) == 0 &&
+	    S_ISDIR(f.st_mode) &&
+	    TAWC_RAW(TAWC_SYS_fstatat, AT_FDCWD, (long)path, (long)&p,
+		     AT_SYMLINK_NOFOLLOW, 0, 0) == 0 &&
+	    f.st_dev == p.st_dev && f.st_ino == p.st_ino &&
+	    tawcroot_fd_record_reserved(fd) == 0)
+		return 1;
+	tawc_close(fd);
+	return 0;
+}
+
 static long handle_close(const tawcroot_syscall_args *args, ucontext_t *uc)
 {
 	(void)uc;
@@ -402,8 +425,15 @@ void tawcroot_fd_register(void)
 {
 	tawcroot_dispatch_install(TAWC_SYS_close,       handle_close);
 	tawcroot_dispatch_install(TAWC_SYS_close_range, handle_close_range);
+	/* dup and dup3, like close, only for fds that may be reserved. */
 	tawcroot_dispatch_install(TAWC_SYS_dup,         handle_dup);
+	tawcroot_dispatch_trap_if(TAWC_SYS_dup, TAWC_TRAP_ARG_GE, 0,
+				  TAWCROOT_RESERVED_FD_BASE);
 	tawcroot_dispatch_install(TAWC_SYS_dup3,        handle_dup3);
+	tawcroot_dispatch_trap_if(TAWC_SYS_dup3, TAWC_TRAP_ARG_GE, 0,
+				  TAWCROOT_RESERVED_FD_BASE);
+	tawcroot_dispatch_trap_if(TAWC_SYS_dup3, TAWC_TRAP_ARG_GE, 1,
+				  TAWCROOT_RESERVED_FD_BASE);
 	tawcroot_dispatch_install(TAWC_SYS_fchdir,      handle_fchdir);
 	tawcroot_dispatch_install(TAWC_SYS_fcntl,       handle_fcntl);
 	/* fcntl traps only for what handle_fcntl acts on: reserved fds

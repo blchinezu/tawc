@@ -1,7 +1,8 @@
 /* Virtual V4L2 devices (v4l2_emu.c) against a fake camera server: the
  * open handshake, format negotiation, buffers through the mmap trap,
  * frames through DQBUF, and STREAMOFF's drain. The server speaks the
- * wire protocol in notes/camera.md and fills frame N with byte N. */
+ * wire protocol in notes/camera.md and fills frame N with byte N: over
+ * the socket like an older app, or into the buffers it is handed. */
 
 #include <cleat/test.h>
 
@@ -33,9 +34,9 @@ struct info {
 	char     card[32];
 	uint32_t n_sizes;
 	uint32_t sizes[16][3];
-	uint32_t reserved[5];
+	uint32_t version, reserved[4];
 };
-struct frame { uint32_t kind, length, reserved[2]; uint64_t ts; };
+struct frame { uint32_t kind, length, index, reserved; uint64_t ts; };
 
 #define MAGIC 0x4d435754u
 
@@ -46,6 +47,10 @@ struct server {
 	int       n_conn;
 	int       starts, stops;  /* seen, for the tests */
 	uint32_t  last_fps;
+	int       version;        /* told to clients; 0: an old app */
+	int       no_map;         /* gets the buffers, can't map them */
+	int       handed, placed; /* BUFFERS seen, frames written into them */
+	int       seals;
 };
 
 static int read_full(int fd, void *buf, size_t n)
@@ -71,6 +76,22 @@ static int write_full(int fd, const void *buf, size_t n)
 	return 0;
 }
 
+/* One request; *mfd is the fd that came with it, or -1. */
+static int read_req(int fd, struct req *q, int *mfd)
+{
+	union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } c;
+	struct iovec iov = { q, sizeof *q };
+	struct msghdr m = { .msg_iov = &iov, .msg_iovlen = 1,
+			    .msg_control = &c, .msg_controllen = sizeof c };
+	*mfd = -1;
+	ssize_t r = recvmsg(fd, &m, MSG_CMSG_CLOEXEC);
+	if (r <= 0) return -1;
+	struct cmsghdr *h = CMSG_FIRSTHDR(&m);
+	if (h && h->cmsg_type == SCM_RIGHTS)
+		memcpy(mfd, CMSG_DATA(h), sizeof *mfd);
+	return read_full(fd, (char *)q + r, sizeof *q - (size_t)r);
+}
+
 struct conn_arg { struct server *s; int fd; };
 
 static void *conn_main(void *p)
@@ -90,16 +111,29 @@ static void *conn_main(void *p)
 	in.sizes[0][0] = 640; in.sizes[0][1] = 480; in.sizes[0][2] = 30;
 	in.sizes[1][0] = 320; in.sizes[1][1] = 240; in.sizes[1][2] = 30;
 	in.sizes[2][0] = 7;   in.sizes[2][1] = 5;   in.sizes[2][2] = 30;
+	in.version = (uint32_t)s->version;
 	if (write_full(fd, &in, sizeof in) || in.status) {
 		close(fd);
 		return NULL;
 	}
 	static uint8_t img[640 * 480 * 3 / 2];
 	uint32_t size = 0, seq = 0;
-	int streaming = 0;
-	while (read_full(fd, &q, sizeof q) == 0) {
+	int streaming = 0, mfd;
+	uint8_t *bufs = NULL;
+	size_t span = 0, stride = 0;
+	while (read_req(fd, &q, &mfd) == 0) {
 		uint32_t credits = 0;
-		if (q.op == 1) {
+		if (q.op == 4) {
+			__atomic_add_fetch(&s->handed, 1, __ATOMIC_RELAXED);
+			__atomic_store_n(&s->seals, fcntl(mfd, F_GET_SEALS),
+					 __ATOMIC_RELAXED);
+			stride = q.b;
+			span = (size_t)q.a * q.b;
+			if (!s->no_map)
+				bufs = mmap(NULL, span, PROT_READ | PROT_WRITE,
+					    MAP_SHARED, mfd, 0);
+			close(mfd);
+		} else if (q.op == 1) {
 			size = q.a * q.b * 3 / 2;
 			streaming = 1;
 			credits = q.e;
@@ -109,6 +143,8 @@ static void *conn_main(void *p)
 			credits = q.a;
 		} else if (q.op == 3) {
 			streaming = 0;
+			if (bufs) munmap(bufs, span);
+			bufs = NULL;
 			__atomic_add_fetch(&s->stops, 1, __ATOMIC_RELAXED);
 			struct frame f = { .kind = 2 };
 			if (write_full(fd, &f, sizeof f)) break;
@@ -116,6 +152,16 @@ static void *conn_main(void *p)
 		for (; credits; credits--) {
 			struct frame f = { .kind = 1, .length = size,
 					   .ts = 1000000000ULL * 7 + seq };
+			if (bufs && q.op == 2) {
+				f.kind = 3;
+				f.index = q.b;
+				memset(bufs + q.b * stride, (int)(seq++ & 0xff),
+				       size);
+				__atomic_add_fetch(&s->placed, 1,
+						   __ATOMIC_RELAXED);
+				if (write_full(fd, &f, sizeof f)) break;
+				continue;
+			}
 			memset(img, (int)(seq & 0xff), size);
 			seq++;
 			if (write_full(fd, &f, sizeof f) ||
@@ -123,6 +169,7 @@ static void *conn_main(void *p)
 				break;
 		}
 	}
+	if (bufs) munmap(bufs, span);
 	close(fd);
 	return NULL;
 }
@@ -337,7 +384,7 @@ static void *vmap(TestCtx *test_ctx, long fd, const struct v4l2_buffer *b)
 	return (void *)m;
 }
 
-test(hosted_v4l2_capture)
+static void capture(TestCtx *test_ctx, int version, int no_map)
 {
 	th_view v;
 	th_setup(&v, "v4l2-cap");
@@ -346,6 +393,9 @@ test(hosted_v4l2_capture)
 		th_teardown(&v);
 		return;
 	}
+	/* Before the first client connects. */
+	s.version = version;
+	s.no_map = no_map;
 
 	long fd = vopen("/dev/video0", O_RDWR | O_NONBLOCK | O_CLOEXEC);
 	test_true(fd >= TAWCROOT_RESERVED_FD_BASE);
@@ -427,6 +477,14 @@ test(hosted_v4l2_capture)
 	/* STREAMOFF drains the frames in flight; the queue is empty. */
 	test_int_eq(vioctl(fd, VIDIOC_STREAMOFF, &type), 0);
 	test_int_eq(__atomic_load_n(&s.stops, __ATOMIC_RELAXED), 1);
+	test_int_eq(__atomic_load_n(&s.handed, __ATOMIC_RELAXED),
+		    (version >= 2));
+	if (version >= 2)
+		test_true(__atomic_load_n(&s.seals, __ATOMIC_RELAXED) &
+			  F_SEAL_SHRINK);
+	/* Four queued, twelve queued again. */
+	test_int_eq(__atomic_load_n(&s.placed, __ATOMIC_RELAXED),
+		    (version >= 2 && !no_map ? 16 : 0));
 	test_false(wait_readable((int)fd, 50));
 	test_int_eq(vioctl(fd, VIDIOC_DQBUF, &b), -EINVAL);
 	b.index = 0;
@@ -454,6 +512,23 @@ test(hosted_v4l2_capture)
 	test_int_eq(th_sys(TAWC_SYS_close, fd, 0, 0, 0, 0, 0), 0);
 	server_stop(&s);
 	th_teardown(&v);
+}
+
+/* An older app, without BUFFERS: every frame over the socket. */
+test(hosted_v4l2_capture)
+{
+	capture(test_ctx, 0, 0);
+}
+
+test(hosted_v4l2_capture_in_place)
+{
+	capture(test_ctx, 2, 0);
+}
+
+/* The server takes the buffers but can't map them. */
+test(hosted_v4l2_capture_unmapped)
+{
+	capture(test_ctx, 2, 1);
 }
 
 /* mmap of anything but a device goes straight to the kernel. */

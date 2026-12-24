@@ -35,7 +35,7 @@ right after the compositor-ready wait and before the main run, which is
 the only point where cold state provably exists. A failure there does
 not abort the main run — it is reported and folded into the exit status.
 Its `supertuxkart` case is the regression that hid for months behind
-warm suite ordering (see `issues/usecase_tests/`).
+warm suite ordering (see `plans/usecase_tests/`).
 
 Each test module's own docstring documents what it covers and what its
 prerequisites are. As of writing the modules are:
@@ -105,6 +105,19 @@ hide behind the other; SHM smokes live only in `cpu_graphics::` (the
 compositor's SHM plumbing doesn't depend on the chroot's graphics
 env). Apps where buffer type is irrelevant (e.g. `lxterminal` driving
 text input) get a single `apps::` entry.
+
+## Unit tests on the PC
+
+No device needed. `scripts/docker/run.sh` in front runs them in the build container ([building.md](building.md) "Docker build"), which has the pinned toolchains; drop it on a host that has them.
+
+| What | Command | Covers |
+|---|---|---|
+| Kotlin | `scripts/docker/run.sh ./gradlew :app:testDebugUnitTest [--tests '*Name']` | `app/src/test`; builds nothing native |
+| Compositor | `scripts/docker/run.sh scripts/test-compositor-units.sh [filter]` | every module in `compositor/src` with a `#[test]`, found by itself |
+| Remote access, ZeroTier | `scripts/docker/run.sh bash -c 'cd remote && cargo test'`, the same in `zerotier` | the two crates that also build for the host |
+| tawcroot | `scripts/docker/run.sh tawcroot/test.sh --host [filter]` | [tawcroot/testing.md](tawcroot/testing.md) |
+
+The compositor crate builds only for Android, so its script puts the modules with tests, and those they name as `crate::x`, into a small host crate with `libc` and `log` as the only dependencies. Put logic worth testing into a module without smithay, jni or ndk (`window_fit.rs` and `app_group.rs` are the pattern); a test in any other module fails the script instead of being skipped.
 
 ## Debug App (`wayland-debug-app`)
 

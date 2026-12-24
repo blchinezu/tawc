@@ -22,13 +22,15 @@ long tawcroot_path_find_dotdot(const char *path);
 
 /* Translate against the current view globals, without the /proc
  * magic-link policy, containment and rescue recording that
- * tawcroot_path_translate adds. `guest_path` must be non-NULL.
+ * tawcroot_path_translate adds. `guest_path` must be non-NULL; of an
+ * absolute one the first `known` bytes are a directory without links in
+ * its path (tawcroot_path_translate_under), 0 for none.
  *
  * A result routed into a bind may still hold `..` (never first): what
  * precedes it may be a link only the kernel can resolve there. That
  * route is not final, and skipped the RO check; the caller resolves the
  * `..` and walks again. */
-tawcroot_path_result tawcroot_path_walk(const char *guest_path,
+tawcroot_path_result tawcroot_path_walk(const char *guest_path, size_t known,
 				       char *out_suffix, size_t out_cap,
 				       tawcroot_path_mode mode,
 				       tawcroot_path_intent intent);

@@ -400,11 +400,9 @@ fn start_xwayland(
     // the floor and android_logger is JVM-only). This is a debug
     // convenience; can be removed once Xwayland is stable.
     let log_path = format!("{}/xwayland.log", xwl_runtime_dir);
-    let (stdout, stderr): (Stdio, Stdio) = match std::fs::File::create(&log_path) {
-        Ok(f) => {
-            let f2 = f.try_clone().unwrap_or_else(|_| std::fs::File::create(&log_path).unwrap());
-            (f.into(), f2.into())
-        }
+    let log = std::fs::File::create(&log_path).and_then(|f| Ok((f.try_clone()?, f)));
+    let (stdout, stderr): (Stdio, Stdio) = match log {
+        Ok((out, err)) => (out.into(), err.into()),
         Err(e) => {
             warn!("xwayland: cannot open {} for log: {}", log_path, e);
             (Stdio::null(), Stdio::null())

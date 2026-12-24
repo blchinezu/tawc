@@ -84,7 +84,7 @@ survives.
 
 ## Microphone and camera
 
-`Capture` follows what Linux apps record: `AudioBridge` and `PhoneCamera` call `begin`/`end` around it. It does two things.
+`Capture` follows what Linux apps record: `AudioLink` (or `FifoBridge`) and `PhoneCamera` call `begin`/`end` around it. It does two things.
 
 - **Asking.** Android's permission is requested when a Linux app first records, over whatever TAWC screen is in front (`Activity.requestPermissions`, no screen of its own), 0.5 s in, so a blip doesn't ask. A call asks for the microphone, then the camera (`CaptureAsks`, unit-tested: one question at a time, one per recording). The app gets silence or black frames meanwhile and the real thing within about half a second of the answer, without starting over. Android stops asking after the second "Don't allow"; the setting is then turned off with a toast, and ticking it in Settings leads to Android's own page. Closing the question without an answer is no refusal.
 - **Staying on in the background.** While something records, `SessionService` adds the `microphone` and `camera` types to its `specialUse` one by calling `startForeground` again, and drops them 10 s after the recording ends (a call that reopens its microphone keeps it). Android 14+ throws `SecurityException` for a type it won't give; the service then carries on without and tries again when TAWC is on screen.
@@ -155,7 +155,7 @@ other apps → `procState=16`, adj 910, and `am kill me.phie.tawc` took
 every guest with it. About a minute after screen-off, light Doze's
 `fw_dozable` chain cut all guest network (guests run as the app uid):
 DNS-shaped failures, curl exit 6, unreproducible while watching because
-the in-use terminal keeps the screen on.
+the in-use terminal kept the screen on (at that time always; now only while something changes in it, [terminal.md](terminal.md)).
 
 After, with a rootfs command running and the app behind three others:
 `procState=4` (FGS), adj 50, `am kill` a no-op, a 1 s ticker unbroken. A

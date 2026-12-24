@@ -21,10 +21,26 @@ extern "C" {
 #endif
 
 #define TAWCROOT_EXEC_STATE_MAGIC   0x4358454Cu  /* 'LEXC' */
-#define TAWCROOT_EXEC_STATE_VERSION 12
+#define TAWCROOT_EXEC_STATE_VERSION 13
 /* Must hold the whole bind table (TAWCROOT_MAX_BINDS; asserted in
  * exec_handler.c). */
 #define TAWCROOT_EXEC_STATE_MAX_BINDS 32
+
+/* Open fds handed to the re-exec besides exec_fd and ipc_fd, so it need
+ * not open the same paths again: each is an fd, or TAWCROOT_FD_OPEN /
+ * TAWCROOT_FD_NOSTAT (fdtab.h). Its own version: a reader that doesn't
+ * know it takes none of them and opens everything by path. */
+#define TAWCROOT_EXEC_FDS_VERSION 1
+#define TAWCROOT_EXEC_STORE_FDS   4
+typedef struct {
+	uint32_t version;
+	int32_t  rootfs;
+	int32_t  bind[TAWCROOT_EXEC_STATE_MAX_BINDS];  /* per bind entry */
+	int32_t  store[TAWCROOT_EXEC_STORE_FDS];       /* linkstore.h */
+	int32_t  interp;                               /* exec_fd's ld.so */
+} tawcroot_exec_fds;
+
+void tawcroot_exec_fds_init(tawcroot_exec_fds *f);
 
 typedef struct {
 	uint32_t magic;
@@ -57,7 +73,7 @@ typedef struct {
 	/* IPC namespace key and broker connection (ipc.h); -1: none. */
 	uint64_t      ipc_key_dev, ipc_key_ino;
 	int32_t       ipc_fd;
-	int32_t       pad_;
+	tawcroot_exec_fds fds;
 } tawcroot_exec_state_header;
 
 /* Result of unpacking. Pointers reference the caller's buffer
@@ -86,6 +102,7 @@ typedef struct {
 	uint64_t      sigmask;
 	uint64_t      ipc_key_dev, ipc_key_ino;
 	int           ipc_fd;
+	tawcroot_exec_fds fds;
 } tawcroot_exec_state;
 
 /* Writer inputs beyond the strings; NULL/0 = absent. */
@@ -102,6 +119,7 @@ typedef struct {
 	uint64_t           sigmask;
 	uint64_t           ipc_key_dev, ipc_key_ino;
 	int                ipc_fd;           /* -1: none */
+	const tawcroot_exec_fds *fds;        /* NULL: none */
 } tawcroot_exec_state_extras;
 
 /* ---- Writer ----

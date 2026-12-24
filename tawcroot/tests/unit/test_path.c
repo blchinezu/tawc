@@ -63,7 +63,10 @@ test(join_table)
 	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
 		char buf[64];
 		strcpy(buf, T[i].dir);
-		test_int_eq(tawcroot_path_join(buf, sizeof buf, T[i].rel), 0);
+		long kept = tawcroot_path_join(buf, sizeof buf, T[i].rel);
+		test_true(kept >= 0 && kept <= (long)strlen(T[i].dir));
+		test_true(memcmp(buf, T[i].dir, (size_t)kept) == 0);
+		test_int_eq(buf[kept], '/');
 		test_str_eq(buf, T[i].out);
 	}
 	char small[8] = "/aaaa";

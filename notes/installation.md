@@ -167,12 +167,7 @@ The bound UI exposes a Cancel button on the in-progress panel
 
 The cancel mechanism has three layers:
 
-1. **Coroutine cancellation** — [InstallationService] wraps the job
-   body in `runInterruptible(Dispatchers.IO)` so a `Job.cancel()`
-   translates into a thread interrupt. [Su.run],
-   [Sh.run], and [Downloader.download] all honour
-   thread interrupts (`destroyForcibly` of subprocess /
-   `InterruptedIOException` from the HTTP read loop).
+1. **Coroutine cancellation**: [InstallationService] wraps the job body in `runInterruptible(Dispatchers.IO)` so a `Job.cancel()` translates into a thread interrupt. [Su.run], [Sh.run], and [Downloader.download] all honour thread interrupts (`destroyForcibly` of the subprocess / `InterruptedIOException`). The download itself runs on its own thread, because a blocked socket read ignores an interrupt: a cancel used to wait for a stalled server until the 5 minute read timeout.
 2. **Defensive process kill** — Magisk's `su` doesn't reliably
    forward signals to the remote shell's grandchildren (tar / pacman
    / find), so [InstallationService.runCancelKillScript] fires in
@@ -188,6 +183,14 @@ The cancel mechanism has three layers:
    sibling `metadata.json` is implementation-defined and the slot
    could become an orphan.
 
+### Jobs cut off by Android
+
+A job ends with the process, so a slot found `INSTALLING` or `UNINSTALLING` at app start was left halfway. `InstallationService.failCutOffJobs` (from `TawcInstaller.installAll`, startup thread) moves it to FAILED with a text saying so; before, it showed "Installing" for good. Nothing is deleted. Only creation, import and deletion write these two states, so a finished distro whose app install, migration or export was interrupted stays READY. Slots that a job of this process owns (`ownJobs`, marked before the job starts and checked again under the store's lock) are left alone. `CutOffJobTest`.
+
+### Keeping the device awake
+
+Each job (and the wait between a cancel and its follow-up uninstall) runs through `InstallationService.launchAwake`: a partial wake lock and a Wi-Fi lock, `tawc:install`, released when the coroutine completes in whatever way. A foreground service alone doesn't keep the CPU up (notes/session-service.md "Keep awake"), and `SessionWake`'s locks need a running session, which a job doesn't have. The Wi-Fi lock works with the screen off up to Android 13; from 14 on Android treats it as a low latency one, which counts only with the screen on.
+
 [InstallationService] is the gate that enforces the table — every
 mutation goes through it, and it consults the on-disk state before
 launching a job. The Install button, the Delete dialog, and the dev
@@ -198,13 +201,9 @@ the service decides.
 
 `ProcessScanner` is the shared process-discovery path for the task
 manager and rootfs cleanup. App-uid methods (`tawcroot`, `proot`) are
-scanned without `su`: `AppUidProcfsScanner` walks `/proc`, checks the
-cheap `/proc/<pid>/{cwd,exe,root}` links first, then falls back to
-executable file mappings in `/proc/<pid>/maps`. The maps fallback is
-needed for tawcroot because the kernel's `exe` / `cmdline` can describe
-the loader handoff rather than the guest ELF, while the loaded guest
-binary still appears as an executable mapping under
-`<distros>/<id>/rootfs`.
+scanned without `su`: `AppUidProcfsScanner` walks `/proc` and checks the cheap `/proc/<pid>/{cwd,exe,root}` links. Only when none of them lies in a rootfs does it read the executable file mappings in `/proc/<pid>/maps` (thousands of lines for a browser): a tawcroot guest whose `cwd` is in an Android bind such as `/sdcard` has nothing else that names its distro, since its `exe` is tawcroot. The command comes from `cmdline`, which tawcroot sets to the guest's own; the maps name it for the moment before that (`--exec-child`).
+
+`ProcessScanner.busyInstalls` answers just "which of these distros run a program" (session bus, ZeroTier's automatic disconnect, distro lock): it leaves out TAWC's services and helpers (`GuestServices.isProgram`), stops at the first program of each distro, and doesn't count a process that can't be read or ended meanwhile. `AppUidProcfsScannerTest` compares it with the scanner of 1.49.0: the distro lock opens for a running program, so it must never name a distro the full scan would not.
 
 The app-uid scanner matches exact rootfs paths and descendants, so a
 guest with `cwd` at the rootfs root is visible. Orphan detection uses
@@ -233,7 +232,7 @@ The package is split into three layers:
 | `InstallationStore.kt`         | Filesystem layout + JSON metadata I/O. `setState` is the one entry point that writes the state field. |
 | `Su.kt`                        | Wrapper around Magisk `su`. Pipes the script via stdin (no shell-quoting headaches), streams combined stdout/stderr line-by-line via a callback. |
 | `Sh.kt`                        | Rootless sibling of `Su`: same stdin-script shape, as the app uid. Sets `TMPDIR` to the app cache dir (`java.io.tmpdir`) for every child — app processes have none, and mksh spills every heredoc to a temp file there, otherwise falling back to the app-unwritable `/data/local` (install died at Configure; wmww/tawc#13, #16). mksh silently ignores a `TMPDIR` that is not an existing writable dir, so `Sh` re-creates it per run. Guard: `test_prodenv_host_sh_heredoc`. |
-| `Downloader.kt`                | HTTP downloader for bootstrap tarballs. Caches by content length. |
+| `Downloader.kt`                | HTTP downloader for bootstrap tarballs. Caches by content length. The transfer runs on a thread of its own so that a cancel never waits for the server; progress is reported on the caller's. No resume. |
 | `SignatureVerifier.kt`         | Sealed `BootstrapVerification` (`ResolvedAtInstallTime` / `Pgp` / `Sha256`) and `verify(...)`. Called from [Installer] between download and extract — see *Bootstrap integrity* below. Uses BouncyCastle (`bcpg-jdk18on` + `bcprov-jdk18on`) for the OpenPGP layer. Treat as load-bearing security code. |
 | `Minisign.kt`                  | Minisign/signify (Ed25519, plain `Ed` and BLAKE2b-512-prehashed `ED`) detached-signature parsing + verification, on BouncyCastle's low-level `Ed25519Signer` / `Blake2bDigest`. Used by [VoidSha256Resolver] to authenticate Void's `sha256sum.txt` before any digest is read out of it. Also load-bearing security code. |
 | `BootstrapCache.kt`            | Sole owner of `<cacheDir>/install/`. `download(arch, url, format, …)` is the single entry point: it mkdirs, fetches via [Downloader], and refreshes the file's mtime so the TTL counts from "last used" rather than "first downloaded". Also exposes `tempFifoFor(arch)` for [Archive]'s zstd→tar streaming FIFO so the transient lives in the cache dir under one owner. `sweepStale` runs a two-pass janitor: TTL eviction (7 days) for canonical `bootstrap-<cacheKey>.tar.{zst,gz}`; unconditional deletion of `*.fifo`, legacy `*.tmp`, `*.part` (transients are never valid across processes), and the legacy `*.md5.verified` sidecar left by pre-PGP ALARM installs. Also defines the `BootstrapFormat` enum. |
@@ -257,7 +256,7 @@ The package is split into three layers:
 | `distro/voidlinux/VoidReleaseKeys.kt` | Void's per-image-date minisign release public keys, bundled verbatim from `srcpkgs/void-release-keys/files/` in void-linux/void-packages, plus the `raw.githubusercontent.com` URL used to fetch a key for an image date newer than this APK. |
 | `distro/voidlinux/VoidLinuxX86_64.kt` | Void Linux x86_64 (glibc). Bootstrap is the dated `tar.xz` ROOTFS published under `live/current/`. |
 | `distro/voidlinux/VoidLinuxAarch64.kt` | Void Linux aarch64 (glibc). Same flow as the x86_64 flavour, different bootstrap URL and ABI. |
-| `distro/apt/AptCommon.kt`      | Shared apt-family helpers: the deb822 source (`sourcesBody`: suites and components are per distro), removal of the image's own `sources.list` and `<distro>.sources`, an optional pin file for `blockedPackages`, apt.conf, dpkg `path-exclude`, apt-family `/etc/profile.d/tawc.sh`, shell-default stubs, `apt-get update`, `apt-get dist-upgrade`, base package install, and `configureMirrors`. |
+| `distro/apt/AptCommon.kt`      | Shared apt-family helpers: the deb822 source (`sourcesBody`: suites and components are per distro), removal of the image's own `sources.list` and `<distro>.sources`, an optional pin file for `blockedPackages`, apt.conf, dpkg `path-exclude`, apt-family `/etc/profile.d/tawc.sh`, shell-default stubs, `apt-get update`, `apt-get dist-upgrade`, base package install (these three share a package cache in `/tmp/tawc-apt.base`, removed at the end; why: notes/app-installer.md `tawc_apt_cache`), and `configureMirrors`. |
 | `distro/debian/DebianDockerResolver.kt` | Pins the debuerreotype `dist-amd64` / `dist-arm64v8` branch tip to a commit SHA via the GitHub API, then fetches the OCI manifest at that commit and returns the `rootfs.tar.gz` URL plus layer SHA-256 — manifest and tarball are guaranteed to come from one tree state. |
 | `distro/debian/DebianSid.kt`   | Debian sid x86_64 / aarch64. Suite-driven apt-family implementation; future Debian suites should mostly be additional data objects. |
 | `distro/ubuntu/Ubuntu2404.kt`  | Ubuntu 24.04 LTS x86_64 / aarch64 over `AptCommon`: suites `noble noble-updates noble-security`, components `main universe`, keyring `/usr/share/keyrings/ubuntu-archive-keyring.gpg` from the image, `snapd` pinned out. arm64 uses `ports.ubuntu.com/ubuntu-ports`, x86_64 `archive.ubuntu.com/ubuntu`. |
@@ -399,12 +398,7 @@ replaces them and rejoins at stage 5.
    so future operations don't think they're installed. (Bind mounts
    are not a separate stage — they're set up inside the very `su`
    shell that runs each chroot command, see *Mount lifecycle* below.)
-7. **PKG_INSTALL** — `pacman -Syyu --needed --noconfirm <basePackages>`
-   followed by a package-cache clear (a `tawc` pacman hook drops the
-   cached `.pkg.tar.*`). The base set is deliberately **minimal**:
-   currently just `inetutils` (for `hostname`) and `ttf-dejavu` (a
-   font; foot and others exit without one); see
-   `ArchPacmanCommon.DEFAULT_BASE_PACKAGES`. **No toolchain or desktop
+7. **PKG_INSTALL**: `pacman -Syyu --needed --noconfirm <basePackages>` followed by a package-cache clear (a `tawc` pacman hook drops the cached `.pkg.tar.*`). The base set is deliberately **small**: `hostname`, a font, the sound stack, the session bus, notifications and `xdg-open`; what each is for is in `ArchPacmanCommon.DEFAULT_BASE_PACKAGES`. **No toolchain or desktop
    stack is installed at bootstrap** — the guest ships without
    `base-devel`/`gcc`/`make`, wayland, gtk, weston, autotools, etc.;
    the user installs whatever they need afterwards with `pacman -S`.
@@ -423,7 +417,7 @@ construction.
 
 [BootstrapCache] enforces a 7-day idle TTL on top of `cacheDir`. Without
 that, Android only evicts under storage pressure (or when the user hits
-"Clear Cache" in app info), so a 200 MB tarball can squat indefinitely
+"Clear Cache" in app info), so a tarball (about 50 MB for Debian, 830 MB for ALARM) can squat indefinitely
 on a phone with free space, competing with caches from apps the user
 actually opens. [TawcApplication.onCreate] runs `sweepStale()` on a
 background thread on every cold start. The sweep is a two-pass janitor:
@@ -1457,10 +1451,7 @@ cost) and runs in three pieces:
    pre-remove hook (which tries to regenerate an initramfs that won't
    run anyway).
 
-Plus `pacman -Scc --noconfirm` after every install transaction
-(`installBasePackages`, integration-test package setup) to drop the
-fetched `.pkg.tar.xz` files — we never reinstall in place, so caching
-costs only disk.
+Plus a pacman hook (`tawc-clear-cache.hook`, written by `configure`) that drops the fetched `.pkg.tar.*` files after every install or upgrade: we never reinstall in place, so caching costs only disk. Not `pacman -Scc`, which does nothing under `--noconfirm`.
 
 Adding a new `NoExtract` pattern or `SHARED_CRUFT_PACKAGES` entry is
 the right knob for general cruft-trimming. Adding the kernel package

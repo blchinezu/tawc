@@ -115,5 +115,4 @@ explicitly as a behavior change.
   - Bad args → usage error on stderr, nonzero (not silent).
 - Emulator/manual: `ando am start -a android.settings.SETTINGS` with
   TAWC foregrounded → Settings comes forward (screenshot).
-- Update `plans/usecase_tests/android-ando-broker.md` step 5 to test
-  the unrooted path once this ships.
+- Test the unrooted `ando am start` path once this ships (step 5 of the finished `android-ando-broker` usecase test, see `plans/usecase_tests/README.md`).

@@ -103,6 +103,30 @@ long tawcroot_fd_record_reserved(int fd);
  * hidden from /proc/self/fd). Unknown fds are ignored. */
 void tawcroot_fd_forget_reserved(int fd);
 
+/* The view's directory fds (rootfs, binds, link store) stay open across
+ * the --exec-child re-exec, so a started program takes them over instead
+ * of opening every path again. They lose O_CLOEXEC once, when opened,
+ * not per exec: nothing to undo when an exec fails, no window for a
+ * sibling thread, and nothing written in a vfork child. Every guest exec
+ * goes through that re-exec, and the IPC broker closes what it inherits.
+ *
+ * What the exec state says about one of them: the fd, or */
+#define TAWCROOT_FD_OPEN   (-1)  /* not handed over: open the path */
+#define TAWCROOT_FD_NOSTAT (-2)  /* the same, and don't try to hand it on:
+                                  * fstat is refused (SELinux), so the
+                                  * next image couldn't verify it */
+
+/* Let reserved `fd` be inherited: the value to hand over, `fd` itself or
+ * one of the two above (it then stays O_CLOEXEC). */
+int tawcroot_fd_keep_on_exec(int fd);
+
+/* Take over `fd` as the directory at host path `path`, and record it as
+ * reserved. 1 when it still is that directory (same inode, by path and
+ * by fd). Otherwise 0, for the caller to open `path`: the directory was
+ * replaced meanwhile (an app update, a shared folder) or the fd isn't
+ * there; what was inherited is closed. */
+int tawcroot_fd_adopt(int fd, const char *path);
+
 /* Register the close/dup/fcntl handler set in the dispatch table.
  * Called from tawcroot_dispatch_init. */
 void tawcroot_fd_register(void);

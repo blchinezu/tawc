@@ -11,6 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "exec_state.h"
+
 struct tawcroot_supervisor_args {
 	/* Absolute host path to the rootfs; canonicalised (via
 	 * /proc/self/fd) and copied during init. */
@@ -31,6 +33,11 @@ struct tawcroot_supervisor_args {
 	/* Signal mask to install (never SIGSYS): 0 at the top-level entry,
 	 * the guest's pre-exec mask in --exec-child. */
 	uint64_t sigmask;
+
+	/* --exec-child: the fds the exec'ing image handed over; all paths
+	 * above are canonical then. NULL at the top-level entry. Whatever
+	 * doesn't check out is opened by path (tawcroot_fd_adopt). */
+	const tawcroot_exec_fds *fds;
 };
 
 /* On failure exit_groups with:

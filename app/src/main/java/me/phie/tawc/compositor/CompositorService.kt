@@ -304,6 +304,18 @@ class CompositorService : Service() {
             )
         }
 
+        /**
+         * [ensureRunning] for a program that is about to start, called
+         * right after its splash was asked for: the service then comes
+         * before the splash Activity in the main thread's queue, while
+         * Android still pauses the screen in front, and not after it.
+         * Not while the bundled files are still being extracted: the main
+         * thread would wait for them.
+         */
+        fun startEarly(context: Context) {
+            if (activationStarted && !NativeBridge.nativeIsCompositorRunning()) ensureRunning(context)
+        }
+
         /** Stop the compositor; [onCompositorStopped] does the rest. */
         fun stop() {
             NativeBridge.nativeStopCompositor()
@@ -318,7 +330,7 @@ class CompositorService : Service() {
             }
         }
 
-        private var activationStarted = false
+        @Volatile private var activationStarted = false
 
         /**
          * Extract the compositor's bundled assets, export the `TAWC_*`
@@ -428,13 +440,17 @@ class CompositorService : Service() {
          * against the previous build's binary.
          */
         fun currentExtractStamp(context: Context): String {
+            extractStamp?.let { return it }
             val info = try {
                 context.packageManager.getPackageInfo(context.packageName, 0)
             } catch (_: PackageManager.NameNotFoundException) {
                 return "v0@0"
             }
-            return "v${info.longVersionCode}@${info.lastUpdateTime}"
+            return "v${info.longVersionCode}@${info.lastUpdateTime}".also { extractStamp = it }
         }
+
+        /** Asked for several times per spawn; an update ends the process. */
+        @Volatile private var extractStamp: String? = null
 
         /** Asset names whose "nothing shipped for this ABI" line has
          *  already been logged in this process. The `ensure*Extracted`

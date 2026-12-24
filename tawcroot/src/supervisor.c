@@ -26,19 +26,33 @@ TAWCROOT_FRAME_CAP_EXEMPT
 
 void tawcroot_supervisor_init(const struct tawcroot_supervisor_args *args)
 {
-	/* (1) Open the rootfs O_PATH. Reserve into the high-fd range so
-	 * the guest can't address it with low-numbered relative dirfds. */
-	long rfd = tawc_openat(AT_FDCWD, args->rootfs_host_path,
-	                       O_PATH | O_DIRECTORY | O_CLOEXEC, 0);
-	if (rfd < 0) {
-		tawc_io_str("tawcroot: open rootfs failed: ");
-		tawc_io_str(args->rootfs_host_path);
-		tawc_io_str("\n");
-		tawc_exit_group(90);
+	tawcroot_exec_fds none;
+	tawcroot_exec_fds_init(&none);
+	const tawcroot_exec_fds *fds = args->fds ? args->fds : &none;
+
+	/* (1) The rootfs O_PATH: handed over by the image that exec'd us,
+	 * else opened and reserved into the high-fd range, so the guest
+	 * can't address it with low-numbered relative dirfds. */
+	int adopted = tawcroot_fd_adopt(fds->rootfs, args->rootfs_host_path);
+	if (adopted) {
+		tawcroot_rootfs_fd   = fds->rootfs;
+		tawcroot_rootfs_keep = fds->rootfs;
+	} else {
+		long rfd = tawc_openat(AT_FDCWD, args->rootfs_host_path,
+		                       O_PATH | O_DIRECTORY | O_CLOEXEC, 0);
+		if (rfd < 0) {
+			tawc_io_str("tawcroot: open rootfs failed: ");
+			tawc_io_str(args->rootfs_host_path);
+			tawc_io_str("\n");
+			tawc_exit_group(90);
+		}
+		long resv = tawcroot_fd_reserve((int)rfd);
+		if (resv < 0) tawc_exit_group(91);
+		tawcroot_rootfs_fd   = (int)resv;
+		tawcroot_rootfs_keep = fds->rootfs == TAWCROOT_FD_NOSTAT
+			? TAWCROOT_FD_NOSTAT
+			: tawcroot_fd_keep_on_exec((int)resv);
 	}
-	long resv = tawcroot_fd_reserve((int)rfd);
-	if (resv < 0) tawc_exit_group(91);
-	tawcroot_rootfs_fd = (int)resv;
 
 	/* (2) The canonical host path (what getcwd and readlink report),
 	 * via /proc/self/fd: on Android /data/user/0/<pkg> is
@@ -47,8 +61,8 @@ void tawcroot_supervisor_init(const struct tawcroot_supervisor_args *args)
 	 * Trailing slashes stripped for path.c's prefix match. */
 	{
 		char canon[sizeof tawcroot_rootfs_host_path];
-		long rl = tawcroot_proc_fd_to_host_path(tawcroot_rootfs_fd,
-		                                        canon, sizeof canon);
+		long rl = adopted ? 0 : tawcroot_proc_fd_to_host_path(
+			tawcroot_rootfs_fd, canon, sizeof canon);
 		long kn = tawc_str_copy(tawcroot_rootfs_host_path,
 		                        sizeof tawcroot_rootfs_host_path,
 		                        rl > 0 ? canon : args->rootfs_host_path);
@@ -67,9 +81,10 @@ void tawcroot_supervisor_init(const struct tawcroot_supervisor_args *args)
 
 	/* (4) Bind table. */
 	for (size_t i = 0; i < args->n_binds; i++) {
-		long br = tawcroot_path_add_bind(args->bind_src[i],
-		                                 args->bind_dst[i],
-		                                 args->bind_ro[i]);
+		long br = tawcroot_path_add_bind_from(args->bind_src[i],
+		                                      args->bind_dst[i],
+		                                      args->bind_ro[i],
+		                                      fds->bind[i]);
 		if (br < 0) {
 			tawc_io_str("tawcroot: bind add failed for ");
 			tawc_io_str(args->bind_src[i]);
@@ -81,11 +96,12 @@ void tawcroot_supervisor_init(const struct tawcroot_supervisor_args *args)
 	}
 
 	/* (5.5) Hardlink-emulation store (linkstore.h); never fails hard. */
-	tawcroot_linkstore_configure(args->store_host_path);
+	if (!tawcroot_linkstore_adopt(args->store_host_path, fds->store))
+		tawcroot_linkstore_configure(args->store_host_path);
 
-	/* (6) Memoise well-known guest paths and initialise the dispatch
-	 * table BEFORE installing the handler. The handler reads both. */
-	tawcroot_path_memoize_well_known();
+	/* (6) Initialise the well-known-link memo and the dispatch table
+	 * BEFORE installing the handler. The handler reads both. */
+	tawcroot_path_memo_init();
 	tawcroot_dispatch_init();
 
 	/* (7) Install the SIGSYS handler. After this point we can run

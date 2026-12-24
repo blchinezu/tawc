@@ -14,7 +14,7 @@ Turning the lock off asks too; turning it on doesn't. Without a screen lock on t
 
 ## Open, unlocked, locked again
 
-`DistroLock.allows`: not guarded, or open now (`isOpenNow`): granted, or a terminal, window or live launch of it is up. When that says no, a process scan (`hasPrograms`, TAWC's helpers left out via `GuestServices`) catches programs started from a shell that is gone, before anything is asked.
+`DistroLock.allows`: not guarded, or open now (`isOpenNow`): granted, or a terminal, window or live launch of it is up. When that says no, a process scan (`hasPrograms`, TAWC's helpers left out by `ProcessScanner.busyInstalls`; what can't be read doesn't count) catches programs started from a shell that is gone, before anything is asked.
 
 An unlock (or finding it running, or showing its home while it is) grants the distro until TAWC leaves the foreground: `DistroLock.foregroundTracker` counts started activities and drops every grant when the last one stops (home button, another app, screen off), but not for a rotation. After that, only a running program keeps it open. Android's own PIN screen is another app's activity, so a PIN prompt also drops the grants of other distros; they ask again next time unless they run.
 

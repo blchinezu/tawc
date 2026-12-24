@@ -135,13 +135,9 @@ answers EEXIST/EBUSY/EISDIR for operations on `/` itself; plain `openat`
 with `AT_EMPTY_PATH` only works from kernel 6.6, so it is never used for
 that. `chdir("/")` is `fchdir(base_fd)`.
 
-**Well-known-link memo.** The readlink targets of `lib`, `lib64`,
-`usr/lib64`, `bin`, `sbin`, `usr/sbin`, `var/run` are read once per root
-view, so the walk answers them without a syscall (~5–6% on `/lib/...`
-and `/bin/...` stat/open on host). No invalidation: replacing one of
-those links mid-process leaves that process on the old target
-(accepted; every exec and chroot rebuilds it). Rebuilds publish a fresh
-set by pointer, so a concurrent walk never reads a half-written entry.
+**Well-known-link memo.** The walk keeps the targets of `lib`, `lib64`, `usr/lib64`, `bin`, `sbin`, `usr/sbin`, `var/run` from its own first `readlinkat` of each and answers them without a syscall afterwards (5 to 6% on `/lib/...` and `/bin/...` stat/open on host). No invalidation: replacing one of those links mid-process leaves that process on the old target (accepted; every exec starts empty, and it is never handed across one). An entry is claimed by CAS and published READY, so a concurrent walk never reads a half-written one. `chroot` switches the memo off for the rest of the process, before the new root shows: a walk still on the old root can then leave nothing behind for the new one.
+
+**A prefix the kernel just named is not walked.** For a relative path the front part comes from `getcwd` or the dirfd's `/proc` link, so it holds no links: `walk_rootfs` starts behind it (`known`), with the directory not yet known to be searchable, and binds routed first as always. An unsearchable ancestor then shows at the first component behind it, with the whole prefix recorded for the DAC rescue. The dirfd lift happens outside the view's seqlock, so its prefix counts only while the view sequence is the one from before it. `path_walk_relative_matches_kernel_resolver` compares both forms with `openat2`. Saves one `readlinkat` per level of the working directory (`git`, `make`, `rm -r`, `tar -x`).
 
 `tawcroot_path_translate` (path.c) wraps the walk with the `/proc`
 magic-link policy (§"`/proc` magic-link containment"), the RO errno
@@ -358,7 +354,7 @@ from getsockname/accept, so `bind` keeps its tier-3 parent fd reserved
 in a 16-entry `(dev, ino)`-deduplicated table and reverse translation
 expands `/proc/self/fd/<n>/...` spellings; the other calls close theirs
 immediately. Table full → bind works but getsockname shows the raw
-spelling; after an execve (reserved fds are CLOEXEC) stale spellings
+spelling; after an execve (these reserved fds are CLOEXEC) stale spellings
 pass through untouched.
 
 The `recvmsg`/`recvfrom` datagram source address is deliberately not
@@ -411,17 +407,9 @@ like `execve(2)` would, so the caller gets a real errno: open and check
 the target in the view (directory or no x bit → `EACCES`, `noexec` mount
 → `EACCES`), walk the `#!` chain with `binfmt_script` semantics (five
 levels, then `ELOOP`), parse the final ELF with the loader's reader and
-validate its `PT_INTERP`. The exec_state carries the probed ELF as an
-inherited fd (no re-open by path), the final argv, the exec path
-(`AT_EXECFN`, comm, `/proc/self/exe`), the guest's signal mask, the
-virtual identity, and the whole view (rootfs, every bind with its RO
-bit, root RO bit, link store) and the IPC broker connection. `--exec-child` re-opens only
-ld.so, by path. The top-level `-- CMD` goes through the same pipeline,
-so it fails like a shell's exec (127/126). `fexecve` of an fd with no
-path in the view (memfd, unlinked file) execs the fd itself as
-`/dev/fd/N`. Per-exec staging is one anonymous mapping, unmapped before
-the commit: no statics or locks, because handlers run concurrently and a
-vfork child shares our memory.
+validate its `PT_INTERP`. The exec_state carries the probed ELF and its ld.so as inherited fds (neither is looked up again), the final argv, the exec path (`AT_EXECFN`, comm, `/proc/self/exe`), the guest's signal mask, the virtual identity, the whole view (rootfs, every bind with its RO bit, root RO bit, link store) with its open directories (architecture.md "FD inheritance rule") and the IPC broker connection. The top-level `-- CMD` goes through the same pipeline, so it fails like a shell's exec (127/126). `fexecve` of an fd with no path in the view (memfd, unlinked file) execs the fd itself as `/dev/fd/N`. Per-exec staging is one of two static slots claimed by CAS, or an anonymous mapping when both are busy, released before the commit: handlers run concurrently and a vfork child shares our memory.
+
+The loader reads the ELF header and the program headers with one `pread` (a second one only if they lie further back), and zeroes the tail of a segment's last file page only when the segment has BSS, as the kernel does: other tail pages stay clean and shared.
 
 **Limits are the kernel's** (`fs/exec.c`): each string ≤
 `MAX_ARG_STRLEN`, and pointers plus all strings within
@@ -553,7 +541,7 @@ every scriptlet and hook, so `src/chroot.c` swaps the root view:
   the current root), opened O_PATH, and reserved as the new
   `tawcroot_rootfs_fd`. The old fd is closed and its slot freed when
   the process has one thread (`/proc/self/status`); otherwise it stays
-  reserved, since another thread may be translating on it — one slot
+  reserved (CLOEXEC), since another thread may be translating on it: one slot
   per such chroot from the 96-slot table (shared with binds, link
   store, socket parents, the IPC broker's fds). A target that is the current root
   (`chroot("/")`) changes nothing and takes no slot.

@@ -1,9 +1,5 @@
-# Firefox sometimes stalls at the launch splash when ZeroTier has to connect first
+# A start through ZeroTier sometimes hangs the first time
 
-Seen by the user around 2026-12-10 (builds 1.4.x, ZeroTier built in): when a distro with ZeroTier networks is started by tapping Firefox and the start gate has to bring ZeroTier up first, the launch sometimes stays on the splash. A second start works. Intermittent.
+Seen by the user since about 2026-12-10 (then described as staying on the splash), again on 2026-12-23: a browser of a route-all distro, started from its home screen shortcut, hangs at "Waiting for the exit node"; closed and started again, it opens at once.
 
-Not known: what the splash log shows after 20 s, whether the Linux session is up during the stall (Remote access reachable or not), whether "Start fullscreen" plays a part, and whether it is the gate never releasing or the app's window never being matched to the reserved host. Those three facts were asked of the user and not collected yet. Not re-checked on the 1.19.x builds; the cold-start race fixed in 1.19.8 (surface registered before the compositor thread existed, notes/multi-activity.md) gives the same picture of a launch that never shows a window and may be the same bug or part of it.
-
-Context: plans/zerotier.md ("Start gate", the `LaunchRegistry` splash path), notes/launcher.md ("Launch splash").
-
-Queued for a fix attempt (first in the queue, user decision 2026-12-15).
+Cause found and fixed after 1.49.16: the exit node refuses the certificate saved from a session more than 30 minutes ago, see [../notes/zerotier.md](../notes/zerotier.md) ("Certificates at the start"). Reproduced on the S23 with the old code. Delete this once the user hasn't seen it for a while with the fixed version.

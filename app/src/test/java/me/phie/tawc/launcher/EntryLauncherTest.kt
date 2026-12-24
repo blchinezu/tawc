@@ -29,8 +29,8 @@ class EntryLauncherTest {
         exec: String = "app --x",
         link: String? = null,
         gpu: EntryLauncher.GpuRoute = EntryLauncher.GpuRoute.NONE,
+        root: File = tmp.newFolder(),
     ): String {
-        val root = tmp.newFolder()
         val out = File(root, "args")
         val real = File(root, "opt/app/app").apply {
             parentFile!!.mkdirs()
@@ -43,13 +43,45 @@ class EntryLauncherTest {
         val bin = File(root, "bin").apply { mkdirs() }
         Files.createSymbolicLink(File(bin, "app").toPath(), real.toPath())
         val script = "PATH=${bin.path}:/usr/bin:/bin; " + EntryLauncher.guiCommand(exec, link = link, gpu = gpu)
-        val proc = ProcessBuilder("bash", "-c", script).start()
+        val proc = ProcessBuilder("bash", "-c", script).apply {
+            environment()["HOME"] = root.path
+            environment().remove("XDG_CONFIG_HOME")
+        }.start()
         assertEquals(0, proc.waitFor())
         return out.readText().trim()
     }
 
     @Test
     fun chromiumGetsNoSandbox() = assertEquals("--x --no-sandbox --test-type", argsSeen(chromium = true))
+
+    /** A lock of a process that is gone, under a hostname the distro no
+     *  longer has, goes; every other lock is Chromium's own business. */
+    @Test
+    fun staleProfileLocksOfAnotherHostnameGo() {
+        fun first(vararg command: String) = ProcessBuilder(*command).start().let { it to it.inputStream.bufferedReader().readLine() }
+        val dead = first("sh", "-c", "echo $$").let { (process, pid) -> process.waitFor(); pid }
+        val (process, alive) = first("sh", "-c", "echo $$; exec sleep 60")
+        val host = first("uname", "-n").second
+        val targets = mapOf(
+            "chromium" to "old-name-$dead", "BraveSoftware/Brave Browser" to "localhost-$dead",
+            "ours" to "$host-$dead", "running" to "old-name-$alive",
+        )
+        fun left(chromium: Boolean): Set<String> {
+            val root = tmp.newFolder()
+            val locks = targets.mapValues { (dir, target) ->
+                File(root, ".config/$dir").apply { mkdirs() }.toPath().resolve("SingletonLock")
+                    .also { Files.createSymbolicLink(it, File(target).toPath()) }
+            }
+            argsSeen(chromium, root = root)
+            return locks.filterValues { Files.isSymbolicLink(it) }.keys
+        }
+        try {
+            assertEquals(setOf("ours", "running"), left(chromium = true))
+            assertEquals(targets.keys, left(chromium = false))
+        } finally {
+            process.destroy()
+        }
+    }
 
     @Test
     fun otherAppsUntouched() = assertEquals("--x", argsSeen(chromium = false))

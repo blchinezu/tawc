@@ -112,6 +112,8 @@ clear of the loader's 60..89. `test_prod_no_statx`, `test_exec_limits`
 and `test_prod_root_slash` run host binaries under `-r /` and are
 host-only.
 
+`test_exec_handover` checks what an exec hands to the next image. Its first half runs `--exec-child` with a hand-built state and no filter, so the guest (`static_high_fds`) reports tawcroot's own fds as they are; a low `RLIMIT_NOFILE` there means that only a handed-over fd can work. The second half (chains, few free fds, closefrom, threads with fork, vfork and posix_spawn at once, no fd piling up) uses `-r /` and is host-only.
+
 Two suites compare against native Linux case by case (each case runs
 natively on the host, and under tawcroot everywhere; both must exit
 42): `test_signal_waits` (blocking calls vs signals: masked waits,

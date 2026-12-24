@@ -211,7 +211,7 @@ aarch64 and x86_64 (they live in the post-5.11 shared block):
   flag is the correct channel.
 - **Kotlin (future, optional):** a per-distro "extra hardening" toggle,
   or just always-`auto`, passed via the install action args like the
-  ando toggle (plans/ando-toggle.md). MVP can hardcode `auto` in the
+  ando toggle (notes/ando.md). MVP can hardcode `auto` in the
   spawn command and add the UI later — decide when a device that
   actually supports Landlock is in the test loop. Note the escape hatch
   exists (`--landlock=off`) so a workload broken by an over-tight

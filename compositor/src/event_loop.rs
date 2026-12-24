@@ -23,7 +23,7 @@ use smithay::input::touch::{DownEvent, MotionEvent, UpEvent};
 use smithay::reexports::calloop::channel::{Channel, Event as ChannelEvent};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction};
+use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
@@ -36,6 +36,7 @@ use wayland_server::Display;
 
 use crate::host::{ActivityId, OutputHost, SurfaceEvent};
 use crate::input::{PointerAxisSource, PointerEvent, TouchEvent};
+use crate::pacing::{self, DrawCost, Motion, TouchWait};
 use crate::scale::OutputScale;
 use crate::text_input::TextInputEvent;
 use crate::vsync::VsyncEvent;
@@ -403,7 +404,16 @@ pub fn touch_motion(data: &mut TawcState, id: i32, screen: Point<f64, Logical>, 
             time,
         },
     );
-    touch.frame(data);
+    // One for all fingers of an Android event.
+    data.touch_frame_owed = true;
+}
+
+fn send_touch_frame(data: &mut TawcState) {
+    if std::mem::take(&mut data.touch_frame_owed) {
+        if let Some(touch) = data.seat.get_touch() {
+            touch.frame(data);
+        }
+    }
 }
 
 fn touch_up(data: &mut TawcState, id: i32, time: u32) {
@@ -1002,6 +1012,15 @@ pub fn run(
             ChannelEvent::Msg(e) => e,
             ChannelEvent::Closed => return,
         };
+        wake_displays(data);
+        let moves = matches!(evt, TouchEvent::Motion { .. });
+        match &evt {
+            TouchEvent::Down { .. } => data.pace.touch.down(),
+            TouchEvent::Motion { .. } => data.pace.touch.moved(crate::frame_stats::monotonic_ns()),
+            TouchEvent::Up { .. } | TouchEvent::Cancel { .. } => data.pace.touch.up(),
+        }
+        // Another finger of the same Android event follows.
+        let more = matches!(evt, TouchEvent::Motion { more: true, .. });
         // A finger stays with the window it went down on.
         let scale = match &evt {
             TouchEvent::Down { id, activity_id, .. } => {
@@ -1023,6 +1042,18 @@ pub fn run(
             TouchEvent::Motion { id, x, y, time, .. } => touch_motion(data, id, to_screen(x, y), time),
             TouchEvent::Up { id, time, .. } => touch_up(data, id, time),
             TouchEvent::Cancel { id, time } => touch_cancel(data, id, time),
+        }
+        if more {
+            return;
+        }
+        send_touch_frame(data);
+        if moves {
+            let since = crate::frame_stats::monotonic_ns() - data.pace.callbacks_ns;
+            data.frame_stats.touch_move(data.pace.waits_for_touch() || since > data.output_refresh_period().as_nanos() as i64 / 2);
+        }
+        // The refresh waited for this move.
+        if data.pace.waits_for_touch() {
+            return resume_refresh(data);
         }
 
         // Flush immediately so clients see events without waiting for a frame
@@ -1057,6 +1088,7 @@ pub fn run(
             | PointerEvent::Axis { activity_id, .. } => activity_id.clone(),
             PointerEvent::Cancel { time } => return crate::dnd::cancel(data, *time),
         };
+        wake_displays(data);
         // Host scoping, like touch: only the visible host drives the pointer.
         if data.desktop_visible_host_id().as_ref() != Some(&activity_id) {
             return;
@@ -1211,6 +1243,7 @@ pub fn run(
             ChannelEvent::Msg(e) => e,
             ChannelEvent::Closed => return,
         };
+        wake_displays(data);
 
         match evt {
             TextInputEvent::KeyPress { keycode } => {
@@ -1346,28 +1379,17 @@ pub fn run(
 
     // --- Source 9: Vsync ticks ---
     // Armed on demand by `after_dispatch`; see vsync.rs. Each tick renders
-    // the visible host and sends frame callbacks. Housekeeping lives in
-    // `after_dispatch` and the slow timer below.
+    // the visible hosts and sends frame callbacks. Housekeeping lives in
+    // `after_dispatch`.
     let (vsync, vsync_channel) = crate::vsync::Vsync::spawn()?;
     loop_handle.insert_source(vsync_channel, |event, _, data: &mut TawcState| {
-        if let ChannelEvent::Msg(VsyncEvent { time_ns }) = event {
-            frame_tick(data, time_ns);
+        if let ChannelEvent::Msg(event) = event {
+            frame_tick(data, event);
         }
     })?;
 
-    // --- Source 10: Slow housekeeping timer ---
-    // Idle auto-stop and Xwayland start retries are time-based, so they
-    // can't wait for an event.
-    loop_handle.insert_source(
-        Timer::from_duration(HOUSEKEEPING_PERIOD),
-        |_, _, data: &mut TawcState| {
-            check_idle(data);
-            crate::frame_stats::poll_control(data);
-            crate::frame_queue::expire(data);
-            crate::late_callback::expire(data);
-            TimeoutAction::ToDuration(HOUSEKEEPING_PERIOD)
-        },
-    )?;
+    // --- Source 10: Control files of the frame counters ---
+    crate::frame_stats::watch_control(&loop_handle, &mut state);
 
     // Spawn Xwayland (best-effort: failure logs and continues — the
     // Wayland-only subset of the compositor still works without it).
@@ -1406,6 +1428,8 @@ pub fn run(
     info!("Entering calloop event loop");
 
     let mut loop_result: Result<(), Box<dyn std::error::Error>> = Ok(());
+    // Arms what waits for a time (idle auto-stop).
+    after_dispatch(&mut state, &vsync);
     while running.load(std::sync::atomic::Ordering::SeqCst) {
         if let Err(e) = event_loop.dispatch(None, &mut state) {
             loop_result = Err(e.into());
@@ -1443,13 +1467,46 @@ pub fn wake() {
     }
 }
 
-/// Period of the slow timer for time-based housekeeping.
-const HOUSEKEEPING_PERIOD: Duration = Duration::from_millis(250);
+/// Where the current refresh is, and what the ones before showed about how
+/// to time it (pacing.rs, notes/rendering.md "Frame clock").
+#[derive(Default)]
+pub struct Pace {
+    motion: Motion,
+    draws: DrawCost,
+    touch: TouchWait,
+    /// When the last refresh's callbacks went out.
+    callbacks_ns: i64,
+    waits: Option<Waiting>,
+}
+
+/// A refresh that isn't over: its timer, or an event before that, goes on
+/// with it.
+struct Waiting {
+    vsync: VsyncEvent,
+    next: Next,
+    since_ns: i64,
+    timer: RegistrationToken,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Next {
+    /// The callbacks, once the finger's move is there.
+    Callbacks,
+    Draw,
+}
+
+impl Pace {
+    fn waits_for_touch(&self) -> bool {
+        self.waits.as_ref().is_some_and(|w| w.next == Next::Callbacks)
+    }
+}
 
 /// Event-driven housekeeping, run after every dispatch so code that sets
 /// `needs_render` or `toplevels_changed` doesn't have to arm anything.
 /// Ends by arming a vsync tick when there's a frame to draw.
 fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
+    send_touch_frame(data);
+
     // Activities for hosts that kept their window through the dispatch;
     // the rest were dropped by `finish_host`.
     for host in std::mem::take(&mut data.pending_activity_spawns) {
@@ -1515,47 +1572,220 @@ fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
         error!("flush_clients error: {}", e);
     }
 
-    let dirty = data.needs_render || data.frame_callbacks_pending;
-    if (dirty && (any_host_renderable(data) || data.shares.watched())) || data.shares.needs_tick() {
-        vsync.request();
+    if !data.pending_fences.is_empty() && !any_host_renderable(data) {
+        // No refresh is worth waiting for: the event loop watches them.
+        crate::wlegl::settle_fences(data);
+    }
+    // Also before a draw that was put off: it can end after the next vsync,
+    // which would then pass unused. The tick waits in its channel instead.
+    if data.pace.waits.is_some() || needs_refresh(data) {
+        vsync.request(data.frame_clock.back_to_back);
+    }
+
+    check_idle(data);
+    rest_displays(data);
+    // The rest of what waits for a time.
+    let now = Instant::now();
+    let keyboard_button = data.text_input_state.focus_since.map(|since| since + KEYBOARD_BUTTON_AFTER);
+    for at in [data.xwayland_start_after, keyboard_button].into_iter().flatten() {
+        if at > now {
+            wake_by(data, at);
+        }
     }
 }
 
-/// One vsync tick: send frame callbacks, then render the shown hosts if
-/// dirty (which answers presentation feedback), all stamped with the vsync
-/// time.
-fn frame_tick(data: &mut TawcState, time_ns: i64) {
-    data.frame_clock.tick(time_ns, data.output_refresh_period());
-    data.frame_stats.tick(time_ns, crate::frame_stats::monotonic_ns());
-    let time = Duration::from_nanos(time_ns.max(0) as u64);
+/// When `x11_text_input::keyboard_button_wanted` decides about an X11
+/// window that got focus.
+const KEYBOARD_BUTTON_AFTER: Duration = Duration::from_secs(2);
 
+/// Whether the next vsync has something to do.
+fn needs_refresh(data: &TawcState) -> bool {
+    let dirty = data.needs_render || data.frame_callbacks_pending;
+    (dirty && (any_host_renderable(data) || data.shares.watched()))
+        || data.shares.needs_tick()
+        || !data.pending_fences.is_empty()
+        || data.frame_queue.holds()
+}
+
+/// Run `after_dispatch` at `at` or earlier, for what waits for a time
+/// instead of an event. There is no periodic timer: an idle compositor
+/// sleeps.
+fn wake_by(data: &mut TawcState, at: Instant) {
+    if data.wake.as_ref().is_some_and(|(due, _)| *due <= at) {
+        return;
+    }
+    let handle = data.loop_handle();
+    let timer = handle.insert_source(Timer::from_deadline(at), |_, _, data: &mut TawcState| {
+        data.wake = None;
+        TimeoutAction::Drop
+    });
+    match timer {
+        Ok(token) => {
+            if let Some((_, later)) = data.wake.replace((at, token)) {
+                handle.remove(later);
+            }
+        }
+        Err(e) => error!("cannot set a timer: {}", e.error),
+    }
+}
+
+/// Input: the display has to be at full speed.
+fn wake_displays(data: &mut TawcState) {
+    let now_ns = crate::frame_stats::monotonic_ns();
+    for (id, host) in &mut data.hosts {
+        if host.rest.input(now_ns) {
+            crate::display_rests_from_native(id, false);
+        }
+    }
+}
+
+/// Let the display slow down for windows that have become still
+/// (`pacing::Rest`, notes/battery.md).
+fn rest_displays(data: &mut TawcState) {
+    let now_ns = crate::frame_stats::monotonic_ns();
+    let mut next_ns: Option<i64> = None;
+    for (id, host) in &mut data.hosts {
+        if host.egl_surface.is_none() {
+            continue;
+        }
+        match host.rest.check(now_ns) {
+            Ok(true) => crate::display_rests_from_native(id, true),
+            Ok(false) => {}
+            Err(at_ns) => next_ns = Some(next_ns.map_or(at_ns, |next| next.min(at_ns))),
+        }
+    }
+    if let Some(at_ns) = next_ns {
+        wake_by(data, Instant::now() + Duration::from_nanos((at_ns - now_ns).max(0) as u64));
+    }
+}
+
+/// A vsync: send frame callbacks, then render the shown hosts if dirty
+/// (which answers presentation feedback), all stamped with the vsync time.
+/// Both can be put off a little within the refresh (pacing.rs).
+fn frame_tick(data: &mut TawcState, vsync: VsyncEvent) {
+    resume_refresh(data);
+    let period = data.output_refresh_period();
+    let (now_ns, period_ns) = (crate::frame_stats::monotonic_ns(), period.as_nanos() as i64);
+    data.frame_clock.tick(vsync.time_ns, period);
+    data.frame_stats.tick(vsync.time_ns, now_ns);
+
+    // Before the callbacks: a client gets its last buffer back and then
+    // starts the next frame.
+    crate::wlegl::settle_fences(data);
+    let nothing_drawn = !any_host_renderable(data);
+    crate::frame_queue::expire(data, nothing_drawn);
+
+    let until_ns = data.pace.touch.until(vsync.time_ns, now_ns, period_ns);
+    if let Some(until_ns) = until_ns.filter(|_| data.frame_callbacks_pending) {
+        if wait(data, vsync, Next::Callbacks, now_ns, until_ns) {
+            return;
+        }
+    }
+    send_callbacks(data, vsync, vsync.time_ns);
+}
+
+/// Go on with the refresh `vsync` at `until_ns`. False if that can't be.
+fn wait(data: &mut TawcState, vsync: VsyncEvent, next: Next, now_ns: i64, until_ns: i64) -> bool {
+    let timer = Timer::from_duration(Duration::from_nanos((until_ns - now_ns).max(0) as u64));
+    let timer = data.loop_handle().insert_source(timer, |_, _, data: &mut TawcState| {
+        if let Some(waiting) = data.pace.waits.take() {
+            go_on(data, waiting, false);
+        }
+        TimeoutAction::Drop
+    });
+    match timer {
+        Ok(timer) => {
+            data.pace.waits = Some(Waiting { vsync, next, since_ns: now_ns, timer });
+            true
+        }
+        Err(e) => {
+            error!("cannot set a timer: {}", e.error);
+            false
+        }
+    }
+}
+
+/// Go on with a refresh that waits, before its time.
+fn resume_refresh(data: &mut TawcState) {
+    if let Some(waiting) = data.pace.waits.take() {
+        data.loop_handle().remove(waiting.timer);
+        go_on(data, waiting, true);
+    }
+}
+
+fn go_on(data: &mut TawcState, waiting: Waiting, early: bool) {
+    match waiting.next {
+        Next::Callbacks => {
+            let now_ns = crate::frame_stats::monotonic_ns();
+            data.frame_stats.touch_waited(now_ns - waiting.since_ns, early);
+            if !early {
+                data.pace.touch.in_vain(now_ns);
+            }
+            send_callbacks(data, waiting.vsync, now_ns);
+        }
+        Next::Draw => {
+            // What the apps' GPUs finished since the vsync still gets in.
+            crate::wlegl::settle_fences(data);
+            draw(data, waiting.vsync);
+        }
+    }
+}
+
+/// The refresh's frame callbacks, sent at `sent_ns`, and then its draw.
+fn send_callbacks(data: &mut TawcState, vsync: VsyncEvent, sent_ns: i64) {
     // Frame callbacks first, flushed before rendering, so clients get the
     // whole period to draw the next frame instead of losing render+swap
-    // time. Commits they send in reply are only dispatched after this
-    // tick, so this frame's content can't change under the render. Sent
+    // time. Commits they send in reply are only dispatched after this, so
+    // what is drawn can't change under the render. Sent
     // even when nothing renders, so visible clients that committed without
     // new content keep animating.
+    let time_ns = vsync.time_ns;
+    let time = Duration::from_nanos(time_ns.max(0) as u64);
     let pending = std::mem::take(&mut data.frame_callbacks_pending);
     let period_ns = data.output_refresh_period().as_nanos() as i64;
+    data.pace.callbacks_ns = crate::frame_stats::monotonic_ns();
     let limited = data.limited_hosts(time_ns, period_ns);
-    crate::late_callback::before_tick(data, time_ns);
+    crate::late_callback::before_tick(data, sent_ns);
     let held = data.shares.held_callbacks(time_ns, period_ns);
     data.frame_callbacks_pending = render::send_frame_callbacks(data, time, &held, &limited) && pending;
     if let Err(e) = data.display_handle.flush_clients() {
         error!("flush_clients error in frame tick: {}", e);
     }
 
+    // While something moves, draw as late as Android still takes the
+    // picture: the app's frame may make it then, even if none is there yet.
+    if data.pace.motion.steady() && any_host_renderable(data) {
+        let now_ns = crate::frame_stats::monotonic_ns();
+        let at = pacing::draw_at(time_ns, now_ns, period_ns, vsync.deadlines, data.pace.draws.worst_ns());
+        if at.is_some_and(|at| wait(data, vsync, Next::Draw, now_ns, at)) {
+            data.frame_stats.late_draw();
+            return;
+        }
+    }
+    draw(data, vsync);
+}
+
+/// The refresh's picture.
+fn draw(data: &mut TawcState, vsync: VsyncEvent) {
+    let time_ns = vsync.time_ns;
+    let render_start = crate::frame_stats::monotonic_ns();
+    if data.pace.motion.steady() {
+        crate::frame_queue::shorten(data, render_start);
+    }
     // Only hosts Android shows render. Hidden hosts neither render nor
     // get frame callbacks; hidden commits can mark the compositor dirty
     // without triggering hidden texture imports. A shown host with nothing
     // new keeps its frame (`render::render_frame`).
-    let render_start = crate::frame_stats::monotonic_ns();
     if data.needs_render {
         data.shares.mark_dirty();
     }
-    if let Some(drew) = data.needs_render.then(|| render_shown_hosts(data)).flatten() {
+    let mut drew = false;
+    if let Some(any) = data.needs_render.then(|| render_shown_hosts(data)).flatten() {
+        drew = any;
         if drew {
-            data.frame_stats.rendered(time_ns, render_start, crate::frame_stats::monotonic_ns());
+            let done = crate::frame_stats::monotonic_ns();
+            data.frame_stats.rendered(time_ns, render_start, done);
+            data.pace.draws.drew(done - render_start);
         }
         data.needs_render = false;
         // Presentation feedback and wl_buffer.release from the render.
@@ -1566,10 +1796,11 @@ fn frame_tick(data: &mut TawcState, time_ns: i64) {
         // Nothing on screen to draw on; the shared windows saw it.
         data.needs_render = false;
     }
+    data.pace.motion.refresh(time_ns, data.output_refresh_period().as_nanos() as i64, drew);
     crate::screenshare::tick(data, time_ns);
     // Frames queued behind the ones just drawn apply now, for the next tick.
     crate::frame_queue::release(data);
-    data.frame_clock.tick_done(monotonic_now().as_nanos() as i64);
+    data.frame_clock.tick_done(crate::frame_stats::monotonic_ns());
 }
 
 fn monotonic_now() -> Duration {
@@ -1603,6 +1834,9 @@ fn check_idle(data: &mut TawcState) {
     if clients > 0 && !xwayland_running && data.surface_count == 0 && data.selection_mirrored {
         info!("clipboard: taking over mirrored selection from surfaceless client");
         crate::clipboard::install_android_selection(data);
+        if let Err(e) = data.display_handle.flush_clients() {
+            error!("flush_clients error after taking a selection over: {}", e);
+        }
     }
 
     // A reserved launch host waits for a client that may not have
@@ -1617,6 +1851,8 @@ fn check_idle(data: &mut TawcState) {
             info!("No clients for {:?}; stopping compositor", IDLE_GRACE);
         }
         data.idle_since = None;
+    } else {
+        wake_by(data, since + IDLE_GRACE);
     }
 }
 
@@ -1657,6 +1893,11 @@ fn render_host(data: &mut TawcState, id: &ActivityId) -> Option<bool> {
 
     if rendered == Some(true) {
         data.frame_count += 1;
+        if let Some(host) = data.hosts.get_mut(id) {
+            if host.rest.drew(crate::frame_stats::monotonic_ns()) {
+                crate::display_rests_from_native(id, false);
+            }
+        }
     }
     if rendered.is_some() {
         data.last_rendered_toplevels = toplevel_count(data);
@@ -1755,6 +1996,8 @@ fn handle_surface_event(
             // fresh host record.
             match data.hosts.get_mut(&activity_id) {
                 Some(host) => {
+                    // The Activity asks for the fastest rate again.
+                    host.rest = Default::default();
                     host.replace_native_window(nw);
                     host.update_size(size, window_scale, app_wide);
                 }
@@ -1905,10 +2148,6 @@ fn handle_surface_event(
         }
         SurfaceEvent::PointerCaptureChanged { activity_id, captured, time } => {
             crate::pointer_capture::capture_changed(data, &activity_id, captured, time);
-        }
-        SurfaceEvent::FullscreenChanged { activity_id, fullscreen } => {
-            data.set_host_fullscreen(&activity_id, fullscreen);
-            data.needs_render = true;
         }
         SurfaceEvent::BackPressed { activity_id } => {
             handle_back_pressed(data, &activity_id);

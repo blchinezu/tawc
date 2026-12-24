@@ -1,16 +1,12 @@
 //! android_wlegl protocol handler: reconstruct client-allocated gralloc buffers
-//! (sent as native_handle_t fds + ints) into ANativeWindowBuffers via vendor
-//! gralloc1, and expose them as wl_buffers.
+//! (sent as native_handle_t fds + ints) as AHardwareBuffers
+//! (AHardwareBuffer_createFromHandle) and expose them as wl_buffers.
 //!
-//! Version 2 of the protocol is advertised, but get_server_buffer_handle is
-//! rejected — we use client-side allocation only
-//! (libhybris --disable-wayland_serverside_buffers).
-//!
-//! Handles travel round-trip entirely in gralloc1 land: the client's libhybris
-//! allocates via vendor gralloc1, we import via the same vendor gralloc1, and
-//! the compositor-side EGL driver consumes the resulting ANativeWindowBuffer.
-//! The AHardwareBuffer / gralloc4 mapper path is explicitly avoided because
-//! its private_handle_t format differs on modern devices.
+//! Version 3 of the protocol is advertised (set_acquire_fence), but
+//! get_server_buffer_handle is rejected: we use client-side allocation only
+//! (libhybris --disable-wayland_serverside_buffers). The client's libhybris
+//! allocates through AHardwareBuffer too, so the handle's layout is the one
+//! the system's gralloc mapper knows.
 
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::ptr;
@@ -62,6 +58,9 @@ unsafe extern "C" {
 // Protocol user-data
 // ---------------------------------------------------------------------------
 
+/// The most fds a client's native_handle_t may have; real ones have 1 to 4.
+const MAX_HANDLE_FDS: i32 = 128;
+
 /// Accumulator for fds + ints for a single native_handle_t in flight.
 /// Filled by `add_fd` requests; consumed by `create_buffer`.
 pub struct WleglHandleData {
@@ -79,7 +78,7 @@ impl WleglHandleData {
         Self {
             inner: Mutex::new(WleglHandleInner {
                 expected_fds,
-                fds: Vec::with_capacity(expected_fds.max(0) as usize),
+                fds: Vec::new(),
                 ints,
             }),
         }
@@ -272,11 +271,7 @@ unsafe impl Sync for WleglBufferData {}
 /// buffers. The renderer keeps showing the previous buffer meanwhile, never
 /// samples a half-drawn one and never stalls its own GPU work on a client.
 pub fn block_until_drawn(state: &mut TawcState, surface: &WlSurface) {
-    use smithay::reexports::calloop::generic::Generic;
-    use smithay::reexports::calloop::{Interest, Mode, PostAction};
-    use smithay::wayland::compositor::{
-        add_blocker, with_states, Barrier, BufferAssignment, CompositorHandler, SurfaceAttributes,
-    };
+    use smithay::wayland::compositor::{add_blocker, with_states, Barrier, BufferAssignment, SurfaceAttributes};
 
     let pending = with_states(surface, |states| {
         match &states.cached_state.get::<SurfaceAttributes>().pending().buffer {
@@ -284,39 +279,99 @@ pub fn block_until_drawn(state: &mut TawcState, surface: &WlSurface) {
             _ => None,
         }
     });
-    let Some(data) = pending.as_ref().and_then(wlegl_buffer_data) else { return };
+    let Some(buffer) = pending else { return };
+    let Some(data) = wlegl_buffer_data(&buffer) else { return };
+    let now_ns = crate::frame_stats::monotonic_ns();
     state.frame_stats.app_commit(
         smithay::backend::renderer::element::Id::from_wayland_resource(surface),
-        crate::frame_stats::monotonic_ns(),
+        now_ns,
     );
-    crate::frame_queue::arrived(state, surface);
-    let Some(fence) = data.acquire_fence.lock().unwrap().take() else { return };
+    let frame = crate::frame_queue::arrived(state, surface, &buffer);
+    let Some(fence) = data.acquire_fence.lock().unwrap().take() else {
+        return state.frame_queue.ready(&frame, now_ns);
+    };
     // Already done (a sync_file polls readable once signaled).
     let mut pfd = libc::pollfd { fd: fence.as_raw_fd(), events: libc::POLLIN, revents: 0 };
     if unsafe { libc::poll(&mut pfd, 1, 0) } == 1 {
         state.frame_stats.fence_ready();
+        return state.frame_queue.ready(&frame, now_ns);
+    }
+    let Some(client) = surface.client() else { return };
+    let period_ns = state.output_refresh_period().as_nanos() as i64;
+    // Nothing is drawn before the next refresh anyway: looking at the fence
+    // then saves a wakeup per frame.
+    let at_refresh = state.frame_queue.on_screen(&frame, now_ns, period_ns)
+        && !crate::late_callback::is_behind(state, surface);
+    let barrier = Barrier::new(false);
+    let commit = HeldCommit { client, barrier: barrier.clone(), frame, since_ns: now_ns };
+    if at_refresh {
+        state.pending_fences.push((fence, commit));
+    } else if !apply_when_signaled(state, fence, commit) {
         return;
     }
-    let held_since = crate::frame_stats::monotonic_ns();
-    let Some(client) = surface.client() else { return };
-    let barrier = Barrier::new(false);
-    let signal = barrier.clone();
-    let source = Generic::new(fence, Interest::READ, Mode::OneShot);
-    let inserted = state.loop_handle().insert_source(source, move |_, _, state: &mut TawcState| {
-        signal.signal();
-        state.frame_stats.fence_signaled(held_since, crate::frame_stats::monotonic_ns());
+    add_blocker(surface, barrier);
+}
+
+/// A commit whose buffer the client's GPU is still drawing.
+#[derive(Clone)]
+pub struct HeldCommit {
+    client: smithay::reexports::wayland_server::Client,
+    barrier: smithay::wayland::compositor::Barrier,
+    frame: crate::frame_queue::Frame,
+    since_ns: i64,
+}
+
+impl HeldCommit {
+    fn apply(self, state: &mut TawcState) {
+        use smithay::wayland::compositor::CompositorHandler;
+        let now_ns = crate::frame_stats::monotonic_ns();
+        state.frame_queue.ready(&self.frame, now_ns);
+        self.barrier.signal();
         let dh = state.display_handle.clone();
-        state.client_compositor_state(&client).blocker_cleared(state, &dh);
-        Ok(PostAction::Remove)
-    });
-    match inserted {
-        Ok(_) => add_blocker(surface, barrier),
-        // The fence is gone with the source; the commit applies now.
-        Err(err) => log::error!("acquire fence: cannot watch it: {}", err.error),
+        state.client_compositor_state(&self.client).blocker_cleared(state, &dh);
     }
 }
 
-/// Look up the WleglBufferData user-data attached to a wl_buffer, if any.
+/// Have the event loop apply `commit` when `fence` signals. False when it
+/// can't watch it; the fence is gone then.
+fn apply_when_signaled(state: &mut TawcState, fence: OwnedFd, commit: HeldCommit) -> bool {
+    use smithay::reexports::calloop::generic::Generic;
+    use smithay::reexports::calloop::{Interest, Mode, PostAction};
+
+    let source = Generic::new(fence, Interest::READ, Mode::OneShot);
+    let inserted = state.loop_handle().insert_source(source, move |_, _, state: &mut TawcState| {
+        state.frame_stats.fence_signaled(commit.since_ns, crate::frame_stats::monotonic_ns());
+        commit.clone().apply(state);
+        Ok(PostAction::Remove)
+    });
+    if let Err(err) = &inserted {
+        log::error!("acquire fence: cannot watch it: {}", err.error);
+    }
+    inserted.is_ok()
+}
+
+/// Apply the commits whose fences were left for this refresh. The event
+/// loop watches the ones that still aren't done.
+pub fn settle_fences(state: &mut TawcState) {
+    if state.pending_fences.is_empty() {
+        return;
+    }
+    let pending = std::mem::take(&mut state.pending_fences);
+    let mut fds: Vec<libc::pollfd> = pending
+        .iter()
+        .map(|(fence, _)| libc::pollfd { fd: fence.as_raw_fd(), events: libc::POLLIN, revents: 0 })
+        .collect();
+    unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 0) };
+    for ((fence, commit), polled) in pending.into_iter().zip(fds) {
+        if polled.revents != 0 {
+            state.frame_stats.fence_at_refresh();
+            commit.apply(state);
+        } else if !apply_when_signaled(state, fence, commit.clone()) {
+            commit.apply(state);
+        }
+    }
+}
+
 /// On the wl_surface of an X11 window without an alpha channel.
 pub struct X11NoAlpha;
 
@@ -339,6 +394,7 @@ pub fn mark_x11_opaque(surface: &smithay::reexports::wayland_server::protocol::w
     });
 }
 
+/// Look up the WleglBufferData user-data attached to a wl_buffer, if any.
 pub fn wlegl_buffer_data(buffer: &WlBuffer) -> Option<&WleglBufferData> {
     buffer
         .data::<ExternalBufferData>()
@@ -374,6 +430,10 @@ impl Dispatch<AndroidWlegl, ()> for TawcState {
     ) {
         match request {
             android_wlegl::Request::CreateHandle { id, num_fds, ints } => {
+                if !(0..=MAX_HANDLE_FDS).contains(&num_fds) {
+                    resource.post_error(android_wlegl::Error::BadValue, "bad number of fds");
+                    return;
+                }
                 if ints.len() % 4 != 0 {
                     resource.post_error(
                         android_wlegl::Error::BadValue,

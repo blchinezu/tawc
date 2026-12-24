@@ -20,8 +20,9 @@ use crate::host::ActivityId;
 /// foreground toplevel of THAT host instead of the global first toplevel.
 pub enum TouchEvent {
     Down { id: i32, x: f32, y: f32, time: u32, activity_id: ActivityId },
-    /// Slots keep the host and window they went down on.
-    Motion { id: i32, x: f32, y: f32, time: u32 },
+    /// Slots keep the host and window they went down on. `more`: another
+    /// finger's move from the same Android event follows.
+    Motion { id: i32, x: f32, y: f32, time: u32, more: bool },
     Up { id: i32, time: u32 },
     /// Android took the finger away (its own gesture, another window).
     Cancel { id: i32, time: u32 },

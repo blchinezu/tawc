@@ -1,8 +1,8 @@
 # ZeroTier networks
 
-TAWC runs its own ZeroTier node, separate from the ZeroTier app, and gives distros ZeroTier networks of their own through an Android VPN that covers only TAWC. The agreed design is in [plans/zerotier.md](../plans/zerotier.md); all three releases are built. This note describes what exists.
+TAWC runs its own ZeroTier node, separate from the ZeroTier app, and gives distros ZeroTier networks of their own through an Android VPN that covers only TAWC.
 
-Status, 2026-12-10: release 3 (sharing with all apps) built, not yet checked on a phone. Release 2 ("Route all traffic") built; on the S23 the start gate (self-test included) passed, Firefox went out through the exit node and the notification line showed; shutdown on takeover, Remote access with the tunnel up and the exit-node alert not yet checked. First step built (networks, links, start gate, manual and automatic connect, notification lines, history). Checked on the S23: adding and authorizing a network, the gate connecting it when Firefox starts, reaching another member from Firefox, the notification line, automatic disconnect after the distro stopped. Not yet checked: Remote access over Wi-Fi with the tunnel up, another VPN app taking over.
+Status: built in 1.2.0 to 1.4.1 (2026-12-10), the Wi-Fi lists in 1.46.0. Used on the S23: joining a network, the start gate, reaching a member, automatic disconnect, route all through an exit node with its self-test, sharing with all apps. Changing networks: tested in a lab only so far (see that section). Never checked: Remote access over Wi-Fi with the tunnel up, the shutdown when another VPN app takes over a route-all network, the exit node alert.
 
 ## Pieces
 
@@ -12,15 +12,20 @@ Status, 2026-12-10: release 3 (sharing with all apps) built, not yet checked on 
 | `zerotier/src/stubs/prometheus/save_to_file.h` | Stand-in for the core's metrics-file writer, first on the include path. The original's global instance (`node/Metrics.cpp`) starts a thread when the library loads that wakes every 10 ms for the life of the app, ZeroTier in use or not. |
 | `zerotier/src/shim.cpp` | Flat C API over the core: plain structs instead of `sockaddr_storage` and `ZT_VirtualNetworkConfig`, so Rust never depends on their layout (`shim_layout` test checks the one struct it mirrors). |
 | `zerotier/src/node.rs` | The driver thread: the node, two UDP sockets (IPv4/IPv6 on a random saved port; the ZeroTier app owns 9993), the tunnel fd, state files, a JSON status snapshot, and the phone's own addresses told to the core every minute (`ZT_Node_addLocalInterfaceAddress`) so peers on the same Wi-Fi connect directly. Commands arrive over a channel woken by an eventfd; every core call and callback happens on this thread. |
+| `zerotier/src/exits.rs` | When a route-all network's exit node is asked for a sign of life and when it counts as unreachable. Pure logic, host-tested. |
+| `zerotier/src/uplink.rs` | Which address families the core may use on the phone's network, and when it starts over because no exit node answers. Pure logic, host-tested. |
 | `zerotier/src/bridge.rs` | Tunnel IP packets to and from ZeroTier Ethernet frames: network picked by source address (else longest route), next hop by managed route, MACs learned with ARP (requests answered for TAWC's addresses, packets queued while asking). IPv4 only; IPv6 is dropped. Pure logic, host-tested. |
 | `compositor/src/zerotier_jni.rs` | `NativeBridge.nativeZt*` and the `onZtChanged` callback. |
 | `app/.../zerotier/ZeroTier.kt` | The manager: configured networks (`<filesDir>/zerotier/networks.json`), which are connected (by hand or by a distro start), which the tunnel carries, the session hold, automatic disconnect. |
 | `ZtVpnService.kt` | The tunnel: `addAllowedApplication(own package)`, the networks' IPv4 addresses, subnets and managed routes (default routes left out for now), MTU from the networks (1280 to 2800). Protects the node's UDP sockets before establishing. |
 | `ZtGate.kt`, `ZtConnectActivity.kt` | The start gate and its dialog. |
 | `ZeroTierActivity.kt` | Settings → ZeroTier → Manage networks. |
+| `ZtUplink.kt` | The network the phone's own traffic takes, and when it changes. |
 | `ZtWifi.kt` | The Wi-Fi the phone is on and its name, for the Wi-Fi lists. |
 
 State lives under `<filesDir>/zerotier/`: `networks.json`, `history.jsonl` (30 days), and `node/` for the node (`identity.public`, `identity.secret` 0600, `port`, `networks.d/`, `peers.d/`, `planet` once the roots send one).
+
+The core's AES-GMAC-SIV runs on the CPU's AES and PMULL instructions (`-march=armv8-a+crypto` in `zerotier/build.rs`); the core checks the CPU at start and has a software path for one without them.
 
 ## Behaviour
 
@@ -28,7 +33,7 @@ State lives under `<filesDir>/zerotier/`: `networks.json`, `history.jsonl` (30 d
 - A network is "connected" when the tunnel should carry it. It enters the tunnel once its status is `OK` with an IPv4 address. Two connected networks with overlapping ranges: the later one is held back with a "its addresses overlap" problem.
 - Every change re-establishes the tunnel with the new set (`ZtTunnelSpec`); with an unchanged app list Android swaps the interface in place. No network connected: the service stops.
 - **Start gate**: `EntryLauncher.launch` (launcher, home screen shortcuts, relaunch), `DistroHome.openTerminal` (terminal tabs, Upgrade packages, Install apps, terminal entries) and Remote access Start call `ZtGate.runWhenConnected`. If the distro's networks aren't all in the tunnel, `ZtConnectActivity` asks for Android's VPN permission if needed, connects them, waits up to 30 s and then runs the start, or explains why not (not authorized, with the node ID; not found; overlap; timeout). Backstops: `UserRootfsSession.startInside` and `TerminalPane.spawn` refuse with an IOException when the networks aren't connected.
-- **Automatic disconnect**: networks connected by a distro start, with "Disconnect when the last distro stops" on, are checked every 15 s once up 30 s; after two checks in a row with no process in any linked distro (`ProcessScanner`), they disconnect. Networks connected by hand stay.
+- **Automatic disconnect**: networks connected by a distro start, with "Disconnect when the last distro stops" on, are checked every 15 s once up 30 s; after two checks in a row with no program in any linked distro (`ProcessScanner.busyInstalls`; a running Syncthing counts too), they disconnect. Networks connected by hand stay.
 - **Another app takes the VPN** (`onRevoke`): every network is disconnected, distros keep running, and a "ZeroTier alerts" notification says so.
 - **Notification**: while a network is connected, a `Reason.ZeroTier` hold keeps the session service up; each network gets a line in the expanded notification ("home: connected", "home: connecting", "home: waiting for authorization").
 - **Exit** disconnects everything; uninstalling a distro drops its links.
@@ -41,16 +46,41 @@ A network with "Route all traffic" sends everything of its linked distros throug
 
 - **Taken at connect time**: `State.routeAll` holds the wanted networks connected with it on; the tunnel follows that until the next connect. The policy follows the stricter of that and the settings: switched on while connected, the linked distros lose all network until the network reconnects.
 - **Tunnel**: with a route-all network carried, the VPN routes 0.0.0.0/0 (`ZtTunnelSpec.of`), MTU from the route-all networks. A network without a default route in Central is held back ("no default route"). Every change of what the tunnel carries establishes a new interface: Android has no public way to add addresses to a running VPN (`addAddress` is hidden), so a route-all distro's open connections drop once and reconnect; none leaks.
-- **Bridge**: only route-all networks use their default route, and only for packets from one of TAWC's addresses in them. Exit nodes are probed by ARP every 10 s; any frame from the exit's MAC counts; `exit_ok` in the snapshot means heard within 30 s.
+- **Bridge**: only route-all networks use their default route, and only for packets from one of TAWC's addresses in them. Exit nodes are asked by ARP when the tunnel comes up, then every second until they answer (30 times, then every 10 s), and every 10 s once they do; any frame from the exit's MAC is an answer. `exit_ok` in the snapshot goes false after three unanswered requests over 30 s awake: up to 1.49.16 it was 30 s by the clock, so a phone waking from sleep reported "unreachable" and "answers again" within a second.
 - **tawcroot policy** (`tawcroot/src/net_policy.c`, format in `include/net_policy.h`): TAWC writes `<appData>/distros/<id>/netpolicy` for every distro while a tunnel exists, and always for distros linked to a route-all network, by its settings or by how it connected (`ZtPolicy`); tawcroot reads it fresh at each inet connect, addressed send (sendto, sendmsg, sendmmsg) and accept. A route-all distro's file refuses everything unless its network is in the tunnel, connected with route all: its processes may outlive the connection (the shutdown's grace, a program starting while the network idles out). Until 1.4.1 the file was deleted on disconnect, which let such leftovers out directly.
   - Route-all distro: connections are bound to the tunnel interface (`SO_BINDTOIFINDEX`, by name on pre-5.0 kernels) and sourced from the right network's address; once the interface is down or gone the kernel refuses to send them anywhere else, whatever netd's rules do meanwhile (its split-tunnel fallthrough would otherwise let netId-pinned sockets out during a takeover). No tunnel, or its network not carried: every connection refused. Native IPv6 refused (the bridge is IPv4). Loopback untouched. Accepted TCP connections from outside loopback and its own networks are dropped (`ECONNABORTED`). Interface lists (rtnetlink relay: links, addresses, routes) show only loopback and the tunnel's addresses of its networks.
   - Other distros: addresses of TAWC networks they aren't linked to are refused; while the tunnel carries a default route their other connections are protected from the VPN through netd's `fwmarkd` (`PROTECT_FROM_VPN`, which the VPN owner's uid may use).
-- **TAWC's own traffic** (downloads, Remote access, everything in the app process) is bound to the best non-VPN network (`bindProcessToNetwork`) while the tunnel carries a default route.
-- **Start gate**, after the networks connect: wait for the tunnel interface, write the policies, run the self-test (`ZtSelfTest`: `bash -c 'printf x > /dev/udp/192.0.2.1/9'` inside the distro; the bridge must see it from the distro's route-all address, then drops it), then wait up to 10 s for the exit node, else offer "Start anyway".
+- **TAWC's own traffic** (downloads, Remote access, everything in the app process) is bound to the best non-VPN network (`ZtUplink`, `bindProcessToNetwork`) while the tunnel carries a default route.
+- **Start gate**, after the networks connect: wait for the tunnel interface, write the policies, run the self-test (`ZtSelfTest`: `bash -c 'printf x > /dev/udp/192.0.2.1/9'` inside the distro; the bridge must see it from the distro's route-all address, then drops it), then wait up to 10 s for the exit node, else offer "Start anyway" (and start by itself if it answers after all).
 - **Shutdown**: when a route-all network leaves the tunnel for any reason but idleness or Exit (another VPN took over, disconnected by hand, removed, tunnel failure), its distros get SIGTERM, then SIGKILL after 5 s (`ProcessScanner`), their Remote access stops, and an alert says why. The Disconnect and Remove dialogs name the distros this closes (`shutDownLabels`).
 - **Exit node quiet**: nothing is shut down; after its 30 s window (or 30 s after connecting) an alert and the notification line say "exit node unreachable since HH:mm", cleared when it answers.
 - **ando** is off for distros linked to a route-all network with "Block ando in linked distros" on (default): `AndoBrokers` skips them, the distro's switch is greyed.
 - **Remote access** for a distro linked to a route-all network: relay mode refused, forwarding (`-L`/`-W`/`-R`) off (`forwarding` in the start request); forwards would dial from the app process, outside the tunnel.
+
+### Certificates at the start
+
+Members of a private network accept each other only with membership certificates that are close in time (`credentialTimeMaxDelta`, 30 minutes from ZeroTier Central), and an exit node remembers the last one it got. The core starts with the configuration saved in the last session, reports the network as `OK` at once, and by itself asks the controller for a current one only 5 s later. So after a break of more than half an hour the exit node refused the first requests, and up to 1.49.16 the next one came 10 s after the first: the start gate's 10 s could run out before the answer ("Waiting for the exit node"), while a second start found the network connected and skipped the check. Now the node asks for the configuration as it joins (`tzt_request_config`), which takes about 0.2 s once a root answers, and the exit node is asked every second. Measured on the S23 (2026-12-23), from the tap to the start: 0.5 to 0.6 s with a recent certificate; after a break of 31 minutes 10.6 s with the old code, where the gate gave up at 10.7 s; with the refusal imitated, 10.6 s with the old code and 2.0 s with the new.
+
+## Changing networks
+
+A member that can't be reached directly is reached through ZeroTier's roots: it sends to the root it finds best, and that root passes the packets on to the address it last heard the phone from. All 1503 packets the S23 sent to the user's exit node in a test went that way. Two things then go wrong when the phone changes networks, and up to 1.49.22 both cut a route-all distro off:
+
+- **Stale IPv6 address.** A root keeps one IPv4 and one IPv6 address per device, sends to the IPv6 one whenever it has it, and forgets it only 500 s after it last heard from it (`root/root.cpp` in the ZeroTierOne history, before b849e2353). Mobile data usually has IPv6 and a home Wi-Fi may not: back on that Wi-Fi, everything the exit node sent went to the old mobile address. Restarting the node or the app didn't help, since the roots know the phone by its ID, so the start gate offered "Start anyway" again and again for over 8 minutes.
+- **Another root than the phone's.** The core contacts the roots it doesn't use itself only every 224 s (`_PingPeersThatNeedPing`), so a member using another root sent to the old address until then.
+
+What the node does:
+
+- **Starts over on another network**: `ZtUplink` follows Android's best network for ordinary traffic (`registerBestMatchingNetworkCallback`, before Android 12 its own ranking) while the node runs; when it's another one or its IPv4 addresses change, the driver replaces the core (`renew` in `node.rs`), which contacts every root at once and drops the old network's paths. The UDP sockets, joined networks, tunnel and learned MACs stay, so nothing is re-established.
+- **IPv6 only where IPv4 doesn't work** (`Families`): the core's IPv6 packets are dropped unless the phone's network has no IPv4 route or nothing arrived over IPv4 in the first 10 s. The price is direct IPv6 connections to members on mobile data. An IPv6 path to a member has the same problem as the roots: the other side sends to it for up to 243 s after it's gone.
+- **Starts over when no exit node answers** (`Rescue`): after 8 s of silence while awake, then at 30 s, 90 s and every 5 minutes, in case Android didn't report a change.
+
+Measured in a lab with the public root server, a ZeroTier 1.14.2 exit node reachable only through two roots, and this node with a made-up tunnel (network namespaces in one container; a ping to the exit node every 0.2 s):
+
+| | 1.49.22 | Now |
+|---|---|---|
+| Mobile with IPv6 (4 minutes) to Wi-Fi without | nothing arrives for 7 min 52 s, a node restart doesn't help | gap under 1.5 s |
+| Phone and exit node on different roots | nothing for the 26 s watched | under 1.5 s; 13.6 s when Android says nothing |
+| IPv6-only network to Wi-Fi without IPv6 | not measured | cut off (known gap) |
 
 ## Sharing with all apps (release 3)
 
@@ -74,10 +104,31 @@ Each network has "Off on these Wi-Fi networks": Wi-Fi names, as typed, on which 
 - **Route all traffic**: while off, the network is left out of the policies (`writePolicies`), so its distros go out directly as if unlinked; running distros aren't shut down, nor when it's disconnected while off. Once off that Wi-Fi the policy refuses everything again until the network is in the tunnel; direct connections die with the Wi-Fi's address. ando stays blocked and Remote access relay stays refused (both follow the settings).
 - **Connect by hand** on a listed Wi-Fi ("Connect", or "Connect anyway" on an off network) overrides the list (`State.overrides`) until the set of Wi-Fi connections changes, the name is taken off the list or the network disconnects.
 
+## Decisions and limits by design
+
+- Nothing connects at boot, and nothing restarts by itself after a shutdown.
+- Networks come from ZeroTier Central with the default roots; no moons or own controllers. TAWC never queries or shows a public IP.
+- **Threat model**: route all protects against programs that leak by accident (browsers, WebRTC, apps that ignore proxy settings), not against code in the distro that works around TAWC on purpose.
+- Two shared route-all networks, or a shared network beside a route-all one that isn't shared, stay a conflict: Android gives a profile one VPN with one default route. The ways around it (TAWC in a work profile, or TAWC forwarding every app's traffic itself) are not planned.
+- Android's "Always-on VPN" and "Block connections without VPN" don't fit TAWC: with the tunnel covering only TAWC, the second would cut off every other app. The manifest says so (`SUPPORTS_ALWAYS_ON` false), which greys the switches out.
+
+## Why route-all sockets are bound to the interface
+
+Choosing the tunnel's netId alone fails open. netd's split-tunnel rule (`RouteController::modifyVpnFallthroughRule`, priority 28000) sends packets marked with a VPN's netId out of the default network when the VPN's table has no route for them. When another app takes the VPN, `Vpn.prepareInternal` takes the interface down at once, while ConnectivityService removes netd's rules later on its own thread; in between, the fallthrough rule lets those sockets out with the phone's address. A socket bound to the interface has nowhere else to go: once it is down or gone, sends fail. Since Linux 5.7 an unprivileged process may bind a socket that isn't bound yet, once, and can't undo it without `CAP_NET_RAW`.
+
+## Android facts this rests on
+
+- One VPN per user profile. Another app preparing one revokes ours (`onRevoke`), and ours disconnects the ZeroTier app. Another app's always-on VPN makes Android refuse ours.
+- A new `establish()` with the same app lists swaps the tun interface in place (same network, same netId); other app lists make a new network, and open connections break once.
+- The VPN owner's uid may protect sockets from the VPN through netd's `fwmarkd`; the distros' processes share TAWC's uid.
+- Replies to incoming connections leave the way they came, around the VPN (`RouteController::modifyIncomingPacketMark`).
+
 ## Known gaps
 
 - IPv6 inside networks isn't bridged; route-all distros have no IPv6.
 - A route-all distro's socket the program bound itself (`bind(0.0.0.0:port)`) keeps a kernel-chosen source address; with several networks in the tunnel that can be another network's, and its packets are then dropped (never leaked).
+- After a network without any IPv4 (not even Android's 464XLAT), members that need the roots to reach the phone can't for up to 500 s on a network without IPv6.
+- A member that reached the phone directly (on the same Wi-Fi, say) keeps sending to that address for up to 243 s after the phone left, unless it learns a new direct one; that's the core on the other side.
 - `SIOCGIFCONF` isn't filtered (only rtnetlink); `/proc/net` is closed to apps anyway.
 - While the tunnel covers every app, TAWC's own process (Remote access) can't reach TAWC-only networks; nor can other apps, by design.
 - Managed routes of a second shared network may get the wrong source address for other apps' traffic (Android VPNs have no per-route source).

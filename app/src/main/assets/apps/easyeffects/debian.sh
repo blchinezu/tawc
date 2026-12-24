@@ -6,7 +6,7 @@ extras="lsp-plugins-lv2 calf-plugins mda-lv2 qt6-wayland qt6-gtk-platformtheme"
 new=$(for p in $extras; do tawc_pkg_installed "$p" || echo "$p"; done)
 tawc_install easyeffects zam-plugins-lv2 $extras
 # Easy Effects or Qt recommends these, so they stay for it and go with it.
-[ -z "$new" ] || apt-mark auto $new >/dev/null
+[ -z "$new" ] || apt-mark "${TAWC_APT_OPTS[@]}" auto $new >/dev/null
 # Calf's own program needs a JACK server: no icon for it.
 case " $(echo $new) " in *" calf-plugins "*)
     [ ! -f /usr/share/applications/calf.desktop ] || [ -e /usr/local/share/applications/calf.desktop ] ||

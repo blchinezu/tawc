@@ -197,6 +197,14 @@ internal object AptCommon {
         if (!r.ok) throw IOException("apt sources write failed (exit ${r.exitCode}):\n${r.output}")
     }
 
+    /**
+     * apt's package cache for the length of the base install; the Docker
+     * image turns it off (`tawc_apt_cache` in `assets/apps/_lib/common.sh`,
+     * which also removes this one should it ever be left behind).
+     */
+    private const val CACHE_DIR = "/tmp/tawc-apt.base"
+    private const val CACHE_OPTS = "-o Dir::Cache::srcpkgcache=$CACHE_DIR/srcpkgcache.bin"
+
     fun initPackageManager(
         method: InstallationMethod,
         rootfs: String,
@@ -208,7 +216,8 @@ internal object AptCommon {
             export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
             export DEBIAN_FRONTEND=noninteractive
             set -e
-            apt-get update
+            mkdir -p $CACHE_DIR
+            apt-get $CACHE_OPTS update
             """.trimIndent(),
             onLine = filteringLog(log),
         )
@@ -228,9 +237,10 @@ internal object AptCommon {
             """
             export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
             export DEBIAN_FRONTEND=noninteractive
+            trap 'rm -rf $CACHE_DIR' EXIT
             set -e
-            apt-get -y dist-upgrade
-            apt-get -y install --no-install-recommends ${packages.joinToString(" ")}
+            apt-get $CACHE_OPTS -y dist-upgrade
+            apt-get $CACHE_OPTS -y install --no-install-recommends ${packages.joinToString(" ")}
             apt-get clean
             rm -f /var/cache/apt/archives/*.deb /var/cache/apt/archives/partial/*.deb
             """.trimIndent(),

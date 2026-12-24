@@ -204,6 +204,8 @@ internal object TawcInstaller {
      * The stale stamp means the refresh (and toast) retries next start.
      */
     fun installAll(context: Context, store: InstallationStore) {
+        runCatching { InstallationService.failCutOffJobs(context, store) }
+            .onFailure { Log.w(TAG, "looking for cut-off jobs failed", it) }
         for (installation in store.list()) {
             try {
                 installInto(context, store, installation.id) { line ->

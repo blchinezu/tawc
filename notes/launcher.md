@@ -57,7 +57,7 @@ screen"), plus pinned shortcuts.
    `UserRootfsSession.startInside`, reading the merged output through
    `MethodRunHelper.collectProcess` for the program's whole lifetime (a
    full pipe would block it).
-   `EntryLauncher.guiCommand` prefixes a guest-side probe: if argv0 resolves (`command -v` + `readlink -f`) next to `chrome_100_percent.pak`, or `/usr/lib/<name>/` has one, it appends `--no-sandbox --test-type` (`NO_SANDBOX`). Chromium-family apps (Chromium, ChatGPT) refuse to run as root without `--no-sandbox` and ignore `ELECTRON_DISABLE_SANDBOX`; `--test-type` (1.40.0) stops Chromium's "You are using an unsupported command-line flag" infobar, and with it its other startup infobars (default browser, API keys, session restore). The other way, a `CommandLineFlagSecurityWarningsEnabled` policy in the guest, would hide only that one (not tried). Checked on the tablet (1.40.0, 2026-12-20): no infobar, and a page's "Leave site?" question still comes up on Ctrl+W; the "Restore pages?" bubble after a crash is not an infobar and still shows.
+   `EntryLauncher.guiCommand` prefixes a guest-side probe: if argv0 resolves (`command -v` + `readlink -f`) next to `chrome_100_percent.pak`, or `/usr/lib/<name>/` has one, it appends `--no-sandbox --test-type` (`NO_SANDBOX`). Chromium-family apps (Chromium, ChatGPT) refuse to run as root without `--no-sandbox` and ignore `ELECTRON_DISABLE_SANDBOX`; `--test-type` (1.40.0) stops Chromium's "You are using an unsupported command-line flag" infobar, and with it its other startup infobars (default browser, API keys, session restore). The other way, a `CommandLineFlagSecurityWarningsEnabled` policy in the guest, would hide only that one (not tried). Checked on the tablet (1.40.0, 2026-12-20): no infobar, and a page's "Leave site?" question still comes up on Ctrl+W; the "Restore pages?" bubble after a crash is not an infobar and still shows. The same prefix removes profile locks (`~/.config/*/SingletonLock`, also one level deeper) that name another hostname and a process that is gone: Chromium takes them for another computer's and shows a question instead of starting. They come from before the distros had a hostname of their own (`localhost` then), or from an import or an edited `/etc/hostname`. Seen and fixed on the S23, 2026-12-23.
    `UserRootfsSession` holds a session reason while the process lives.
    The pane clears the query and drops the IME (a 500 ms debounce stops
    a hardware Enter's key event + editor action double-launching); the
@@ -84,6 +84,8 @@ maps into **this** Activity's host — no second task, no task switch —
 and the splash fades out on that host's first frame with content.
 Terminal entries and built-ins are unchanged (terminal tabs).
 
+The splash's log and Relaunch panel is built at the first failure. `Launch.graphics`, `chromium` and `scale` come from files, so they are lazy and read on `LAUNCH_SCOPE`; a reader that is earlier waits.
+
 **Record** (`LaunchRegistry`, Kotlin, process-wide): `launchId`
 (`launch-<random>`, also the host's `ActivityId`), desktop id, name,
 icon path, terminal flag, and a capped output ring (1000 lines /
@@ -97,7 +99,7 @@ matches (`CRASH_WINDOW_MS`), then dropped; the pipe keeps draining. States (`red
 | TimedOut | 20 s and no window, still running | log, live; a late window still lands here |
 | Exited(code) | exited without a window (non-zero, or after the timeout) | log, "exited with code N" |
 | Failed(msg) | spawn threw (e.g. the fail-closed bind check) | log + message |
-| Quit | Handoff grace ran out | closes with a toast |
+| Quit | Handoff grace ran out | closes, with a toast if it is still what the user sees (the handed-off window may have opened in a task of its own) |
 | Detached | no host could be reserved | closes; the window opens as without a splash |
 | Matched → Shown | window assigned → first frame rendered | fades out |
 | Closing | window closed within 10 s of matching; waits ≤3 s for the exit code | icon + name again |
@@ -135,7 +137,7 @@ tawcroot: every guest process of a launch shares it.
 over the surface-event channel). Reserving needs a running compositor,
 because the activation token comes from Smithay's `XdgActivationState`,
 so `LaunchRegistry.reserve` starts it and waits (≤5 s, 3 tries) before
-the spawn. `TawcState.pending_launches` holds `{host, desktop_id,
+the spawn. On a cold start `launchGui` has it started already: `CompositorService.startEarly`, in the same main-thread message as the splash's `startActivity`, so the service runs before the splash Activity is created (not while the bundled files are still being extracted). `TawcState.pending_launches` holds `{host, desktop_id,
 token, sid, exited}`; while any exists, `check_idle` never stops the
 compositor. The splash's `onDestroy` (Back, swipe, Close — not a
 configuration change) releases the reservation only; the program keeps
@@ -233,7 +235,7 @@ Checked on the tablet 2026-12-18 (1.27.0) with Firefox, Zen, Chromium, Document 
 
 ## Keep screen on
 
-A checkbox in the entry editor (`keepScreenOn`): the screen stays on while a window of the app is visible. `CompositorActivity.followKeepScreenOn` sets `keepScreenOn` on its root view from the store, for the launched entry or else the window's own distro and desktop id, and follows store writes (`LauncherStore.writes`), so it applies to running apps at once. A splash or error log without a window doesn't hold the screen. Hidden for "Run in terminal" entries: a terminal tab always keeps the screen on (`TerminalPane`).
+A checkbox in the entry editor (`keepScreenOn`): the screen stays on while a window of the app is visible. `CompositorActivity.followKeepScreenOn` sets `keepScreenOn` on its root view from the store, for the launched entry or else the window's own distro and desktop id, and follows store writes (`LauncherStore.writes`), so it applies to running apps at once. A splash or error log without a window doesn't hold the screen. Hidden for "Run in terminal" entries: a terminal tab holds the screen on while something changes in it ([terminal.md](terminal.md)).
 
 ## Show the keyboard at start
 
@@ -656,11 +658,7 @@ before.
 - Written to `<hex>.<pid>-<seq>.tmp` then renamed — the launcher and the
   shortcut trampoline can scan concurrently, and picker cells render
   on several threads.
-- Guard rails, since the input is guest-controlled: sources over 1 MiB
-  are skipped, parse+render runs under `catch_unwind`, and any failure
-  leaves a zero-length `<hex>.fail` marker so a bad SVG isn't re-parsed
-  on every scan. One `warn!` per scan with the failure count; never per
-  icon.
+- Guard rails, since the input is guest-controlled: sources over 1 MiB or with elements nested deeper than 256 levels (the XML parser recurses per level; real icons have about 10) are skipped, a source that draws nothing counts as failed (only text, as XTerm's icon in Debian: resvg has no fonts here), so the program gets the fallback icon, and parse+render runs under `contained::catch_deep`: a thread with a 64 MiB stack, and a `catch_unwind` the panic hook in `lib.rs` knows about (anywhere else it aborts the process). Any failure leaves a `<hex>.fail` marker so a bad SVG isn't re-parsed on every scan. The marker is written before the render and removed after it, so an SVG that still kills the process is tried once more and then never again. One `warn!` per scan with the failure count; never per icon.
 - `scan_json` prunes cache files this scan didn't reference, skipping a
   scan that returned nothing (a transiently unreadable rootfs must not
   wipe the cache). `.tmp` files are only swept once older than a minute,

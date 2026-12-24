@@ -8,6 +8,11 @@ fall back to SHM (no `zwp_linux_dmabuf_v1` support yet in this compositor).
 
 **Defaults TAWC adds.** `FirefoxDefaults` writes them when missing, before every spawn, so they also reach browsers installed by hand or by an older TAWC: OpenH264 back on where Debian turned it off (see "OpenH264" below), and the shader cache, `pref("gfx.webrender.program-binary-disk", true);` in `browser/defaults/preferences/tawc.js` under `/usr/lib/firefox`, `/usr/lib/firefox-esr` and, since 1.47.0, Zen's `/opt/zen` (Zen's updater keeps the file: it isn't in `precomplete`). Up to 1.46 the Firefox install scripts wrote it. Firefox keeps compiled shaders on disk by default only on Windows and Android; turning it on brought a warm start's first paint about 0.3 s sooner on the Lenovo Tab P11 Pro Gen 2 (2026-12-15). They are defaults, so about:config still overrides them.
 
+**Memory defaults** (`FirefoxDefaults.BROWSER_FILE`, `browser/defaults/preferences/tawc-browser.js` for Firefox and Zen alike; rewritten when missing or different, so further prefs for both browsers belong here). Checked against Firefox 162.0.1's source; none is set by Zen itself:
+
+- `browser.tabs.unloadOnLowMemory` true (off by default on Linux) and `browser.low_commit_space_threshold_percent` 10 instead of 5: while the browser is used, it reads `/proc/meminfo` (Android's in the guest) every 5 s, every second when low, and each time that `MemAvailable` is at or below 10% of `MemTotal` it unloads one tab that wasn't looked at for 10 minutes (`browser.tabs.min_inactive_duration_before_unload`). Never the selected tab, one that plays media, is in a call or in picture-in-picture, or a private window's; pinned tabs last. With no tab left it sends itself one memory pressure event. 10% because Android frees memory by killing apps before 5% is reached; the Lenovo tablet (8 GB) has 50 to 65% available in normal use.
+- `dom.ipc.processPrelaunch.fission.number` 1 instead of 3, Firefox for Android's value: spare content processes kept ready for the next site.
+
 **Zen's extra defaults** (1.48.0, `FirefoxDefaults.ZEN_FILES`, rewritten when missing or different, for every profile):
 
 - `browser/defaults/preferences/tawc-zen.js`: `zen.theme.content-element-separation` 0 instead of 8, so no border around the page.
@@ -153,8 +158,8 @@ These live as patches in our libhybris fork (see `libhybris/TAWC_FORK.md`):
 2. **Attach + commit inside `queueBuffer`** — Adreno's WebRender path
    pushes frames through `queueBuffer` from a driver-internal thread
    that never calls `eglSwapBuffers`, so upstream libhybris's
-   `finishSwap`-driven attach never fires. We drain the queue inline
-   from `queueBuffer` so the submission path doesn't depend on
+   `finishSwap`-driven attach never fires. `queueBuffer` attaches and
+   commits its buffer itself, so the submission path doesn't depend on
    `eglSwapBuffers`. Without this patch: confirmed black screen on
    Pixel 4a (Adreno 618).
 3. **`NATIVE_WINDOW_BUFFER_AGE` returns `0`** — upstream libhybris
@@ -241,3 +246,9 @@ profile's `user.js` before launching — see
 repeatedly killed un-cleanly (app swiped away, Android lowmem) gets
 the safe-mode relaunch by design; that's upstream behavior, not a
 TAWC bug.
+
+## Hardware video decoding
+
+Tried 2026-12-23, not built. The idea was a Firefox media plugin (GMP, loaded through `MOZ_GMP_PATH`) that hands VP8, VP9 and H.264 to Android's MediaCodec through a service in TAWC. Firefox and Zen do load and use such a plugin, but Firefox gives it one picture at a time, and pictures kept in flight are lost at the end of a video. On the Lenovo tablet (MT8797) the hardware decoder then costs more CPU than FFmpeg at 720p30 (18.5 to 25.1 against 13.1 to 16.9 million cycles per picture) and falls behind at 1080p30. A high operating rate keeps pace, but holds every CPU cluster at a high clock and costs 1.8 times FFmpeg's cycles or more. These are system-wide estimates from one run each, plugged in; battery drain was not measured. The S23 and encoding for calls: [video.md](video.md).
+
+What would have to change: a way into Firefox that allows several pictures in flight and hands out the last ones when a video ends. With 4 in flight the same decoder managed 62 to 121 pictures per second at 720p and 1080p. The CPU cost has to be measured again then: MediaCodec's own threads and the codec service cost CPU in any case. A plugin also needs its own software fallback, since Firefox has none for a plugin that fails, and `media.gmp.decoder.preferred` must never be set without the plugin.

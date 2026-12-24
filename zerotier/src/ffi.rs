@@ -68,6 +68,8 @@ extern "C" {
     pub fn tzt_process_frame(node: *mut c_void, now: i64, nwid: u64, src: u64, dst: u64, ethertype: c_uint, data: *const c_void, len: c_uint, next: *mut i64) -> c_int;
     pub fn tzt_process_background(node: *mut c_void, now: i64, next: *mut i64) -> c_int;
     pub fn tzt_join(node: *mut c_void, nwid: u64) -> c_int;
+    /// Asks the network's controller for its current configuration now.
+    pub fn tzt_request_config(node: *mut c_void, nwid: u64);
     pub fn tzt_leave(node: *mut c_void, nwid: u64) -> c_int;
     pub fn tzt_multicast_subscribe(node: *mut c_void, nwid: u64, mac: u64, adi: c_ulong) -> c_int;
     pub fn tzt_multicast_unsubscribe(node: *mut c_void, nwid: u64, mac: u64, adi: c_ulong) -> c_int;
@@ -77,6 +79,8 @@ extern "C" {
     pub fn tzt_peer_latency(node: *mut c_void, address: u64) -> c_int;
     pub fn tzt_add_local_address(node: *mut c_void, addr: *const TztAddr) -> c_int;
     pub fn tzt_clear_local_addresses(node: *mut c_void);
+    /// The core encrypts with the CPU's AES instructions.
+    pub fn tzt_hardware_aes() -> c_int;
     pub fn tzt_netinfo_size() -> c_uint;
 }
 

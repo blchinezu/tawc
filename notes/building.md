@@ -34,7 +34,9 @@ and launch as documented in AGENTS.md's Common Commands.
 
 `scripts/docker/build-apk.sh --release --version X.Y.Z --name some-feature [build-release-apk.sh args]` runs `scripts/build-release-apk.sh` in the same container instead: a `me.phie.tawc` release APK signed with a locally held key, for a personal build that replaces the official app (it can't update a maintainer-signed install; uninstall that first, which deletes its distros). Create the key once with `scripts/docker/new-release-key.sh`: `signing/tawc-release.jks` plus its generated password in `signing/tawc-release.pass` (both mode 600, gitignored; back them up, every later build must use the same key). The wrapper reads the password file unless `KEYSTORE_PASS` is set, and `KEYSTORE_PATH` overrides the key (it must be inside the repo, the only host dir the container sees). Every such release takes its own version, above all of those recorded in `signing/releases.txt` (the wrapper refuses anything else and appends the new one after a successful build). `TAWC_LOCAL_VERSION` (`X.Y.Z-some-feature`) makes the app's `versionName` `X.Y.Z-some-feature-v<upstream>` (shown in Settings, About and in Android's app info), while `versionCode` stays upstream's, so these builds install over each other. Output: `app/build/outputs/apk/release/tawc-vX.Y.Z-some-feature-v<upstream>.apk`, copied to the repo root. This is not the release process in [release.md](release.md), whose APKs come from the F-Droid rig. `TAWC_RELEASE_GRAPHICS=libhybris,libhybris-zink,cpu` in front of the command adds the Zink backend (see [libhybris-zink.md](libhybris-zink.md) "Release builds" before handing such a build out).
 
-tawcroot's tests run in the same image when the host compiler is too old for `-std=c23`: `docker run --rm --init -i --ulimit nofile=65536:524288 -v "$PWD:$PWD" -v "$PWD/tmp/docker-home:/home/builder" -w "$PWD" tawc-build tawcroot/test.sh --host`. The `--ulimit` matters: Docker's default soft limit of 1024 open files is below `TAWCROOT_RESERVED_FD_BASE` + 128, and eleven fd tests fail under it. For the device run, build there (`tawcroot/build.sh --abi=aarch64 --testhost --tests`) and run `tawcroot/test.sh --device --no-build` on the host, where adb is.
+For a build that is only tried out, `--no-lint` skips Android's release lint (`lintVital`), about 40 of the 100 s that follow the native parts; everything that goes into the APK is byte for byte the same (compared 2026-12-23). Leave it out for an APK that gets published. A larger Gradle heap (4 GB instead of 2) doesn't make R8 or lint faster. Containers that run at the same time each need a Gradle home of their own (`-v DIR:/home/builder/.gradle`): Gradle's cache locks don't work between containers, and the second one fails after a minute with "Timeout waiting to lock journal cache".
+
+`scripts/docker/run.sh COMMAND...` runs any command in that container, from the repo root: Gradle tasks (`scripts/docker/run.sh ./gradlew :app:testDebugUnitTest`), the compositor's unit tests ([testing.md](testing.md) "Unit tests on the PC"), or tawcroot's tests when the host compiler is too old for `-std=c23` (`scripts/docker/run.sh tawcroot/test.sh --host`). It raises the open file limit: Docker's default soft limit of 1024 is below `TAWCROOT_RESERVED_FD_BASE` + 128, and eleven fd tests fail under it. For the device run, build there (`tawcroot/build.sh --abi=aarch64 --testhost --tests`) and run `tawcroot/test.sh --device --no-build` on the host, where adb is.
 
 ## Host packages
 
@@ -57,7 +59,7 @@ tawcroot's tests run in the same image when the host compiler is too old for `-s
 | Autotools (libhybris cross-build) | `autoconf automake libtool` | `autoconf automake libtool libtool-bin` (Debian ships the `libtool` binary itself in `libtool-bin`, and `build-libhybris.sh`/`build-xwayland.sh` check for it) |
 | `ltdl.m4` autoconf macros (libffi's `LT_SYS_SYMBOL_USCORE`, in the Xwayland dep chain) | in `libtool` | `libltdl-dev`                                        |
 | Vulkan headers (libhybris cross-build) | `vulkan-headers`        | `libvulkan-dev`                                      |
-| PipeWire headers (`tawc-share`, screen sharing) | `libpipewire` | `libpipewire-0.3-dev` (headers and pkg-config files only; `screenshare/build.sh` links against a stub) |
+| PipeWire headers (`tawc-share`, screen sharing; `tawc-audio`, sound) | `libpipewire` | `libpipewire-0.3-dev` (headers and pkg-config files only; `screenshare/build.sh` and `audiobridge/build.sh` link against a stub) |
 | X11/xcb headers (libhybris's X11 EGL platform, `eglplatform_x11.so`) | `libx11 libxcb`   | `libx11-dev libx11-xcb-dev libxcb1-dev`              |
 | GTK 3 headers (`im-tawc.so`, the X11 on-screen keyboard) | `gtk3` | `libgtk-3-dev` (headers and pkg-config files only; `imtawc/build.sh` links against stubs) |
 | `patchelf` (libhybris GL shims) | `patchelf`                  | `patchelf`                                           |
@@ -107,7 +109,7 @@ dev builds. Release signing also needs build-tools 35 or newer, for
 
 ### aarch64 glibc cross-toolchain (libhybris)
 
-Also builds the guest helpers `screenshare/build.sh` (`tawc-share`), `vkredirect/build.sh` (`libtawc-vkredirect.so`, the Gradle task `buildVkRedirect`; libc only) and `imtawc/build.sh` (`im-tawc.so`, the Gradle task `buildImTawc`; the host GTK 3 and Wayland headers plus `wayland-scanner`, linked against stubs).
+Also builds the guest helpers `screenshare/build.sh` (`tawc-share`), `audiobridge/build.sh` (`tawc-audio`, the Gradle task `buildAudioHelper`), `vkredirect/build.sh` (`libtawc-vkredirect.so`, the Gradle task `buildVkRedirect`; libc only) and `imtawc/build.sh` (`im-tawc.so`, the Gradle task `buildImTawc`; the host GTK 3 and Wayland headers plus `wayland-scanner`, linked against stubs).
 
 | Distro | Packages |
 |--------|----------|
@@ -209,31 +211,9 @@ of truth. Build scripts source `scripts/lib/deps.sh` and call
 the existing checkout is at the wrong commit (uncommitted edits are
 silently tolerated as long as HEAD matches the pin).
 
-On top of that, any `dep_ensure`/`dep_apply_patches` call first verifies
-*every* existing checkout against its pin (missing checkouts are skipped —
-they're cloned on demand), so a build that touches one dep fails on drift
-in any other. Gradle builds also run `scripts/ensure-deps.sh --verify-all`
-via the never-up-to-date root `verifyDeps` task, wired to every module's
-`preBuild`, which catches drift even when every dep-consuming task is
-cached — including a termux-derived module built alone. The settings-eval
-`ensure-deps.sh termux-app` runs through `providers.exec`, so the
-configuration cache records its output as an input and re-verifies pins
-even on cache-hit builds.
+On top of that, any `dep_ensure`/`dep_apply_patches` call first verifies *every* existing checkout against its pin (missing checkouts are skipped: they're cloned on demand), so a build that touches one dep fails on drift in any other. Gradle builds also run `scripts/ensure-deps.sh --verify-all` via the never-up-to-date root `verifyDeps` task, ahead of every module's `preBuild` and of every dep-consuming task, which catches drift even when all of those are up to date, including a termux-derived module built alone. `settings.gradle.kts` ensures `termux-app` through `providers.exec`, which would keep that check alive under Gradle's configuration cache; the cache is not turned on.
 
-Dep-built artifacts also track checkout *content*: every dep-artifact
-Gradle task (`buildLibhybris`, `buildXwayland*`, …) declares
-`scripts/ensure-deps.sh --tree-state <dep|dest-prefix/>...` — HEAD plus
-a hash of tracked-file edits per consumed dep — as an input property,
-so local edits in a dep tree, and their later discard by
-`update-deps.sh`, rebuild the artifact instead of letting it ship
-stale. A missing checkout fingerprints as "clean at pin" (what a fresh
-clone produces), so deleting a drifted checkout also triggers a
-rebuild. Untracked files are deliberately not fingerprinted — they
-survive `dep_reset`, so they can't be silently discarded; when
-iterating on one, run the build script directly. Expect one extra
-(script-incremental) task re-run after a build that itself rewrites
-tracked dep files (patch-set change, first autotools regen) — the
-fingerprint settles on the next build.
+**A dep's change rebuilds what uses it, nothing else.** Every dep-artifact Gradle task (`buildLibhybris`, `buildXwayland*`, …) names its own deps with `usesDeps("<name|dest-prefix/>", ...)` in `app/build.gradle.kts`. That makes the output of `scripts/ensure-deps.sh --tree-state` for them (pin, HEAD and a hash of tracked-file edits) an input, so a moved pin, a local edit in a dep tree and its later discard by `update-deps.sh` rebuild the artifact, while the other tasks stay up to date; never use the whole `deps.list` as a task input (one moved pin then rebuilds everything native, about 5 minutes). The list can't go stale unnoticed: `usesDeps` passes it to the script as `TAWC_DECLARED_DEPS`, and `dep_ensure`/`dep_apply_patches` refuse a dep that isn't on it. A missing checkout fingerprints as "clean at pin" (what a fresh clone produces), so deleting a drifted checkout also triggers a rebuild. Untracked files are deliberately not fingerprinted: they survive `dep_reset`, so they can't be silently discarded; when iterating on one, run the build script directly. Expect one extra (script-incremental) task re-run after a build that itself rewrites tracked dep files (patch-set change, first autotools regen); the fingerprint settles on the next build. A change of `scripts/lib/deps.sh` still rebuilds every dep artifact once.
 
 `update-deps.sh` additionally `git clean -fdx`s a checkout when its pin
 actually moves, so stale in-tree configure state (and untracked WIP)
@@ -241,7 +221,7 @@ doesn't leak across commits; a same-pin reset leaves untracked files
 alone.
 
 **Fetching everything up front.** `scripts/fetch-release-deps.sh` clones
-every dep the release configuration builds (29 git trees plus the libmd
+every dep the release configuration builds (30 git trees plus the libmd
 tarball, via `scripts/build-xwayland.sh --fetch-only`) without building
 anything. With `--offline` it then creates `deps/.offline`, and from
 then on `dep_ensure`/`dep_fetch_tarball` fail instead of fetching. The
@@ -262,10 +242,10 @@ Delete `deps/.offline` if one ever ends up in a dev checkout.
 | `./deps/cleat/`                            | `tawcroot/build.sh` (host + device test runners) |
 | `./deps/termux-app/`                       | Gradle included projects `:terminal-emulator` + `:terminal-view` (in-app terminal; ensured at settings-evaluation time by `settings.gradle.kts`) |
 | `./deps/xwayland-src/<lib>/` (~22 repos)   | `scripts/build-xwayland.sh`               |
-| `./deps/smithay/`                     | Rust compositor (`scripts/ensure-deps.sh smithay`; consumed via `[patch.crates-io]` path in `compositor/Cargo.toml`) |
+| `./compositor/deps/smithay/`          | Rust compositor (`scripts/ensure-deps.sh smithay`; consumed via `[patch.crates-io]` path in `compositor/Cargo.toml`) |
 | `./deps/mesa/`                             | `scripts/build-mesa-gfxstream.sh` (gfxstream-vk and Mesa-Zink assets) |
 | `./deps/gfxstream/`                        | `scripts/build-gfxstream-backend.sh`      |
-| `./deps/rutabaga_gfx/`                     | `scripts/ensure-deps.sh --patches rutabaga_gfx deps/rutabaga-patches/rutabaga_gfx`; Rust compositor kumquat server dep |
+| `./compositor/deps/rutabaga_gfx/`          | `scripts/ensure-deps.sh --patches rutabaga_gfx deps/rutabaga-patches/rutabaga_gfx`; Rust compositor kumquat server dep |
 | `./deps/openssh-portable/`                 | `remote/sftp-server/build.sh` (remote access sftp-server) |
 | `./deps/ZeroTierOne/`                      | `zerotier/build.rs` (C++ core compiled into the compositor .so; `setupZeroTier` Gradle task runs `scripts/ensure-deps.sh zerotier`) |
 
@@ -355,7 +335,7 @@ Output: `deps/libxkbcommon/builddir{,-x86_64}/libxkbcommon.a`. Linked into
 Cross-built once. aarch64-linux-gnu-gcc against glibc.
 
 ```bash
-scripts/build-libhybris.sh           # incremental
+scripts/build-libhybris.sh           # incremental; a changed Makefile.am or configure.ac reconfigures
 scripts/build-libhybris.sh --clean   # distclean + rebuild
 ```
 
@@ -541,7 +521,7 @@ need cmake under cargo-ndk. `remote/` keeps its own `Cargo.lock` for
 host tests (`cd remote && cargo test`); unlike the compositor it builds
 and tests on the host.
 
-It also links `zerotier/` (`tawc_zerotier`, the embedded ZeroTier node; see [zerotier.md](zerotier.md)). Its `build.rs` compiles the ZeroTierOne core from `deps/ZeroTierOne` with the `cc` crate (C++17, the `CORE_OBJS` list from upstream's `objects.mk`) plus `zerotier/src/shim.cpp`, and on Android links libc++ statically (`c++_static`, `c++abi`) because release APKs don't ship `libc++_shared.so`. `zerotier/src/stubs/` comes first on the include path: its `prometheus/save_to_file.h` replaces the core's metrics-file writer, whose global instance otherwise starts a thread at library load that wakes every 10 ms for the life of the app. Like `remote/`, it builds and tests on the host with its own `Cargo.lock` (`cd zerotier && cargo test`; one test starts a real node, offline).
+It also links `zerotier/` (`tawc_zerotier`, the embedded ZeroTier node; see [zerotier.md](zerotier.md)). Its `build.rs` compiles the ZeroTierOne core from `deps/ZeroTierOne` with the `cc` crate (C++17, the `CORE_OBJS` list from upstream's `objects.mk`) plus `zerotier/src/shim.cpp`, and on Android links libc++ statically (`c++_static`, `c++abi`) because release APKs don't ship `libc++_shared.so`. For arm64 it passes `-march=armv8-a+crypto`, as upstream does: without it the core's AES and GMAC code for these CPUs isn't compiled in. `zerotier/src/stubs/` comes first on the include path: its `prometheus/save_to_file.h` replaces the core's metrics-file writer, whose global instance otherwise starts a thread at library load that wakes every 10 ms for the life of the app. Like `remote/`, it builds and tests on the host with its own `Cargo.lock` (`cd zerotier && cargo test`; one test starts a real node, offline).
 
 ### sftp-server (OpenSSH → ships in APK as jniLib)
 
@@ -954,11 +934,11 @@ The data came from the chroot's `/usr/share/xkeyboard-config-2/`
 ```bash
 adb shell mkdir -p /data/local/tmp/tawc-dev
 adb shell "su -c 'cd /data/data/me.phie.tawc/distros/arch/rootfs/usr/share/xkeyboard-config-2 && tar cf /data/local/tmp/tawc-dev/xkb-data.tar .'"
-adb pull /data/local/tmp/tawc-dev/xkb-data.tar /tmp/xkb-data.tar
+adb pull /data/local/tmp/tawc-dev/xkb-data.tar tmp/xkb-data.tar
 rm -rf app/src/main/assets/xkb
 mkdir -p app/src/main/assets/xkb
-tar xf /tmp/xkb-data.tar -C app/src/main/assets/xkb/
-rm /tmp/xkb-data.tar
+tar xf tmp/xkb-data.tar -C app/src/main/assets/xkb/
+rm tmp/xkb-data.tar
 adb shell "rm /data/local/tmp/tawc-dev/xkb-data.tar"
 ```
 
@@ -983,13 +963,15 @@ scripts/run-integration-tests.sh           # package setup, deploy, cargo test
 
 ## App unit tests
 
-Host-side JUnit tests for the Kotlin app live in `app/src/test/`
-(currently metadata/JSON parsing — see
-[external-binds.md](external-binds.md)):
+Host-side JUnit tests for the Kotlin app live in `app/src/test/`. The other unit tests are in [testing.md](testing.md) "Unit tests on the PC".
 
 ```bash
-./gradlew :app:testDebugUnitTest
+./gradlew :app:testDebugUnitTest                                # on the host
+scripts/docker/run.sh ./gradlew :app:testDebugUnitTest          # in the build container
+scripts/docker/run.sh ./gradlew :app:testDebugUnitTest --tests '*ZtPolicyTest'
 ```
+
+They need no native code and build none: everything outside AGP hangs on the Gradle task `nativeParts`, which only the tasks that package `jniLibs` and assets (and lint) depend on. Hook new native tasks there, never onto `preBuild`: that made each test run rebuild native parts with the debug graphics set and left the next release build to do them again.
 
 Deps: `junit:junit` plus the real `org.json:json` artifact, which
 shadows the throw-on-use stubs in the mockable android.jar so

@@ -84,15 +84,22 @@ static uintptr_t compute_phdr_addr(const struct tawc_loader_image *img,
 long tawc_loader_read_image(int fd, size_t page_size, void *pbuf,
                             struct tawc_loader_image *img)
 {
-	uint8_t ebuf[sizeof(tawc_elf64_ehdr)];
-	long n = tawc_pread64(fd, ebuf, sizeof ebuf, 0);
-	if (n != (long)sizeof ebuf) return TAWC_EINVAL;
-	long rc = tawc_loader_parse_ehdr(ebuf, sizeof ebuf, img);
+	/* The program headers nearly always follow the ELF header, so one
+	 * read gets both. */
+	uint8_t *buf = (uint8_t *)pbuf;
+	long n = tawc_pread64(fd, buf, TAWC_LOADER_PHDR_MAX, 0);
+	if (n < (long)sizeof(tawc_elf64_ehdr)) return TAWC_EINVAL;
+	long rc = tawc_loader_parse_ehdr(buf, sizeof(tawc_elf64_ehdr), img);
 	if (rc) return rc;
 	size_t pbytes = (size_t)img->e_phnum * img->e_phentsize;
 	if (pbytes > TAWC_LOADER_PHDR_MAX) return TAWC_EINVAL;
-	n = tawc_pread64(fd, pbuf, pbytes, (long)img->e_phoff);
-	if (n != (long)pbytes) return TAWC_EINVAL;
+	if (img->e_phoff <= (uint64_t)n &&
+	    pbytes <= (uint64_t)n - img->e_phoff) {
+		memmove(buf, buf + img->e_phoff, pbytes);
+	} else {
+		n = tawc_pread64(fd, buf, pbytes, (long)img->e_phoff);
+		if (n != (long)pbytes) return TAWC_EINVAL;
+	}
 	return tawc_loader_parse_phdrs(pbuf, pbytes, page_size, img);
 }
 

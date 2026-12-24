@@ -377,8 +377,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Loud-error guards previously documented in
-    // issues/libhybris-tls-dlsym-and-weak-tlsdesc.md. Running this here
+    // Loud-error guards for dlsym(TLS) and weak TLSDESC. Running this here
     // (with tls_lib.so still open) keeps repro self-contained: weak_lib.so
     // sits beside tls_lib.so in the current working directory.
     fprintf(stderr, "[repro] === loud-error guard checks ===\n");

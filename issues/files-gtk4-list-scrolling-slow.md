@@ -2,7 +2,7 @@
 
 Lenovo Tab P11 Pro Gen 2 (Mali-G77, Android 14), nautilus 51, GTK 4.24, trial build 1.19.9. Fling replay over `/usr/bin` in list view: about 40 new frames per second; a third of the frames make the next refresh, a third take three or more.
 
-Measured (plans/performance.md, round four): the limit is Files' own main thread, in GTK's row measuring and CSS restyling as list rows are recycled, not in drawing and not in TAWC. Android keeps every CPU cluster near 1.1 GHz during the flings although 2.6 GHz is available. Forcing 2.6 GHz with a helper load gave about 10% more frames. No unprivileged way to raise the clock was found: `uclamp.min` through `sched_setattr` is accepted but ignored by this kernel's governor, the ADPF hint HAL is unsupported, schedtune needs root.
+Measured (notes/performance.md): the limit is Files' own main thread, in GTK's row measuring and CSS restyling as list rows are recycled, not in drawing and not in TAWC. Android keeps every CPU cluster near 1.1 GHz during the flings although 2.6 GHz is available. Forcing 2.6 GHz with a helper load gave about 10% more frames. No unprivileged way to raise the clock was found: `uclamp.min` through `sched_setattr` is accepted but ignored by this kernel's governor, the ADPF hint HAL is unsupported, schedtune needs root.
 
 Ideas not tried yet, for the later investigation the user queued on 2026-12-15:
 
@@ -12,6 +12,6 @@ Ideas not tried yet, for the later investigation the user queued on 2026-12-15:
 
 ## 2026-12-16: early frame callback (build 1.21.0)
 
-`compositor/src/late_callback.rs` sends a window's frame callback at once when its commit asks for one more than a refresh after the last one went out. Files on the tablet, 20 s fling replay, switch flipped between runs: 806 / 862 / 869 frames without, 1,048 / 1,122 / 1,054 with (+27%), same CPU. The wait between a commit and the next callback went from 5.8 ms to under 1 ms (median), frame spacing from 16.2 ms to about 10.5 ms. Firefox and Chromium are unaffected. Numbers: plans/performance.md, "Queue item 4".
+`compositor/src/late_callback.rs` sends a window's frame callback at once when its commit asks for one more than a refresh after the last one went out. Files on the tablet, 20 s fling replay, switch flipped between runs: 806 / 862 / 869 frames without, 1,048 / 1,122 / 1,054 with (+27%), same CPU. The wait between a commit and the next callback went from 5.8 ms to under 1 ms (median), frame spacing from 16.2 ms to about 10.5 ms. Firefox and Chromium are unaffected. More numbers: notes/performance.md.
 
 What is left is Files' own work per frame: about 10 ms for a typical frame and over 16.7 ms for a quarter of them (GTK measuring and restyling recycled rows), on cores Android holds at 1.1 GHz. `GTK_A11Y=none` made no difference. Still untried on the GTK side: the theme and settings-portal keys, GSK flags. No further lever is known on TAWC's side. The early callback is committed (2c66f9e8); this issue stays open only for a GTK-side round, if the remaining gap is worth one.

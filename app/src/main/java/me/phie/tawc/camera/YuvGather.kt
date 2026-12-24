@@ -1,5 +1,7 @@
 package me.phie.tawc.camera
 
+import me.phie.tawc.compositor.NativeBridge
+import java.nio.ByteBuffer
 import java.util.Arrays
 import kotlin.math.max
 import kotlin.math.min
@@ -13,25 +15,37 @@ import kotlin.math.roundToInt
  * from an upright portrait picture), and nearest-neighbour scaling.
  *
  * All of it is one gather per plane: source offset = rows[y] + cols[x],
- * two tables rebuilt only when the geometry changes.
+ * two tables rebuilt only when the geometry changes. [native] carries
+ * them out (compositor/src/camera_frame.rs); the loop here is the slow
+ * way, for what it refuses.
  */
-internal class YuvGather {
-    /** One source plane: its bytes from offset 0, and its strides. */
-    class Plane(val data: ByteArray, val rowStride: Int, val pixelStride: Int)
+internal class YuvGather(
+    private val native: Native = Native { plan, y, u, v, out -> NativeBridge.nativeCameraFrame(plan, y, u, v, out) },
+) {
+    /** One source plane: its bytes from index 0, and its strides. */
+    class Plane(val data: ByteBuffer, val rowStride: Int, val pixelStride: Int)
+
+    /** Fills `out` as the plan says, or returns false. All buffers direct. */
+    fun interface Native {
+        fun convert(plan: IntArray, y: ByteBuffer, u: ByteBuffer, v: ByteBuffer, out: ByteBuffer): Boolean
+    }
 
     private class Map(val vx: Int, val vy: Int, val rows: IntArray, val cols: IntArray)
 
     private var key: IntArray? = null
     private var maps = emptyArray<Map>()
 
+    /** The maps for [native], in the layout camera_frame.rs describes. */
+    private var plan: IntArray? = null
+
     /**
-     * Fill [out] (at least outW * outH * 3 / 2 bytes) from a srcW x srcH
-     * image. [rotation] is the clockwise turn that makes it upright.
-     * All sizes even.
+     * Fill [out] (at least outW * outH * 3 / 2 bytes, from index 0) from a
+     * srcW x srcH image. [rotation] is the clockwise turn that makes it
+     * upright. All sizes even.
      */
     fun convert(
         srcW: Int, srcH: Int, y: Plane, u: Plane, v: Plane,
-        rotation: Int, outW: Int, outH: Int, out: ByteArray,
+        rotation: Int, outW: Int, outH: Int, out: ByteBuffer,
     ) {
         val k = intArrayOf(
             srcW, srcH, y.rowStride, y.pixelStride, u.rowStride, u.pixelStride,
@@ -44,8 +58,12 @@ internal class YuvGather {
                 plane(g, 2, srcW, srcH, u, rotation),
                 plane(g, 2, srcW, srcH, v, rotation),
             )
+            // Android promises the same strides for U and V.
+            val same = u.rowStride == v.rowStride && u.pixelStride == v.pixelStride
+            plan = if (same) plan(outW, outH, maps[0], maps[1]) else null
             key = k
         }
+        if (plan?.let { native.convert(it, y.data, u.data, v.data, out) } == true) return
         val cw = outW / 2
         val ch = outH / 2
         gather(y.data, maps[0], out, 0, outW, outH, Y_BLACK)
@@ -117,21 +135,24 @@ internal class YuvGather {
         return Map(g.vx / f, g.vy / f, rows, cols)
     }
 
-    private fun gather(src: ByteArray, m: Map, out: ByteArray, base: Int, ow: Int, oh: Int, fill: Byte) {
+    private fun plan(ow: Int, oh: Int, y: Map, c: Map): IntArray =
+        intArrayOf(ow, oh, y.vx, y.vy, y.cols.size, y.rows.size) + y.rows + y.cols + c.rows + c.cols
+
+    private fun gather(src: ByteBuffer, m: Map, out: ByteBuffer, base: Int, ow: Int, oh: Int, fill: Byte) {
         val cols = m.cols
         val vEnd = m.vy + m.rows.size
         val hEnd = m.vx + cols.size
         for (y in 0 until oh) {
             val o = base + y * ow
             if (y < m.vy || y >= vEnd) {
-                Arrays.fill(out, o, o + ow, fill)
+                for (i in o until o + ow) out.put(i, fill)
                 continue
             }
-            if (m.vx > 0) Arrays.fill(out, o, o + m.vx, fill)
+            for (i in o until o + m.vx) out.put(i, fill)
             val a = m.rows[y - m.vy]
             var p = o + m.vx
-            for (x in cols.indices) out[p++] = src[a + cols[x]]
-            if (hEnd < ow) Arrays.fill(out, o + hEnd, o + ow, fill)
+            for (x in cols.indices) out.put(p++, src.get(a + cols[x]))
+            for (i in o + hEnd until o + ow) out.put(i, fill)
         }
     }
 

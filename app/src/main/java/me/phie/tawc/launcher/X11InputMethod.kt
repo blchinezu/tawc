@@ -41,12 +41,18 @@ internal object X11InputMethod {
             cache.trimEnd('\n') + "\n\n\"$GUEST_MODULE\" \n\"tawc\" \"TAWC\" \"gtk30\" \"\" \"\" \n"
         }
 
+    /** The module in the shared dir is this APK's: looked at once per process. */
+    @Volatile private var current = false
+
     /** Installs the module and lists it; false where the distro has no GTK 3. */
     fun install(context: Context, rootfs: File): Boolean = try {
-        val abi = android.os.Build.SUPPORTED_ABIS.first()
-        val bytes = context.assets.open("imtawc/$abi/$ASSET").use { it.readBytes() }
         val dest = File(AppPaths.from(context).shareDir, "gtk-3.0/$ASSET")
-        replace(dest, bytes) { dest.isFile && dest.readBytes().contentEquals(bytes) }
+        if (!current || !dest.isFile) {
+            val abi = android.os.Build.SUPPORTED_ABIS.first()
+            val bytes = context.assets.open("imtawc/$abi/$ASSET").use { it.readBytes() }
+            replace(dest, bytes) { dest.isFile && dest.readBytes().contentEquals(bytes) }
+            current = true
+        }
         val cache = moduleCache(rootfs)
         if (cache != null) {
             withEntry(cache.readText())?.let { text -> replace(cache, text.toByteArray()) { false } }

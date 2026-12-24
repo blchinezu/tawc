@@ -41,6 +41,30 @@ object GuestServices {
     }
 
     /**
+     * [withoutServices] for one process [p] while the others may come and
+     * go: [parentOf] reads a pid's parent now, null if it can't. False
+     * also where that leaves it unclear (the distro lock takes a program
+     * for an unlock), as for a process that ended meanwhile.
+     */
+    internal fun isProgram(p: ProcessInfo, parentOf: (Int) -> Int?): Boolean {
+        if (p.cmdline.isBlank() || isHelper(p)) return false
+        var child = 0
+        var pid = p.pid
+        repeat(64) {
+            if (pid in leaders) return false
+            val parent = parentOf(pid)
+            if (parent == null) {
+                // No service above it if this is a process TAWC may not
+                // see (init, Android's zygote), and not one that just ended.
+                return pid != p.pid && parentOf(child) == pid
+            }
+            child = pid
+            pid = parent
+        }
+        return false
+    }
+
+    /**
      * By name, not by session: programs with windows (Files, a text
      * editor) can be started by the bus too, and those do count.
      */

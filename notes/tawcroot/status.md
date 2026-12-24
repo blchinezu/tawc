@@ -29,9 +29,7 @@ Real gaps, not deliberate choices. The bigger ones have issue files:
     loader exits (70: stack) instead of execve failing. Handler-side
     mappings degrade: rtnl scratch `-ENOBUFS`, `/proc` maps shadow
     `-ENOMEM`, seqlock wipe page falls back to the plain counter.
-  - `RLIMIT_NOFILE`: a rootfs-mode re-exec re-reserves its fds at
-    ≥ 1000 (`fdtab.h`); below a soft limit of ~1001 it dies with exit
-    91, where native exec works even at 0.
+  - `RLIMIT_NOFILE`: a rootfs-mode re-exec takes its fds at ≥ 1000 over from the image before it (`fdtab.h`), so a low soft limit no longer kills it as long as three fds are free (native needs none). What has to be opened by path still can't be reserved below a limit of ~1001: exit 91 after a `chroot` or for a replaced bind source.
   - `RLIMIT_FSIZE`: the exec state memfd is a file, so a limit below its
     size (path + argv + envp + extras, usually a few KiB) kills the
     exec with `SIGXFSZ`.

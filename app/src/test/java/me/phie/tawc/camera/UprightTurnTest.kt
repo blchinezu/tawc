@@ -31,6 +31,14 @@ class UprightTurnTest {
         assertEquals(0, turn(LENS_FACING_FRONT, 270, 270))
     }
 
+    /** A tablet lying flat with its screen turned a quarter: neither camera's picture is sideways. */
+    @Test
+    fun `start from the display`() {
+        assertEquals(listOf(0, 270, 180, 90), (0..3).map(DeviceOrientation::heldFor))
+        assertEquals(0, turn(LENS_FACING_FRONT, 270, DeviceOrientation.heldFor(1)))
+        assertEquals(0, turn(LENS_FACING_BACK, 90, DeviceOrientation.heldFor(1)))
+    }
+
     @Test
     fun `external camera ignores the phone`() {
         assertEquals(0, turn(LENS_FACING_EXTERNAL, 0, 90))

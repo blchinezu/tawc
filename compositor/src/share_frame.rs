@@ -25,8 +25,15 @@ pub fn fit(host: (i32, i32), stream: (i32, i32)) -> (f64, (i32, i32)) {
     (scale, (bar(sw, hw * scale), bar(sh, hh * scale)))
 }
 
-/// Copy `height` rows of `width` RGBA pixels to BGRx. The strides are the
-/// bytes from one row to the next in `src` and `dst`.
+/// Copy `height` rows of `width` 4-byte pixels as they are. The strides are
+/// the bytes from one row to the next in `src` and `dst`.
+pub fn copy_rows(src: &[u8], src_stride: usize, dst: &mut [u8], dst_stride: usize, width: usize, height: usize) {
+    for (from, to) in src.chunks(src_stride).zip(dst.chunks_mut(dst_stride)).take(height) {
+        to[..width * 4].copy_from_slice(&from[..width * 4]);
+    }
+}
+
+/// [`copy_rows`] from RGBA to BGRx.
 pub fn copy_to_bgrx(src: &[u8], src_stride: usize, dst: &mut [u8], dst_stride: usize, width: usize, height: usize) {
     for (from, to) in src.chunks(src_stride).zip(dst.chunks_mut(dst_stride)).take(height) {
         for (p, q) in from[..width * 4].chunks_exact(4).zip(to[..width * 4].chunks_exact_mut(4)) {
@@ -72,6 +79,17 @@ mod tests {
         // The on-screen keyboard took the lower half.
         assert_eq!(fit((1000, 500), (1000, 1000)), (1.0, (0, 250)));
         assert_eq!(fit((500, 1000), (1000, 1000)), (1.0, (250, 0)));
+    }
+
+    #[test]
+    fn rows_keep_their_pixels_and_the_stride() {
+        // The last row ends with its last pixel.
+        let src = [1, 2, 3, 4, 5, 6, 7, 8, 99, 99, 99, 99, 9, 10, 11, 12, 13, 14, 15, 16];
+        let mut dst = [0u8; 24];
+        copy_rows(&src, 12, &mut dst, 16, 2, 2);
+        assert_eq!(dst[..8], src[..8]);
+        assert_eq!(dst[8..16], [0; 8]);
+        assert_eq!(dst[16..24], src[12..20]);
     }
 
     #[test]

@@ -165,7 +165,7 @@
             android:exported="false"
             android:label="@string/title_distro_info" />
 
-        <!-- ZeroTier networks (plans/zerotier.md): the screen, the start
+        <!-- ZeroTier networks (notes/zerotier.md): the screen, the start
              gate's connect dialog, and the tunnel. -->
         <activity
             android:name=".zerotier.ZeroTierActivity"
@@ -205,6 +205,10 @@
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
+            <!-- The tunnel covers only TAWC: "Block connections without VPN" would cut off every other app. -->
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="false" />
         </service>
 
         <activity

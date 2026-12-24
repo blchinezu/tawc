@@ -49,7 +49,8 @@ and `test_shm_names`, hosted `test_shm`, plus the lockstep and
   and starts a new broker. Objects nobody removes keep it alive, as on
   Linux. On a phone it is reparented to init but stays in the app's
   cgroup, so it dies with the app session (Linux's "until reboot"),
-  and adbd doesn't kill it when an `adb shell` ends.
+  and adbd doesn't kill it when an `adb shell` ends. The app's Exit
+  kills it (`SessionExit`).
 
 ## Protocol
 

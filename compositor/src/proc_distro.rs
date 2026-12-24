@@ -85,6 +85,16 @@ mod tests {
         assert_eq!(distro_of_pid(DIR, -1), None);
     }
 
+    /// `spawn` returns before the child's files are mapped.
+    fn started(distros: &str, pid: u32) -> Option<String> {
+        (0..200).find_map(|_| {
+            distro_of_pid(distros, pid as i32).or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                None
+            })
+        })
+    }
+
     /// A process whose only trace of the distro is a mapped file or its cwd.
     #[test]
     fn real_process() {
@@ -94,12 +104,12 @@ mod tests {
         let distros = dir.join("distros");
         let distros = distros.to_str().unwrap();
         let mut child = std::process::Command::new("sleep").arg("30").current_dir(&root).spawn().unwrap();
-        assert_eq!(distro_of_pid(distros, child.id() as i32).as_deref(), Some("deb"));
+        assert_eq!(started(distros, child.id()).as_deref(), Some("deb"));
         child.kill().unwrap();
         child.wait().unwrap();
         std::fs::copy("/bin/sleep", root.join("sleep")).unwrap();
         let mut child = std::process::Command::new(root.join("sleep")).arg("30").current_dir("/").spawn().unwrap();
-        assert_eq!(distro_of_pid(distros, child.id() as i32).as_deref(), Some("deb"));
+        assert_eq!(started(distros, child.id()).as_deref(), Some("deb"));
         child.kill().unwrap();
         child.wait().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

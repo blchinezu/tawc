@@ -113,10 +113,8 @@ class Launch internal constructor(
     val name: String,
     val iconPath: String,
     val terminal: Boolean,
-    /** The entry's Graphics choice at launch ([EntryLauncher.choiceFor]), or null. */
-    val graphics: GraphicsChoice?,
-    /** Whether the launcher took the program for Chromium-family. */
-    val chromium: Boolean,
+    graphics: Lazy<GraphicsChoice?>,
+    chromium: Lazy<Boolean>,
     internal val timeoutMs: Long,
     /** The entry's override, handed to the compositor at [LaunchRegistry.reserve]. */
     val pointerEmulation: PointerEmulation? = null,
@@ -128,8 +126,16 @@ class Launch internal constructor(
     val link: String? = null,
     /** The entry's "Show the keyboard at start" ([LauncherEntry.keyboardAtStart]). */
     val keyboardAtStart: Boolean = false,
-    val scale: WindowScale = WindowScale.DEFAULT,
+    scale: Lazy<WindowScale> = lazyOf(WindowScale.DEFAULT),
 ) {
+    // Read from files, so [EntryLauncher] has them read off the main
+    // thread; whoever needs one before that is done waits for it.
+    /** The entry's Graphics choice at launch ([EntryLauncher.choiceFor]), or null. */
+    val graphics: GraphicsChoice? by graphics
+    /** Whether the launcher took the program for Chromium-family. */
+    val chromium: Boolean by chromium
+    val scale: WindowScale by scale
+
     private val _state = MutableStateFlow<LaunchState>(LaunchState.Waiting)
     val state: StateFlow<LaunchState> = _state
 
@@ -225,14 +231,14 @@ object LaunchRegistry {
         name: String,
         iconPath: String,
         terminal: Boolean,
-        graphics: GraphicsChoice?,
-        chromium: Boolean,
+        graphics: Lazy<GraphicsChoice?>,
+        chromium: Lazy<Boolean>,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         pointerEmulation: PointerEmulation? = null,
         fullscreen: StartFullscreen? = null,
         link: String? = null,
         keyboardAtStart: Boolean = false,
-        scale: WindowScale = WindowScale.DEFAULT,
+        scale: Lazy<WindowScale> = lazyOf(WindowScale.DEFAULT),
     ): Launch {
         val id = "launch-%016x".format(Random.nextLong())
         val launch = Launch(
@@ -298,12 +304,14 @@ object LaunchRegistry {
      */
     fun reserve(context: Context, launch: Launch): String? {
         CompositorService.ensureActivation(context)
-        repeat(3) {
+        repeat(3) { attempt ->
             if (launch.released) return null
+            // It was on its way out (idle), which takes a moment.
+            if (attempt > 0) Thread.sleep(50)
             CompositorService.ensureRunning(context)
             val deadline = SystemClock.uptimeMillis() + RUNNING_WAIT_MS
             while (!NativeBridge.nativeIsCompositorRunning() && SystemClock.uptimeMillis() < deadline) {
-                Thread.sleep(20)
+                Thread.sleep(2)
             }
             val token = NativeBridge.nativeReserveLaunchHost(
                 launch.id,

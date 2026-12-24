@@ -119,7 +119,8 @@ dep_ensure wayland-protocols
 dep_ensure wayland
 SCANNER_PREFIX="$REPO_DIR/build/wayland-scanner-native"
 SCANNER_BIN="$SCANNER_PREFIX/bin/wayland-scanner"
-if [ ! -x "$SCANNER_BIN" ]; then
+SCANNER_PIN="$(git -C "$(dep_dir wayland)" rev-parse HEAD)"
+if [ ! -x "$SCANNER_BIN" ] || [ "$(cat "$SCANNER_PREFIX/.tawc-pin" 2>/dev/null)" != "$SCANNER_PIN" ]; then
     echo "==> building native wayland-scanner from pinned wayland"
     rm -rf "$SCANNER_PREFIX"
     meson setup "$SCANNER_PREFIX/build" "$(dep_dir wayland)" \
@@ -132,6 +133,7 @@ if [ ! -x "$SCANNER_BIN" ]; then
         -Ddocumentation=false \
         -Ddtd_validation=false
     ninja -C "$SCANNER_PREFIX/build" install
+    echo "$SCANNER_PIN" >"$SCANNER_PREFIX/.tawc-pin"
 fi
 
 build_one() {

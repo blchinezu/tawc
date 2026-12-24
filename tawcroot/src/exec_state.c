@@ -6,6 +6,7 @@
 
 #include "errno_neg.h"
 #include "exec_state.h"
+#include "fdtab.h"
 #include "tawc_string.h"
 
 #define HDR sizeof(tawcroot_exec_state_header)
@@ -25,6 +26,17 @@ size_t tawcroot_exec_state_extras_bytes(const tawcroot_exec_state_extras *ex)
 	return s;
 }
 
+void tawcroot_exec_fds_init(tawcroot_exec_fds *f)
+{
+	f->version = TAWCROOT_EXEC_FDS_VERSION;
+	f->rootfs  = TAWCROOT_FD_OPEN;
+	f->interp  = TAWCROOT_FD_OPEN;
+	for (size_t i = 0; i < TAWCROOT_EXEC_STATE_MAX_BINDS; i++)
+		f->bind[i] = TAWCROOT_FD_OPEN;
+	for (size_t i = 0; i < TAWCROOT_EXEC_STORE_FDS; i++)
+		f->store[i] = TAWCROOT_FD_OPEN;
+}
+
 void tawcroot_exec_state_init(tawcroot_exec_state_header *h)
 {
 	memset(h, 0, sizeof *h);
@@ -32,6 +44,7 @@ void tawcroot_exec_state_init(tawcroot_exec_state_header *h)
 	h->version = TAWCROOT_EXEC_STATE_VERSION;
 	h->exec_fd = -1;
 	h->ipc_fd  = -1;
+	tawcroot_exec_fds_init(&h->fds);
 }
 
 long tawcroot_exec_state_begin(void *buf, size_t cap, size_t *len,
@@ -113,6 +126,7 @@ long tawcroot_exec_state_put_extras(tawcroot_exec_state_header *h,
 		h->ipc_key_dev = ex->ipc_key_dev;
 		h->ipc_key_ino = ex->ipc_key_ino;
 		h->ipc_fd = ex->ipc_fd;
+		if (ex->fds) h->fds = *ex->fds;
 	}
 	if (r < 0) return r;
 	h->string_bytes = (uint32_t)(*len - HDR);
@@ -222,6 +236,10 @@ long tawcroot_exec_state_read(const void *buf, size_t buf_size,
 	out->ipc_key_dev = h->ipc_key_dev;
 	out->ipc_key_ino = h->ipc_key_ino;
 	out->ipc_fd = h->ipc_fd >= 0 ? h->ipc_fd : -1;
+	if (h->fds.version == TAWCROOT_EXEC_FDS_VERSION)
+		out->fds = h->fds;
+	else
+		tawcroot_exec_fds_init(&out->fds);
 	return 0;
 }
 

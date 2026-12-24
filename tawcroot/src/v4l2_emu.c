@@ -12,10 +12,13 @@
  * HELLO and reads the camera's INFO (name, sizes); a server that isn't
  * running, or has no camera with that index, makes it -ENOENT.
  * Streaming sends START with the format; the server then sends one
- * frame per credit, a credit being a queued buffer (START carries the
- * queued count, every later QBUF one more), so at most the queued
- * buffers' worth of frames is ever in flight. DQBUF reads the next
- * frame straight into the oldest queued buffer. poll() on the socket
+ * frame per credit, a credit being a queued buffer (one for each at
+ * STREAMON, every later QBUF one more), so at most the queued
+ * buffers' worth of frames is ever in flight. The server gets the
+ * buffers' memfd at STREAMON and writes a frame straight into the
+ * oldest queued buffer; DQBUF then only reads its header. A server that
+ * is older or couldn't map them sends the frame over the socket, and
+ * DQBUF reads it into the same buffer. poll() on the socket
  * is therefore native and right: readable exactly when a frame is
  * waiting. STREAMOFF sends STOP and drains to the server's STOPPED.
  *
@@ -55,6 +58,8 @@
 
 #define AF_UNIX_FAM     1
 #define SOCK_STREAM_T   1
+#define SOL_SOCKET_L    1
+#define SCM_RIGHTS_T    1
 #define MSG_DONTWAIT_F  0x40
 #define MSG_NOSIGNAL_F  0x4000
 #define POLLIN_F        0x1
@@ -67,10 +72,13 @@ const char *tawcroot_v4l2_socket = "/usr/share/tawc/camera.sock";
 /* ---- wire protocol (notes/camera.md) -------------------------------- */
 
 #define CAM_MAGIC   0x4d435754u  /* "TWCM" */
-#define CAM_VERSION 1u
+#define CAM_VERSION 2u
 
-enum { CAM_HELLO = 0, CAM_START = 1, CAM_CREDIT = 2, CAM_STOP = 3 };
-enum { CAM_FRAME = 1, CAM_STOPPED = 2 };
+enum {
+	CAM_HELLO = 0, CAM_START = 1, CAM_CREDIT = 2, CAM_STOP = 3,
+	CAM_BUFFERS = 4,
+};
+enum { CAM_FRAME = 1, CAM_STOPPED = 2, CAM_PLACED = 3 };
 
 #define CAM_MAX_SIZES 16
 
@@ -86,16 +94,18 @@ struct cam_info {
 	char     card[32];
 	uint32_t n_sizes;
 	uint32_t sizes[CAM_MAX_SIZES][3];   /* width, height, max fps */
-	uint32_t reserved[5];
+	uint32_t version;             /* 0 = 1; from 2 on it takes BUFFERS */
+	uint32_t reserved[4];
 };
 _Static_assert(sizeof(struct cam_info) == 256, "cam_info wire size");
 
 /* Server to client while streaming; `length` payload bytes follow a
- * FRAME. */
+ * FRAME. A PLACED one is in buffer `index` already. */
 struct cam_frame {
 	uint32_t kind;
 	uint32_t length;
-	uint32_t reserved[2];
+	uint32_t index;
+	uint32_t reserved;
 	uint64_t timestamp_ns;        /* CLOCK_MONOTONIC, 0 = unknown */
 };
 _Static_assert(sizeof(struct cam_frame) == 24, "cam_frame wire size");
@@ -317,6 +327,37 @@ static long send_req(struct vdev *d, uint32_t op, uint32_t a, uint32_t b,
 	long r = send_all(d->fd, &q, sizeof q);
 	if (r < 0) d->broken = 1;
 	return r;
+}
+
+/* Hand the server the buffers' memfd. Never waits, and nothing depends
+ * on it getting there: a send that would block or fails leaves the
+ * server without buffers, and frames come over the socket. */
+static void send_buffers(struct vdev *d)
+{
+	struct cam_req q = { CAM_BUFFERS, d->n_bufs, d->stride, 0, 0, 0 };
+	struct { uint64_t base, len; } iov = { (uint64_t)(uintptr_t)&q,
+					       sizeof q };
+	struct {
+		uint64_t len;
+		int32_t  level, type, fd, pad;
+	} ctl = { 20, SOL_SOCKET_L, SCM_RIGHTS_T, d->memfd, 0 };
+	struct {
+		uint64_t name;
+		uint32_t namelen, pad;
+		uint64_t iov, iovlen, control, controllen;
+		uint32_t flags, pad2;
+	} mh;
+	memset(&mh, 0, sizeof mh);
+	mh.iov = (uint64_t)(uintptr_t)&iov;
+	mh.iovlen = 1;
+	mh.control = (uint64_t)(uintptr_t)&ctl;
+	mh.controllen = sizeof ctl;
+	long r = TAWC_RAW(TAWC_SYS_sendmsg, d->fd, (long)&mh,
+			  MSG_DONTWAIT_F | MSG_NOSIGNAL_F, 0, 0, 0);
+	/* Part of a request would garble all that follow. */
+	if (r > 0 && r < (long)sizeof q &&
+	    send_all(d->fd, (char *)&q + r, sizeof q - (size_t)r) < 0)
+		d->broken = 1;
 }
 
 /* A signal the guest doesn't block is pending: a blocking DQBUF gives
@@ -626,9 +667,13 @@ static long do_reqbufs(struct vdev *d, long arg)
 		uint32_t size = sizeimage(d->width, d->height);
 		uint32_t stride = (uint32_t)((size + page - 1) & ~(page - 1));
 		size_t total = (size_t)stride * n;
-		long mfd = tawc_memfd_create("tawc-v4l2", MFD_CLOEXEC);
+		long mfd = tawc_memfd_create("tawc-v4l2",
+					     MFD_CLOEXEC | MFD_ALLOW_SEALING);
 		if (mfd < 0) return TAWC_ENOMEM;
 		long e = tawc_ftruncate((int)mfd, (long)total);
+		/* The server maps only what can't shrink under it. */
+		(void)tawc_fcntl((int)mfd, F_ADD_SEALS,
+				 F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL);
 		long m = e < 0 ? e : tawc_mmap(0, total, PROT_READ | PROT_WRITE,
 						MAP_SHARED, (int)mfd, 0);
 		if (m < 0) {
@@ -696,7 +741,7 @@ static long do_qbuf(struct vdev *d, long arg)
 	d->queued[b.index] = 1;
 	d->fifo[(d->fifo_head + d->fifo_len) % MAX_BUFS] = (uint8_t)b.index;
 	d->fifo_len++;
-	if (d->streaming) (void)send_req(d, CAM_CREDIT, 1, 0, 0, 0, 0);
+	if (d->streaming) (void)send_req(d, CAM_CREDIT, 1, b.index, 0, 0, 0);
 	fill_buf(d, b.index, &b);
 	return tawc_copy_to_guest((void *)arg, &b, sizeof b) ? TAWC_EFAULT : 0;
 }
@@ -740,16 +785,18 @@ static long dqbuf_locked(struct vdev **dp, ucontext_t *uc,
 			return TAWC_EIO;
 		}
 		if (h->kind == CAM_STOPPED) continue;
-		if (h->kind != CAM_FRAME) {
-			d->broken = 1;
-			return TAWC_EIO;
-		}
 		uint32_t idx = d->fifo[d->fifo_head];
 		uint32_t cap = sizeimage(d->width, d->height);
 		uint32_t take = h->length < cap ? h->length : cap;
-		if (recv_all(d->fd, d->map + (size_t)idx * d->stride, take) < 0 ||
-		    (h->length > cap &&
-		     recv_discard(d->fd, h->length - cap) < 0)) {
+		int good = 0;
+		if (h->kind == CAM_PLACED)
+			good = h->index == idx;
+		else if (h->kind == CAM_FRAME)
+			good = recv_all(d->fd, d->map + (size_t)idx * d->stride,
+					take) == 0 &&
+			       (h->length <= cap ||
+				recv_discard(d->fd, h->length - cap) == 0);
+		if (!good) {
 			d->broken = 1;
 			return TAWC_EIO;
 		}
@@ -805,9 +852,16 @@ static long do_streamon(struct vdev *d, long arg)
 	if (!d->n_bufs) return TAWC_EINVAL;
 	if (d->streaming) return 0;
 	if (d->broken) return TAWC_EIO;
-	if (send_req(d, CAM_START, d->width, d->height, V4L2_PIX_FMT_YUV420,
-		     d->fps, d->fifo_len) < 0)
+	if (d->info.version >= 2) send_buffers(d);
+	if (d->broken ||
+	    send_req(d, CAM_START, d->width, d->height, V4L2_PIX_FMT_YUV420,
+		     d->fps, 0) < 0)
 		return TAWC_EIO;
+	for (uint32_t i = 0; i < d->fifo_len; i++)
+		if (send_req(d, CAM_CREDIT, 1,
+			     d->fifo[(d->fifo_head + i) % MAX_BUFS], 0, 0,
+			     0) < 0)
+			return TAWC_EIO;
 	d->streaming = 1;
 	d->sequence = 0;
 	return 0;
@@ -821,7 +875,8 @@ static long stream_stop(struct vdev *d)
 		for (;;) {
 			struct cam_frame h;
 			if (recv_all(d->fd, &h, sizeof h) < 0 ||
-			    (h.kind != CAM_FRAME && h.kind != CAM_STOPPED) ||
+			    (h.kind != CAM_FRAME && h.kind != CAM_STOPPED &&
+			     h.kind != CAM_PLACED) ||
 			    (h.kind == CAM_FRAME &&
 			     recv_discard(d->fd, h.length) < 0)) {
 				d->broken = 1;

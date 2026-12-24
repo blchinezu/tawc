@@ -17,15 +17,19 @@
 //! glyph on a dark rounded tile, matching `ic_app_fallback`.
 //!
 //! The input is guest-controlled, so rendering is fenced: oversized
-//! sources are skipped, parse+render runs under `catch_unwind`, and a
-//! source that fails once leaves a `.fail` marker so the next scan
-//! doesn't re-parse it.
+//! and deeply nested sources are skipped, parse+render runs under
+//! [`contained::catch_deep`] (a thread with a large stack), and
+//! a source that fails once leaves a `.fail` marker so the next scan
+//! doesn't re-parse it. The marker is written before the render, so it is
+//! there too when the process dies in it ([`contained::Attempt`]).
 
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+
+use crate::contained;
 
 /// Edge of the rendered square. Covers the launcher row (~56 dp at 3×),
 /// the recents task icon and the 2/3-safe-zone pin bitmap (324 px
@@ -36,7 +40,7 @@ const RENDER_PX: u32 = 192;
 /// Bumped when the rendering changes in a way that should invalidate
 /// every existing cache entry. Part of the key, so old files simply
 /// stop being referenced and get pruned.
-const CACHE_FORMAT_VERSION: u32 = 1;
+const CACHE_FORMAT_VERSION: u32 = 2;
 
 /// Symbolic glyph size as a fraction of the tile, about the margin the
 /// fallback icons draw their glyphs at.
@@ -59,6 +63,9 @@ const SYMBOLIC_GLYPH_RGB: [u8; 3] = [255, 255, 255];
 /// Sources above this are not app icons — they're map data or a
 /// decompression bomb. Skipped rather than rendered.
 const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
+
+/// Deepest element nesting we parse; drawn icons stay far below it.
+const MAX_NESTING: usize = 256;
 
 /// Leaked `.tmp` files (process killed mid-render) are only pruned once
 /// they're old enough that no live scan could still be writing them.
@@ -112,23 +119,18 @@ impl IconCache {
         }
         let fail = self.dir.join(format!("{key}.fail"));
         self.referenced.borrow_mut().insert(fail.file_name()?.into());
-        if fail.exists() {
-            return None;
-        }
-
         if std::fs::create_dir_all(&self.dir).is_err() {
             return None;
         }
-        match render_to(src, &png, symbolic) {
-            Some(()) => Some(png),
-            None => {
-                *self.failures.borrow_mut() += 1;
-                // Zero-length marker: a bad SVG is parsed once, not on
-                // every scan for the life of the install.
-                let _ = std::fs::write(&fail, b"");
-                None
-            }
+        // A bad SVG is parsed once, not on every scan for the life of the
+        // install.
+        let attempt = contained::Attempt::start(&fail)?;
+        let rendered = render_to(src, &png, symbolic);
+        attempt.finish(rendered.is_some());
+        if rendered.is_none() {
+            *self.failures.borrow_mut() += 1;
         }
+        rendered.map(|()| png)
     }
 
     /// Delete cache files this scan didn't reference — icons whose
@@ -197,30 +199,26 @@ fn render_to(src: &Path, dst: &Path, symbolic: bool) -> Option<()> {
     let data = std::fs::read(src).ok()?;
     // usvg parses guest-supplied XML; a panic there would take the
     // whole scan (and, on the metadata path, the compositor) down.
-    let pixmap = std::panic::catch_unwind(|| {
+    let pixmap = contained::catch_deep(|| {
         if symbolic {
             render_symbolic(&data)
         } else {
             rasterize(&data, RENDER_PX, 1.0)
         }
-    })
-    .ok()
-    .flatten()?;
+    })?;
     save_atomic(&pixmap, dst)
 }
 
 /// Rasterize the SVG at [src] to a [px]² PNG at [dst], for icons the
 /// app imports into its own store (`launcher/icons/`). Same fences as
-/// the cache: size cap, `catch_unwind`, temp file + rename.
+/// the cache: size cap, `contained::catch_deep`, temp file + rename.
 pub fn rasterize_file(src: &Path, dst: &Path, px: u32) -> bool {
     let Ok(meta) = std::fs::metadata(src) else { return false };
     if !meta.is_file() || meta.len() > MAX_SOURCE_BYTES || px == 0 {
         return false;
     }
     let Ok(data) = std::fs::read(src) else { return false };
-    std::panic::catch_unwind(|| rasterize(&data, px, 1.0))
-        .ok()
-        .flatten()
+    contained::catch_deep(|| rasterize(&data, px, 1.0))
         .and_then(|p| save_atomic(&p, dst))
         .is_some()
 }
@@ -245,6 +243,16 @@ fn save_atomic(pixmap: &resvg::tiny_skia::Pixmap, dst: &Path) -> Option<()> {
 /// Render [data] centred in a [px]² transparent pixmap, aspect
 /// preserved, with the longest side at [fill] of the square.
 fn rasterize(data: &[u8], px: u32, fill: f32) -> Option<resvg::tiny_skia::Pixmap> {
+    let unpacked;
+    let data = if data.starts_with(&[0x1f, 0x8b]) {
+        unpacked = resvg::usvg::decompress_svgz(data).ok()?;
+        &unpacked
+    } else {
+        data
+    };
+    if contained::nested_deeper_than(data, MAX_NESTING) {
+        return None;
+    }
     let tree = resvg::usvg::Tree::from_data(data, &resvg::usvg::Options::default()).ok()?;
     let size = tree.size();
     let longest = size.width().max(size.height());
@@ -259,7 +267,9 @@ fn rasterize(data: &[u8], px: u32, fill: f32) -> Option<resvg::tiny_skia::Pixmap
     )
     .pre_scale(scale, scale);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    Some(pixmap)
+    // Only text, for which there are no fonts here: no icon, not an empty one.
+    let drawn = pixmap.pixels().iter().any(|p| p.alpha() != 0);
+    drawn.then_some(pixmap)
 }
 
 /// A symbolic SVG as a light glyph on a dark rounded tile.
