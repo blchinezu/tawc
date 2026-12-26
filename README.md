@@ -23,6 +23,7 @@ Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster)
 - **Screen sharing:** share a Linux window or the Android screen from Firefox or Chromium.
 - **ZeroTier:** built-in ZeroTier networks, per distro. Each network can stay off on Wi-Fi networks you name (checked while TAWC is open; needs the location permission). Built to stay connected when the phone moves between Wi-Fi and mobile data.
 - **Distro lock:** a distro can ask for your fingerprint or screen lock before it opens or one of its apps starts.
+- **Blur in recent apps:** per distro and per program, off by default. The cards in Android's recent apps show a blurred window instead of what is in it. If Android is faster than the blur, the card stays empty (Android 13 or newer; before that it can occasionally stay readable).
 - **Syncthing:** install it from the catalog and its tile starts it and opens its page in your browser, already logged in. It keeps syncing in the background with its own notification until you stop it.
 - **Keyboard everywhere:** the on-screen keyboard also works in X11, Qt, Chromium and Electron programs, plus a floating keyboard button for programs that never ask for it; per program, it can open at start when the program starts with a text field selected.
 - **Pen and touch:** a stylus works as a mouse (hover, tooltips, side button for right click); finger taps and double taps work reliably in GTK; drag and drop with a mouse or a finger; gamepads and pointer lock.

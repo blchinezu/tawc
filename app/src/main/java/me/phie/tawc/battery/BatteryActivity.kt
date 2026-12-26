@@ -152,6 +152,11 @@ class BatteryActivity : TawcActivity() {
             getString(if (entryId == null) R.string.display_app_wide else R.string.battery_default, scale),
         ) { display.copy(guiScale = it) }
         text(getString(R.string.display_gui_scale_detail))
+        dropdown(
+            R.string.display_blur_recents, onOff(R.string.display_blur_recents_on_detail, R.string.display_blur_recents_off_detail),
+            display.blurRecents, displayDefaults.blurRecents,
+        ) { saveDisplay(display.copy(blurRecents = it)) }
+        text(getString(if (entryId == null) R.string.display_blur_recents_detail_distro else R.string.display_blur_recents_detail))
     }
 
     /** The rates are the display's own. Without a choice of them, or where
@@ -246,7 +251,9 @@ class BatteryActivity : TawcActivity() {
         chosen: T?,
         default: T,
         change: (T?) -> BatterySettings,
-    ) {
+    ) = dropdown(title, items, chosen, default) { save(change(it)) }
+
+    private fun <T : Any> dropdown(title: Int, items: List<Item<T>>, chosen: T?, default: T, pick: (T?) -> Unit) {
         val pad = (16 * resources.displayMetrics.density).toInt()
         form.addView(
             TextView(this).apply {
@@ -263,7 +270,7 @@ class BatteryActivity : TawcActivity() {
         for (i in items) all += Item(i.value, i.name, i.detail)
         val dropdown = ChoiceDropdown<T?>(this, all, chosen ?: default.takeIf { entryId == null }) {
             // A distro's default is no choice: it follows a new one.
-            save(change(it.takeUnless { entryId == null && it == default }))
+            pick(it.takeUnless { entryId == null && it == default })
         }
         form.addView(dropdown.view, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad))
     }

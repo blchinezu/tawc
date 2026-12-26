@@ -345,6 +345,11 @@
     <string name="display_min_rate_detail">How slow the display may get while little or nothing moves. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
     <string name="display_min_rate_detail_distro">How slow the display may get while little or nothing moves, also in the terminal and the app list. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
     <string name="display_gui_scale_detail">How large everything in the app is. Some apps only pick up a change after a restart.</string>
+    <string name="display_blur_recents">Blur in recent apps</string>
+    <string name="display_blur_recents_on_detail">The cards only show a blurred picture</string>
+    <string name="display_blur_recents_off_detail">The cards show the window as you left it</string>
+    <string name="display_blur_recents_detail">The window blurs as soon as you leave it. The card of one you already left changes the next time you leave it.</string>
+    <string name="display_blur_recents_detail_distro">A window blurs as soon as you leave it; TAWC\'s own, with the terminal and the app list, does too while this distro is open. The card of one you already left changes the next time you leave it.</string>
     <string name="display_app_wide">Same as in Settings (%1$s)</string>
     <string name="battery_save_failed">Can\'t be changed while the distro is busy.</string>
     <string name="lock_toggle_label">Lock with fingerprint or screen lock</string>

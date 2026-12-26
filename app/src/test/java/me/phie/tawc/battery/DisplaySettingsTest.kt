@@ -9,14 +9,14 @@ import org.junit.Test
 class DisplaySettingsTest {
     @Test
     fun roundTrip() {
-        val all = DisplaySettings(resolution = 70, guiScale = 1.25f, minRate = 30)
+        val all = DisplaySettings(resolution = 70, guiScale = 1.25f, minRate = 30, blurRecents = false)
         assertEquals(all, DisplaySettings.fromJson(JSONObject(all.toJson().toString())))
     }
 
     @Test
     fun badValuesFallBackToTheDefault() {
         assertNull(DisplaySettings.fromJson(null))
-        assertNull(DisplaySettings.fromJson(JSONObject("""{"resolution":10,"guiScale":"big","minRate":0}""")))
+        assertNull(DisplaySettings.fromJson(JSONObject("""{"resolution":10,"guiScale":"big","minRate":0,"blurRecents":"yes"}""")))
         assertEquals(
             DisplaySettings(resolution = 100),
             DisplaySettings.fromJson(JSONObject("""{"resolution":100,"guiScale":99}""")),
@@ -36,6 +36,10 @@ class DisplaySettingsTest {
         assertEquals(10, WindowScale.of(DisplaySettings(minRate = 10), fast).minRate)
         assertEquals(24, WindowScale.of(null, distro).minRate)
         assertEquals(10, WindowScale.of(null, DisplaySettings(minRate = 10)).minRate)
+        val blur = DisplaySettings(blurRecents = true)
+        assertEquals(false, WindowScale.of(null, distro).blurRecents)
+        assertEquals(true, WindowScale.of(DisplaySettings(resolution = 80), blur).blurRecents)
+        assertEquals(false, WindowScale.of(DisplaySettings(blurRecents = false), blur).blurRecents)
     }
 
     @Test

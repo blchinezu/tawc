@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.phie.tawc.RecentsBlur
 import me.phie.tawc.RefreshRate
 import me.phie.tawc.Settings
 import me.phie.tawc.preferDisplayRate
@@ -140,6 +141,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     /** The app in this window (install id, entry id), for its "Keep screen
      *  on" option; null while no window of it is up, or it is unknown. */
     private val windowApp = MutableStateFlow<Pair<String, String>?>(null)
+    /** Its distro, also when the app is unknown; else empty. */
+    private val windowDistro = MutableStateFlow("")
+
+    /** The splash and its log are in the Activity's own window. */
+    private val recentsBlur = RecentsBlur(this, { rootView }, { surfaceView.takeIf { launchSplash?.active != true } })
 
     /** The floating keyboard button ([KeyboardButton]) and the program's
      *  setting for it (Edit program; null is automatic). */
@@ -200,7 +206,10 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         CompositorService.ensureRunning(this)
         bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
 
-        launch?.let { scale = it.scale }
+        launch?.let {
+            scale = it.scale
+            recentsBlur.enabled = it.scale.blurRecents
+        }
         surfaceView = TawcSurfaceView(this)
         rootView = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -251,6 +260,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         followKeepScreenOn()
         followKeyboardButton()
         followScale()
+        followRecentsBlur()
     }
 
     /** The resolution, GUI scale and slowest display rate follow the window's program and edits
@@ -263,13 +273,26 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 val old = scale
                 scale = new
                 if (new.minRate != old.minRate) frameRateChanged()
-                if (new.copy(minRate = old.minRate) == old) return@collectLatest
+                if (new.copy(minRate = old.minRate, blurRecents = old.blurRecents) == old) return@collectLatest
                 sizeSurface(surfaceView.width, surfaceView.height)
                 // A new resolution ends up in surfaceChanged.
                 if (!surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) {
                     val frame = surfaceView.holder.surfaceFrame
                     surfaceChanged(frame.width(), frame.height())
                 }
+            }
+        }
+    }
+
+    /** Unlike the rest of [scale], the distro's choice counts for a program
+     *  TAWC has no entry for, too. */
+    private fun followRecentsBlur() {
+        metadataScope.launch {
+            combine(windowApp, windowDistro, LauncherStore.writes, WindowScale.changes) { app, distro, _, _ ->
+                app ?: (distro to "")
+            }.collectLatest { (distro, entry) ->
+                if (distro.isEmpty()) return@collectLatest
+                recentsBlur.enabled = withContext(Dispatchers.IO) { WindowScale.load(applicationContext, distro, entry) }.blurRecents
             }
         }
     }
@@ -493,6 +516,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             displaySpeedsUp()
             reportRefreshRate()
         }
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        recentsBlur.topResumed(isTopResumedActivity)
     }
 
     override fun onPause() {
@@ -808,7 +836,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         keepScreenOnChanged()
         // The launched entry, which a shortcut's window can't be traced back
         // to; else what the window itself says.
-        windowApp.value = launchId?.let { LaunchRegistry.get(it) }?.let { it.installId to it.desktopId }
+        val launched = launchId?.let { LaunchRegistry.get(it) }
+        windowDistro.value = launched?.installId ?: window.installId
+        windowApp.value = launched?.let { it.installId to it.desktopId }
             ?: (window.installId to window.desktopId).takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() }
     }
 

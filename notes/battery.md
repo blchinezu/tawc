@@ -1,6 +1,6 @@
 # Battery: slowing down, pausing and closing apps
 
-Linux programs keep working when nobody looks at them: a browser with a busy page used half a core in the background. TAWC slows down, pauses or closes them, as chosen per distro and per app. The same screen has each app's resolution and GUI scale.
+Linux programs keep working when nobody looks at them: a browser with a busy page used half a core in the background. TAWC slows down, pauses or closes them, as chosen per distro and per app. The same screen has each app's resolution, GUI scale, minimum refresh rate and blur in recent apps.
 
 Code: `app/src/main/java/me/phie/tawc/battery/` decides, `compositor/src/app_control.rs` and `app_group.rs` act.
 
@@ -18,6 +18,7 @@ Settings, the distro's card, Battery and display; for one app: long-press it, Ed
 | Resolution | 50% to 100% | 100% |
 | Minimum refresh rate (since 1.58.0) | the display's rates | 24 Hz (since 1.58.2, before its slowest) |
 | GUI scale | 0.5 to 4.0 | the app-wide one in Settings |
+| Blur in recent apps (since 1.60.0) | on, off | off |
 
 A distro's choice that equals the default isn't saved, so it follows a new default. Before 1.54.4 it was: a distro's saved 30 minutes without the `picked` mark counts as the default (`Installation.fromJson`). An app's own 30 minutes stay, there "Default" is a separate item.
 
@@ -62,6 +63,17 @@ Each host has its own scale (`scale::WindowScale`). The Activity gives its Surfa
 - The one `wl_output` carries the scale of the window in front. Programs that only know whole scales draw at the next higher one, so for them the resolution goes in steps.
 - A running X11 app has its picture scaled after a change: right size, but its own drawing changes only when it is started again.
 - Xwayland has one scale for all its windows, and most X11 programs read it once, when they start. It is therefore set from the app being launched, and stays while X11 windows are open. Another X11 app beside them has the right size but is drawn at the first one's resolution. One started from a terminal gets the app-wide GUI scale.
+
+## Blur in recent apps
+
+`DisplaySettings.blurRecents`, `RecentsBlur.kt`. Android has no option for it: it takes its picture of whatever the window shows when it goes, and until then the recent apps show the window itself. (`setRecentsScreenshotEnabled(false)`, Android 13, gives an empty card.) So the window covers itself with a blurred copy as soon as it is left, and takes the cover away when it is back.
+
+- **When:** first comes the broadcast `ACTION_CLOSE_SYSTEM_DIALOGS` ("homekey", "recentapps"), which both halves of a split screen get, then `onTopResumedActivityChanged(false)`, also for another app coming up; `onPause` can be a second later, too late for what recents show meanwhile. Pulling down the notifications takes only the focus, so nothing blurs. In split screen losing the top is no reason, a tap on the other half does that.
+- **The race:** with the home key Android captures the window about 34 ms after `onTopResumedActivityChanged` and 47 ms after the broadcast (Lenovo tablet, Android 14, atrace). 1.60.0 did without the broadcast there and lost by 10 ms every time. The home gesture and recents leave more time. So since 1.60.1 `setRecentsScreenshotEnabled` is off until the cover's frame is out (Android 13 and newer): a lost race gives an empty card, never the content. On Android 10 to 12 there is no such net.
+- **The copy:** `PixelCopy` at a quarter of the size, from the SurfaceView or, for TAWC's own screen and the launch splash, from the Activity's window. Halved until a pixel is wider than 16 dp, then doubled again. The main thread waits for it, at most 100 ms; without a copy the cover is plain grey, never the content.
+- **Also counts for** windows of programs TAWC has no entry for (the distro's choice), and for TAWC's own screen while the distro is open: terminal and app list. A screen of TAWC opened above it (Settings) is what the card shows then, so nothing is covered. A locked distro keeps no picture of TAWC's own screen at all ([distro-lock.md](distro-lock.md)).
+- **Side effects:** a window also blurs behind another app's dialog, like Android's permission question. A shared window stays sharp for the others in the call: the compositor draws that picture itself.
+- **Not covered:** the card's title, which some launchers show, is the window's own.
 
 ## Measured
 

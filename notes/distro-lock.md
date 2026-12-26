@@ -18,7 +18,7 @@ Turning the lock off asks too; turning it on doesn't. Without a screen lock on t
 
 An unlock (or finding it running, or showing its home while it is) grants the distro until TAWC leaves the foreground: `DistroLock.foregroundTracker` counts started activities and drops every grant when the last one stops (home button, another app, screen off), but not for a rotation. After that, only a running program keeps it open. Android's own PIN screen is another app's activity, so a PIN prompt also drops the grants of other distros; they ask again next time unless they run.
 
-Recents keeps no picture of MainActivity while the open distro is locked (`setRecentsScreenshotEnabled(false)`, Android 13 and newer).
+Recents keeps no picture of MainActivity while the open distro is locked (`setRecentsScreenshotEnabled(false)`, Android 13 and newer). Its programs' windows keep theirs, unless "Blur in recent apps" is on ([battery.md](battery.md)).
 
 ## The prompt
 

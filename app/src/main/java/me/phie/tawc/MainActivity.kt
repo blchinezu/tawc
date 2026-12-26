@@ -139,6 +139,8 @@ class MainActivity : TawcActivity() {
         class Locked(override val installId: String, override val view: View) : Pane
     }
 
+    private val recentsBlur = RecentsBlur(this, { window.decorView as ViewGroup })
+
     /** A check or prompt of the lock is under way. */
     private var unlocking = false
 
@@ -244,6 +246,11 @@ class MainActivity : TawcActivity() {
         refresh()
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        recentsBlur.topResumed(isTopResumedActivity)
+    }
+
     /** Follows Remote access for the top row's icon while visible. */
     private var remoteWatch: Job? = null
 
@@ -296,8 +303,10 @@ class MainActivity : TawcActivity() {
         val installations = store.list()
         val inst = OpenDistro.resolve(installations)
         open = inst
-        displayRate.minRate = WindowScale.of(inst?.display).minRate
+        val display = WindowScale.of(inst?.display)
+        displayRate.minRate = display.minRate
         OwnDisplayRate.ofOpenDistro = displayRate.minRate
+        recentsBlur.enabled = display.blurRecents
 
         val kind = when {
             inst == null -> Kind.INTRO
@@ -308,9 +317,7 @@ class MainActivity : TawcActivity() {
         // Whoever is in a locked distro stays in it until TAWC leaves the foreground.
         if (kind == Kind.HOME && inst!!.locked) DistroLock.grant(inst.id)
         // Recents keeps no picture of a locked distro's screen.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            setRecentsScreenshotEnabled(inst?.locked != true)
-        }
+        recentsBlur.noPicture = inst?.locked == true
 
         // A terminal launch waits for its locked distro to open.
         val command = queuedCommand?.takeIf { (id, _) -> id == inst?.id }
