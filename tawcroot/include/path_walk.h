@@ -24,7 +24,8 @@ long tawcroot_path_find_dotdot(const char *path);
  * magic-link policy, containment and rescue recording that
  * tawcroot_path_translate adds. `guest_path` must be non-NULL; of an
  * absolute one the first `known` bytes are a directory without links in
- * its path (tawcroot_path_translate_under), 0 for none.
+ * its path (tawcroot_path_translate_under), 0 for none. `leaf`: path.h,
+ * or NULL.
  *
  * A result routed into a bind may still hold `..` (never first): what
  * precedes it may be a link only the kernel can resolve there. That
@@ -33,4 +34,5 @@ long tawcroot_path_find_dotdot(const char *path);
 tawcroot_path_result tawcroot_path_walk(const char *guest_path, size_t known,
 				       char *out_suffix, size_t out_cap,
 				       tawcroot_path_mode mode,
-				       tawcroot_path_intent intent);
+				       tawcroot_path_intent intent,
+				       struct tawcroot_leaf *leaf);

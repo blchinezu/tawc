@@ -59,7 +59,8 @@ Everything lives under the app's private data dir:
       cache/install/bootstrap-<cacheKey>.tar.zst    # canonical Arch x86_64 bootstrap (7-day TTL); cacheKey="arch-x86_64"
       cache/install/bootstrap-<cacheKey>.tar.gz     # canonical ALARM / Manjaro / Debian / Ubuntu bootstrap (7-day TTL); cacheKey="arch-aarch64" / "manjaro-aarch64" / "debian-sid-aarch64" / "ubuntu-aarch64"
       cache/install/bootstrap-<cacheKey>.tar.fifo                 # transient zstd→tar streaming pipe (Archive owns lifecycle; sweep evicts unconditionally)
-      cache/install/bootstrap-<cacheKey>.tar.{zst,gz}.part        # transient Downloader in-flight file (sweep evicts unconditionally)
+      cache/install/bootstrap-<cacheKey>.tar.{zst,gz}.part        # a download that isn't through; the next one goes on from it (7-day TTL)
+      cache/install/bootstrap-<cacheKey>.tar.{zst,gz}.part.id     # its ETag or date, without which the part is worth nothing
       distros/
         <id>/
           metadata.json              # JSON: schemaVersion, id, label?, distro, arch, method, installedAtMillis, installedAtAppVersionCode, sourceUrl, state, failure?, tawcStamp?, tawcInstalls?, externalBinds? (notes/external-binds.md), importedAtMillis?/importedFromPackage? (imports), mirrorRegion? (Settings package mirror)
@@ -167,7 +168,7 @@ The bound UI exposes a Cancel button on the in-progress panel
 
 The cancel mechanism has three layers:
 
-1. **Coroutine cancellation**: [InstallationService] wraps the job body in `runInterruptible(Dispatchers.IO)` so a `Job.cancel()` translates into a thread interrupt. [Su.run], [Sh.run], and [Downloader.download] all honour thread interrupts (`destroyForcibly` of the subprocess / `InterruptedIOException`). The download itself runs on its own thread, because a blocked socket read ignores an interrupt: a cancel used to wait for a stalled server until the 5 minute read timeout.
+1. **Coroutine cancellation**: [InstallationService] wraps the job body in `runInterruptible(Dispatchers.IO)` so a `Job.cancel()` translates into a thread interrupt. [Su.run], [Sh.run], and [Downloader.download] all honour thread interrupts (`destroyForcibly` of the subprocess / `InterruptedIOException`). The download itself runs on its own thread, because a blocked socket read ignores an interrupt: a cancel used to wait for a stalled server until the read timeout.
 2. **Defensive process kill** — Magisk's `su` doesn't reliably
    forward signals to the remote shell's grandchildren (tar / pacman
    / find), so [InstallationService.runCancelKillScript] fires in
@@ -232,10 +233,10 @@ The package is split into three layers:
 | `InstallationStore.kt`         | Filesystem layout + JSON metadata I/O. `setState` is the one entry point that writes the state field. |
 | `Su.kt`                        | Wrapper around Magisk `su`. Pipes the script via stdin (no shell-quoting headaches), streams combined stdout/stderr line-by-line via a callback. |
 | `Sh.kt`                        | Rootless sibling of `Su`: same stdin-script shape, as the app uid. Sets `TMPDIR` to the app cache dir (`java.io.tmpdir`) for every child — app processes have none, and mksh spills every heredoc to a temp file there, otherwise falling back to the app-unwritable `/data/local` (install died at Configure; wmww/tawc#13, #16). mksh silently ignores a `TMPDIR` that is not an existing writable dir, so `Sh` re-creates it per run. Guard: `test_prodenv_host_sh_heredoc`. |
-| `Downloader.kt`                | HTTP downloader for bootstrap tarballs. Caches by content length. The transfer runs on a thread of its own so that a cancel never waits for the server; progress is reported on the caller's. No resume. |
+| `Downloader.kt`                | HTTP downloader for bootstrap tarballs. Caches by content length. The transfer runs on a thread of its own so that a cancel never waits for the server; progress is reported on the caller's. A broken download goes on where it stopped, see "Broken downloads" below. |
 | `SignatureVerifier.kt`         | Sealed `BootstrapVerification` (`ResolvedAtInstallTime` / `Pgp` / `Sha256`) and `verify(...)`. Called from [Installer] between download and extract — see *Bootstrap integrity* below. Uses BouncyCastle (`bcpg-jdk18on` + `bcprov-jdk18on`) for the OpenPGP layer. Treat as load-bearing security code. |
 | `Minisign.kt`                  | Minisign/signify (Ed25519, plain `Ed` and BLAKE2b-512-prehashed `ED`) detached-signature parsing + verification, on BouncyCastle's low-level `Ed25519Signer` / `Blake2bDigest`. Used by [VoidSha256Resolver] to authenticate Void's `sha256sum.txt` before any digest is read out of it. Also load-bearing security code. |
-| `BootstrapCache.kt`            | Sole owner of `<cacheDir>/install/`. `download(arch, url, format, …)` is the single entry point: it mkdirs, fetches via [Downloader], and refreshes the file's mtime so the TTL counts from "last used" rather than "first downloaded". Also exposes `tempFifoFor(arch)` for [Archive]'s zstd→tar streaming FIFO so the transient lives in the cache dir under one owner. `sweepStale` runs a two-pass janitor: TTL eviction (7 days) for canonical `bootstrap-<cacheKey>.tar.{zst,gz}`; unconditional deletion of `*.fifo`, legacy `*.tmp`, `*.part` (transients are never valid across processes), and the legacy `*.md5.verified` sidecar left by pre-PGP ALARM installs. Also defines the `BootstrapFormat` enum. |
+| `BootstrapCache.kt`            | Sole owner of `<cacheDir>/install/`. `download(arch, url, format, …)` is the single entry point: it mkdirs, fetches via [Downloader], and refreshes the file's mtime so the TTL counts from "last used" rather than "first downloaded". Also exposes `tempFifoFor(arch)` for [Archive]'s zstd→tar streaming FIFO so the transient lives in the cache dir under one owner. `sweepStale` runs a two-pass janitor: TTL eviction (7 days) for canonical `bootstrap-<cacheKey>.tar.{zst,gz}` and their `.part` and `.part.id`; unconditional deletion of `*.fifo`, legacy `*.tmp` (transients are never valid across processes), and the legacy `*.md5.verified` sidecar left by pre-PGP ALARM installs. Also defines the `BootstrapFormat` enum. |
 | `Archive.kt`                   | Tar extraction. Plain `.tar` / `.tar.gz` get handed to `toybox tar` directly; `.tar.zst` is streamed in-process through a named pipe (`bootstrap-<cacheKey>.tar.fifo`) so the ~700 MB plaintext never lands on disk. Never wipes — install only runs against an empty slot. |
 | `RootfsCleaner.kt`             | The one and only delete path, for every install method: kill guest processes → unmount (chroot only) → refuse if any mount remains under the install dir → two-pass `find -xdev -depth -delete` (su-first for chroot, app-uid with one su retry otherwise). The chroot-only facts come from the metadata-recorded method key, not a live `InstallationMethod`, so disabled-method slots still wipe correctly. Used by uninstall; never by install. `RootfsCleanerTripwireTest` fails on recursive deletes elsewhere in the app sources. |
 | `RootfsTmpSweeper.kt`          | Age-based sweep (3 days, lstat mtimes, never follows symlinks, skips `/tmp/.X11-unix`) of every install's `<rootfs>/tmp`, run from `TawcApplication`'s startup thread — see *Rootfs /tmp sweep* below. |
@@ -410,10 +411,7 @@ replaces them and rejoins at stage 5.
 8. **(state write)** — `setState(READY)` only after every step above
    succeeds.
 
-The downloaded tarball persists in `cache/install/` across runs; the
-*next* install of the same arch reuses it as a download cache hit. The
-rootfs itself does not — every install is a fresh extraction, by
-construction.
+The downloaded tarball is deleted once the distro is READY: it is up to 830 MB, for a second distro of the same kind that hardly anyone makes. After a failed install it stays, and the next try finds it. The rootfs itself never does: every install is a fresh extraction, by construction.
 
 [BootstrapCache] enforces a 7-day idle TTL on top of `cacheDir`. Without
 that, Android only evicts under storage pressure (or when the user hits
@@ -429,15 +427,7 @@ background thread on every cold start. The sweep is a two-pass janitor:
    from a size-match cache hit inside [Downloader]). `setLastModifiedTime`
    is the NIO variant — `File.setLastModified` silently no-ops on some
    Android FS/SDK combos.
-2. **Unconditional pass** — `bootstrap-<cacheKey>.tar.fifo` ([Archive]'s
-   zstd→tar streaming FIFO; legacy `*.tmp` from older builds is also
-   matched for safety) and `bootstrap-<cacheKey>.tar.{zst,gz}.part`
-   ([Downloader]'s in-flight suffix) are deleted regardless of mtime,
-   since neither is ever meaningful across processes — they only exist
-   inside one `Archive.extractAsRoot` / `Downloader.download` call's
-   `try/finally`. Anything found at app start is by definition stranded
-   by a crash. (`File.isFile` is false for FIFOs, so the sweep filters
-   on `!isDirectory` rather than `isFile`.)
+2. **Unconditional pass**: `bootstrap-<cacheKey>.tar.fifo` ([Archive]'s zstd to tar streaming FIFO; legacy `*.tmp` from older builds is also matched for safety) is deleted regardless of mtime, since it only exists inside one `Archive.extractAsRoot` call's `try/finally`. Anything found at app start is by definition stranded by a crash. (`File.isFile` is false for FIFOs, so the sweep filters on `!isDirectory` rather than `isFile`.)
 
 During an x86_64 install the cache dir holds the ~200 MB compressed
 `.tar.zst` plus a zero-byte `.tar.fifo` inode — the decompressed bytes
@@ -452,6 +442,12 @@ evict, unlinks just before [Archive.extractAsRoot] runs `require(tarball.exists(
 The install fails to `FAILED`; recovery is uninstall + retry. Practical
 exposure is small because installs are user-initiated via `am start` and
 sweep fires once at process cold start.
+
+## Broken downloads
+
+[Downloader] asks for the rest of a file instead of starting over (`Range` with `If-Range`). It writes to `<file>.part` and keeps the server's name for that version of the file, a strong `ETag` or else `Last-Modified`, in `<file>.part.id`, so that a rebuilt `latest` tarball is never glued to the old one's first half: the server then sends the whole new file. No name, no resume. Every signature or hash check still runs over the finished file.
+
+Within one download it tries again by itself, 2, 5, 10, 20 and three times 30 s after the connection broke, and counts anew as soon as bytes arrive. The install page says "Connection lost, trying again". A download that never got a byte fails at once, as does a 4xx answer or a full storage. After that the user's next try goes on from the `.part`, also in a later start of the app.
 
 ## Uninstall pipeline (the one and only wipe)
 
@@ -1407,9 +1403,11 @@ interactively. Anything in the bootstrap that exists to boot a real
 Linux install or make a package manageable from a local console is
 dead weight on Android's NAND. The slimming logic lives in
 `distro/arch/ArchPacmanCommon.kt` (so both Arch flavours pay the same
-cost) and runs in three pieces:
+cost) and runs in four pieces:
 
-1. **Post-extract `rm -rf`** during `CONFIGURING` (`POST_EXTRACT_PURGE_PATHS`
+1. **Left out of the extract** (`TarballBootstrap.unneeded`), the same paths as in the next step: 1.5 of Arch Linux ARM's 2.1 GB and 30,000 of its 49,000 files needn't be written to be deleted a minute later. Only by the Kotlin extractor (tawcroot, proot); a hard link from a kept file to one left out fails the install (the tarball has none).
+
+2. **Post-extract `rm -rf`** during `CONFIGURING` (`POST_EXTRACT_PURGE_PATHS`
    for whole directories, `POST_EXTRACT_PURGE_GLOBS` for shell-glob
    file patterns). Whole-tree reclaims: `/boot`, `/usr/lib/firmware`,
    `/usr/lib/modules`, `/var/cache/pacman/pkg`, the
@@ -1427,7 +1425,7 @@ cost) and runs in three pieces:
    constants in code; this note intentionally doesn't repeat them so
    the two can't drift.
 
-2. **`NoExtract` patterns** appended to `/etc/pacman.conf` during
+3. **`NoExtract` patterns** appended to `/etc/pacman.conf` during
    `CONFIGURING` (`NO_EXTRACT_PATTERNS`). These keep future `pacman -S`
    calls (base-package install, test-deps install, libhybris build deps,
    …) from re-creating the trees we just deleted. Without them, every
@@ -1442,7 +1440,7 @@ cost) and runs in three pieces:
    with `cannot find -lgcc`. The static-archive entries are listed by
    exact filename for that reason.
 
-3. **`pacman -Rdd --noconfirm --noscriptlet`** during `PKG_KEYRING`
+4. **`pacman -Rdd --noconfirm --noscriptlet`** during `PKG_KEYRING`
    (`SHARED_CRUFT_PACKAGES` plus the per-arch kernel package). The
    files are already gone from step 1; this just cleans up the local
    pacman DB so future operations don't think the cruft is still

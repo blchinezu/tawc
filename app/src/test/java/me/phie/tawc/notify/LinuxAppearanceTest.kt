@@ -1,7 +1,13 @@
 package me.phie.tawc.notify
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
 
 class LinuxAppearanceTest {
     @Test
@@ -48,5 +54,39 @@ class LinuxAppearanceTest {
                 "[Settings]\ngtk-application-prefer-dark-theme=1\n", "gtk-double-click-distance", "48", replace = false,
             ),
         )
+    }
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private fun gtkCss(rootfs: File) = File(rootfs, "root/.config/gtk-4.0/gtk.css")
+
+    @Test
+    fun filesIconRuleIsAddedOnceAndKeepsTheRest() {
+        val rootfs = tmp.root
+        LinuxAppearance.writeGtk4(rootfs)
+        assertFalse(gtkCss(rootfs).exists()) // not a distro yet
+        File(rootfs, "usr").mkdir()
+        gtkCss(rootfs).parentFile!!.mkdirs()
+        gtkCss(rootfs).writeText("window { color: red; }")
+        LinuxAppearance.writeGtk4(rootfs)
+        val once = gtkCss(rootfs).readText()
+        assertTrue(once.startsWith("window { color: red; }\n/* From TAWC"))
+        assertTrue(once.endsWith(LinuxAppearance.FILES_ICON_RULE + "\n"))
+        LinuxAppearance.writeGtk4(rootfs)
+        assertEquals(once, gtkCss(rootfs).readText())
+    }
+
+    @Test
+    fun aUsersOwnIconRuleAndThemeLinkStay() {
+        val own = ".nautilus-image { filter: drop-shadow(0 2px 2px black); }\n"
+        assertEquals(own, LinuxAppearance.withFilesIconRule(own))
+        val rootfs = tmp.root
+        File(rootfs, "usr").mkdir()
+        val theme = tmp.newFile("theme.css").apply { writeText("theme") }
+        gtkCss(rootfs).parentFile!!.mkdirs()
+        Files.createSymbolicLink(gtkCss(rootfs).toPath(), theme.toPath())
+        LinuxAppearance.writeGtk4(rootfs)
+        assertEquals("theme", theme.readText())
     }
 }

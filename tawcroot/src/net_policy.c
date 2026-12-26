@@ -497,13 +497,13 @@ int tawcroot_netpol_accepted(int fd)
 	return 1;
 }
 
-long tawcroot_netpol_dest(int fd, const void *gaddr, long len)
+long tawcroot_netpol_dest(int fd, const void *addr, long len)
 {
-	if (!gaddr || len < 2) return 0;
+	if (len < 2) return 0;
 	union { struct sa_in in; struct sa_in6 in6; } sa;
 	memset(&sa, 0, sizeof sa);
 	size_t want = len < (long)sizeof sa ? (size_t)len : sizeof sa;
-	if (tawc_copy_from_guest(&sa, want, gaddr) < 0) return TAWC_EFAULT;
+	memcpy(&sa, addr, want);
 	int family = sa.in.family;
 	if (family != AF_INET_F && family != AF_INET6_F) return 0;
 

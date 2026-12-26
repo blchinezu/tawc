@@ -219,7 +219,7 @@ One Linux browser opens links from Android, whichever distro it is in. **Set as 
 - **Browser not running**: a normal launch with the splash. **Running**: its newest window comes forward (`RunningApp`) and the command runs again with the link and no splash; the browser's own single-instance handover opens the tab. A notification-tap token (`nativeNotificationToken`) goes along, so the browser can raise the window it used: with a private Firefox window in front, the link opens in the normal one and that comes forward.
 - **Gone**: if the entry or distro no longer exists, the link shows an error and the default is cleared. Uninstalling the distro clears it at once.
 
-Checked on the tablet 2026-12-17 (1.22.0) with Firefox, Chromium and Zen: not running, starting, running, two links at once, TAWC stopped, and a link tapped in F-Droid. Splash after about 0.2 s. Zen opens outside links in its own small "Little Zen" windows.
+Checked on the tablet 2026-12-17 (1.22.0) with Firefox, Chromium and Zen: not running, starting, running, two links at once, TAWC stopped, and a link tapped in F-Droid. Splash after about 0.2 s. Zen opened outside links in its own small "Little Zen" windows; since 1.56.0 TAWC makes them tabs ([firefox.md](firefox.md)).
 
 ## Default apps for files
 
@@ -235,7 +235,11 @@ Checked on the tablet 2026-12-18 (1.27.0) with Firefox, Zen, Chromium, Document 
 
 ## Keep screen on
 
-A checkbox in the entry editor (`keepScreenOn`): the screen stays on while a window of the app is visible. `CompositorActivity.followKeepScreenOn` sets `keepScreenOn` on its root view from the store, for the launched entry or else the window's own distro and desktop id, and follows store writes (`LauncherStore.writes`), so it applies to running apps at once. A splash or error log without a window doesn't hold the screen. Hidden for "Run in terminal" entries: a terminal tab holds the screen on while something changes in it ([terminal.md](terminal.md)).
+A checkbox in the entry editor (`keepScreenOn`): the screen stays on while a window of the app is visible. `CompositorActivity.followKeepScreenOn` sets the window's flag from the store, for the launched entry or else the window's own distro and desktop id, and follows store writes (`LauncherStore.writes`), so it applies to running apps at once. A splash or error log without a window doesn't hold the screen. Hidden for "Run in terminal" entries: a terminal tab holds the screen on while something changes in it ([terminal.md](terminal.md)).
+
+Without the checkbox the program can ask for it while a video plays (since 1.57.0), and the screen is held while one of its windows is visible. Two ways: `org.freedesktop.ScreenSaver` on the session bus (`notify/ScreenSaver.kt`, by the program's pid; Firefox, Zen, Chromium and VLC use it) and `zwp_idle_inhibit_manager_v1` for a window (`keep_on.rs`; mpv and others). Firefox would fall back to the Wayland one, but only for a window with focus: after "play" on the media notification with TAWC in the background it asked in vain. A request ends with `UnInhibit` or when the program leaves the bus. Firefox asks only for videos with sound, in the tab that is shown. Tested on the S23 on 2026-12-26 with Zen, Chromium and VLC: held while playing, not when paused, closed, in the background or with another tab in front; held again after "play" from the notification and going back.
+
+Always through the window's own flag (`Window.keepsScreenOn` in `KeepScreenOn.kt`), never `View.keepScreenOn`: when a window above closes while a view holds the screen, Android takes that hold for the window's own flag (`ActivityThread.handleResumeActivity` passes the view root's attributes to `updateViewLayout`), and clearing the view changes nothing any more. Up to 1.57.7 a program window closed within 5 s over a terminal left the home screen holding the screen for good; fixed in 1.57.8, S23-tested.
 
 ## Show the keyboard at start
 

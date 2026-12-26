@@ -12,6 +12,7 @@ Status: built in 1.2.0 to 1.4.1 (2026-12-10), the Wi-Fi lists in 1.46.0. Used on
 | `zerotier/src/stubs/prometheus/save_to_file.h` | Stand-in for the core's metrics-file writer, first on the include path. The original's global instance (`node/Metrics.cpp`) starts a thread when the library loads that wakes every 10 ms for the life of the app, ZeroTier in use or not. |
 | `zerotier/src/shim.cpp` | Flat C API over the core: plain structs instead of `sockaddr_storage` and `ZT_VirtualNetworkConfig`, so Rust never depends on their layout (`shim_layout` test checks the one struct it mirrors). |
 | `zerotier/src/node.rs` | The driver thread: the node, two UDP sockets (IPv4/IPv6 on a random saved port; the ZeroTier app owns 9993), the tunnel fd, state files, a JSON status snapshot, and the phone's own addresses told to the core every minute (`ZT_Node_addLocalInterfaceAddress`) so peers on the same Wi-Fi connect directly. Commands arrive over a channel woken by an eventfd; every core call and callback happens on this thread. |
+| `zerotier/src/batch.rs` | Several UDP datagrams per system call (`recvmmsg`, `sendmmsg`) in buffers that are used again (below). Host-tested. |
 | `zerotier/src/exits.rs` | When a route-all network's exit node is asked for a sign of life and when it counts as unreachable. Pure logic, host-tested. |
 | `zerotier/src/uplink.rs` | Which address families the core may use on the phone's network, and when it starts over because no exit node answers. Pure logic, host-tested. |
 | `zerotier/src/bridge.rs` | Tunnel IP packets to and from ZeroTier Ethernet frames: network picked by source address (else longest route), next hop by managed route, MACs learned with ARP (requests answered for TAWC's addresses, packets queued while asking). IPv4 only; IPv6 is dropped. Pure logic, host-tested. |
@@ -56,6 +57,12 @@ A network with "Route all traffic" sends everything of its linked distros throug
 - **Exit node quiet**: nothing is shut down; after its 30 s window (or 30 s after connecting) an alert and the notification line say "exit node unreachable since HH:mm", cleared when it answers.
 - **ando** is off for distros linked to a route-all network with "Block ando in linked distros" on (default): `AndoBrokers` skips them, the distro's switch is greyed.
 - **Remote access** for a distro linked to a route-all network: relay mode refused, forwarding (`-L`/`-W`/`-R`) off (`forwarding` in the start request); forwards would dial from the app process, outside the tunnel.
+
+### Packets and system calls
+
+A full tunnel packet (MTU 2800) is two UDP datagrams, so one call for each would be three per packet. The driver reads up to 32 datagrams at once. When it sends, the first packet of a round leaves alone and at once, so a voice packet waits for nothing; while the tunnel has more waiting, the datagrams of the next ones are collected (at most 16) and leave together when the tunnel is empty, after 64 packets, or before anything the core sends with its own TTL. The core has to hear about a full socket: then nothing is collected until a datagram goes through again. Packets go from the tunnel to the core and back without a copy in the bridge. The tunnel itself takes one packet per call: Android's has no header for more. UDP segmentation offload isn't used: on kernel 4.19 it fails without checksum offload in the network driver.
+
+Measured on the PC (2026-12-25, two nodes, 2760-byte packets): system calls 1430 to 607 per MB sent and 1455 to 585 per MB received, 5 to 10 % fewer instructions; the round trip of single packets is unchanged.
 
 ### Certificates at the start
 

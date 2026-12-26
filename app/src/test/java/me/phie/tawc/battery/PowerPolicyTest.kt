@@ -17,11 +17,12 @@ class PowerPolicyTest {
     ) = PowerPolicy.decide(BatteryRules.of(settings), charging, state, now)
 
     @Test
-    fun `the defaults pause after ten seconds and close after thirty minutes`() {
+    fun `the defaults pause after ten seconds and close after an hour`() {
         assertEquals(Decision(Level.NORMAL), decide(hidden.copy(visible = true), 99 * min))
         assertEquals(Decision(Level.NORMAL, 11_000), decide(hidden, 10_999))
-        assertEquals(Decision(Level.PAUSED, 1000 + 30 * min), decide(hidden, 11_000))
-        assertEquals(Decision(Level.CLOSED), decide(hidden, 1000 + 30 * min))
+        assertEquals(Decision(Level.PAUSED, 1000 + 60 * min), decide(hidden, 11_000))
+        assertEquals(Decision(Level.PAUSED, 1000 + 60 * min), decide(hidden, 999 + 60 * min))
+        assertEquals(Decision(Level.CLOSED), decide(hidden, 1000 + 60 * min))
     }
 
     @Test

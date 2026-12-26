@@ -78,6 +78,11 @@
     <string name="linux_notif_group">Linux apps</string>
     <string name="linux_notif_unknown_app">Linux app</string>
     <string name="linux_notif_subtext">%1$s · %2$s</string>
+    <string name="media_channel">Media players</string>
+    <string name="media_play">Play</string>
+    <string name="media_pause">Pause</string>
+    <string name="media_next">Next</string>
+    <string name="media_previous">Previous</string>
     <string name="settings_audio">Audio</string>
     <string name="settings_audio_enabled">Sound for Linux apps</string>
     <string name="settings_audio_detail">Runs PipeWire in the distro while an app or terminal is open. Distros installed before this need: pipewire-pulse wireplumber libpulse0 (Debian) or pipewire-pulse wireplumber (Arch).</string>
@@ -335,6 +340,10 @@
     <string name="display_resolution">Resolution: %1$s</string>
     <string name="display_percent">%1$d%%</string>
     <string name="display_resolution_detail">Fewer pixels to draw: saves battery, looks softer, keeps the size of everything. X11 apps get it when they start; those open together share the resolution of the first one.</string>
+    <string name="display_min_rate">Minimum refresh rate: %1$s</string>
+    <string name="display_hz">%1$d Hz</string>
+    <string name="display_min_rate_detail">How slow the display may get while little or nothing moves. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
+    <string name="display_min_rate_detail_distro">How slow the display may get while little or nothing moves, also in the terminal and the app list. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
     <string name="display_gui_scale_detail">How large everything in the app is. Some apps only pick up a change after a restart.</string>
     <string name="display_app_wide">Same as in Settings (%1$s)</string>
     <string name="battery_save_failed">Can\'t be changed while the distro is busy.</string>
@@ -416,6 +425,7 @@
     <string name="install_cancel_confirm">Cancel install</string>
     <string name="install_cancel_keep">Keep installing</string>
     <string name="install_progress_downloading_arch_bootstrap">Downloading %1$s bootstrap&#8230;</string>
+    <string name="install_progress_downloading_again">Connection lost, trying again&#8230;</string>
     <string name="install_progress_downloading_bootstrap">Downloading bootstrap: %1$s / %2$s</string>
     <string name="install_progress_verifying_bootstrap">Verifying bootstrap signature&#8230;</string>
     <string name="install_progress_extracting_rootfs">Extracting rootfs&#8230;</string>

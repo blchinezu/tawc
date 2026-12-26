@@ -121,8 +121,9 @@ fn secret_login_exec_and_exit_status() {
     assert_eq!(String::from_utf8_lossy(&out.stderr), "oops\n");
     assert!(h.has_event("login", "authenticated"));
     assert!(h.has_event("exit", "exit 7"));
-    wait_for("logout", T, || h.has_event("logout", "").then_some(()));
-    assert_eq!(h.agent.status().clients, 0);
+    // Two logins: the first one's event says nothing about the second.
+    wait_for("logout", T, || (h.agent.status().clients == 0).then_some(()));
+    assert!(h.has_event("logout", ""));
 }
 
 #[test]
@@ -481,6 +482,115 @@ fn reverse_forward_on_loopback_only() {
     assert!(echo_through(port).is_err());
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// The whole path at once: more than any buffer or window on it holds, both
+/// ways, byte for byte. It used to hang once the connection's own queue was
+/// full, always so when the client began to read late.
+#[test]
+fn bulk_data_both_ways() {
+    let relay = Relay::start();
+    let h = Harness::start(&relay.url, None);
+    let s = h.ready();
+    // `-W`: the same through a forwarded connection.
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let echo = format!("127.0.0.1:{}", l.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            std::thread::spawn(move || std::io::copy(&mut &c, &mut &c));
+        }
+    });
+    let mut x = 1u32;
+    let data: Vec<u8> = (0..40 << 20)
+        .map(|_| {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            (x >> 24) as u8
+        })
+        .collect();
+    for (args, late) in [(["-T", "cat"], 0), (["-T", "cat"], 3), (["-W", echo.as_str()], 0), (["-W", echo.as_str()], 3)] {
+        let mut c = ssh_cmd(relay.ssh_port, &s.secret);
+        c.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut child = c.spawn().unwrap();
+        let (mut stdin, sent) = (child.stdin.take().unwrap(), data.clone());
+        std::thread::spawn(move || stdin.write_all(&sent));
+        // A hang fails the test instead of holding it up.
+        let pid = child.id().to_string();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let d = done.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(60));
+            if !d.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = Command::new("kill").arg(pid).status();
+            }
+        });
+        std::thread::sleep(Duration::from_secs(late));
+        let out = child.wait_with_output().unwrap();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!((out.stdout.len(), out.status.code()), (data.len(), Some(0)), "{args:?}, read after {late} s");
+        assert!(out.stdout == data, "content differs");
+    }
+    // Stderr has its own way, and the exit status comes after both.
+    let out = ssh(relay.ssh_port, &s.secret, &["head -c 3000000 /dev/zero >&2; head -c 5000000 /dev/zero; exit 3"], b"");
+    assert_eq!((out.stdout.len(), out.stderr.len(), out.status.code()), (5000000, 3000000, Some(3)));
+}
+
+/// What a program wrote before it ended reaches a client that reads late.
+#[test]
+fn output_survives_a_slow_reader() {
+    let h = Harness::start_with(Transport::Local(vec!["127.0.0.1:0".parse().unwrap()]), Login::Secret, None, None).unwrap();
+    let s = h.ready();
+    let port: u16 = s.command.split(' ').nth(2).unwrap().parse().unwrap();
+    let mut kids: Vec<_> = (0..8usize)
+        .map(|i| {
+            let size = 2_000_000 + i * 150_000;
+            let mut c = ssh_cmd(port, &s.secret);
+            c.arg(format!("head -c {size} /dev/zero")).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+            (size, c.spawn().unwrap())
+        })
+        .collect();
+    std::thread::sleep(Duration::from_secs(4));
+    for (size, child) in &mut kids {
+        let mut got = Vec::new();
+        child.stdout.take().unwrap().read_to_end(&mut got).unwrap();
+        assert_eq!((got.len(), child.wait().unwrap().code()), (*size, Some(0)));
+    }
+}
+
+/// A child that keeps the output open, silent or not, doesn't keep the login.
+#[test]
+fn background_children_do_not_hold_the_login() {
+    let relay = Relay::start();
+    let h = Harness::start(&relay.url, None);
+    let s = h.ready();
+    for cmd in ["sleep 30 & echo done", "yes & echo done; sleep 0.2"] {
+        let t = std::time::Instant::now();
+        let out = ssh(relay.ssh_port, &s.secret, &[cmd], b"");
+        assert_eq!(out.status.code(), Some(0), "{cmd}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("done\n"), "{cmd}");
+        assert!(t.elapsed() < Duration::from_secs(15), "{cmd}: {:?}", t.elapsed());
+    }
+}
+
+/// ChaCha20 isn't offered where AES is faster, but a client that knows
+/// nothing else gets in with its second try.
+#[test]
+fn every_cipher_gets_in() {
+    let h = Harness::start_with(Transport::Local(vec!["127.0.0.1:0".parse().unwrap()]), Login::Secret, None, None).unwrap();
+    let s = h.ready();
+    let port: u16 = s.command.split(' ').nth(2).unwrap().parse().unwrap();
+    let with = |cipher: &str| {
+        let mut c = ssh_cmd(port, &s.secret);
+        c.args(["-c", cipher]).arg("echo in").stdin(Stdio::null());
+        c.output().unwrap()
+    };
+    for cipher in ["aes256-gcm@openssh.com", "aes128-ctr", "aes256-ctr"] {
+        assert_eq!(with(cipher).stdout, b"in\n", "{cipher}");
+    }
+    let first = with("chacha20-poly1305@openssh.com");
+    if first.stdout != b"in\n" {
+        wait_for("second try", T, || (with("chacha20-poly1305@openssh.com").stdout == b"in\n").then_some(()));
+    }
+    assert_eq!(with("aes256-gcm@openssh.com").stdout, b"in\n");
 }
 
 fn hup_probe(dir: &PathBuf) -> String {

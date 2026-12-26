@@ -29,6 +29,7 @@ use smithay::reexports::wayland_server::{
 
 use crate::compositor::TawcState;
 use crate::host::ActivityId;
+use crate::text_wish::{says_nothing, FocusReply, TextWish};
 use crate::protocol::text_input::server::{
     zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
     zwp_text_input_v3::{self, ZwpTextInputV3},
@@ -353,14 +354,16 @@ struct InstanceState {
     pending_content_purpose: u32,
     pending_caret: Option<CaretRect>,
     pending_described: bool,
+    /// The content type said nothing.
+    pending_plain: bool,
 
     // Current (committed) state
     enabled: bool,
     /// The client reported a caret rectangle that is not empty.
     caret: bool,
     /// The client said something about a text field since it enabled (text,
-    /// content type or caret). Qt enables for every focused window and
-    /// describes only a real field.
+    /// content type or caret), or [`TextWish`] says that it wants text. Qt
+    /// enables for every focused window and describes only a real field.
     described: bool,
     /// The last one, kept across enable: GTK repeats the place of a field
     /// that is gone, so only a new place says that a field is there.
@@ -368,6 +371,7 @@ struct InstanceState {
     /// The client asks for the keyboard itself (it sent `show_input_panel`
     /// before), so a touch that comes without asking missed its fields.
     asks: bool,
+    wish: TextWish,
     /// What to tell Android once about this instance: asked, or caret moved.
     moment: Option<KeyboardRaise>,
     surrounding: Option<SurroundingText>,
@@ -406,6 +410,8 @@ pub struct TextInputState {
     pub focused_surface: Option<WlSurface>,
     /// When `focused_surface` got keyboard focus.
     pub focus_since: Option<std::time::Instant>,
+    /// Whether its program has handled that.
+    pub focus_reply: FocusReply,
     /// What each Activity was last told about the keyboard button
     /// (x11_text_input.rs `refresh`).
     pub keyboard_button: HashMap<ActivityId, bool>,
@@ -431,6 +437,7 @@ impl TextInputState {
             instance_state: HashMap::new(),
             focused_surface: None,
             focus_since: None,
+            focus_reply: FocusReply::default(),
             keyboard_button: HashMap::new(),
             target: None,
             keyboard_target: None,
@@ -494,7 +501,8 @@ impl TextInputState {
         if let Some(state) = self.instance_state.get_mut(id) {
             state.pending_content_hint = hint;
             state.pending_content_purpose = purpose;
-            state.pending_described = true;
+            state.pending_plain = says_nothing(hint, purpose);
+            state.pending_described |= !state.pending_plain;
         }
     }
 
@@ -538,6 +546,7 @@ impl TextInputState {
             .is_some_and(|(ti, target)| ti.serves(target));
 
         let version2 = ti.as_ref().is_some_and(|ti| ti.version() >= 2);
+        let focus_done = is_focused_instance && self.focus_reply.done();
 
         let state = match self.instance_state.get_mut(id) {
             Some(s) => s,
@@ -560,6 +569,9 @@ impl TextInputState {
             state.caret = false;
             state.described = false;
             state.moment = None;
+            if is_focused_instance {
+                state.wish.disable();
+            }
         } else if state.pending_enable {
             state.enabled = true;
             // Per spec: enable resets all associated state.
@@ -570,7 +582,11 @@ impl TextInputState {
             state.caret = false;
             state.described = false;
             just_enabled = true;
+            if state.pending_plain && state.wish.enable(focus_done) {
+                state.described = true;
+            }
         }
+        state.pending_plain = false;
         state.described |= std::mem::take(&mut state.pending_described);
         if let Some(rect) = state.pending_caret.take() {
             // Qt leaving a text field stays enabled and reports a caret of
@@ -714,6 +730,17 @@ impl TextInputState {
         }
     }
 
+    /// Where `surface`'s text cursor is in it (top and bottom), if its
+    /// program says so.
+    pub fn caret_in(&self, surface: &WlSurface) -> Option<(f64, f64)> {
+        if self.target != Some(Target::Surface(surface.clone())) {
+            return None;
+        }
+        let inst = self.instance_state.get(&self.focused_enabled_instance()?.id())?;
+        let (_, y, _, h) = inst.last_caret.filter(|_| inst.caret)?;
+        Some((y as f64, (y + h) as f64))
+    }
+
     /// The focused client's enabled text input, if it wants a keyboard.
     fn focused_enabled_instance(&self) -> Option<&Instance> {
         let target = self.target.as_ref()?;
@@ -816,6 +843,7 @@ impl TextInputState {
                 inst.pending_content_purpose = 0;
                 inst.pending_caret = None;
                 inst.pending_described = false;
+                inst.pending_plain = false;
                 inst.caret = false;
                 inst.described = false;
                 inst.moment = None;
@@ -1404,6 +1432,9 @@ impl Dispatch<ZwpTextInputV3, TextInputData> for TawcState {
                     .as_ref()
                     .and_then(|surface| state.desktop.host_for_surface(surface));
                 state.text_input_state.commit(&id, focused_activity_id.as_ref());
+                if let Some(host_id) = focused_activity_id {
+                    state.follow_caret(&host_id);
+                }
             }
             zwp_text_input_v3::Request::Destroy => {
                 let focused_activity_id = state

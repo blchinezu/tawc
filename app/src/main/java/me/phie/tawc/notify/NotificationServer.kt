@@ -90,6 +90,8 @@ class NotificationServer(
     private val other: ((DBusMessage) -> Boolean)? = null,
     /** A bus client (unique name) disconnected. */
     private val clientGone: ((String) -> Unit)? = null,
+    /** Every signal that arrives. */
+    private val signals: ((DBusMessage) -> Unit)? = null,
 ) {
     interface Sink {
         /** Show [n], replacing an earlier one with the same id. */
@@ -178,6 +180,7 @@ class NotificationServer(
         conn.signal(PATH, IFACE, member, signature, body, r.sender.ifEmpty { null })
 
     private fun onMessage(msg: DBusMessage) {
+        if (msg.type == DBusMessage.SIGNAL) signals?.invoke(msg)
         when (msg.type) {
             DBusMessage.SIGNAL -> if (msg.member == "NameOwnerChanged" && msg.sender == DBusConnection.BUS) {
                 val name = msg.body.getOrNull(0) as? String ?: return

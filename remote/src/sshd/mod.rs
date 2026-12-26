@@ -7,19 +7,23 @@
 //! task per channel, fed by the handler over [`Ctl`].
 
 pub mod auth;
+mod flow;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use russh::keys::PublicKey;
+use russh::keys::{PrivateKey, PublicKey};
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
-use russh::{Channel, ChannelId, ChannelMsg, ChannelOpenFailure, MethodKind, MethodSet, Pty, Sig};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use russh::{cipher, Channel, ChannelId, ChannelMsg, ChannelOpenFailure, ChannelWriteHalf, MethodKind, MethodSet, Preferred, Pty, Sig};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
+use tokio_util::bytes::BytesMut;
 use tokio_util::sync::CancellationToken;
 
+use self::flow::{Flow, Reader};
 use crate::event::Events;
 use crate::hostkey::HostKey;
 use crate::spawn::{self, Launcher, PtySize, What};
@@ -28,6 +32,14 @@ use auth::{Policy, Verdict};
 pub const MAX_CONNECTIONS: usize = 64;
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(120);
 const WRONG_GUESS_STALL: Duration = Duration::from_secs(1);
+/// russh reads every packet with two calls; this holds four large ones.
+const CONNECTION_BUFFER: usize = 128 * 1024;
+/// Read from a program at a time: two of an OpenSSH client's packets.
+const CHUNK: usize = 64 * 1024;
+/// The same for a forwarded connection. There may be many.
+const FORWARD_CHUNK: usize = 32 * 1024;
+/// How long others may still add to the output of a program that ended.
+const DRAIN: Duration = Duration::from_secs(1);
 
 pub struct Server {
     version: String,
@@ -42,7 +54,25 @@ pub struct Server {
     forwarding: bool,
 }
 
-fn ssh_config(key: &HostKey, version: &str) -> russh::server::Config {
+/// ssh asks for ChaCha20 first, and the client's order counts. On a CPU
+/// with instructions for AES that costs several times as much as AES-GCM,
+/// so there it isn't offered, until a client turns up that knows nothing
+/// else (`Server::offer_all`).
+fn algorithms() -> Preferred {
+    #[cfg(target_arch = "aarch64")]
+    let aes = std::arch::is_aarch64_feature_detected!("aes") && std::arch::is_aarch64_feature_detected!("pmull");
+    #[cfg(target_arch = "x86_64")]
+    let aes = std::arch::is_x86_feature_detected!("aes") && std::arch::is_x86_feature_detected!("pclmulqdq");
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    let aes = false;
+    let mut p = Preferred::default();
+    if aes {
+        p.cipher = Cow::Owned(p.cipher.iter().copied().filter(|c| *c != cipher::CHACHA20_POLY1305).collect());
+    }
+    p
+}
+
+fn ssh_config(key: &PrivateKey, version: &str, preferred: Preferred) -> russh::server::Config {
     let v: String = version
         .chars()
         .map(|c| if c.is_ascii_graphic() && c != '-' { c } else { '_' })
@@ -54,11 +84,14 @@ fn ssh_config(key: &HostKey, version: &str) -> russh::server::Config {
         auth_rejection_time: Duration::ZERO,
         auth_rejection_time_initial: Some(Duration::ZERO),
         max_auth_attempts: 6,
-        keys: vec![key.private.clone()],
+        keys: vec![key.clone()],
         inactivity_timeout: None,
         keepalive_interval: Some(Duration::from_secs(60)),
         keepalive_max: 3,
         nodelay: true,
+        window_size: flow::WINDOW,
+        channel_buffer_size: flow::QUEUE,
+        preferred,
         ..Default::default()
     }
 }
@@ -79,7 +112,7 @@ impl Server {
     ) -> Self {
         Server {
             version: version.to_string(),
-            config: RwLock::new(Arc::new(ssh_config(key, version))),
+            config: RwLock::new(Arc::new(ssh_config(&key.private, version, algorithms()))),
             policy,
             launcher,
             events,
@@ -92,7 +125,14 @@ impl Server {
 
     /// New identity. Connections already up keep the old key.
     pub fn set_host_key(&self, key: &HostKey) {
-        *self.config.write().unwrap() = Arc::new(ssh_config(key, &self.version));
+        let mut c = self.config.write().unwrap();
+        *c = Arc::new(ssh_config(&key.private, &self.version, c.preferred.clone()));
+    }
+
+    /// After a client that wanted a cipher we left out: its next try works.
+    fn offer_all(&self) {
+        let mut c = self.config.write().unwrap();
+        *c = Arc::new(ssh_config(&c.keys[0], &self.version, Preferred::default()));
     }
 
     /// Authenticated connections right now.
@@ -127,8 +167,10 @@ impl Server {
             chans: HashMap::new(),
             method: "",
             listeners: HashMap::new(),
+            flow: Default::default(),
         };
         let config = self.config.read().unwrap().clone();
+        let io = BufReader::with_capacity(CONNECTION_BUFFER, io);
         let deadline = tokio::time::sleep(HANDSHAKE_DEADLINE);
         tokio::pin!(deadline);
         let started = tokio::select! {
@@ -141,7 +183,12 @@ impl Server {
             let mut armed = true;
             loop {
                 tokio::select! {
-                    _ = &mut running => break,
+                    r = &mut running => {
+                        if matches!(r, Err(russh::Error::NoCommonAlgo { kind: russh::AlgorithmKind::Cipher, .. })) {
+                            self.offer_all();
+                        }
+                        break;
+                    }
                     _ = &mut deadline, if armed => {
                         armed = false;
                         if !authed.load(Ordering::SeqCst) {
@@ -202,6 +249,7 @@ struct Conn {
     method: &'static str,
     /// `-R` listeners by (requested address, bound port).
     listeners: HashMap<(String, u32), CancellationToken>,
+    flow: Arc<Flow>,
 }
 
 fn pty_size(cols: u32, rows: u32, px_w: u32, px_h: u32) -> PtySize {
@@ -334,7 +382,8 @@ impl russh::server::Handler for Conn {
         let (tx, rx) = mpsc::unbounded_channel();
         self.chans.insert(channel.id(), ChanCtl { tx, pty: None, env: Vec::new(), started: false });
         reply.accept().await;
-        tokio::spawn(run_channel(self.srv.clone(), channel, rx, self.from.clone(), self.cancel.clone()));
+        let reader = self.flow.open(channel.id());
+        tokio::spawn(run_channel(self.srv.clone(), channel, reader, rx, self.from.clone(), self.cancel.clone()));
         Ok(())
     }
 
@@ -360,6 +409,7 @@ impl russh::server::Handler for Conn {
         }
         let addr = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
         let (srv, from, cancel) = (self.srv.clone(), self.from.clone(), self.cancel.clone());
+        let reader = self.flow.open(channel.id());
         tokio::spawn(async move {
             let tcp = match tokio::time::timeout(Duration::from_secs(10), tokio::net::TcpStream::connect(&addr)).await {
                 Ok(Ok(t)) => t,
@@ -370,10 +420,8 @@ impl russh::server::Handler for Conn {
             };
             reply.accept().await;
             srv.events.emit("forward", &from, format!("forward {addr}"));
-            let mut ch = channel.into_stream();
-            let mut tcp = tcp;
             tokio::select! {
-                _ = tokio::io::copy_bidirectional(&mut ch, &mut tcp) => {}
+                _ = forward(channel, reader, tcp) => {}
                 _ = cancel.cancelled() => {}
             }
         });
@@ -490,7 +538,7 @@ impl russh::server::Handler for Conn {
         let stop = self.cancel.child_token();
         self.listeners.insert((address.to_string(), bound), stop.clone());
         self.srv.events.emit("forward", &self.from, format!("listening on {ip}:{bound}"));
-        let (handle, address) = (session.handle(), address.to_string());
+        let (handle, address, flow) = (session.handle(), address.to_string(), self.flow.clone());
         tokio::spawn(async move {
             loop {
                 let (tcp, peer) = tokio::select! {
@@ -500,15 +548,15 @@ impl russh::server::Handler for Conn {
                     },
                     _ = stop.cancelled() => return,
                 };
-                let (handle, address, stop) = (handle.clone(), address.clone(), stop.clone());
+                let (handle, address, flow, stop) = (handle.clone(), address.clone(), flow.clone(), stop.clone());
                 tokio::spawn(async move {
                     let ch = handle
                         .channel_open_forwarded_tcpip(address, bound, peer.ip().to_string(), peer.port() as u32)
                         .await;
                     let Ok(ch) = ch else { return };
-                    let (mut ch, mut tcp) = (ch.into_stream(), tcp);
+                    let reader = flow.open(ch.id());
                     tokio::select! {
-                        _ = tokio::io::copy_bidirectional(&mut ch, &mut tcp) => {}
+                        _ = forward(ch, reader, tcp) => {}
                         _ = stop.cancelled() => {}
                     }
                 });
@@ -527,6 +575,15 @@ impl russh::server::Handler for Conn {
         }
     }
 
+    async fn data(&mut self, channel: ChannelId, data: &[u8], _session: &mut Session) -> Result<(), Self::Error> {
+        self.flow.arrived(channel, data.len()).await;
+        Ok(())
+    }
+
+    fn adjust_window(&mut self, _channel: ChannelId, _current: u32) -> u32 {
+        self.flow.room()
+    }
+
     async fn channel_close(&mut self, channel: ChannelId, _session: &mut Session) -> Result<(), Self::Error> {
         self.chans.remove(&channel);
         Ok(())
@@ -539,11 +596,13 @@ impl russh::server::Handler for Conn {
 async fn run_channel(
     srv: Arc<Server>,
     channel: Channel<Msg>,
+    reader: Reader,
     mut ctl: mpsc::UnboundedReceiver<Ctl>,
     from: String,
     cancel: CancellationToken,
 ) {
     let (mut rd, wr) = channel.split();
+    let wr = Arc::new(wr);
     let mut pending = Vec::new();
     let mut client_eof = false;
     let (what, pty, env) = loop {
@@ -554,7 +613,12 @@ async fn run_channel(
                 None => return,
             },
             m = rd.wait() => match m {
-                Some(ChannelMsg::Data { data }) if pending.len() + data.len() <= 1 << 20 => pending.extend_from_slice(&data),
+                Some(ChannelMsg::Data { data }) => {
+                    reader.used(data.len());
+                    if pending.len() + data.len() <= 1 << 20 {
+                        pending.extend_from_slice(&data);
+                    }
+                }
                 Some(ChannelMsg::Eof) => client_eof = true,
                 Some(ChannelMsg::Close) | None => return,
                 _ => {}
@@ -591,6 +655,7 @@ async fn run_channel(
     srv.events.emit("run", &from, label.clone());
 
     let mut out_tasks = Vec::new();
+    let last_call = CancellationToken::new();
     let master = sp.pty.take().map(Arc::new);
     let mut stdin = None;
     if let Some(m) = &master {
@@ -608,16 +673,8 @@ async fn run_channel(
             let _ = m.write_all(&pending).await;
         }
     } else if let Some(p) = sp.pipes.take() {
-        let (mut out, mut err) = (p.stdout, p.stderr);
-        let (mut w, mut we) = (wr.make_writer(), wr.make_writer_ext(Some(1)));
-        out_tasks.push(tokio::spawn(async move {
-            let _ = tokio::io::copy(&mut out, &mut w).await;
-            let _ = w.flush().await;
-        }));
-        out_tasks.push(tokio::spawn(async move {
-            let _ = tokio::io::copy(&mut err, &mut we).await;
-            let _ = we.flush().await;
-        }));
+        out_tasks.push(tokio::spawn(pump(p.stdout, wr.clone(), None, last_call.clone())));
+        out_tasks.push(tokio::spawn(pump(p.stderr, wr.clone(), Some(1), last_call.clone())));
         let mut si = p.stdin;
         if !pending.is_empty() {
             let _ = si.write_all(&pending).await;
@@ -632,12 +689,18 @@ async fn run_channel(
         tokio::select! {
             m = rd.wait() => match m {
                 Some(ChannelMsg::Data { data }) => {
-                    if let Some(m) = &master {
-                        let _ = m.write_all(&data).await;
-                    } else if let Some(si) = stdin.as_mut() {
-                        if si.write_all(&data).await.is_err() {
-                            stdin = None;
+                    let write = async {
+                        if let Some(m) = &master {
+                            let _ = m.write_all(&data).await;
+                        } else if let Some(si) = stdin.as_mut() {
+                            if si.write_all(&data).await.is_err() {
+                                stdin = None;
+                            }
                         }
+                    };
+                    tokio::select! {
+                        _ = write => reader.used(data.len()),
+                        _ = cancel.cancelled() => break None,
                     }
                 }
                 Some(ChannelMsg::Eof) => stdin = None,
@@ -662,13 +725,34 @@ async fn run_channel(
     match exit {
         Some(code) => {
             // Let trailing output drain (EIO once the last slave fd
-            // closes), then hang up on anything still holding it.
-            let _ = tokio::time::timeout(Duration::from_secs(1), async {
+            // closes), then hang up on anything still holding it. What the
+            // program itself left in a pipe is sent however long the client
+            // takes to read it.
+            let drained = async {
                 for t in out_tasks.iter_mut() {
                     let _ = t.await;
                 }
-            })
-            .await;
+            };
+            tokio::pin!(drained);
+            let grace = tokio::time::sleep(DRAIN);
+            tokio::pin!(grace);
+            loop {
+                tokio::select! {
+                    _ = &mut drained => break,
+                    _ = &mut grace, if !last_call.is_cancelled() => {
+                        if master.is_some() {
+                            break;
+                        }
+                        last_call.cancel();
+                    }
+                    m = rd.wait() => match m {
+                        Some(ChannelMsg::Data { data }) => reader.used(data.len()),
+                        Some(ChannelMsg::Close) | None => break,
+                        _ => {}
+                    },
+                    _ = cancel.cancelled() => break,
+                }
+            }
             for t in &out_tasks {
                 t.abort();
             }
@@ -685,6 +769,45 @@ async fn run_channel(
             drop(master);
             sp.signal(rustix::process::Signal::HUP);
             let _ = wr.close().await;
+        }
+    }
+}
+
+async fn forward(channel: Channel<Msg>, reader: Reader, mut tcp: tokio::net::TcpStream) {
+    let mut ch = flow::Counted { stream: channel.into_stream(), reader };
+    let _ = tokio::io::copy_bidirectional_with_sizes(&mut ch, &mut tcp, FORWARD_CHUNK, FORWARD_CHUNK).await;
+}
+
+/// Sends what comes out of a pipe to the client, until its end. After
+/// `last_call` it stops at an empty pipe or, if a child of the ended program
+/// keeps writing, once everything is sent that the pipe held by then.
+async fn pump(mut from: impl AsyncRead + Unpin, to: Arc<ChannelWriteHalf<Msg>>, ext: Option<u32>, last_call: CancellationToken) {
+    let mut left = spawn::PIPE_SIZE;
+    let mut buf = BytesMut::new();
+    while left > 0 {
+        // Takes the same memory again if its last content is sent.
+        if buf.capacity() < CHUNK / 4 {
+            buf.reserve(CHUNK);
+        }
+        let last = last_call.is_cancelled();
+        let n = tokio::select! {
+            biased;
+            r = from.read_buf(&mut buf) => r.unwrap_or(0),
+            _ = last_call.cancelled() => 0,
+        };
+        if n == 0 {
+            return;
+        }
+        let data = buf.split().freeze();
+        let sent = match ext {
+            None => to.data_bytes(data).await,
+            Some(ext) => to.extended_data_bytes(ext, data).await,
+        };
+        if sent.is_err() {
+            return;
+        }
+        if last {
+            left = left.saturating_sub(n);
         }
     }
 }

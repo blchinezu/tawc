@@ -91,7 +91,7 @@ static void add_pred(int nr, tawcroot_trap_pred p, int arg)
 void tawcroot_dispatch_trap_if(int nr, int op, int arg, uint32_t k)
 {
 	if (op != TAWC_TRAP_ARG_GE && op != TAWC_TRAP_ARG_EQ &&
-	    op != TAWC_TRAP_ARG_BITS_CLEAR)
+	    op != TAWC_TRAP_ARG_BITS_CLEAR && op != TAWC_TRAP_ARG_NONNULL)
 		die("bad trap predicate for", nr, 72);
 	add_pred(nr, (tawcroot_trap_pred){ .op = (uint8_t)op,
 					   .arg = (uint8_t)arg, .k = k }, arg);

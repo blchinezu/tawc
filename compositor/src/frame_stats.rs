@@ -1,7 +1,8 @@
 //! Opt-in frame counters: how many refreshes TAWC draws, how many of
 //! them carry a new app frame, and how many app frames are replaced
 //! before any refresh shows them. A guest starts a measurement with
-//! `touch /usr/share/tawc/frame-stats.start` and ends it with
+//! `touch /usr/share/tawc/frame-stats.start` (`frame-stats.whole` before it
+//! to have every frame drawn whole, to compare) and ends it with
 //! `touch /usr/share/tawc/frame-stats.stop`, which writes
 //! `/usr/share/tawc/frame-stats.txt` (the share dir, watched with
 //! inotify). Off, nothing is measured.
@@ -21,11 +22,13 @@ use crate::compositor::TawcState;
 
 const START_FILE: &str = "frame-stats.start";
 const STOP_FILE: &str = "frame-stats.stop";
+const WHOLE_FILE: &str = "frame-stats.whole";
 const REPORT_FILE: &str = "frame-stats.txt";
 const MAX_SAMPLES: usize = 50_000;
 
 // EGL_ANDROID_get_frame_timestamps.
 const EGL_TIMESTAMPS_ANDROID: i32 = 0x3430;
+const EGL_RENDERING_COMPLETE_TIME_ANDROID: i32 = 0x3435;
 const EGL_DISPLAY_PRESENT_TIME_ANDROID: i32 = 0x343A;
 const EGL_TIMESTAMP_PENDING_ANDROID: i64 = -2;
 
@@ -95,6 +98,15 @@ impl Samples {
 #[derive(Default)]
 pub struct FrameStats {
     enabled: bool,
+    /// Every frame is drawn whole while measuring.
+    whole: bool,
+    /// Frames drawn in part, and the shares of the screen that changed and
+    /// that were drawn, summed over all frames.
+    partial: u64,
+    changed_share: f64,
+    drawn_share: f64,
+    /// Buffers drawn into by their age, 0 to 9 and more.
+    ages: [u64; 10],
     started_ns: i64,
     period_ns: i64,
     size: (i32, i32),
@@ -116,8 +128,12 @@ pub struct FrameStats {
     present_lost: u64,
     last_present_ns: i64,
     /// Swapped frames waiting for their display time: EGL surface, frame
-    /// id, the tick's vsync, and when the app frame it first showed arrived.
-    pending: VecDeque<(usize, u64, i64, Option<i64>)>,
+    /// id, the tick's vsync, when it was swapped, and when the app frame it
+    /// first showed arrived.
+    pending: VecDeque<(usize, u64, i64, i64, Option<i64>)>,
+    /// The start of the last swap, and the GPU done with its frame after that.
+    swap_ns: i64,
+    gpu_done: Samples,
     timestamps_enabled: Vec<usize>,
     timestamps: Option<Result<Timestamps, &'static str>>,
     /// Refreshes between an app surface's consecutive new frames on
@@ -159,6 +175,12 @@ pub struct FrameStats {
     /// android_wlegl commits, time after the tick started.
     arrival: Samples,
     swap: Samples,
+    /// Every picture drawn: when, and the share of the screen that is new
+    /// in thousandths.
+    pictures: Vec<(i64, u16)>,
+    /// The display rates asked for in mHz, and those it had.
+    asked: Vec<(i64, i32)>,
+    given: Vec<(i64, i32)>,
 }
 
 /// Longest gap, in refreshes, that still counts as one animation.
@@ -169,9 +191,85 @@ impl FrameStats {
         self.enabled
     }
 
-    fn start(&mut self, now_ns: i64, period_ns: i64) {
+    fn start(&mut self, now_ns: i64, period_ns: i64, whole: bool) {
         let timestamps = self.timestamps.take();
-        *self = Self { enabled: true, started_ns: now_ns, period_ns, timestamps, ..Default::default() };
+        *self = Self { enabled: true, whole, started_ns: now_ns, period_ns, timestamps, ..Default::default() };
+    }
+
+    /// Every frame is to be drawn whole, to compare.
+    pub fn draws_whole(&self) -> bool {
+        self.enabled && self.whole
+    }
+
+    pub fn buffer_age(&mut self, age: i32) {
+        if self.enabled {
+            self.ages[age.clamp(0, 9) as usize] += 1;
+        }
+    }
+
+    /// `changed` of a screen of `size` differs, and `drawn` gets drawn.
+    pub fn area(&mut self, changed: [i32; 4], drawn: [i32; 4], size: (i32, i32)) {
+        if self.enabled {
+            let all = (f64::from(size.0) * f64::from(size.1)).max(1.0);
+            let share = |area: [i32; 4]| f64::from(area[2]) * f64::from(area[3]) / all;
+            self.partial += u64::from(share(drawn) < 1.0);
+            self.changed_share += share(changed);
+            self.drawn_share += share(drawn);
+        }
+    }
+
+    pub fn picture(&mut self, now_ns: i64, new_pixels: i64, all_pixels: i64) {
+        if self.enabled && self.pictures.len() < MAX_SAMPLES {
+            self.pictures.push((now_ns, (new_pixels * 1000 / all_pixels.max(1)).clamp(0, 1000) as u16));
+        }
+    }
+
+    pub fn display_rate(&mut self, now_ns: i64, mhz: i32, given: bool) {
+        if self.enabled {
+            let list = if given { &mut self.given } else { &mut self.asked };
+            if list.last().is_none_or(|(_, last)| *last != mhz) {
+                list.push((now_ns, mhz));
+            }
+        }
+    }
+
+    /// A line for each second: pictures, how much of the screen is new in
+    /// them, the gaps between them in ms, and the display rates asked for
+    /// and had.
+    fn seconds(&self, now_ns: i64) -> String {
+        let mut s = String::from("second: pictures | new % of the screen x times | gaps in ms x times, display asked and had\n");
+        let mut before = None;
+        for second in 0..(now_ns - self.started_ns) / 1_000_000_000 {
+            let from = self.started_ns + second * 1_000_000_000;
+            let within = |ns: i64| (from..from + 1_000_000_000).contains(&ns);
+            let mut shares: Vec<u16> = Vec::new();
+            let mut gaps = std::collections::BTreeMap::<i64, u32>::new();
+            for (ns, share) in self.pictures.iter().filter(|(ns, _)| within(*ns)) {
+                shares.push(*share);
+                if let Some(before) = before.replace(*ns) {
+                    *gaps.entry((ns - before + 500_000) / 1_000_000).or_default() += 1;
+                }
+            }
+            let _ = write!(s, "{second}: {} |", shares.len());
+            let mut sizes = std::collections::BTreeMap::<u16, u32>::new();
+            for share in shares {
+                *sizes.entry(if share < 10 { 0 } else { (share + 5) / 10 }).or_default() += 1;
+            }
+            for (size, times) in sizes {
+                let _ = write!(s, " {size}%x{times}");
+            }
+            s.push_str(" |");
+            for (gap, times) in gaps {
+                let _ = write!(s, " {gap}x{times}");
+            }
+            for (name, list) in [("asked", &self.asked), ("had", &self.given)] {
+                for (ns, mhz) in list.iter().filter(|(ns, _)| within(*ns)) {
+                    let _ = write!(s, " {name} {} at .{:03}", mhz / 1000, (ns - from) / 1_000_000);
+                }
+            }
+            s.push('\n');
+        }
+        s
     }
 
     pub fn tick(&mut self, vsync_ns: i64, start_ns: i64) {
@@ -332,13 +430,14 @@ impl FrameStats {
             }
             self.timestamps_enabled.push(key);
         }
+        self.swap_ns = monotonic_ns();
         let mut id = 0u64;
         (unsafe { (t.next_frame_id)(display, surface, &mut id) } != 0).then_some(id)
     }
 
     pub fn after_swap(&mut self, surface: *const c_void, frame: Option<u64>) {
         if let Some(id) = frame {
-            self.pending.push_back((surface as usize, id, self.tick_vsync_ns, self.tick_arrival.take()));
+            self.pending.push_back((surface as usize, id, self.tick_vsync_ns, self.swap_ns, self.tick_arrival.take()));
         }
     }
 
@@ -348,16 +447,19 @@ impl FrameStats {
             return;
         }
         let Some(Ok(t)) = self.timestamps.as_ref() else { return };
-        while let Some(&(surface, id, vsync, arrival)) = self.pending.front() {
-            let what = [EGL_DISPLAY_PRESENT_TIME_ANDROID];
-            let mut value = [0i64];
+        while let Some(&(surface, id, vsync, swapped, arrival)) = self.pending.front() {
+            let what = [EGL_DISPLAY_PRESENT_TIME_ANDROID, EGL_RENDERING_COMPLETE_TIME_ANDROID];
+            let mut value = [0i64; 2];
             let ok = unsafe {
-                (t.frame_timestamps)(display, surface as *const c_void, id, 1, what.as_ptr(), value.as_mut_ptr())
+                (t.frame_timestamps)(display, surface as *const c_void, id, 2, what.as_ptr(), value.as_mut_ptr())
             } != 0;
             if ok && value[0] == EGL_TIMESTAMP_PENDING_ANDROID {
                 break;
             }
             self.pending.pop_front();
+            if ok && value[1] > 0 {
+                self.gpu_done.add((value[1] - swapped).max(0));
+            }
             // Now and then Android gives a time hours ahead.
             if !ok || value[0] <= 0 || value[0] - vsync > 1_000_000_000 {
                 self.present_lost += 1;
@@ -391,6 +493,11 @@ impl FrameStats {
         let _ = writeln!(s, "draw + swap: {}", self.render.summary());
         let _ = writeln!(s, "  of which eglSwapBuffers: {}", self.swap.summary());
         let _ = writeln!(s, "vsync to swap done: {}", self.tick_done.summary());
+        let _ = writeln!(s, "GPU done after the swap: {}", self.gpu_done.summary());
+        let frames = self.renders.max(1);
+        let average = |share: f64| 100.0 * share / frames as f64;
+        let _ = writeln!(s, "of the screen changed {:.1}%, was drawn {:.1}% (averages); frames drawn in part: {}", average(self.changed_share), average(self.drawn_share), self.partial);
+        let _ = writeln!(s, "buffers by age in frames, 0 to 9+: {:?}", self.ages);
         match self.timestamps {
             Some(Ok(_)) => {
                 let [one, two, more] = self.present;
@@ -462,11 +569,18 @@ fn read_control(state: &mut TawcState) {
     if std::fs::remove_file(dir.join(START_FILE)).is_ok() {
         let _ = std::fs::remove_file(dir.join(REPORT_FILE));
         let period = state.output_refresh_period().as_nanos() as i64;
-        state.frame_stats.start(now_ns, period);
+        let whole = std::fs::remove_file(dir.join(WHOLE_FILE)).is_ok();
+        state.frame_stats.start(now_ns, period, whole);
+        if whole {
+            for host in state.hosts.values_mut() {
+                host.last_frame = None;
+            }
+            state.needs_render = true;
+        }
         log::info!("frame stats: started");
     }
     if std::fs::remove_file(dir.join(STOP_FILE)).is_ok() && state.frame_stats.enabled {
-        let report = state.frame_stats.report(now_ns);
+        let report = state.frame_stats.report(now_ns) + &state.frame_stats.seconds(now_ns);
         state.frame_stats.enabled = false;
         if let Err(e) = std::fs::write(dir.join(REPORT_FILE), report) {
             log::error!("frame stats: writing the report failed: {e}");

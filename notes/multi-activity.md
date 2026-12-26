@@ -170,9 +170,9 @@ Optional polish reverse-JNI (later phases):
 
 Kotlin → Rust JNI tags every event with the `activityId`:
 
-- `nativeRegisterActivitySurface(activityId, surface, w, h)` from
+- `nativeRegisterActivitySurface(activityId, surface, w, h, keyboard, …)` from
   `surfaceCreated`.
-- `nativeOnActivitySurfaceChanged(activityId, w, h)`.
+- `nativeOnActivitySurfaceChanged(activityId, w, h, keyboard, …)`.
 - `nativeOnActivitySurfaceDestroyed(activityId)`.
 - `nativeOnActivityDestroyed(activityId)` from `onDestroy`.
 - `nativeOnActivityFocusChanged(activityId, hasFocus)` from

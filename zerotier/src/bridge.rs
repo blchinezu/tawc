@@ -14,7 +14,8 @@
 //! and every frame from it counts as a sign of life.
 //!
 //! Pure logic: no sockets, no clock. The driver passes `now` (ms) in and
-//! sends the returned frames.
+//! sends the frames added to `out`. A packet that needs no waiting is not
+//! copied: the bridge only says where it goes.
 
 use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
@@ -85,6 +86,14 @@ pub struct OutFrame {
     pub dst: u64,
     pub ethertype: u16,
     pub data: Vec<u8>,
+}
+
+/// The Ethernet header for an IP packet that can leave now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub nwid: u64,
+    pub src: u64,
+    pub dst: u64,
 }
 
 struct Pending {
@@ -200,14 +209,6 @@ impl Bridge {
             .unwrap_or_default()
     }
 
-    fn carried(&self, nwid: u64) -> Option<&NetState> {
-        if self.in_tunnel.contains(&nwid) {
-            self.nets.get(&nwid)
-        } else {
-            None
-        }
-    }
-
     /// The network a packet from the tunnel belongs to: the one owning its
     /// source address, else the one with the longest route to its
     /// destination.
@@ -222,34 +223,35 @@ impl Bridge {
             .map(|(_, n)| n)
     }
 
-    /// An IP packet read from the tunnel. Returns the frames to send.
-    pub fn from_tunnel(&mut self, pkt: &[u8], now: i64) -> Vec<OutFrame> {
-        let Some((src, dst)) = ipv4_addrs(pkt) else { return Vec::new() };
+    /// An IP packet read from the tunnel: the header to send it with, or
+    /// nothing when it's dropped or waits for an ARP answer. The request
+    /// for that goes to `out`.
+    pub fn from_tunnel(&mut self, pkt: &[u8], now: i64, out: &mut Vec<OutFrame>) -> Option<Header> {
+        let (src, dst) = ipv4_addrs(pkt)?;
         if dst == SELFTEST_DST && udp_dst_port(pkt) == Some(SELFTEST_PORT) {
             self.selftest = Some((src, now));
-            return Vec::new();
+            return None;
         }
         // Decide with the network borrowed, then touch the tables.
         let (nwid, mac, hop, spa) = {
-            let Some(net) = self.net_for(src, dst) else { return Vec::new() };
+            let net = self.net_for(src, dst)?;
             let (nwid, mac) = (net.nwid, net.mac);
             if dst.is_broadcast() || net.addrs.iter().any(|p| p.bits < 32 && p.broadcast() == dst) {
-                return vec![frame(nwid, mac, BROADCAST_MAC, ETH_IPV4, pkt)];
+                return Some(Header { nwid, src: mac, dst: BROADCAST_MAC });
             }
             if dst.is_multicast() {
-                return vec![frame(nwid, mac, multicast_mac(dst), ETH_IPV4, pkt)];
+                return Some(Header { nwid, src: mac, dst: multicast_mac(dst) });
             }
             let default_ok = self.route_all.contains(&nwid) && net.addrs.iter().any(|p| p.addr == src);
-            let Some(route) = best_route(net, dst, default_ok) else { return Vec::new() };
+            let route = best_route(net, dst, default_ok)?;
             let hop = route.via.unwrap_or(dst);
-            let spa = net.addrs.iter().find(|p| p.contains(hop)).or(net.addrs.first()).map(|p| p.addr);
-            let Some(spa) = spa else { return Vec::new() };
+            let spa = net.addrs.iter().find(|p| p.contains(hop)).or(net.addrs.first()).map(|p| p.addr)?;
             (nwid, mac, hop, spa)
         };
 
         if let Some(&(hop_mac, seen)) = self.arp.get(&(nwid, hop)) {
             if now - seen < ARP_TTL_MS {
-                return vec![frame(nwid, mac, hop_mac, ETH_IPV4, pkt)];
+                return Some(Header { nwid, src: mac, dst: hop_mac });
             }
         }
         let p = self.pending.entry((nwid, hop)).or_insert(Pending {
@@ -263,13 +265,13 @@ impl Bridge {
         }
         if now.saturating_sub(p.last_request) >= ARP_RETRY_MS {
             p.last_request = now;
-            return vec![arp_request(nwid, mac, spa, hop)];
+            out.push(arp_request(nwid, mac, spa, hop));
         }
-        Vec::new()
+        None
     }
 
-    /// A frame ZeroTier delivered for `nwid`. Returns the IP packet for the
-    /// tunnel, if any, and the frames to send.
+    /// A frame ZeroTier delivered for `nwid`. True when `data` is an IP
+    /// packet for the tunnel; frames to send are added to `out`.
     pub fn from_zerotier(
         &mut self,
         nwid: u64,
@@ -277,16 +279,16 @@ impl Bridge {
         ethertype: u16,
         data: &[u8],
         now: i64,
-    ) -> (Option<Vec<u8>>, Vec<OutFrame>) {
-        let Some(net) = self.carried(nwid) else { return (None, Vec::new()) };
-        let our_mac = net.mac;
-        let addrs = net.addrs.clone();
+        out: &mut Vec<OutFrame>,
+    ) -> bool {
+        // By field, so that `heard` can change while `net` is borrowed.
+        let Some(net) = self.nets.get(&nwid).filter(|_| self.in_tunnel.contains(&nwid)) else { return false };
         self.heard.insert((nwid, src_mac), now);
         match ethertype {
             ETH_ARP => {
-                let Some(arp) = Arp::parse(data) else { return (None, Vec::new()) };
-                let ours = addrs.iter().any(|p| p.addr == arp.tpa);
-                let mut out = Vec::new();
+                let Some(arp) = Arp::parse(data) else { return false };
+                let our_mac = net.mac;
+                let ours = net.addrs.iter().any(|p| p.addr == arp.tpa);
                 if arp.op == 1 && ours {
                     out.push(OutFrame {
                         nwid,
@@ -297,32 +299,34 @@ impl Bridge {
                     });
                 }
                 if arp.op == 2 || ours {
-                    out.extend(self.learn(nwid, arp.spa, arp.sha, now));
+                    self.learn(nwid, arp.spa, arp.sha, now, out);
                 }
-                (None, out)
+                false
             }
             ETH_IPV4 => {
-                let Some((src, dst)) = ipv4_addrs(data) else { return (None, Vec::new()) };
-                let for_us = addrs.iter().any(|p| p.addr == dst || (p.bits < 32 && p.broadcast() == dst))
+                let Some((src, dst)) = ipv4_addrs(data) else { return false };
+                let for_us = net.addrs.iter().any(|p| p.addr == dst || (p.bits < 32 && p.broadcast() == dst))
                     || dst.is_broadcast()
                     || dst.is_multicast();
-                let on_link = addrs.iter().any(|p| p.contains(src));
-                let out = if on_link { self.learn(nwid, src, src_mac, now) } else { Vec::new() };
-                (for_us.then(|| data.to_vec()), out)
+                let on_link = net.addrs.iter().any(|p| p.contains(src));
+                if on_link {
+                    self.learn(nwid, src, src_mac, now, out);
+                }
+                for_us
             }
-            _ => (None, Vec::new()),
+            _ => false,
         }
     }
 
     /// Records `ip` at `mac` and releases packets that waited for it.
-    fn learn(&mut self, nwid: u64, ip: Ipv4Addr, mac: u64, now: i64) -> Vec<OutFrame> {
+    fn learn(&mut self, nwid: u64, ip: Ipv4Addr, mac: u64, now: i64, out: &mut Vec<OutFrame>) {
         if mac == BROADCAST_MAC || mac == 0 || ip.is_unspecified() {
-            return Vec::new();
+            return;
         }
         self.arp.insert((nwid, ip), (mac, now));
-        let Some(p) = self.pending.remove(&(nwid, ip)) else { return Vec::new() };
-        let Some(our_mac) = self.nets.get(&nwid).map(|n| n.mac) else { return Vec::new() };
-        p.packets.iter().map(|pkt| frame(nwid, our_mac, mac, ETH_IPV4, pkt)).collect()
+        let Some(p) = self.pending.remove(&(nwid, ip)) else { return };
+        let Some(our_mac) = self.nets.get(&nwid).map(|n| n.mac) else { return };
+        out.extend(p.packets.into_iter().map(|data| OutFrame { nwid, src: our_mac, dst: mac, ethertype: ETH_IPV4, data }));
     }
 
     /// Expires old entries and resends ARP requests still waiting.
@@ -369,10 +373,6 @@ fn ipv4_addrs(pkt: &[u8]) -> Option<(Ipv4Addr, Ipv4Addr)> {
     let src = Ipv4Addr::new(pkt[12], pkt[13], pkt[14], pkt[15]);
     let dst = Ipv4Addr::new(pkt[16], pkt[17], pkt[18], pkt[19]);
     Some((src, dst))
-}
-
-fn frame(nwid: u64, src: u64, dst: u64, ethertype: u16, data: &[u8]) -> OutFrame {
-    OutFrame { nwid, src, dst, ethertype, data: data.to_vec() }
 }
 
 fn arp_request(nwid: u64, mac: u64, spa: Ipv4Addr, tpa: Ipv4Addr) -> OutFrame {
@@ -443,6 +443,26 @@ mod tests {
     const PEER_MAC: u64 = 0x32aa_bbcc_dd02;
     const GW_MAC: u64 = 0x32aa_bbcc_dd03;
 
+    /// Everything `pkt` leads to, as frames.
+    fn from_tunnel(b: &mut Bridge, pkt: &[u8], now: i64) -> Vec<OutFrame> {
+        let mut out = Vec::new();
+        if let Some(h) = b.from_tunnel(pkt, now, &mut out) {
+            out.push(frame(h.nwid, h.src, h.dst, pkt));
+        }
+        out
+    }
+
+    /// Whether the tunnel gets the packet, and the frames to send.
+    fn from_zerotier(b: &mut Bridge, src_mac: u64, ethertype: u16, data: &[u8], now: i64) -> (bool, Vec<OutFrame>) {
+        let mut out = Vec::new();
+        let tun = b.from_zerotier(NW, src_mac, ethertype, data, now, &mut out);
+        (tun, out)
+    }
+
+    fn frame(nwid: u64, src: u64, dst: u64, pkt: &[u8]) -> OutFrame {
+        OutFrame { nwid, src, dst, ethertype: ETH_IPV4, data: pkt.to_vec() }
+    }
+
     fn ip(s: &str) -> Ipv4Addr {
         s.parse().unwrap()
     }
@@ -474,8 +494,8 @@ mod tests {
     fn answers_arp_for_our_address() {
         let mut b = bridge();
         let req = Arp { op: 1, sha: PEER_MAC, spa: ip("10.147.17.9"), tha: 0, tpa: ip("10.147.17.5") };
-        let (tun, out) = b.from_zerotier(NW, PEER_MAC, ETH_ARP, &req.build(), 0);
-        assert!(tun.is_none());
+        let (tun, out) = from_zerotier(&mut b, PEER_MAC, ETH_ARP, &req.build(), 0);
+        assert!(!tun);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].dst, PEER_MAC);
         let reply = Arp::parse(&out[0].data).unwrap();
@@ -486,7 +506,7 @@ mod tests {
     fn ignores_arp_for_other_addresses() {
         let mut b = bridge();
         let req = Arp { op: 1, sha: PEER_MAC, spa: ip("10.147.17.9"), tha: 0, tpa: ip("10.147.17.7") };
-        let (_, out) = b.from_zerotier(NW, PEER_MAC, ETH_ARP, &req.build(), 0);
+        let (_, out) = from_zerotier(&mut b, PEER_MAC, ETH_ARP, &req.build(), 0);
         assert!(out.is_empty());
     }
 
@@ -494,78 +514,78 @@ mod tests {
     fn queues_until_arp_reply() {
         let mut b = bridge();
         let pkt = ipv4("10.147.17.5", "10.147.17.9");
-        let out = b.from_tunnel(&pkt, 0);
+        let out = from_tunnel(&mut b, &pkt, 0);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].dst, BROADCAST_MAC);
         let req = Arp::parse(&out[0].data).unwrap();
         assert_eq!((req.op, req.spa, req.tpa), (1, ip("10.147.17.5"), ip("10.147.17.9")));
 
         // A second packet waits without a second request.
-        assert!(b.from_tunnel(&pkt, 10).is_empty());
+        assert!(from_tunnel(&mut b, &pkt, 10).is_empty());
 
         let reply = Arp { op: 2, sha: PEER_MAC, spa: ip("10.147.17.9"), tha: OUR_MAC, tpa: ip("10.147.17.5") };
-        let (_, out) = b.from_zerotier(NW, PEER_MAC, ETH_ARP, &reply.build(), 20);
+        let (_, out) = from_zerotier(&mut b, PEER_MAC, ETH_ARP, &reply.build(), 20);
         assert_eq!(out.len(), 2);
         assert!(out.iter().all(|f| f.dst == PEER_MAC && f.ethertype == ETH_IPV4 && f.data == pkt));
 
         // Now known: straight out.
-        let out = b.from_tunnel(&pkt, 30);
-        assert_eq!(out, vec![frame(NW, OUR_MAC, PEER_MAC, ETH_IPV4, &pkt)]);
+        let out = from_tunnel(&mut b, &pkt, 30);
+        assert_eq!(out, vec![frame(NW, OUR_MAC, PEER_MAC, &pkt)]);
     }
 
     #[test]
     fn routes_via_gateway() {
         let mut b = bridge();
         let pkt = ipv4("10.147.17.5", "192.168.1.20");
-        let out = b.from_tunnel(&pkt, 0);
+        let out = from_tunnel(&mut b, &pkt, 0);
         assert_eq!(Arp::parse(&out[0].data).unwrap().tpa, ip("10.147.17.1"));
         let reply = Arp { op: 2, sha: GW_MAC, spa: ip("10.147.17.1"), tha: OUR_MAC, tpa: ip("10.147.17.5") };
-        let (_, out) = b.from_zerotier(NW, GW_MAC, ETH_ARP, &reply.build(), 1);
-        assert_eq!(out, vec![frame(NW, OUR_MAC, GW_MAC, ETH_IPV4, &pkt)]);
+        let (_, out) = from_zerotier(&mut b, GW_MAC, ETH_ARP, &reply.build(), 1);
+        assert_eq!(out, vec![frame(NW, OUR_MAC, GW_MAC, &pkt)]);
     }
 
     #[test]
     fn drops_unrouted_and_unknown() {
         let mut b = bridge();
-        assert!(b.from_tunnel(&ipv4("10.147.17.5", "8.8.8.8"), 0).is_empty());
-        assert!(b.from_tunnel(&[0x60; 40], 0).is_empty());
+        assert!(from_tunnel(&mut b, &ipv4("10.147.17.5", "8.8.8.8"), 0).is_empty());
+        assert!(from_tunnel(&mut b, &[0x60; 40], 0).is_empty());
     }
 
     #[test]
     fn nothing_for_networks_outside_the_tunnel() {
         let mut b = bridge();
         b.set_in_tunnel([]);
-        assert!(b.from_tunnel(&ipv4("10.147.17.5", "10.147.17.9"), 0).is_empty());
+        assert!(from_tunnel(&mut b, &ipv4("10.147.17.5", "10.147.17.9"), 0).is_empty());
         let req = Arp { op: 1, sha: PEER_MAC, spa: ip("10.147.17.9"), tha: 0, tpa: ip("10.147.17.5") };
-        assert!(b.from_zerotier(NW, PEER_MAC, ETH_ARP, &req.build(), 0).1.is_empty());
+        assert!(from_zerotier(&mut b, PEER_MAC, ETH_ARP, &req.build(), 0).1.is_empty());
     }
 
     #[test]
     fn delivers_ipv4_for_us_and_learns_sender() {
         let mut b = bridge();
         let pkt = ipv4("10.147.17.9", "10.147.17.5");
-        let (tun, _) = b.from_zerotier(NW, PEER_MAC, ETH_IPV4, &pkt, 0);
-        assert_eq!(tun, Some(pkt));
+        let (tun, _) = from_zerotier(&mut b, PEER_MAC, ETH_IPV4, &pkt, 0);
+        assert!(tun);
         // Learned from the packet: the reply needs no ARP.
         let back = ipv4("10.147.17.5", "10.147.17.9");
-        assert_eq!(b.from_tunnel(&back, 1)[0].dst, PEER_MAC);
-        let (tun, _) = b.from_zerotier(NW, PEER_MAC, ETH_IPV4, &ipv4("10.147.17.9", "10.147.17.8"), 2);
-        assert!(tun.is_none());
+        assert_eq!(from_tunnel(&mut b, &back, 1)[0].dst, PEER_MAC);
+        let (tun, _) = from_zerotier(&mut b, PEER_MAC, ETH_IPV4, &ipv4("10.147.17.9", "10.147.17.8"), 2);
+        assert!(!tun);
     }
 
     #[test]
     fn broadcast_and_multicast() {
         let mut b = bridge();
-        let out = b.from_tunnel(&ipv4("10.147.17.5", "10.147.17.255"), 0);
+        let out = from_tunnel(&mut b, &ipv4("10.147.17.5", "10.147.17.255"), 0);
         assert_eq!(out[0].dst, BROADCAST_MAC);
-        let out = b.from_tunnel(&ipv4("10.147.17.5", "224.0.0.251"), 0);
+        let out = from_tunnel(&mut b, &ipv4("10.147.17.5", "224.0.0.251"), 0);
         assert_eq!(out[0].dst, 0x0100_5e00_00fb);
     }
 
     #[test]
     fn resends_and_expires_requests() {
         let mut b = bridge();
-        b.from_tunnel(&ipv4("10.147.17.5", "10.147.17.9"), 0);
+        from_tunnel(&mut b, &ipv4("10.147.17.5", "10.147.17.9"), 0);
         assert!(b.tick(500).is_empty());
         assert_eq!(b.tick(1_000).len(), 1);
         assert!(b.tick(PENDING_TTL_MS + 1).is_empty());
@@ -589,15 +609,15 @@ mod tests {
     fn default_route_only_for_route_all() {
         let mut b = route_all_bridge();
         let pkt = ipv4("10.147.17.5", "8.8.8.8");
-        assert!(b.from_tunnel(&pkt, 0).is_empty(), "not route-all: default route ignored");
+        assert!(from_tunnel(&mut b, &pkt, 0).is_empty(), "not route-all: default route ignored");
         assert_eq!(b.exit_of(NW), None);
 
         b.set_route_all([NW]);
         assert_eq!(b.exit_of(NW), Some(ip("10.147.17.1")));
-        let out = b.from_tunnel(&pkt, 0);
+        let out = from_tunnel(&mut b, &pkt, 0);
         assert_eq!(Arp::parse(&out[0].data).unwrap().tpa, ip("10.147.17.1"));
         // Not from one of our addresses: never forwarded to the exit.
-        assert!(b.from_tunnel(&ipv4("192.168.1.50", "8.8.8.8"), 0).is_empty());
+        assert!(from_tunnel(&mut b, &ipv4("192.168.1.50", "8.8.8.8"), 0).is_empty());
     }
 
     #[test]
@@ -609,10 +629,10 @@ mod tests {
         assert_eq!(Arp::parse(&probe.data).unwrap().tpa, ip("10.147.17.1"));
         assert_eq!(b.exit_heard(NW), None);
         let reply = Arp { op: 2, sha: GW_MAC, spa: ip("10.147.17.1"), tha: OUR_MAC, tpa: ip("10.147.17.5") };
-        b.from_zerotier(NW, GW_MAC, ETH_ARP, &reply.build(), 500);
+        from_zerotier(&mut b, GW_MAC, ETH_ARP, &reply.build(), 500);
         assert_eq!(b.exit_heard(NW), Some(500));
         // Internet replies from the exit count too.
-        b.from_zerotier(NW, GW_MAC, ETH_IPV4, &ipv4("8.8.8.8", "10.147.17.5"), 900);
+        from_zerotier(&mut b, GW_MAC, ETH_IPV4, &ipv4("8.8.8.8", "10.147.17.5"), 900);
         assert_eq!(b.exit_heard(NW), Some(900));
     }
 
@@ -624,7 +644,7 @@ mod tests {
         pkt[9] = 17;
         pkt[22] = 0;
         pkt[23] = 9;
-        assert!(b.from_tunnel(&pkt, 42).is_empty());
+        assert!(from_tunnel(&mut b, &pkt, 42).is_empty());
         assert_eq!(b.selftest(), Some((ip("10.147.17.5"), 42)));
     }
 

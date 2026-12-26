@@ -374,3 +374,33 @@ void glXSwapIntervalEXT(Display *dpy, GLXDrawable drawable, int interval)
     (void)drawable;
     (void)interval;
 }
+
+/*
+ * Desktop GL 1 functions Qt 5 names although it never needs them on GLES.
+ * A Qt 5 loaded with immediate binding (all of Arch, Python's modules)
+ * doesn't start without them. Only these: a program that really draws with
+ * desktop GL should fail, not show an empty window.
+ */
+void glLoadIdentity(void)
+{
+}
+
+void glLoadMatrixf(const float *m)
+{
+    (void)m;
+}
+
+void glMatrixMode(unsigned int mode)
+{
+    (void)mode;
+}
+
+void glOrtho(double left, double right, double bottom, double top, double near_val, double far_val)
+{
+    (void)left;
+    (void)right;
+    (void)bottom;
+    (void)top;
+    (void)near_val;
+    (void)far_val;
+}

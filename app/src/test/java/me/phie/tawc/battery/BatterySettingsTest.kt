@@ -11,7 +11,7 @@ class BatterySettingsTest {
         val r = BatteryRules.of(null, null)
         assertEquals(PowerMode.NORMAL, r.foreground)
         assertEquals(PowerMode.PAUSE, r.background)
-        assertEquals(30, r.afterMinutes)
+        assertEquals(60, r.afterMinutes)
         assertEquals(PowerMode.CLOSE, r.after)
         assertEquals(false, r.forceClose)
         assertEquals(false, r.onlyOnBattery)

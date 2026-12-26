@@ -1,7 +1,7 @@
 #!/bin/bash
-# Cross-compile im-tawc.so, TAWC's GTK 3 input-method module for X11
-# programs (notes/text-input.md "X11 programs"), for the arm64 glibc
-# distros:
+# Cross-compile im-tawc.so, TAWC's GTK 3 module, for the arm64 glibc
+# distros: the input method for X11 programs (notes/text-input.md "X11
+# programs") and the fix for popovers ("Popovers" there):
 #
 #     imtawc/build.sh OUTPUT
 #
@@ -35,7 +35,9 @@ done
 CFLAGS=(-O2 -fPIC -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror
     -ffile-prefix-map="$DIR=imtawc" -ffile-prefix-map="$WORK=imtawc"
     $(pkg-config --cflags-only-I gtk+-3.0 wayland-client | tr ' ' '\n' | grep -v '^-I/usr/include/[^/]*-linux-gnu$') -I"$WORK")
-"$CC" "${CFLAGS[@]}" -c "$DIR/im-tawc.c" -o "$WORK/im-tawc.o"
+for f in im-tawc popovers; do
+    "$CC" "${CFLAGS[@]}" -c "$DIR/$f.c" -o "$WORK/$f.o"
+done
 for p in text-input-unstable-v3 tawc_x11_text_input_v1; do
     "$CC" "${CFLAGS[@]}" -c "$WORK/$p-protocol.c" -o "$WORK/$p-protocol.o"
 done

@@ -12,10 +12,10 @@
 /* A trap that only applies to some argument values: it holds when the
  * low 32 bits v of args[arg] satisfy v >= k (GE), v == k (EQ),
  * (v & k2) == k (MASK_EQ), k <= v <= k2 (RANGE) or have every bit of k
- * clear (BITS_CLEAR), or when the full 64-bit args[arg] is non-NULL and
- * outside [lo, hi) (NONNULL_OUTSIDE: a guest pointer that isn't one of
- * ours). lo and hi - 1 must share their high 32 bits and lo must be
- * non-zero. */
+ * clear (BITS_CLEAR), or when the full 64-bit args[arg] is non-NULL
+ * (NONNULL) and outside [lo, hi) (NONNULL_OUTSIDE: a guest pointer that
+ * isn't one of ours). lo and hi - 1 must share their high 32 bits and lo
+ * must be non-zero. */
 enum {
 	TAWC_TRAP_ARG_GE = 1,
 	TAWC_TRAP_ARG_EQ,
@@ -23,6 +23,7 @@ enum {
 	TAWC_TRAP_ARG_RANGE,
 	TAWC_TRAP_ARG_NONNULL_OUTSIDE,
 	TAWC_TRAP_ARG_BITS_CLEAR,
+	TAWC_TRAP_ARG_NONNULL,
 };
 typedef struct {
 	uint8_t  op;

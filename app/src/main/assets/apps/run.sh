@@ -1,7 +1,8 @@
 #!/bin/bash
 # TAWC app installer: bash run.sh <debian|arch> <id>...
 # Installs the given apps in order (the app puts needs first), each with
-# <id>/<family>.sh in a subshell, and keeps going when one fails.
+# <id>/<family>.sh in a subshell, and keeps going when one fails. The packages
+# of several apps go in together first.
 # See notes/app-installer.md.
 
 TAWC_APPS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -47,6 +48,8 @@ if ! "tawc_prelude_$TAWC_FAMILY"; then
     tawc_err "Nothing was installed."
     exit 1
 fi
+
+[ $# -lt 2 ] || tawc_install_together "$@"
 
 installed=()
 failed=()

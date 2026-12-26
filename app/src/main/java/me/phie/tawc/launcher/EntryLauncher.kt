@@ -16,6 +16,7 @@ import me.phie.tawc.R
 import me.phie.tawc.compositor.CompositorActivity
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.compositor.NativeBridge
+import me.phie.tawc.install.RootfsEnv
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationMethod
 import me.phie.tawc.install.InstallationStore
@@ -311,8 +312,10 @@ object EntryLauncher {
             // Stays on for the process: see render.rs WAIT_FRAME_FENCE.
             if (gpu == GpuRoute.ZINK) NativeBridge.nativeSetWaitFrameFence(true)
             val proc = try {
+                // The user's own variables win.
+                val env = RootfsEnv.javaScale(scale.value.screen) + entry.env
                 UserRootfsSession.startInside(
-                    appContext, method, rootfs, guiCommand(entry.exec, token, entry.env, link, gpu),
+                    appContext, method, rootfs, guiCommand(entry.exec, token, env, link, gpu),
                     backendFor(gpu, entry),
                     label = entry.name.ifEmpty { null },
                 )

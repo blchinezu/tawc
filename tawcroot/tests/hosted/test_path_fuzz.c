@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/openat2.h>
+#include <linux/stat.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -213,7 +214,7 @@ test(path_walk_relative_matches_kernel_resolver)
 						whole, strlen(d) + 1,
 						tawcroot_view_seq(), suffix,
 						sizeof suffix, mode,
-						TAWCROOT_PATH_INTENT_READ);
+						TAWCROOT_PATH_INTENT_READ, NULL);
 				} else {
 					snprintf(dir, sizeof dir, "%s/%s",
 						 v.root, d);
@@ -348,4 +349,161 @@ test(path_walk_stays_in_view)
 	}
 	if (opened <= TREES * PATHS / 10) printf("    only %d opened\n", opened);
 	test_true(opened > TREES * PATHS / 10);
+}
+
+/* The same comparison while directories are swapped for links, other
+ * directories and nothing between the lookups: what the walk remembers
+ * of an earlier path must never show. */
+test(path_walk_follows_a_changing_tree)
+{
+#if defined(__ANDROID__)
+	printf("    skipping (openat2: not on every Android kernel)\n");
+	return;
+#else
+	static const char *const names[] = {
+		"..", "..", "a", "b", "c", "a", "b", "a", "b", "f", "l0",
+		"l1", "l2", "h", "x", "missing", ".",
+	};
+	enum { TREES = 12, PATHS = 4000 };
+	int compared = 0, opened = 0, answered = 0;
+	for (int t = 0; t < TREES; t++) {
+		g_rng = 0x2545f4914f6cdd1dull * (uint64_t)(t + 1);
+		th_view v;
+		th_setup(&v, "fuzz-swap");
+		random_tree(test_ctx, v.root);
+		char p[4400], held[4400], here[4400], target[256];
+		snprintf(p, sizeof p, "%s/h", v.root);
+		test_true(rh_mkdir_p(p, 0755));
+		snprintf(held, sizeof held, "%s/h/x", v.root);
+		/* The same names outside the rootfs, for a link to them. */
+		char outside[4300];
+		snprintf(outside, sizeof outside, "%s-outside", v.root);
+		for (size_t d = 0; d < N_OF(g_dirs); d++) {
+			snprintf(p, sizeof p, "%s/%s", outside, g_dirs[d]);
+			test_true(rh_mkdir_p(p, 0755));
+			snprintf(p, sizeof p, "%s/%s/f", outside, g_dirs[d]);
+			test_true(rh_write_text(p, "host"));
+		}
+		int root_fd = open(v.root, O_PATH | O_DIRECTORY | O_CLOEXEC);
+		test_true(root_fd >= 0);
+		int probe = kernel_open(root_fd, "/", 0);
+		if (probe >= 0) close(probe);
+
+		const char *out = NULL;    /* the directory now at h/x */
+		int hostlink = 0;
+		int bad = 0;
+		for (int i = 0; probe >= 0 && i < PATHS && bad < 5; i++) {
+			if (rnd(4) == 0 && out) {
+				struct stat st;
+				if (lstat(here, &st) == 0) {
+					if (S_ISDIR(st.st_mode)) rh_rmrf(here);
+					else unlink(here);
+				}
+				test_int_eq(rename(held, here), 0);
+				out = NULL;
+				hostlink = 0;
+			} else if (rnd(4) == 0 && !out) {
+				out = g_dirs[rnd(N_OF(g_dirs))];
+				snprintf(here, sizeof here, "%s/%s", v.root, out);
+				test_int_eq(rename(here, held), 0);
+				int deep = 0;
+				for (const char *s = out; *s; s++)
+					deep += *s == '/';
+				switch (rnd(7)) {
+				case 0:    /* the same directory, by a link */
+				case 1:
+					target[0] = 0;
+					while (deep--) strcat(target, "../");
+					strcat(target, "h/x");
+					test_int_eq(symlink(target, here), 0);
+					break;
+				case 2:    /* the same, but only for the guest */
+					test_int_eq(symlink("/h/x", here), 0);
+					break;
+				case 3:    /* the same, but only for the host */
+					test_int_eq(symlink(held, here), 0);
+					hostlink = 1;
+					break;
+				case 4:
+					test_int_eq(symlink(outside, here), 0);
+					break;
+				case 5:
+					snprintf(p, sizeof p, "%s/b", here);
+					test_true(rh_mkdir_p(p, 0755));
+					break;
+				}
+			}
+			/* Half of them deep enough to be remembered. */
+			static const char *const deep_dirs[] = {
+				"/a/b/c", "/c/a/b", "/a/b/c", "/h/x/b",
+			};
+			char path[320], suffix[4096];
+			size_t n = 0;
+			if (rnd(2))
+				n = (size_t)snprintf(path, sizeof path, "%s",
+						     deep_dirs[rnd(4)]);
+			random_path(path + n, sizeof path - n, names,
+				    N_OF(names), n ? 3 : 7, 1);
+			int nofollow = rnd(2) ? O_NOFOLLOW : 0;
+			int want = kernel_open(root_fd, path, nofollow);
+			struct statx sx;
+			struct tawcroot_leaf leaf = { .sx = &sx };
+			tawcroot_path_result r = tawcroot_path_translate_under(
+				path, 0, 0, suffix, sizeof suffix,
+				nofollow ? TAWCROOT_PATH_NOFOLLOW
+					 : TAWCROOT_PATH_FOLLOW,
+				TAWCROOT_PATH_INTENT_READ, &leaf);
+			int got = (int)r.err;
+			if (!r.err) {
+				got = open_route(&r, suffix, O_NOFOLLOW);
+				if (got < 0) got = -errno;
+			}
+			struct stat ws, gs;
+			int same = want < 0 || got < 0
+				? want == got
+				: fstat(want, &ws) == 0 && fstat(got, &gs) == 0 &&
+				  ws.st_dev == gs.st_dev && ws.st_ino == gs.st_ino;
+			if (!r.err && leaf.rv == 0)
+				same = same && want >= 0 && r.found &&
+				       sx.stx_ino == ws.st_ino;
+			else if (!r.err && leaf.rv < 0)
+				same = same && want == leaf.rv && r.missing;
+			else if (!r.err)
+				same = same && !r.found;
+			answered += leaf.rv <= 0;
+			/* The one known difference: a link that names the
+			 * moved directory by its host path is no link to the
+			 * guest, but the remembered directory is found behind
+			 * it. That directory, and nothing else. */
+			char host[4096];
+			if (!same && hostlink && want == -ENOENT && got >= 0 &&
+			    tawcroot_proc_fd_to_host_path(got, host,
+							  sizeof host) >= 0 &&
+			    under(host, held))
+				same = 1;
+			if (!same) {
+				printf("    tree %d %s%s (%s moved): kernel %d, "
+				       "got %d, leaf %ld via \"%s\"\n", t, path,
+				       nofollow ? " (nofollow)" : "",
+				       out ? out : "none", want, got, leaf.rv,
+				       r.err ? "" : suffix);
+				bad++;
+			}
+			opened += want >= 0;
+			compared++;
+			if (want >= 0) close(want);
+			if (got >= 0) close(got);
+		}
+		test_int_eq(bad, 0);
+		test_int_eq(close(root_fd), 0);
+		rh_rmrf(outside);
+		th_teardown(&v);
+		if (probe < 0) {
+			printf("    skipping (no openat2: %d)\n", probe);
+			return;
+		}
+	}
+	test_true(opened > compared / 10 && opened < compared * 9 / 10);
+	test_true(answered > compared / 50);
+#endif
 }

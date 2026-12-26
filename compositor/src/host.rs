@@ -14,6 +14,7 @@ use smithay::reexports::calloop::channel::{Channel, Sender, channel};
 use smithay::utils::{Physical, Size};
 
 use crate::scale::{OutputScale, WindowScale};
+use crate::window_fit::Area;
 
 /// Activity identifier — stable per Android task. UUID once we get to
 /// per-document Activities; for now a hardcoded `"primary"` for the single
@@ -21,6 +22,12 @@ use crate::scale::{OutputScale, WindowScale};
 /// `spawnActivity`/`finishActivity` reverse-JNI calls and Kotlin→Rust in
 /// every per-activity surface/input JNI call.
 pub type ActivityId = String;
+
+/// What is on a host's screen, and what its last frames changed there.
+pub struct LastFrame {
+    pub damage: smithay::backend::renderer::damage::OutputDamageTracker,
+    pub history: crate::partial_draw::History,
+}
 
 /// State owned by one Android Activity's `SurfaceView`.
 ///
@@ -31,8 +38,9 @@ pub type ActivityId = String;
 pub struct OutputHost {
     pub activity_id: ActivityId,
 
-    /// Whether the window is still, and the display may slow down.
-    pub rest: crate::pacing::Rest,
+    /// Whether 60 Hz is enough for this window.
+    pub speed: crate::display_speed::Speed,
+    pub tempo: crate::pacing::Tempo,
 
     /// Owned ANativeWindow pointer. Released by `Drop`.
     /// `None` after the Surface has been destroyed but the host record
@@ -50,6 +58,12 @@ pub struct OutputHost {
     /// Logical dimensions sent to clients in `xdg_toplevel.configure`
     /// (= physical_size / scale, rounded to logical pixels).
     pub logical_size: (i32, i32),
+    /// How much higher `physical_size` would be without the on-screen
+    /// keyboard.
+    keyboard: i32,
+    /// How far windows that the keyboard leaves too little room are moved
+    /// up, in logical pixels (`window_fit::pan`).
+    pub pan: f64,
     window_scale: WindowScale,
     /// Surface pixels per logical pixel: for everything drawn.
     pub scale: OutputScale,
@@ -71,7 +85,7 @@ pub struct OutputHost {
     /// What the last drawn frame showed, to skip a tick that would draw
     /// the same picture again (`render::render_frame`). `None` forces the
     /// next draw: the Android surface is new or resized and holds nothing.
-    pub last_frame: Option<smithay::backend::renderer::damage::OutputDamageTracker>,
+    pub last_frame: Option<LastFrame>,
 
     /// The dimming under a dialog, always the same element to `last_frame`.
     pub scrim_id: smithay::backend::renderer::element::Id,
@@ -92,17 +106,21 @@ impl OutputHost {
         activity_id: ActivityId,
         native_window: *mut c_void,
         size: (i32, i32),
+        keyboard: i32,
         window_scale: WindowScale,
         app_wide: OutputScale,
     ) -> Self {
         let scale = window_scale.surface(app_wide);
         Self {
             activity_id,
-            rest: Default::default(),
+            speed: Default::default(),
+            tempo: Default::default(),
             native_window,
             egl_surface: None,
             physical_size: Size::from(size),
             logical_size: scale.logical_size(size.0, size.1),
+            keyboard,
+            pan: 0.0,
             window_scale,
             scale,
             screen_scale: window_scale.screen(app_wide),
@@ -148,10 +166,24 @@ impl OutputHost {
         }
     }
 
-    pub fn update_size(&mut self, size: (i32, i32), window_scale: WindowScale, app_wide: OutputScale) {
+    pub fn update_size(
+        &mut self,
+        size: (i32, i32),
+        keyboard: i32,
+        window_scale: WindowScale,
+        app_wide: OutputScale,
+    ) {
         self.physical_size = Size::from(size);
+        self.keyboard = keyboard;
         self.window_scale = window_scale;
         self.update_scale(app_wide);
+    }
+
+    /// What its windows fill.
+    pub fn area(&self) -> Area {
+        let (w, h) = self.logical_size;
+        let full = self.scale.logical_size(self.physical_size.w, self.physical_size.h + self.keyboard);
+        Area { w, h, full_h: full.1.max(h) }
     }
 
     pub fn update_scale(&mut self, app_wide: OutputScale) {
@@ -192,6 +224,8 @@ pub enum SurfaceEvent {
         native_window: usize,    // *mut c_void as usize for Send-safety
         width: i32,
         height: i32,
+        /// What the on-screen keyboard takes from the height.
+        keyboard: i32,
         window_scale: WindowScale,
     },
     /// `surfaceChanged` for an already-bound host: dimensions changed.
@@ -201,6 +235,8 @@ pub enum SurfaceEvent {
         activity_id: ActivityId,
         width: i32,
         height: i32,
+        /// What the on-screen keyboard takes from the height.
+        keyboard: i32,
         window_scale: WindowScale,
     },
     /// `surfaceDestroyed`. Drop the EGLSurface and ANativeWindow but keep
@@ -216,6 +252,8 @@ pub enum SurfaceEvent {
     ActivityDestroyed { activity_id: ActivityId },
     /// Frames the host's windows may draw per 1000 seconds, 0 for no limit.
     MaxFrameRate { activity_id: ActivityId, mhz: i32 },
+    /// The rates in mHz the host's display can take.
+    DisplayRates { activity_id: ActivityId, rates: Vec<i32> },
     /// Ask the host's windows to close, keeping the host.
     CloseWindows { activity_id: ActivityId },
     /// `onWindowFocusChanged`. The Activity's window has gained or lost
@@ -227,7 +265,10 @@ pub enum SurfaceEvent {
     /// Runtime output scale change from Settings / test broker.
     OutputScaleChanged { scale: f64 },
     /// Refresh rate (mHz) the Activity's display runs at for this app.
-    OutputRefreshChanged { mhz: u32 },
+    /// Input that doesn't come through the compositor: a gamepad.
+    OtherInput,
+    /// `for_now`: only until the window needs the full rate again.
+    OutputRefreshChanged { mhz: u32, for_now: bool },
     /// Runtime toggle for the compositor-owned Xwayland process.
     XwaylandChanged { enabled: bool },
     /// Global pointer emulation setting changed.

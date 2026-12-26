@@ -1,2 +1,3 @@
 # GNOME app; dconf so its settings are saved.
-tawc_install papers dconf
+packages=(papers dconf)
+tawc_install "${packages[@]}"

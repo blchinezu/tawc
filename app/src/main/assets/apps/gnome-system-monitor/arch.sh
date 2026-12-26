@@ -1,2 +1,3 @@
 # GNOME app; dconf so its settings are saved.
-tawc_install gnome-system-monitor dconf
+packages=(gnome-system-monitor dconf)
+tawc_install "${packages[@]}"

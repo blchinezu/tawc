@@ -28,7 +28,6 @@
 #include "raw_sys.h"
 #include "rescue.h"
 #include "resume.h"
-#include "rescue.h"
 #include "shm.h"
 #include "syscalls_fs.h"
 #include "syscalls_fs_internal.h"
@@ -80,17 +79,18 @@ long tawcroot_fs_path_is_empty(const char *gpath)
 
 static long translate_abs(const char *abs, size_t known, uint32_t view,
 			  tawcroot_path_mode mode, tawcroot_path_intent intent,
-			  struct fs_path *out)
+			  struct tawcroot_leaf *leaf, struct fs_path *out)
 {
 	char *suffix = (char *)out->path;
 	tawcroot_path_result r = tawcroot_path_translate_under(
 		abs, known, view, suffix, TAWCROOT_PATH_SCRATCH_SIZE, mode,
-		intent);
+		intent, leaf);
 	if (r.err) return r.err;
 	out->fd      = r.base_fd;
 	out->is_root = (suffix[0] == 0);
 	out->ro      = r.ro;
 	out->missing = r.missing;
+	out->found   = r.found;
 	return 0;
 }
 
@@ -150,7 +150,8 @@ static int abs_is_or_below(const char *abs, size_t al, const char *dir)
  * lift; it is restored on a miss. 1: `out` is filled. */
 static int dirfd_leaf_shortcut(int dirfd, char *abs, size_t al,
 			       const char *name, tawcroot_path_mode mode,
-			       tawcroot_path_intent intent, struct fs_path *out)
+			       tawcroot_path_intent intent,
+			       struct tawcroot_leaf *leaf, struct fs_path *out)
 {
 	if (intent != TAWCROOT_PATH_INTENT_READ ||
 	    (mode != TAWCROOT_PATH_FOLLOW && mode != TAWCROOT_PATH_NOFOLLOW))
@@ -178,10 +179,13 @@ static int dirfd_leaf_shortcut(int dirfd, char *abs, size_t al,
 		/* A symlink leaf takes the full walk; a missing one is the
 		 * kernel's ENOENT either way. */
 		char c;
-		long n = TAWC_RAW(TAWC_SYS_readlinkat, dirfd, (long)name,
-				  (long)&c, 1, 0, 0);
+		long n = leaf ? tawcroot_leaf_ask(leaf, dirfd, name) : 0;
+		if (n == 0)
+			n = TAWC_RAW(TAWC_SYS_readlinkat, dirfd, (long)name,
+				     (long)&c, 1, 0, 0);
 		if (n != TAWC_EINVAL && n != TAWC_ENOENT) return 0;
 		out->missing = n == TAWC_ENOENT;
+		out->found = !out->missing;
 	}
 	char *suffix = (char *)out->path;
 	memcpy(suffix, name, nl + 1);
@@ -198,19 +202,22 @@ static int dirfd_leaf_shortcut(int dirfd, char *abs, size_t al,
  * (systemd's path_is_root_at, resolv.conf → /run). The lift follows the
  * dirfd's current path, so a renamed-away dirfd diverges from inode
  * resolution — the same trade proot makes. */
-long tawcroot_fs_translate_local(struct tawcroot_path_scratch *scratch,
-				 int slot, int dirfd, tawcroot_path_mode mode,
-				 tawcroot_path_intent intent,
-				 struct fs_path *out)
+long tawcroot_fs_translate_leaf(struct tawcroot_path_scratch *scratch,
+				int slot, int dirfd, tawcroot_path_mode mode,
+				tawcroot_path_intent intent,
+				struct tawcroot_leaf *leaf,
+				struct fs_path *out)
 {
 	char *path_buf = scratch->buf[slot];
 	char *suffix   = scratch->buf[slot + 1];
 	out->path = suffix;
 	out->ro   = 0;
 	out->missing = 0;
+	out->found = 0;
+	if (leaf) leaf->rv = 1;
 	/* The kernel ignores dirfd for absolute paths, even invalid ones. */
 	if (dirfd == AT_FDCWD || path_buf[0] == '/')
-		return translate_abs(path_buf, 0, 0, mode, intent, out);
+		return translate_abs(path_buf, 0, 0, mode, intent, leaf, out);
 
 	/* Reserved fds are EBADF (fdtab.h), never anchors. */
 	if (tawcroot_fd_is_reserved(dirfd)) return TAWC_EBADF;
@@ -221,14 +228,15 @@ long tawcroot_fs_translate_local(struct tawcroot_path_scratch *scratch,
 		long al = tawcroot_fd_to_guest_abs(dirfd, abs,
 						   TAWCROOT_PATH_SCRATCH_SIZE);
 		if (al > 0 && dirfd_leaf_shortcut(dirfd, abs, (size_t)al,
-						  path_buf, mode, intent, out))
+						  path_buf, mode, intent, leaf,
+						  out))
 			return 0;
 		if (al >= 0) {
 			long je = tawcroot_path_join(
 				abs, TAWCROOT_PATH_SCRATCH_SIZE, path_buf);
 			return je < 0 ? je
 				: translate_abs(abs, (size_t)je, view, mode,
-						intent, out);
+						intent, leaf, out);
 		}
 		/* Only a dirfd outside the view (or closed: ENOENT) or a
 		 * non-path fd (EINVAL — the kernel's ENOTDIR/EBADF must
@@ -257,6 +265,15 @@ long tawcroot_fs_translate_local(struct tawcroot_path_scratch *scratch,
 	/* The one route the translator never sees. */
 	tawcroot_rescue_note(dirfd, suffix);
 	return 0;
+}
+
+long tawcroot_fs_translate_local(struct tawcroot_path_scratch *scratch,
+				 int slot, int dirfd, tawcroot_path_mode mode,
+				 tawcroot_path_intent intent,
+				 struct fs_path *out)
+{
+	return tawcroot_fs_translate_leaf(scratch, slot, dirfd, mode, intent,
+					  0, out);
 }
 
 long tawcroot_fs_translate_at(struct tawcroot_path_scratch *scratch, int slot,
@@ -375,22 +392,23 @@ static long open_emulated_leaf(const struct fs_path *t, int flags, int mode)
 
 /* Opens that can wait without bound: a FIFO (for a peer) or a char
  * device (a tty's carrier, a driver's own wait), without O_NONBLOCK.
- * One fstatat probe on the opens that can reach an existing object;
- * the rest pay nothing. A FIFO swapped in after the probe opens in the
- * handler, as before. */
-static int open_may_block(int fd, const char *p, int flags)
+ * Only opens that can reach an existing object need its type; the walk
+ * has it when it looked at the leaf, else it is one stat. A FIFO swapped
+ * in after that opens in the handler, as before. */
+static int open_needs_type(int flags)
 {
 	if (flags & (O_NONBLOCK | O_PATH | O_DIRECTORY)) return 0;
 	if ((flags & TAWC_O_TMPFILE) == TAWC_O_TMPFILE) return 0;
-	if ((flags & O_CREAT) && (flags & O_EXCL)) return 0;
-	struct stat st;
-	if (TAWC_RAW(TAWC_SYS_fstatat, fd, (long)p, (long)&st,
-		     (flags & O_NOFOLLOW) ? AT_SYMLINK_NOFOLLOW : 0, 0, 0) != 0)
-		return 0;
+	return !((flags & O_CREAT) && (flags & O_EXCL));
+}
+
+static int open_may_block(struct tawcroot_leaf *leaf, int fd, const char *p)
+{
+	const struct statx *sx = leaf->sx;
+	if (tawcroot_leaf_stat(leaf, fd, p) != 0) return 0;
 	/* Memory devices (null, zero, random, ...) never wait. */
-	if (S_ISCHR(st.st_mode) && ((st.st_rdev >> 8) & 0xfff) == 1)
-		return 0;
-	return S_ISFIFO(st.st_mode) || S_ISCHR(st.st_mode);
+	if (S_ISCHR(sx->stx_mode) && sx->stx_rdev_major == 1) return 0;
+	return S_ISFIFO(sx->stx_mode) || S_ISCHR(sx->stx_mode);
 }
 
 struct open_scratch {
@@ -470,8 +488,15 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	}
 
 	struct fs_path t;
-	e = tawcroot_fs_translate_local(scratch, 0, dirfd, openat_mode(flags),
-					tawcroot_openat_intent(flags), &t);
+	struct statx sx;
+	struct tawcroot_leaf leaf = {
+		.sx = &sx,
+		.flags = (flags & O_NOFOLLOW) ? AT_SYMLINK_NOFOLLOW : 0,
+		.rv = 1,
+	};
+	struct tawcroot_leaf *want = open_needs_type(flags) ? &leaf : 0;
+	e = tawcroot_fs_translate_leaf(scratch, 0, dirfd, openat_mode(flags),
+				       tawcroot_openat_intent(flags), want, &t);
 
 	/* open(existing, O_RDONLY|O_CREAT) succeeds on a read-only fs; the
 	 * classifier calls any O_CREAT a write. Retry as a read; ENOENT
@@ -482,9 +507,10 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	    !(flags & (O_EXCL | O_TRUNC)) && (flags & O_ACCMODE) == O_RDONLY) {
 		erofs_creat_retry = 1;
 		flags &= ~O_CREAT;
-		e = tawcroot_fs_translate_local(scratch, 0, dirfd,
-						openat_mode(flags),
-						TAWCROOT_PATH_INTENT_READ, &t);
+		e = tawcroot_fs_translate_leaf(scratch, 0, dirfd,
+					       openat_mode(flags),
+					       TAWCROOT_PATH_INTENT_READ, want,
+					       &t);
 		if (e == TAWC_ENOENT) return TAWC_EROFS;
 	}
 	if (e) return e;
@@ -541,8 +567,9 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 		if (ofd != TAWC_ENOENT) return ofd;
 	}
 
-	/* Blocking opens wait in guest context. */
-	if (!t.missing && open_may_block(t.fd, p, flags)) {
+	/* Blocking opens wait in guest context. A missing file still goes
+	 * to the kernel, which has errors of its own before ENOENT (EMFILE). */
+	if (want && !t.missing && open_may_block(want, t.fd, p)) {
 		long h = open_handoff(uc, &t, p, flags, mode, erofs_creat_retry);
 		if (h != 0) return h;
 	}
@@ -708,6 +735,9 @@ static long handle_faccessat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	kind = tawcroot_fs_proc_shadow(&t);
 	if (kind != TAWCROOT_PROC_SHADOW_NONE)
 		return tawcroot_proc_shadow_access(kind, mode);
+	/* What the walk saw at the leaf answers these. */
+	if (t.missing && !(mode & ~7)) return TAWC_ENOENT;
+	if (t.found && mode == 0 /*F_OK*/) return 0;
 	return TAWC_RAW(TAWC_SYS_faccessat, t.fd, (long)tawcroot_fs_arg(&t),
 			mode, 0, 0, 0);
 }

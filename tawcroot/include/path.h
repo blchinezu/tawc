@@ -7,6 +7,9 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
+
+struct statx;
 
 /* Current root: O_PATH | O_DIRECTORY, reserved (guest can't close it).
  * Replaced by chroot(2) emulation. The view globals here are read
@@ -76,7 +79,22 @@ typedef struct {
 	                  * ST_RDONLY, linkat EXDEV): enforcement already
 	                  * happened in the translator. */
 	int   missing;   /* the walk found no such leaf (FOLLOW only) */
+	int   found;     /* the walk found it, and it is no link (likewise) */
 } tawcroot_path_result;
+
+/* A caller's own stat of the leaf, lent to a FOLLOW translation. The
+ * walk has to look at the leaf anyway (is it a link?), so it asks with
+ * this very stat, AT_SYMLINK_NOFOLLOW added: whatever is no link answers
+ * the walk and the caller at once. Any other outcome leaves `rv` at 1,
+ * and the caller asks by itself, as it must after a trailing slash, in a
+ * bind or in the link store. tawcroot_leaf_stat does either. */
+struct tawcroot_leaf {
+	struct statx *sx;
+	unsigned int  mask;
+	int           flags;
+	int           use_statx;  /* else newfstatat, converted */
+	long          rv;         /* 0: `sx` is filled; -ENOENT; 1: not asked */
+};
 
 /* How the FINAL component is treated; parents are always followed.
  *
@@ -126,14 +144,16 @@ tawcroot_path_result tawcroot_path_translate(const char *guest_path,
 /* The same for an absolute path whose first `known` bytes the kernel
  * itself just named as a directory (a dirfd's /proc link): no links in
  * there, so the walk starts behind them. Only while the view still is
- * the one of `view`, from tawcroot_view_seq before that lookup. */
+ * the one of `view`, from tawcroot_view_seq before that lookup. `leaf`
+ * may be NULL. */
 uint32_t tawcroot_view_seq(void);
 tawcroot_path_result tawcroot_path_translate_under(const char *guest_path,
 						   size_t known, uint32_t view,
 						   char *out_suffix,
 						   size_t out_cap,
 						   tawcroot_path_mode mode,
-						   tawcroot_path_intent intent);
+						   tawcroot_path_intent intent,
+						   struct tawcroot_leaf *leaf);
 
 /* Bind table, one entry per `-b src:dst[:ro]`. Fixed size: no malloc
  * reachable from the handler. */
@@ -192,11 +212,12 @@ long tawcroot_path_add_bind_from(const char *src_host, const char *dst_guest,
 void tawcroot_path_binds_reanchor(struct tawcroot_bind *binds, size_t n_binds,
 				  const char *new_root);
 
-/* The well-known-symlink memo (lib, lib64, bin, sbin, var/run, ...): the
- * walk reads each of those links once and then skips the syscall. init
- * empties it and turns it on, for the root view just set up; chroot turns
- * it off for the rest of the process. get/set save and restore that for
- * path.c's fork repair of a chroot write. */
+/* The walk's memory: the well-known links (lib, lib64, bin, sbin,
+ * var/run, ...), read once each and then without a syscall, and the last
+ * directories walked, which one call confirms. init empties it and turns
+ * it on, for the root view just set up; chroot turns it off for the rest
+ * of the process. get/set save and restore that for path.c's fork repair
+ * of a chroot write. */
 void tawcroot_path_memo_init(void);
 int  tawcroot_path_memo_get(void);
 void tawcroot_path_memo_set(int on);

@@ -35,7 +35,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal object LinuxNotifications {
     private const val TAG = "tawc"
-    private const val GROUP = "linux_apps"
+    const val GROUP = "linux_apps"
     private const val CHANNEL_PREFIX = "linux_app_"
     private const val TAG_PREFIX = "linux:"
     private const val ICON_PX = 192
@@ -150,7 +150,7 @@ internal object LinuxNotifications {
     }
 
     /** The app's name, plus the distro's when there is more than one. */
-    private fun subText(distroId: String, appLabel: String): String {
+    fun subText(distroId: String, appLabel: String): String {
         val store = InstallationStore(app)
         if (store.list().size < 2) return appLabel
         val distro = labels.getOrPut(distroId) {
@@ -165,17 +165,20 @@ internal object LinuxNotifications {
             val argb = img.toArgb() ?: return@let
             return runCatching { Bitmap.createBitmap(argb, img.width, img.height, Bitmap.Config.ARGB_8888) }.getOrNull()
         }
-        val store = InstallationStore(app)
-        val rootfs = store.rootfsDir(distroId)
+        val rootfs = InstallationStore(app).rootfsDir(distroId)
         n.imagePath?.let { guest ->
             val host = GuestFiles.hostPath(rootfs, AppPaths.from(app).shareDir, guest) ?: return@let
             IconLoader.decode(host.path, ICON_PX)?.let { return it }
         }
-        val key = n.desktopEntry.ifEmpty { n.appName.lowercase() }
+        return appIcon(distroId, n.desktopEntry.ifEmpty { n.appName.lowercase() })
+    }
+
+    /** The launcher icon of the app [key]: its desktop entry or lower case name. */
+    fun appIcon(distroId: String, key: String): Bitmap? {
         if (key.isEmpty()) return null
         val path = entryIcons.getOrPut("$distroId/$key") {
             runCatching {
-                store.load(distroId)?.let { LauncherEntry.find(app, it, key)?.iconPath }
+                InstallationStore(app).load(distroId)?.let { LauncherEntry.find(app, it, key)?.iconPath }
             }.getOrNull().orEmpty()
         }
         return if (path.isEmpty()) null else IconLoader.decode(path, ICON_PX)

@@ -22,7 +22,7 @@ fun Context.pointerEmulationGroup(
     onPick: (PointerEmulation) -> Unit,
 ): RadioGroup {
     val rowPad = (6 * resources.displayMetrics.density).toInt()
-    val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+    val group = choiceGroup()
     for (mode in PointerEmulation.entries) {
         val (name, detail) = when (mode) {
             PointerEmulation.NONE -> R.string.pointer_emulation_none to R.string.pointer_emulation_none_detail

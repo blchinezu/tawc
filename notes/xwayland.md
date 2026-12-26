@@ -400,7 +400,6 @@ spawning Xwayland. That is where the compositor mkdirs `.X11-unix/`,
 | `libdrm` | mesa/drm | libdrm-2.4.125 |
 | `libxshmfence` | xorg/lib/libxshmfence | libxshmfence-1.3.3 |
 | `libmd` | Debian `.orig` tarball (= upstream release) | 1.1.0 |
-| `xkeyboard-config` | xkeyboard-config | xkeyboard-config-2.45 |
 | `xkbcomp` | xorg/app/xkbcomp | xkbcomp-1.4.7 |
 | `xwayland` | xorg/xserver | xwayland-24.1.11 (`-Dglamor=false`) |
 
@@ -444,9 +443,8 @@ other for correctness, and a third we may never do.
 - NDK `aarch64-linux-android29-clang` toolchain.
 - Bionic compat patches above.
 - Asset packaging + Kotlin extractor: binaries + .so deps ride in
-  the APK as `jniLibs/<abi>/lib*.so`, the XKB data tree extracts
-  from `assets/xwayland/share.tar` into `<filesDir>/xwayland/share/`,
-  and `<filesDir>/xwayland/bin/{Xwayland,xkbcomp}` are symlinks into
+  the APK as `jniLibs/<abi>/lib*.so`, the XKB data is the compositor's
+  own in `<filesDir>/xkb`, and `<filesDir>/xwayland/bin/{Xwayland,xkbcomp}` are symlinks into
   `nativeLibraryDir` (see "In-app packaging" below).
 - **No further Xwayland source patches required for SHM clients.**
   Server-rendered pixmaps flow through `xwayland-shm.c` → `wl_shm`
@@ -951,31 +949,13 @@ TAWC compositor` (separate commit from the older Android support one):
 
 ## In-app packaging
 
-Gradle splits Xwayland's tree across two output paths:
+`stageXwaylandJniLibs<Abi>` copies `build/xwayland-<abi>/install/bin/{Xwayland,xkbcomp}` into `app/src/main/jniLibs/<abi>/lib{xwayland,xkbcomp}.so`, plus each `lib/*.so` next to them (`packaging.jniLibs.excludes` drops the 29 that only the build needs). The OS extracts these to `applicationInfo.nativeLibraryDir` at install time, where they get the `apk_data_file` SELinux type that untrusted_app may exec, see "SELinux: app exec of bundled binaries" above.
 
-1. `stageXwaylandJniLibs<Abi>` copies
-   `build/xwayland-<abi>/install/bin/{Xwayland,xkbcomp}` into
-   `app/src/main/jniLibs/<abi>/lib{xwayland,xkbcomp}.so`, plus
-   each `lib/*.so` next to them. The OS extracts these to
-   `applicationInfo.nativeLibraryDir` at install time, where they
-   get the `apk_data_file` SELinux type that untrusted_app may
-   exec — see "SELinux: app exec of bundled binaries" above.
-2. `packXwaylandShare` tars the XKB data tree
-   (`share/X11/xkb` symlink, `share/xkeyboard-config-2`) into
-   `app/src/main/assets/xwayland/share.tar`. The rest of `share/X11`
-   (libX11 locale data, `XErrorDB`) is left out: libX11 looks those up
-   at absolute build-host paths, so on-device copies are never read. We can't flatten this
-   into jniLibs because Xwayland reads it via fopen at the baked-in
-   `-Dxkb_dir` path and the files cross-reference each other by
-   relative path inside the tree. The baked XKB and socket prefixes are
-   relative to `<appData>`; `xwayland::start_xwayland` sets Xwayland's
-   cwd there before spawning it so one binary works for Android
-   multi-user/profile app data paths.
+The XKB data (rules, symbols and so on, about 3 MB) is the compositor's `assets/xkb`, extracted to `<filesDir>/xkb`, where `-Dxkb_dir` points. Until 1.50.0 Xwayland came with a second copy of another version. The baked XKB and socket prefixes are relative to `<appData>`; `xwayland::start_xwayland` sets Xwayland's cwd there before spawning it so one binary works for Android multi-user/profile app data paths.
 
 On the first `CompositorService.ensureActivation` after install / app
 upgrade (app start or the first rootfs spawn, whichever comes first),
-`ensureXwaylandExtracted` extracts `share.tar` into
-`<filesDir>/xwayland/share/` and creates the
+`ensureXwaylandExtracted` creates the
 `<filesDir>/xwayland/bin/{Xwayland,xkbcomp}` symlinks pointing at
 the real binaries in `nativeLibraryDir`. The compositor's
 Xwayland path sets cwd, `PATH`, `XDG_RUNTIME_DIR`, and
@@ -1259,4 +1239,4 @@ The parked glibc-built Xwayland approach was dropped; see "Why bionic" above.
 
 ### X11 client scale (HiDPI)
 
-Since 1.28.0 (from misiku's fork) Xwayland's Wayland client scale follows the GUI scale: `TawcState::x11_scale`, set in `start_xwayland` before Xwayland binds the outputs. There is one for all X11 windows, while every window has its own scale since 1.48.x ([battery.md](battery.md) "Resolution and GUI scale"), and most X11 apps read it only when they start. So it is the scale of the app being launched (`x11_start_scale`; else the app-wide one), stays while X11 windows are open, and changes with the app-wide setting only if the open X11 windows agree on one (`follow_x11_scale`). A window whose own scale differs has its picture scaled, with the right size. Its X screen is then the physical size, the XWM configures X windows in physical pixels (logical times the scale) and Smithay maps their buffers and input back to logical, so X11 apps draw sharp instead of being scaled up. `advertise_dpi` tells the apps the scale: XSETTINGS `Xft/DPI`, `Gdk/WindowScalingFactor` (rounded) and `Gdk/UnscaledDPI` for GTK, and the root `RESOURCE_MANAGER` `Xft.dpi` for Xft, Qt and Chromium. Setting `RESOURCE_MANAGER` needs `X11Wm::set_resource_manager`, a small smithay addition (misiku's smithay commit acee12a). Before the host registers, a mapped toplevel is configured to the output's logical size instead of its own (misiku 7efb7da6), so its first frame isn't drawn at the app's chosen size.
+Since 1.28.0 (from misiku's fork) Xwayland's Wayland client scale follows the GUI scale: `TawcState::x11_scale`, set in `start_xwayland` before Xwayland binds the outputs. There is one for all X11 windows, while every window has its own scale since 1.48.x ([battery.md](battery.md) "Resolution and GUI scale"), and most X11 apps read it only when they start. So it is the scale of the app being launched (`x11_start_scale`; else the app-wide one), stays while X11 windows are open, and changes with the app-wide setting only if the open X11 windows agree on one (`follow_x11_scale`). A window whose own scale differs has its picture scaled, with the right size. Its X screen is then the physical size, the XWM configures X windows in physical pixels (logical times the scale) and Smithay maps their buffers and input back to logical, so X11 apps draw sharp instead of being scaled up. `advertise_dpi` tells the apps the scale: XSETTINGS `Xft/DPI`, `Gdk/WindowScalingFactor` (rounded) and `Gdk/UnscaledDPI` for GTK, and the root `RESOURCE_MANAGER` `Xft.dpi` for Xft, Qt and Chromium. Java reads none of them: it gets `J2D_UISCALE`, the scale as a whole number, in its environment (`RootfsEnv.javaScale`; the app's own scale when started from the app list). Setting `RESOURCE_MANAGER` needs `X11Wm::set_resource_manager`, a small smithay addition (misiku's smithay commit acee12a). Before the host registers, a mapped toplevel is configured to the output's logical size instead of its own (misiku 7efb7da6), so its first frame isn't drawn at the app's chosen size.

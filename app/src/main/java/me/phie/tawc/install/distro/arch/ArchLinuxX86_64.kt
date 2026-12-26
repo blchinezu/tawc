@@ -45,6 +45,7 @@ internal object ArchLinuxX86_64 : Distro {
             signatureUrl = "$BOOTSTRAP_URL.sig",
             keyResource = "arch_signing_key",
         ),
+        unneeded = ArchPacmanCommon.UNNEEDED,
     )
 
     override val basePackages: List<String> = ArchPacmanCommon.DEFAULT_BASE_PACKAGES

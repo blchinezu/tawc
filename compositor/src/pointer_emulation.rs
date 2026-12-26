@@ -2,10 +2,11 @@
 //! See notes/input.md ("Pointer emulation").
 //!
 //! - `None`: touch is `wl_touch` only.
-//! - `Hover`: also moves the pointer (no buttons) with the first finger.
-//!   Some GTK3 code polls the client pointer instead of reading touch
-//!   events (Nemo's rubberband), and the pointer entering before the first
-//!   tap fixes GTK3's cold menubar path. A finger that rests and then moves
+//! - `Hover`: also puts the pointer (no buttons) under the first finger.
+//!   The pointer entering before the first tap fixes GTK3's cold menubar
+//!   path. In a swipe it follows the finger only in GTK 3, where some code
+//!   polls the client pointer instead of reading touch events (Nemo's
+//!   rubberband), and leaves otherwise. A finger that rests and then moves
 //!   drags like a mouse (notes/drag-and-drop.md).
 //! - `Full`: no `wl_touch` at all. A tap clicks, a drag holds the left
 //!   button, a long press without moving right-clicks.

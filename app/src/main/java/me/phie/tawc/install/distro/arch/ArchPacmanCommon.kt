@@ -198,6 +198,9 @@ internal object ArchPacmanCommon {
         "/usr/lib/libc.a",
     )
 
+    /** For [me.phie.tawc.install.distro.TarballBootstrap.unneeded]. */
+    val UNNEEDED: List<String> = POST_EXTRACT_PURGE_PATHS + POST_EXTRACT_PURGE_GLOBS
+
     /**
      * `NoExtract` glob patterns appended to `/etc/pacman.conf`. These
      * keep future `pacman -S` invocations from re-creating the trees

@@ -8,6 +8,8 @@ import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.applyMirrorRegion
 import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.notify.SessionBus
+import java.util.concurrent.TimeUnit
 
 /**
  * Broker actions that read/write entries in [Settings]. Registered
@@ -26,6 +28,7 @@ import me.phie.tawc.install.distro.DistroRegistry
  * | `get-output-scale` | — | prints current output scale |
  * | `set-xwayland` | `enabled` ∈ true|false | save current setting and start/stop Xwayland |
  * | `get-xwayland` | — | prints true/false |
+ * | `set-session-bus` | `enabled` ∈ true|false | test mode only, where it is off: whether programs get a session bus with TAWC's services; false also stops it |
  * | `set-pointer-emulation` | `value` ∈ none|hover|full | save current setting and push it live |
  * | `get-pointer-emulation` | — | prints none/hover/full |
  * | `set-ando` | `installId`, `enabled` ∈ true|false | set the test-mode ando override for the install and reconcile the broker |
@@ -48,6 +51,7 @@ internal object SettingsActions {
         ActionRegistry.register("set-output-scale", SetOutputScaleAction)
         ActionRegistry.register("get-output-scale", GetOutputScaleAction)
         ActionRegistry.register("set-xwayland", SetXwaylandAction)
+        ActionRegistry.register("set-session-bus", SetSessionBusAction)
         ActionRegistry.register("get-xwayland", GetXwaylandAction)
         ActionRegistry.register("set-pointer-emulation", SetPointerEmulationAction)
         ActionRegistry.register("get-pointer-emulation", GetPointerEmulationAction)
@@ -123,6 +127,18 @@ internal object SettingsActions {
     private object GetOutputScaleAction : BrokerAction {
         override fun run(args: Map<String, String>, ctx: ActionContext): Int {
             ctx.out(String.format(java.util.Locale.US, "%.2f", Settings.outputScale))
+            return 0
+        }
+    }
+
+    /** The session bus with TAWC's services (IBus, notifications, portal), off in test mode. */
+    private object SetSessionBusAction : BrokerAction {
+        override fun run(args: Map<String, String>, ctx: ActionContext): Int {
+            val enabled = args["enabled"]?.toBooleanStrictOrNull()
+                ?: return ctx.fail("set-session-bus: --arg enabled=true|false required")
+            if (!Settings.setSessionBusForTest(enabled)) return ctx.fail("set-session-bus: only after test-init")
+            if (!enabled) SessionBus.stopAll()?.get(10, TimeUnit.SECONDS)
+            ctx.out(enabled.toString())
             return 0
         }
     }

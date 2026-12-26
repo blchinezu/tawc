@@ -54,6 +54,8 @@ host's placements are in `query-state` (`windows=`, `scrim=`).
 
 A toplevel whose minimum size (xdg_toplevel `set_min_size`, X11 `WM_NORMAL_HINTS`) doesn't fit its host is configured to the host's shape grown until it does (`window_fit::fill_size`, capped at 4x), so `s` scales it down to fill the host instead of leaving bars: Firefox is never narrower than 450 px, wider than a phone's portrait pop-up window. A window within a pixel of the host's shape covers it rather than leaving a hairline (`window_fit::fit_scale`). Wayland toplevels are re-checked on every commit, X11 ones when `WM_NORMAL_HINTS` changes. Host-testable: `rustc --edition 2021 --test compositor/src/window_fit.rs`.
 
+**The on-screen keyboard never changes a window's scale** (since 1.56.4). Until then a window whose minimum height didn't fit above it was scaled down like any other: Zen wants 495, a tablet held sideways has about 380 left above the keyboard and a phone 240, so a GUI scale of 2.0 became 1.52 and about 1.0. Now `CompositorActivity` also tells what the keyboard takes from the Surface's height, and `window_fit::Area` carries the height with and without it: `s` comes from the full height, the window is configured as low as it can be, and what then doesn't fit is moved up (`OutputHost::pan`) just far enough for the text cursor. The cursor's place is text-input's `set_cursor_rectangle`; for programs that don't send it (X11, IBus) it is the last press before the keyboard came (`TawcState::follow_caret`). It doesn't move under a finger or a held button. X11 dialogs keep their size and only move. Measured on the tablet, scale 2.0, sideways, with a GTK 3 window at least 640 high: 1.2 before, 2.0 now, as Wayland window, X11 window and dialog; taps land where they should.
+
 Downscaled windows are sampled with smithay's texture shader filtering; a
 per-window fractional `preferred_scale` (so clients render at the physical
 size) is not implemented.
@@ -101,6 +103,8 @@ AHB import still lives in tawc. `WleglBufferData` owns the
 `AHardwareBuffer`, carries an `AhbTextureImporter`, and creates the GL texture
 from `ExternalGlesBuffer::import_gles`. This keeps Smithay generic: it sees a
 renderable external `wl_buffer`, not Android allocation details.
+
+A texture holds its buffer's memory (15.7 MB at 2560x1536), and Smithay only frees dropped textures when it draws. After the last visible window closed, or a hidden one, no draw came and up to three buffers stayed. So when buffers were destroyed and no refresh is due, `after_dispatch` calls `LazyRenderState::free_textures`.
 
 SHM buffers also use Smithay's renderer import helper. TAWC no longer keeps
 parallel per-surface SHM or WLEGL texture maps; diagnostics that need attached
@@ -208,6 +212,7 @@ Rendering follows Android's display vsync, on demand (`vsync.rs`,
   render left its feedback pending. Callback and presentation times are
   the vsync timestamp; presentation uses flag `VSYNC`, the output period
   as `refresh`, and an estimated MSC.
+- A destroyed surface or popup sets `needs_render`: GTK 3 closes menus and popovers without a last commit, and one whose window didn't change stayed on screen (until 1.51.1).
 - Every commit sets both `needs_render` and `frame_callbacks_pending`.
   They are separate because Register/SurfaceChanged render directly and
   clear `needs_render` without sending callbacks.
@@ -215,6 +220,7 @@ Rendering follows Android's display vsync, on demand (`vsync.rs`,
 - **Client GPU fences** (`wlegl::block_until_drawn`): a commit whose buffer the client's GPU is still drawing waits for its fence. For a surface that is being drawn the next refresh looks at the fence, before the callbacks go out, instead of the event loop waking for each; a client that is behind, and a surface not on screen yet, still get the wakeup.
 - **Late draw**: once something has moved at the full rate for a while (`pacing::Motion`, 26 of 32 refreshes, so no 60 fps video on 120 Hz), the draw waits within its refresh until shortly before Android's deadline, at most half a refresh, less the slowest recent draw and a margin (`pacing::draw_at`). Android shows the picture at the same time either way; the app's frame gets longer to arrive. Without a deadline from Android it draws at once. The next vsync is armed before the put-off draw, not after it: a draw that ended past the next vsync (a few in a hundred) otherwise left that refresh without a tick, which was where the late frames of the first version came from.
 - **Frame queue, one shorter** (`frame_queue::shorten`, `pacing::Surplus`): an app frame that came late once leaves that surface's queue one frame deeper, and every later frame a refresh later on screen. When the waiting frame was ready at least 2.5 ms before the draw 40 times in a row, the frame before it is skipped once. If a refresh then goes without a new frame, the next time takes twice as long, up to about 40 s of motion; 1,200 frames on time reset that.
+- **Calm windows** (`pacing::Tempo`, since 1.54.0): a window that nobody has touched for half a second and in which only small things move gets 60 frame callbacks per second on a faster display. Small is less than a tenth of the window's pixels in every single picture. Everything behind the callbacks halves with them: the program, TAWC, SurfaceFlinger. Any input, or one large change, brings the full rate back at once. A fling, a page transition or a game change much more per picture, so they never get there. A program that only asks for callbacks and draws nothing counts as well. One that draws between 8 and 70 pictures per second doesn't: that may be a small video, and 24 per second would look uneven at 60. Displays up to 90 Hz are left alone. While all windows on screen are calm, the compositor also doesn't ask for the vsync in between (`skipped_until`): a timer asks for the one after it.
 - **The finger's move first** (`pacing::TouchWait`): with a finger moving, the tick waits up to 1.2 ms after the vsync for this refresh's move from Android's UI thread, sends it and then the callbacks, so a program that draws on its callback uses the current position. After four waits in a row without a move it stops waiting for a second.
 - Idle (nothing committed, nothing dirty, or no visible bound host) means
   no ticks and no wakeups. What waits for a time (`check_idle`, Xwayland
@@ -245,6 +251,28 @@ Not done: real present times for clients from
 `EGL_ANDROID_get_frame_timestamps` (`HW_COMPLETION`); the frame stats
 use them.
 
+## Partial drawing
+
+TAWC redraws only the part of the screen that changed, for every program (`partial_draw.rs`, `render::render_frame`, since 1.51.0). Before, the damage only decided whether to draw at all, and any change redrew all 3.9 megapixels of the tablet.
+
+- **What changed:** Smithay's `OutputDamageTracker` names the areas that differ from the last frame. TAWC joins them to one rectangle, 4 pixels wider on each side for filtering.
+- **What the buffer misses:** `EGL_KHR_partial_update` tells how many frames ago the next buffer was drawn; `History` adds the areas of the frames since. Android's queue had 7 buffers on the tablet at 120 Hz, so it keeps 12 frames. Smithay's own support needs `EGL_EXT_buffer_age`, which Mali doesn't list, and its tracker shortens the older damage at age 1.
+- **Drawing:** `eglSetDamageRegionKHR` with that one rectangle, then background and windows within it, then `eglSwapBuffersWithDamageKHR`. A whole frame names its region too: Mali answers age 0 for buffers drawn without one.
+- **Texture coordinates in full precision:** TAWC's two texture shaders had them in half precision. Harmless at the corners of a whole window (0 and 1), but the corners of a part get rounded, which shifted the picture by up to half a pixel.
+- **When not:** without the extensions, after a failed draw, and when the Surface or its size is new, the whole screen is drawn as before.
+
+Measured with Zen on the Lenovo tablet at 120 Hz (2026-12-24), GPU time from the swap to the finished picture:
+
+| What moves | changed | whole | in part |
+| --- | --- | --- | --- |
+| a 48 pixel box | 3.8% of the screen | 1.6 ms | 0.45 ms |
+| half the page | 46% | 1.6 ms | 0.95 ms |
+| the whole page | 94% | 1.7 ms | 1.6 ms |
+
+TAWC's CPU per frame and the time until a picture shows are the same.
+
+**Check:** `frame-stats.whole` ([performance.md](performance.md) "How to measure") forces a whole redraw; the screen before and after it must be the same. Done on the tablet after random small changes and normal use: Zen, Firefox, Chromium (software), Files, a GTK 3 program with popover, menu and dialog, Impress, xterm, VLC; also turned, with the keyboard, in split screen (rounding of up to 4 of 255 there) and at 75% resolution. Done on the S23 (Adreno 740) on 2026-12-25 with Mousepad, Files, Zen, Chromium (software), xterm, Impress, VLC and Firefox with the keyboard: no difference but the clock, the caret and rounding of 1 to 2 of 255. There a small change draws 1.0% of the screen, 0.5 instead of 1.0 ms of GPU time per frame, 3% instead of 5 to 7% GPU load.
+
 ## Refresh rate
 
 `TawcState::output_refresh_mhz` is the single output mode's refresh
@@ -254,12 +282,38 @@ use them.
   `preferredRefreshRate` + `Surface.setFrameRate(…, DEFAULT)` on API 30+,
   `preferredDisplayModeId` on 29. Without a request Android keeps the app
   at 60 Hz on a faster panel.
-- withdraws the request while the window is still, API 30+ (`pacing::Rest`, `setDisplayRests`): no input and no motion for 1 s. Frames less than 100 ms apart are motion, so video from 10 fps on keeps the full rate; frames further apart (a blinking caret, a clock) don't. A touch in the Activity, any input or the first new frame brings the request back. Meanwhile the display's lower rate is not reported to clients as a new mode.
-- reports `Display.getRefreshRate()` (`nativeSetOutputRefreshRate`) then
-  and on every `DisplayListener.onDisplayChanged`. That is the rate the
-  app actually gets, after user caps (Smooth display off sets
-  `peak_refresh_rate=60`) and per-uid frame-rate overrides. The test phone
-  is 120 Hz-capable but capped to 60 this way.
+- asks for the slowest rate that shows the window well enough, API 30+ (`display_speed.rs`, `setDisplayRate`; since 1.57.17 in this form). The rates come from the display (`Display.ratesMhz`: its modes at the size of now, and the steps of an adaptive display on API 36), nothing is hardcoded. What counts is how many pictures TAWC draws per second and how many of them change more than 1/20 of the window; the display goes down after three seconds without input:
+
+  | What is drawn per second | Rate asked for | On the S23 |
+  |---|---|---|
+  | input, or 66 pictures and more for the first 10 s | the fastest | 120 |
+  | 24 or 30 fps video (23.976 and 29.97 too) | the slowest multiple of it, once or more | 24, 30 |
+  | 50 fps video | the same, else the fastest | 120 |
+  | 25 fps video, anything else, fast motion after 10 s | a multiple of 60 | 60 |
+  | up to 22 pictures, or only small things move | from 29.5 up | 30 |
+  | up to 11 pictures (a terminal's status line) | from 19.5 up | 24 |
+  | up to 5 pictures (a caret, a clock) | the slowest | 10 |
+
+  - A video is found by its beat: the share of 24, 25 or 30 (48, 50) beats per second that have a large picture within 9 ms. Counting pictures isn't enough: YouTube's dark theme draws a glow around the video about 15 times per second, out of step. Real videos reach 93 to 100%, chance 94% for 30 and 89% for 24, so the limits are 95 and 90.
+  - 48 fps would get 48 Hz or the fastest, but in Zen on a 60 Hz display only 88% of its beats have a picture, and chance reaches 90: such a film runs at 60. 50 fps reaches 100% (film at 5/3 speed, 2026-12-26).
+  - The minimum refresh rate chosen for a distro or an app ([battery.md](battery.md)) shortens the list of rates (`RefreshRate.from`); the rules stay the same. The default is 24 Hz since 1.58.2, so the last row of the table is 24 as well until someone picks 10. TAWC's own home and terminal follow the open distro's.
+  - Touch, pointer, key, back and gamepad (`nativeOtherInput`, at most once a second) bring the full rate back at once. Without input, a still window goes up with the second refresh in a row that has a large picture, 24 and 30 Hz with the sixth.
+  - At a video's own rate nothing can be seen to draw more than that. So a gap of 250 ms ends it (a pause, the next video loading), and every 30 s the display runs faster for a second to see whether it is still that video.
+  - Android may give another rate than asked. If the video doesn't come evenly at that one, TAWC doesn't ask for it for 5 minutes (`Speed::given`).
+  - ttyd draws its terminal with WebGL, so the whole page is new for every character: how often counts there, not how much.
+  - Terminals never get more than 60 Hz: programs with `TerminalEmulator` in their `.desktop` file (`NativeBridge.setTerminal`) and TAWC's own terminal tab.
+  - TAWC's own windows (home, terminal) follow the same rules without the videos (`OwnSpeed`, `OwnDisplayRate`). They asked for nothing before, which on the S23 means 120 Hz all the time.
+  - `Activity.onWindowFocusChanged(false)` can come without a later `true` while the window has the focus (a launch that pauses and resumes the Activity): ask `decorView.hasWindowFocus()`.
+
+  Programs aren't told: the lower rate reaches the compositor as "for now" (`nativeSetOutputRefreshRate`), which uses it for its own timing (`output_refresh_period`) and leaves `wl_output.mode` and `Settings.outputRefreshMhz` alone. The same for the second in which the display is on its way back.
+  **Input at 10 Hz:** TAWC and the program would each wait for a refresh, 290 to 410 ms from a tap to the new picture against 50 to 90 from 60 Hz. So after input on a slow display (refreshes more than 20 ms apart) TAWC sends up to two frame ticks of its own (`Pace.hurry`), until Android's come fast again: 10 to 115 ms. While slow, only the surface states the wish: the window's changes with its next frame, which is a slow one.
+  **Samsung's keyboard** has `preferredMinDisplayRefreshRate=60` in its window, so nothing below 60 is given while it is up. Android drops a minimum that is above the maximum: `preferDisplayRate` sets the window's hidden `preferredMaxDisplayRefreshRate` to 59 then (through a `Parcel`, checked with `toString()`; without the field nothing changes). When the keyboard appears, a wish for 60 is dropped as well and a touch gives 120 Hz for 3 s, so there the maximum is 60.5.
+  **Other apps on the screen:** Android takes the fastest wish. Checked on the S23 on 2026-12-26 with TAWC still and in front, asking for 10 Hz: Chrome's floating video at 24 and 60 fps and a drawn one at 30 keep all their pictures (60 Hz), over the app list, the terminal and Zen; a page that moves beside TAWC in split screen gets 60, as beside Android's Settings; a film in Zen beside TAWC's still terminal shows all 24 pictures, whichever has the focus.
+  Brightness (30, 230 and 255 of 255) and power saving change nothing there. Motion smoothness "Standard" makes 60 the fastest, the slower ones stay.
+  S23 Ultra (One UI 8.5, 2026-12-25/26): `dumpsys display` says `mIgnorePreferredRefreshRate: true`; `Surface.setFrameRate` works, and SurfaceFlinger lets the window's `preferredRefreshRate` override it. Modes at 1080x2316: 120, 96, 60, 48, 30, 24, 10 Hz, but SurfaceFlinger's `PrimaryFrameRates` lack 48 and 96, and an app that asks for 48 while it draws gets 40 (uneven for a film: pictures stay one or two refreshes; a still window does get 48 and 96), 60 with `FIXED_SOURCE`, 120 with `preferredDisplayModeId`. `peak_refresh_rate` does force 48 from outside. `min_refresh_rate` does nothing.
+  Pictures on time there, in Zen: 24 fps at 24 Hz 479 of 480 refreshes, 23.976 fps at 24 Hz 1434 of 1441 (60 s), 30 fps at 30 Hz 597 of 600, 60 fps at 60 Hz 1196 of 1201. 120 Hz is back about 70 ms after a touch. A picture reaches the screen two refreshes after the one it was drawn in, at every rate: 78 ms after the program's commit at 24 Hz against 20 ms at 120, so the sound of a film is that much further ahead. Drawing earlier in the refresh doesn't help (tried: Android shows it no sooner, and frames queue up). The gain is in [battery.md](battery.md).
+  Lenovo's Tab P11 Pro Gen 2 (Android 14) ignores every app's request, up and down (`preferredRefreshRate`, `preferredDisplayModeId`, all forms of `Surface.setFrameRate`): it runs at the user's own setting, `min_refresh_rate`. Android lets only apps with `targetSdk` 22 or lower write that, so TAWC can't. A second app for it was tried on 2026-12-25 and rejected by the user: no companion apps.
+- reports `Display.getRefreshRate()` (`nativeSetOutputRefreshRate`) then and on every `DisplayListener.onDisplayChanged` while the Activity is resumed (since 1.55.2; before, programs were told the 24 Hz of the S23's still home screen once TAWC was left, and that was persisted). That is the rate the app actually gets, after user caps (Smooth display off sets `peak_refresh_rate=60`) and per-uid frame-rate overrides.
 - persists it in `Settings.outputRefreshMhz`; `CompositorService` pushes
   that on start so a client's first `wl_output.mode` is already right. A
   service can't read display modes itself (`DisplayManager.getDisplay()`
@@ -285,9 +339,7 @@ and applies TAWC's magenta shader policy. AHB buffers are detected from
 
 ## Alpha and Opaque Regions
 
-`wl_surface.set_opaque_region` only saves blending: smithay draws the parts it covers without it, the rest of an RGBA buffer with its sampled alpha. Android no-alpha formats (`RGBX_8888`, `RGB_888`,
-`RGB_565`) are still treated as implicit full-surface opaque buffers because the
-format itself has no alpha channel.
+What a window declares opaque (`wl_surface.set_opaque_region`) hides everything under it: `render.rs` (`draw_elements`) goes front to back, draws neither windows nor the background there, and draws the opaque part itself without blending. Zen declares its whole window opaque, so a whole frame of it is one layer of pixels instead of two (since 1.54.0; before, the background was filled first and everything was blended). The rest of an RGBA buffer is drawn with its sampled alpha. A program that declares a region opaque and leaves alpha below 1 there shows black instead of the background, which the protocol allows. Buffers without an alpha channel (`RGBX_8888`, `RGB_888`, `RGB_565`) and X11 windows of depth 24 are opaque as a whole.
 
 ## Verified clients
 

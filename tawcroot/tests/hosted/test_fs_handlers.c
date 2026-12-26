@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/time.h>
 #include <utime.h>
@@ -1111,5 +1112,202 @@ test(hosted_dot_leaf_is_refused)
 	test_int_eq(th_sys(TAWC_SYS_mkdirat, AT_FDCWD, "/run/new/", 0755,
 			   0, 0, 0), 0);
 	test_int_eq(close((int)dfd), 0);
+	th_teardown(&v);
+}
+
+/* --- the last part of a path ---------------------------------------- */
+
+/* Every form of open, stat and access on every kind of last part, with
+ * the kernel's own answer to the same call next to it. The links are
+ * relative, so the kernel resolves them alike. Absolute, off a dirfd and
+ * from the cwd. */
+test(hosted_leaf_forms_match_kernel)
+{
+	th_view v;
+	th_setup(&v, "fs-leaf");
+	char p[4400];
+	snprintf(p, sizeof p, "%s/w/x/y/z/dir/sub", v.root);
+	test_true(rh_mkdir_p(p, 0755));
+	snprintf(p, sizeof p, "%s/w/x/y/z", v.root);
+	int zfd = open(p, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	test_true(zfd >= 0);
+	test_int_eq(chdir(p), 0);
+	snprintf(p, sizeof p, "%s/w/x/y/z/file", v.root);
+	test_true(rh_write_text(p, "content"));
+	static const char *const links[][2] = {
+		{ "file", "ln" }, { "ln", "ln2" }, { "dir", "lndir" },
+		{ "new", "dangling" }, { "loop", "loop" }, { "file/", "lnbad" },
+		{ "dir/", "lnslash" }, { "../z/file", "lnup" },
+	};
+	for (size_t i = 0; i < sizeof links / sizeof links[0]; i++)
+		test_int_eq(symlinkat(links[i][0], zfd, links[i][1]), 0);
+	int fifo = mknodat(zfd, "fifo", S_IFIFO | 0600, 0) == 0;
+
+	static const char *const leaves[] = {
+		"file", "dir", "ln", "ln2", "lndir", "dangling", "loop",
+		"lnbad", "lnslash", "lnup", "none", "none/", "none/x", "file/",
+		"file/x", "dir/", "dir/.", "dir/..", "dir/sub", "dir/none",
+		"lndir/", "lndir/sub", "ln/", "dangling/", "fifo", ".", "",
+	};
+	/* O_NONBLOCK: nobody is at the FIFO's other end. */
+	static const int opens[] = {
+		O_RDONLY, O_RDWR, O_RDONLY | O_NONBLOCK, O_RDONLY | O_NOFOLLOW,
+		O_RDWR | O_NOFOLLOW, O_PATH, O_PATH | O_NOFOLLOW,
+		O_RDONLY | O_DIRECTORY, O_RDONLY | O_CREAT, O_RDWR | O_CREAT,
+		O_RDWR | O_CREAT | O_EXCL, O_RDWR | O_CREAT | O_NOFOLLOW,
+		O_WRONLY | O_TRUNC, O_RDWR | O_APPEND,
+	};
+	static const int stats[] = {
+		0, AT_SYMLINK_NOFOLLOW, AT_NO_AUTOMOUNT, 0x40000000,
+	};
+	static const int modes[] = { F_OK, R_OK, W_OK, R_OK | W_OK, 8, -1 };
+
+	/* Refused flags and modes: the kernel looks at them first, tawcroot
+	 * at the path, so a bad path may win. */
+	int bad = 0;
+#define DIFFERS(want, got, wrong, alone) \
+	((want) != (got) && !((wrong) && (want) == -EINVAL && (got) == (alone)))
+	for (size_t l = 0; l < sizeof leaves / sizeof leaves[0]; l++)
+	for (int how = 0; how < 3; how++) {
+		const char *leaf = leaves[l];
+		int isfifo = strcmp(leaf, "fifo") == 0;
+		if (isfifo && !fifo) continue;
+		snprintf(p, sizeof p, "/w/x/y/z/%s", leaf);
+		const char *path = how == 0 ? p : leaf;
+		int dfd = how == 1 ? zfd : AT_FDCWD;
+		/* "" is no path at all, absolute it names the directory. */
+		const char *real = how == 0 && !*leaf ? "." : leaf;
+		if (how == 0 && !*leaf) p[strlen(p) - 1] = 0;
+
+		for (size_t i = 0; i < sizeof opens / sizeof opens[0]; i++) {
+			char na[600] = "", ga[600] = "", fdp[64];
+			if (isfifo && (opens[i] & O_ACCMODE) != O_RDWR &&
+			    !(opens[i] & (O_NONBLOCK | O_PATH | O_DIRECTORY)))
+				continue;
+			int want = openat(zfd, real, opens[i] | O_CLOEXEC, 0600);
+			if (want < 0) want = -errno;
+			else {
+				snprintf(fdp, sizeof fdp, "/proc/self/fd/%d", want);
+				test_true(readlink(fdp, na, sizeof na - 1) > 0);
+				close(want);
+			}
+			unlinkat(zfd, "new", 0);
+			long got = th_sys(TAWC_SYS_openat, dfd, path,
+					  opens[i] | O_CLOEXEC, 0600, 0, 0);
+			/* Without O_NONBLOCK it may wait: not in the handler. */
+			if (isfifo && got >= 0 &&
+			    !(opens[i] & (O_PATH | O_NONBLOCK)))
+				test_int_eq(th_sys_rounds, 1);
+			if (got >= 0) {
+				snprintf(fdp, sizeof fdp, "/proc/self/fd/%ld", got);
+				test_true(readlink(fdp, ga, sizeof ga - 1) > 0);
+				close((int)got);
+			}
+			int made = unlinkat(zfd, "new", 0) == 0;
+			if ((want < 0 || got < 0) ? want != got
+						  : strcmp(na, ga) != 0) {
+				printf("    open %s (%d) %#o: kernel %d %s, got "
+				       "%ld %s\n", path, how, opens[i], want, na,
+				       got, ga);
+				bad++;
+			}
+			if (made && !(opens[i] & O_CREAT)) bad++;
+		}
+		struct stat as;
+		long alone = fstatat(zfd, real, &as, 0) ? -errno : 0;
+		for (size_t i = 0; i < sizeof stats / sizeof stats[0]; i++) {
+			int wrong = stats[i] == 0x40000000;
+			struct stat ws, gs;
+			struct statx wx, gx;
+			long want = fstatat(zfd, real, &ws, stats[i]) ? -errno : 0;
+			long got = th_sys(TAWC_SYS_fstatat, dfd, path, &gs,
+					  stats[i], 0, 0);
+			if (DIFFERS(want, got, wrong, alone) ||
+			    (!got && (ws.st_ino != gs.st_ino ||
+				      ws.st_mode != gs.st_mode ||
+				      ws.st_size != gs.st_size))) {
+				printf("    stat %s (%d) %#x: kernel %ld, got "
+				       "%ld\n", path, how, stats[i], want, got);
+				bad++;
+			}
+			want = statx(zfd, real, stats[i], STATX_BASIC_STATS, &wx)
+				? -errno : 0;
+			got = th_sys(TAWC_SYS_statx, dfd, path, stats[i],
+				     STATX_BASIC_STATS, &gx, 0);
+			if (DIFFERS(want, got, wrong, alone) ||
+			    (!got && (wx.stx_ino != gx.stx_ino ||
+				      wx.stx_mode != gx.stx_mode ||
+				      wx.stx_size != gx.stx_size))) {
+				printf("    statx %s (%d) %#x: kernel %ld, got "
+				       "%ld\n", path, how, stats[i], want, got);
+				bad++;
+			}
+		}
+		for (size_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+			long want = syscall(TAWC_SYS_faccessat, zfd, real,
+					    modes[i]) ? -errno : 0;
+			long got = th_sys(TAWC_SYS_faccessat, dfd, path, modes[i],
+					  0, 0, 0);
+			if (DIFFERS(want, got, modes[i] & ~7, alone)) {
+				printf("    access %s (%d) %d: kernel %ld, got "
+				       "%ld\n", path, how, modes[i], want, got);
+				bad++;
+			}
+		}
+	}
+#undef DIFFERS
+	test_int_eq(bad, 0);
+	close(zfd);
+	th_teardown(&v);
+}
+
+static int g_native;
+
+static bool count_native_hook(long nr, const long args[6], long *ret)
+{
+	(void)args;
+	(void)ret;
+	if (nr != TAWC_SYS_process_vm_readv && nr != TAWC_SYS_process_vm_writev)
+		g_native++;
+	return false;
+}
+
+/* One look at the last part answers the walk and the caller. */
+test(hosted_leaf_is_asked_once)
+{
+	th_view v;
+	th_setup(&v, "fs-once");
+	char p[4400];
+	snprintf(p, sizeof p, "%s/w/x/y/z", v.root);
+	test_true(rh_mkdir_p(p, 0755));
+	int zfd = open(p, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	snprintf(p, sizeof p, "%s/w/x/y/z/file", v.root);
+	test_true(rh_write_text(p, "content"));
+	struct stat st;
+	const struct { long nr, a, b, c, d; int native; } T[] = {
+		{ TAWC_SYS_fstatat, AT_FDCWD, (long)"/w/x/y/z/file", (long)&st,
+		  0, 2 },
+		{ TAWC_SYS_fstatat, AT_FDCWD, (long)"/w/x/y/z/none", (long)&st,
+		  0, 2 },
+		{ TAWC_SYS_faccessat, AT_FDCWD, (long)"/w/x/y/z/file", F_OK, 0,
+		  2 },
+		{ TAWC_SYS_faccessat, AT_FDCWD, (long)"/w/x/y/z/none", R_OK, 0,
+		  2 },
+		{ TAWC_SYS_openat, AT_FDCWD, (long)"/w/x/y/z/file", O_RDONLY, 0,
+		  3 },
+		{ TAWC_SYS_openat, AT_FDCWD, (long)"/w/x/y/z/none", O_RDONLY, 0,
+		  3 },
+	};
+	th_sys(TAWC_SYS_fstatat, AT_FDCWD, "/w/x/y/z/file", &st, 0, 0, 0);
+	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+		tawcroot_test_raw_hook = count_native_hook;
+		g_native = 0;
+		long rv = th_sys(T[i].nr, T[i].a, T[i].b, T[i].c, T[i].d, 0, 0);
+		tawcroot_test_raw_hook = NULL;
+		if (T[i].nr == TAWC_SYS_openat && rv >= 0) close((int)rv);
+		if (g_native != T[i].native) printf("    row %zu\n", i);
+		test_int_eq(g_native, T[i].native);
+	}
+	close(zfd);
 	th_teardown(&v);
 }

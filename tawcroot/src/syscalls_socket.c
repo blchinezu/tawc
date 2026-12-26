@@ -299,8 +299,28 @@ static long render_parent_fd_path(char *dst, size_t cap, int base_fd,
 	return m;
 }
 
-/* Build a translated sockaddr_un from a guest one. Reads `addrlen`
- * bytes of guest sockaddr at `guest_addr`, and if it's a pathname
+/* A guest sockaddr, copied once per call: the net policy and the path
+ * translation judge the same bytes. */
+struct guest_sa {
+	long len;     /* the guest's addrlen, an int to the kernel */
+	long have;    /* bytes in `un`; 0: no address, or none to look at */
+	struct tawc_sockaddr_un un;
+};
+
+static long guest_sa_get(struct guest_sa *g, uint64_t addr, long len)
+{
+	g->len = (long)(int)len;
+	g->have = 0;
+	if (!addr || g->len < (long)sizeof(uint16_t)) return 0;
+	long n = g->len < (long)sizeof g->un ? g->len : (long)sizeof g->un;
+	if (tawc_copy_from_guest(&g->un, (size_t)n,
+				 (const void *)(uintptr_t)addr) < 0)
+		return TAWC_EFAULT;
+	g->have = n;
+	return 0;
+}
+
+/* Build a translated sockaddr_un from a guest one: if it's a pathname
  * AF_UNIX address, rewrites the path inside the rootfs view into
  * `un_out`, setting `*out_len` to the new addrlen. Returns:
  *   1  — translated (use un_out / *out_len)
@@ -312,40 +332,31 @@ static long render_parent_fd_path(char *dst, size_t cap, int base_fd,
  * guest context, which must not depend on an fd we close afterwards.
  * *close_fd is set to a transient fd the caller must close after
  * issuing the syscall, or -1 (also when keeping failed). */
-static long translate_unix_sockaddr(const void *guest_addr, long addrlen,
+static long translate_unix_sockaddr(const struct guest_sa *in,
 				    struct tawc_sockaddr_un *un_out,
 				    long *out_len, int persist, int keep_parent,
 				    int *close_fd)
 {
 	*close_fd = -1;
-	if (!guest_addr || addrlen < (long)sizeof(uint16_t)) return 0;
-	long full_len = addrlen;
-	if (addrlen > (long)sizeof(struct tawc_sockaddr_un))
-		addrlen = sizeof(struct tawc_sockaddr_un);
-
-	struct tawc_sockaddr_un un_in;
-	long e = tawc_copy_from_guest(&un_in, (size_t)addrlen, guest_addr);
-	if (e < 0) return TAWC_EFAULT;
-
-	if (un_in.sun_family != AF_UNIX_FAMILY) return 0;
+	if (in->have == 0) return 0;
+	const char *in_path = in->un.sun_path;
+	if (in->un.sun_family != AF_UNIX_FAMILY) return 0;
 	/* The kernel's unix_validate_addr. */
-	if (full_len > (long)sizeof(struct tawc_sockaddr_un)) return TAWC_EINVAL;
+	if (in->len > (long)sizeof(struct tawc_sockaddr_un)) return TAWC_EINVAL;
 
-	long path_bytes = addrlen - (long)sizeof(uint16_t);
+	long path_bytes = in->have - (long)sizeof(uint16_t);
 	if (path_bytes <= 0) return 0;            /* nameless / autobind */
-	if (un_in.sun_path[0] == '\0') {         /* abstract socket */
+	if (in_path[0] == '\0') {                /* abstract socket */
 		/* The IPC broker's name is tawcroot's own. */
-		if (tawcroot_ipc_reserved_name(un_in.sun_path, path_bytes))
+		if (tawcroot_ipc_reserved_name(in_path, path_bytes))
 			return persist ? TAWC_EADDRINUSE : TAWC_ECONNREFUSED;
 		return 0;
 	}
 
-	if (path_bytes > (long)sizeof un_in.sun_path)
-		path_bytes = sizeof un_in.sun_path;
 	char guest_path[109];
 	long pl = 0;
-	while (pl < path_bytes && un_in.sun_path[pl] != '\0') {
-		guest_path[pl] = un_in.sun_path[pl];
+	while (pl < path_bytes && in_path[pl] != '\0') {
+		guest_path[pl] = in_path[pl];
 		pl++;
 	}
 	guest_path[pl] = '\0';
@@ -386,15 +397,14 @@ static long translate_unix_sockaddr(const void *guest_addr, long addrlen,
 
 /* Common bind/connect translator. `nr` is the syscall to issue
  * (TAWC_SYS_bind or TAWC_SYS_connect); the ABI is identical. */
-static long do_translate_unix_addr(int nr, const tawcroot_syscall_args *args)
+static long do_translate_unix_addr(int nr, const tawcroot_syscall_args *args,
+				   const struct guest_sa *sa)
 {
 	struct tawc_sockaddr_un un_out;
 	long new_addrlen;
 	int close_fd;
-	/* addrlen is an int to the kernel. */
-	long t = translate_unix_sockaddr(
-		(const void *)(uintptr_t)args->b, (long)(int)args->c,
-		&un_out, &new_addrlen, nr == TAWC_SYS_bind, 0, &close_fd);
+	long t = translate_unix_sockaddr(sa, &un_out, &new_addrlen,
+					 nr == TAWC_SYS_bind, 0, &close_fd);
 	if (t < 0) return t;
 	if (t == 0)
 		return TAWC_RAW(nr, args->a, args->b, args->c, 0, 0, 0);
@@ -405,17 +415,18 @@ static long do_translate_unix_addr(int nr, const tawcroot_syscall_args *args)
 
 long tawcroot_unix_connect_guest(int fd, const char *guest_path)
 {
-	struct tawc_sockaddr_un un;
+	struct guest_sa sa;
 	size_t n = strlen(guest_path);
-	if (n >= sizeof un.sun_path) return TAWC_ENAMETOOLONG;
-	memset(&un, 0, sizeof un);
-	un.sun_family = AF_UNIX_FAMILY;
-	memcpy(un.sun_path, guest_path, n);
+	if (n >= sizeof sa.un.sun_path) return TAWC_ENAMETOOLONG;
+	memset(&sa, 0, sizeof sa);
+	sa.un.sun_family = AF_UNIX_FAMILY;
+	memcpy(sa.un.sun_path, guest_path, n);
+	sa.len = sa.have = (long)(sizeof(uint16_t) + n + 1);
 	tawcroot_syscall_args a = {
-		.nr = TAWC_SYS_connect, .a = fd, .b = (long)(uintptr_t)&un,
-		.c = (long)(sizeof(uint16_t) + n + 1),
+		.nr = TAWC_SYS_connect, .a = fd, .b = (long)(uintptr_t)&sa.un,
+		.c = sa.len,
 	};
-	return do_translate_unix_addr(TAWC_SYS_connect, &a);
+	return do_translate_unix_addr(TAWC_SYS_connect, &a, &sa);
 }
 
 /* Expand a tier-2/3 `/proc/self/fd/<n>/<rest>` spelling into the full
@@ -543,7 +554,9 @@ static long handle_bind(const tawcroot_syscall_args *args, ucontext_t *uc)
 	if (guest_family(args->b, args->c) == AF_NETLINK_FAMILY) {
 		if (tawcroot_stub_fd_is(0, fd)) return 0;
 	}
-	return do_translate_unix_addr(TAWC_SYS_bind, args);
+	struct guest_sa sa;
+	long e = guest_sa_get(&sa, args->b, args->c);
+	return e ? e : do_translate_unix_addr(TAWC_SYS_bind, args, &sa);
 }
 
 /* Blocking sockets: connect (a TCP handshake, a full unix backlog),
@@ -570,8 +583,10 @@ static void sock_args(const tawcroot_syscall_args *x, long a[6])
 
 /* A failed handed-off call that a DAC-override rescue might fix (an
  * EACCES on the path) is re-run through it, in the handler. */
+struct guest_msg;
 static int sendmsg_with_real_creds(const tawcroot_syscall_args *args,
-				   long *out);
+				   const struct guest_msg *m, long *out);
+static int sendmsg_creds_again(const tawcroot_syscall_args *args, long *out);
 
 static long sock_post(ucontext_t *uc, long rv,
 		      const tawcroot_syscall_args *orig, void *scratch,
@@ -583,17 +598,17 @@ static long sock_post(ucontext_t *uc, long rv,
 	 * completed in the handler (see sendmsg_with_real_creds). */
 	if (rv == TAWC_EPERM && orig->nr == TAWC_SYS_sendmsg) {
 		long retried;
-		if (sendmsg_with_real_creds(orig, &retried)) return retried;
+		if (sendmsg_creds_again(orig, &retried)) return retried;
 	}
 	return tawcroot_rescue_retry(orig, uc, rv);
 }
 
-/* Hand off `nr` with sockaddr argument `ai` (length in `ai + 1`)
- * translated into the slot's scratch. `addr`/`addrlen` are the guest's.
+/* Hand off `nr` with sockaddr argument `ai` (length in `ai + 1`), `sa`,
+ * translated into the slot's scratch.
  * Returns 1 with *rv set when it handled the call, 0 to complete in the
  * handler (no slot, or a tier-3 parent fd that could not be kept). */
 static int sock_handoff_addr(const tawcroot_syscall_args *args,
-			     ucontext_t *uc, int ai, long addr, long addrlen,
+			     ucontext_t *uc, int ai, const struct guest_sa *sa,
 			     long *rv)
 {
 	long a[6];
@@ -603,9 +618,7 @@ static int sock_handoff_addr(const tawcroot_syscall_args *args,
 	struct tawc_sockaddr_un *un = h.scratch;
 	long new_len;
 	int close_fd;
-	long t = translate_unix_sockaddr((const void *)(uintptr_t)addr,
-					 addrlen, un, &new_len, 0, 1,
-					 &close_fd);
+	long t = translate_unix_sockaddr(sa, un, &new_len, 0, 1, &close_fd);
 	if (t < 0 || close_fd >= 0) {
 		tawcroot_handoff_cancel(&h);
 		if (close_fd >= 0) tawc_close(close_fd);
@@ -628,15 +641,16 @@ static int sock_handoff_addr(const tawcroot_syscall_args *args,
  * on the AF_UNIX socket; the real one would have succeeded. */
 static long handle_connect(const tawcroot_syscall_args *args, ucontext_t *uc)
 {
-	long np = tawcroot_netpol_dest((int)args->a,
-				       (const void *)(uintptr_t)args->b, args->c);
-	if (np < 0) return np;
+	struct guest_sa sa;
+	long e = guest_sa_get(&sa, args->b, args->c);
+	if (!e) e = tawcroot_netpol_dest((int)args->a, &sa.un, sa.have);
+	if (e < 0) return e;
 	long hrv;
 	if (sock_may_block((int)args->a, 0) &&
-	    sock_handoff_addr(args, uc, 1, args->b, (long)(int)args->c, &hrv))
+	    sock_handoff_addr(args, uc, 1, &sa, &hrv))
 		return hrv;
-	long rv = do_translate_unix_addr(TAWC_SYS_connect, args);
-	if (rv < 0 && guest_family(args->b, args->c) == AF_NETLINK_FAMILY &&
+	long rv = do_translate_unix_addr(TAWC_SYS_connect, args, &sa);
+	if (rv < 0 && sa.have && sa.un.sun_family == AF_NETLINK_FAMILY &&
 	    tawcroot_stub_fd_is(TAWC_STUB_RTNL, (int)args->a))
 		return 0;
 	return rv;
@@ -647,14 +661,11 @@ static long handle_connect(const tawcroot_syscall_args *args, ucontext_t *uc)
  * writer (SHUT_RD), ECONNREFUSED if that writer is gone. rtnl_emu
  * answers it instead. Only failed sends get here, so the hot path pays
  * nothing. */
-static long rtnl_send_fallback(int fd, long rv,
-			       const struct tawc_rtnl_iov *iov, size_t n)
+static int rtnl_send_refused(int fd, long rv)
 {
-	if ((rv != TAWC_ENOTCONN && rv != TAWC_EINVAL && rv != TAWC_EPIPE &&
-	     rv != TAWC_ECONNREFUSED) ||
-	    !tawcroot_stub_fd_is(TAWC_STUB_RTNL, fd))
-		return rv;
-	return tawcroot_rtnl_send(fd, iov, n);
+	return (rv == TAWC_ENOTCONN || rv == TAWC_EINVAL || rv == TAWC_EPIPE ||
+		rv == TAWC_ECONNREFUSED) &&
+	       tawcroot_stub_fd_is(TAWC_STUB_RTNL, fd);
 }
 
 /* sendto(fd, buf, len, flags, dest_addr, addrlen): a connectionless
@@ -663,19 +674,14 @@ static long rtnl_send_fallback(int fd, long rv,
  * dest_addr. Untranslated it went to the host fs and the message
  * vanished. Translate dest_addr exactly like connect; everything else
  * (buf/len/flags) passes through. NULL dest_addr → ordinary send. */
-static long sendto_native(const tawcroot_syscall_args *args)
+static long sendto_native(const tawcroot_syscall_args *args,
+			  const struct guest_sa *to)
 {
-	const void *dest = (const void *)(uintptr_t)args->e;
-	long addrlen = (long)(int)args->f;  /* an int to the kernel */
-	if (!dest || addrlen <= 0) {
-		return TAWC_RAW(TAWC_SYS_sendto, args->a, args->b, args->c,
-				args->d, args->e, args->f);
-	}
 	struct tawc_sockaddr_un un_out;
 	long new_addrlen;
 	int close_fd;
-	long t = translate_unix_sockaddr(dest, addrlen, &un_out, &new_addrlen,
-					 0, 0, &close_fd);
+	long t = translate_unix_sockaddr(to, &un_out, &new_addrlen, 0, 0,
+					 &close_fd);
 	if (t < 0) return t;
 	if (t == 0) {
 		return TAWC_RAW(TAWC_SYS_sendto, args->a, args->b, args->c,
@@ -689,21 +695,18 @@ static long sendto_native(const tawcroot_syscall_args *args)
 
 static long handle_sendto(const tawcroot_syscall_args *args, ucontext_t *uc)
 {
-	if (args->e) {
-		long np = tawcroot_netpol_dest((int)args->a,
-					       (const void *)(uintptr_t)args->e,
-					       (long)(int)args->f);
-		if (np < 0) return np;
-	}
+	struct guest_sa to;
+	long e = guest_sa_get(&to, args->e, args->f);
+	if (!e) e = tawcroot_netpol_dest((int)args->a, &to.un, to.have);
+	if (e < 0) return e;
 	long hrv;
 	if (sock_may_block((int)args->a, args->d) &&
-	    sock_handoff_addr(args, uc, 4, (int)args->f > 0 ? args->e : 0,
-			      (long)(int)args->f, &hrv))
+	    sock_handoff_addr(args, uc, 4, &to, &hrv))
 		return hrv;
-	long rv = sendto_native(args);
-	if (rv >= 0) return rv;
+	long rv = sendto_native(args, &to);
+	if (rv >= 0 || !rtnl_send_refused((int)args->a, rv)) return rv;
 	struct tawc_rtnl_iov iov = { args->b, args->c };
-	return rtnl_send_fallback((int)args->a, rv, &iov, 1);
+	return tawcroot_rtnl_send((int)args->a, &iov, 1);
 }
 
 /* Local mirror of struct msghdr (64-bit ABI; matches the kernel's
@@ -721,37 +724,41 @@ struct tawc_msghdr {
 	uint32_t _pad2;
 };
 
-/* sendmsg(fd, msghdr*, flags): the destination sockaddr lives in
- * msg_name. Copy the msghdr, translate msg_name into a stack-local
- * sockaddr, repoint, and re-issue. Same connectionless-client failure
- * mode as sendto. */
-static long sendmsg_native(const tawcroot_syscall_args *args)
-{
-	const void *gmsg = (const void *)(uintptr_t)args->b;
-	if (!gmsg) {
-		return TAWC_RAW(TAWC_SYS_sendmsg, args->a, args->b, args->c,
-				0, 0, 0);
-	}
+/* A guest msghdr and the address in it, copied once per send. */
+struct guest_msg {
 	struct tawc_msghdr mh;
-	long e = tawc_copy_from_guest(&mh, sizeof mh, gmsg);
-	if (e < 0) return TAWC_EFAULT;
-	if (mh.msg_name == 0 || mh.msg_namelen == 0) {
-		return TAWC_RAW(TAWC_SYS_sendmsg, args->a, args->b, args->c,
-				0, 0, 0);
-	}
+	struct guest_sa    to;
+};
+
+static long guest_msg_get(struct guest_msg *m, uint64_t gmsg)
+{
+	memset(&m->mh, 0, sizeof m->mh);
+	/* A NULL msghdr is the kernel's to refuse. */
+	if (gmsg && tawc_copy_from_guest(&m->mh, sizeof m->mh,
+					 (const void *)(uintptr_t)gmsg) < 0)
+		return TAWC_EFAULT;
+	return guest_sa_get(&m->to, m->mh.msg_name, (long)m->mh.msg_namelen);
+}
+
+/* sendmsg(fd, msghdr*, flags): the destination sockaddr lives in
+ * msg_name. Translate it into a stack-local sockaddr, repoint a copy of
+ * the msghdr, and re-issue. Same connectionless-client failure mode as
+ * sendto. */
+static long sendmsg_native(const tawcroot_syscall_args *args,
+			   const struct guest_msg *m)
+{
 	struct tawc_sockaddr_un un_out;
 	long new_addrlen;
 	int close_fd;
-	long t = translate_unix_sockaddr(
-		(const void *)(uintptr_t)mh.msg_name, (long)(int)mh.msg_namelen,
-		&un_out, &new_addrlen, 0, 0, &close_fd);
+	long t = translate_unix_sockaddr(&m->to, &un_out, &new_addrlen, 0, 0,
+					 &close_fd);
 	if (t < 0) return t;
 	if (t == 0) {
 		return TAWC_RAW(TAWC_SYS_sendmsg, args->a, args->b, args->c,
 				0, 0, 0);
 	}
-	/* Repoint a COPY of the msghdr at our translated sockaddr; the
-	 * guest's msghdr stays untouched. */
+	/* The guest's msghdr stays untouched. */
+	struct tawc_msghdr mh = m->mh;
 	mh.msg_name = (uint64_t)(uintptr_t)&un_out;
 	mh.msg_namelen = (uint32_t)new_addrlen;
 	long rv = TAWC_RAW(TAWC_SYS_sendmsg, args->a, (long)&mh, args->c,
@@ -759,8 +766,6 @@ static long sendmsg_native(const tawcroot_syscall_args *args)
 	if (close_fd >= 0) tawc_close(close_fd);
 	return rv;
 }
-
-static long netpol_msghdr(int fd, const void *gmsg);
 
 /* sendmmsg(fd, mmsghdr*, vlen, flags): trapped only for the net policy
  * (an unconnected UDP socket can address every message); each
@@ -772,9 +777,11 @@ static long handle_sendmmsg(const tawcroot_syscall_args *args, ucontext_t *uc)
 	uint64_t vlen = (uint64_t)(uint32_t)args->c;
 	if (vlen > 1024) vlen = 1024;  /* UIO_MAXIOV, the kernel's cap */
 	for (uint64_t i = 0; args->b && i < vlen; i++) {
-		const char *m = (const char *)(uintptr_t)args->b + i * 64;
-		long np = netpol_msghdr((int)args->a, m);
-		if (np < 0) return np;
+		struct guest_msg m;
+		long e = guest_msg_get(&m, (uint64_t)args->b + i * 64);
+		if (!e) e = tawcroot_netpol_dest((int)args->a, &m.to.un,
+						 m.to.have);
+		if (e < 0) return e;
 	}
 	return TAWC_RAW(TAWC_SYS_sendmmsg, args->a, args->b, args->c, args->d,
 			0, 0);
@@ -812,14 +819,10 @@ struct tawc_cmsghdr {
  * Returns 1 and sets *out when it retried, 0 when there were no creds. */
 __attribute__((noinline))
 static int sendmsg_with_real_creds(const tawcroot_syscall_args *args,
-				   long *out)
+				   const struct guest_msg *m, long *out)
 {
-	struct tawc_msghdr mh;
+	struct tawc_msghdr mh = m->mh;
 	uint8_t ctl[128] __attribute__((aligned(8)));
-	if (!args->b ||
-	    tawc_copy_from_guest(&mh, sizeof mh,
-				 (const void *)(uintptr_t)args->b) != 0)
-		return 0;
 	if (!mh.msg_control || mh.msg_controllen < sizeof(struct tawc_cmsghdr) ||
 	    mh.msg_controllen > sizeof ctl)
 		return 0;
@@ -851,51 +854,42 @@ static int sendmsg_with_real_creds(const tawcroot_syscall_args *args,
 	}
 	if (!found) return 0;
 
-	/* msg_name still points into the guest; sendmsg_native translates
-	 * it from this copy as it would from the guest's own msghdr. */
-	mh.msg_control = (uint64_t)(uintptr_t)ctl;
+	/* The kernel reads ours, whose msg_name may still point into the
+	 * guest. */
+	struct guest_msg again = { .mh = mh, .to = m->to };
+	again.mh.msg_control = (uint64_t)(uintptr_t)ctl;
 	tawcroot_syscall_args retry = *args;
-	retry.b = (long)(uintptr_t)&mh;
-	*out = sendmsg_native(&retry);
+	retry.b = (long)(uintptr_t)&again.mh;
+	*out = sendmsg_native(&retry, &again);
 	return 1;
 }
 
-/* The destination in a guest msghdr, checked against the net policy. */
-static long netpol_msghdr(int fd, const void *gmsg)
+/* The same after a handoff, whose copy is gone. */
+static int sendmsg_creds_again(const tawcroot_syscall_args *args, long *out)
 {
-	if (!gmsg) return 0;
-	struct tawc_msghdr mh;
-	if (tawc_copy_from_guest(&mh, sizeof mh, gmsg) != 0) return TAWC_EFAULT;
-	if (!mh.msg_name || !mh.msg_namelen) return 0;
-	return tawcroot_netpol_dest(fd, (const void *)(uintptr_t)mh.msg_name,
-				    (long)(int)mh.msg_namelen);
+	struct guest_msg m;
+	return guest_msg_get(&m, (uint64_t)args->b) == 0 &&
+	       sendmsg_with_real_creds(args, &m, out);
 }
 
 /* A blocking sendmsg as a handoff; 0 to complete in the handler. The
  * guest's msghdr is copied into the slot's scratch with msg_name
  * pointing at the translated address next to it. */
 static int sendmsg_handoff(const tawcroot_syscall_args *args, ucontext_t *uc,
-			   long *rv)
+			   const struct guest_msg *m, long *rv)
 {
 	long a[6];
 	sock_args(args, a);
-	struct tawc_msghdr mh;
-	if (args->b && tawc_copy_from_guest(&mh, sizeof mh,
-					    (const void *)(uintptr_t)args->b))
-		return 0;
 	struct tawc_handoff h;
 	if (tawcroot_handoff_begin(&h) < 0) return 0;
 	struct {
 		struct tawc_msghdr mh;
 		struct tawc_sockaddr_un un;
 	} *sc = h.scratch;
-	long t = 0, new_len = 0;
-	int close_fd = -1;
-	if (args->b && mh.msg_name && mh.msg_namelen)
-		t = translate_unix_sockaddr(
-			(const void *)(uintptr_t)mh.msg_name,
-			(long)(int)mh.msg_namelen, &sc->un, &new_len, 0, 1,
-			&close_fd);
+	long new_len;
+	int close_fd;
+	long t = translate_unix_sockaddr(&m->to, &sc->un, &new_len, 0, 1,
+					 &close_fd);
 	if (t < 0 || close_fd >= 0) {
 		tawcroot_handoff_cancel(&h);
 		if (close_fd >= 0) tawc_close(close_fd);
@@ -905,7 +899,7 @@ static int sendmsg_handoff(const tawcroot_syscall_args *args, ucontext_t *uc,
 	}
 	size_t len = 0;
 	if (t == 1) {
-		sc->mh = mh;
+		sc->mh = m->mh;
 		sc->mh.msg_name = (uint64_t)(uintptr_t)&sc->un;
 		sc->mh.msg_namelen = (uint32_t)new_len;
 		a[1] = (long)(uintptr_t)&sc->mh;
@@ -919,30 +913,28 @@ static int sendmsg_handoff(const tawcroot_syscall_args *args, ucontext_t *uc,
 static long handle_sendmsg(const tawcroot_syscall_args *args, ucontext_t *uc)
 {
 	/* Before either path: the handed-off call skips sendmsg_native. */
-	long np = netpol_msghdr((int)args->a, (const void *)(uintptr_t)args->b);
-	if (np < 0) return np;
+	struct guest_msg m;
+	long e = guest_msg_get(&m, (uint64_t)args->b);
+	if (!e) e = tawcroot_netpol_dest((int)args->a, &m.to.un, m.to.have);
+	if (e < 0) return e;
 	long hrv;
 	if (sock_may_block((int)args->a, args->c) &&
-	    sendmsg_handoff(args, uc, &hrv))
+	    sendmsg_handoff(args, uc, &m, &hrv))
 		return hrv;
-	long rv = sendmsg_native(args);
+	long rv = sendmsg_native(args, &m);
 	if (rv >= 0) return rv;
 	if (rv == TAWC_EPERM) {
 		long retried;
-		if (sendmsg_with_real_creds(args, &retried)) return retried;
+		if (sendmsg_with_real_creds(args, &m, &retried)) return retried;
 	}
-	struct tawc_msghdr mh;
-	if (!args->b ||
-	    tawc_copy_from_guest(&mh, sizeof mh,
-				 (const void *)(uintptr_t)args->b) != 0)
-		return rv;
+	if (!args->b || !rtnl_send_refused((int)args->a, rv)) return rv;
 	struct tawc_rtnl_iov iov[16];
-	if (mh.msg_iovlen > sizeof iov / sizeof iov[0]) return rv;
-	if (mh.msg_iovlen &&
-	    tawc_copy_from_guest(iov, mh.msg_iovlen * sizeof iov[0],
-				 (const void *)(uintptr_t)mh.msg_iov) != 0)
+	if (m.mh.msg_iovlen > sizeof iov / sizeof iov[0]) return rv;
+	if (m.mh.msg_iovlen &&
+	    tawc_copy_from_guest(iov, m.mh.msg_iovlen * sizeof iov[0],
+				 (const void *)(uintptr_t)m.mh.msg_iov) != 0)
 		return rv;
-	return rtnl_send_fallback((int)args->a, rv, iov, mh.msg_iovlen);
+	return tawcroot_rtnl_send((int)args->a, iov, m.mh.msg_iovlen);
 }
 
 /* Shared tail for getsockname / getpeername: after the kernel fills

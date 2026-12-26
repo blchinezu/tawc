@@ -71,7 +71,8 @@ Everything else Zink needs without `/dev/dri/` is upstream: `kopper_init_screen`
   `packMesaZink<Abi>`, extracted to `<filesDir>/mesa-zink/` by
   `CompositorService.ensureMesaZinkExtracted`, exposed in each rootfs at
   `/usr/lib/mesa-zink/` — RO bind under tawcroot, `MesaZinkInstallProvider`
-  copy under proot/chroot (notes/installation.md "Copy vs bind").
+  copy under proot/chroot (notes/installation.md "Copy vs bind"). Only where
+  `ZinkGpu.supported`; elsewhere the 23 MB an older version extracted are deleted.
 - Mesa-with-Zink at runtime: distro Mesa is what's already in `/usr/lib/`,
   ours layers on top via `LD_LIBRARY_PATH`.
 
@@ -167,12 +168,12 @@ The distro's own Mesa EGL: glvnd's `libEGL.so.1` and `50_mesa.json` (Debian `lib
 
 Zink in Mesa 25.3.6 refuses a device without `VK_KHR_maintenance1`, `create_renderpass2`, `imageless_framebuffer`, `dynamic_rendering`, `descriptor_update_template` and timeline semaphores. Vulkan 1.3 has them all, so `ZinkGpu` checks `android.hardware.vulkan.version` >= 1.3.0 (4206592); a 1.1 driver exposing them as extensions would be refused by that check. misiku did nothing about the gate beyond relabelling the backend "requires Vulkan 1.3" and keeping the tests `#[ignore]`d; they had a 1.3 device.
 
-- Galaxy S23 Ultra (Adreno 740, Android 16): Snapdragon 8 Gen 2 drivers report Vulkan 1.3, so it should pass. Unverified.
+- Galaxy S23 Ultra (Adreno 740, Android 16): passes, `zink Vulkan 1.3(Adreno (TM) 740 (QUALCOMM_PROPRIETARY))`, OpenGL 3.2 compatibility (2026-12-25). Neverball crashes there right after its window opens ([issue](../issues/zink-neverball-adreno-740.md)).
 - Lenovo Tab P11 Pro Gen 2 (Mali-G77, Android 14): version unknown here; `adb shell pm list features | grep vulkan.version` tells (4206592 or more is 1.3). Below that the option stays hidden. Zink on Mali's blob has not been tried, and the RGBA findings are from Adreno.
 
 ## Release builds
 
-`scripts/build-release-apk.sh` still defaults to `libhybris,cpu`, so release APKs don't ship Mesa-Zink and the option stays hidden. A trial release build: `TAWC_RELEASE_GRAPHICS=libhybris,libhybris-zink,cpu scripts/docker/build-apk.sh --release ...`. Before a Zink build is handed out, Mesa needs a license entry (misiku 29a95c4f adds `deps/mesa` to `scripts/gen-third-party-licenses.sh` and a guard to a release APK check script of its own), `scripts/fetch-release-deps.sh` must fetch `mesa`, and the F-Droid recipe's `-PtawcGraphics` must match.
+`scripts/build-release-apk.sh` still defaults to `libhybris,cpu`, so upstream's release APKs don't ship Mesa-Zink and the option stays hidden there. This fork's releases (`scripts/docker/build-apk.sh --release`) do. Before a Zink build is handed out, Mesa needs a license entry (misiku 29a95c4f adds `deps/mesa` to `scripts/gen-third-party-licenses.sh` and a guard to a release APK check script of its own), `scripts/fetch-release-deps.sh` must fetch `mesa`, and the F-Droid recipe's `-PtawcGraphics` must match.
 
 ## Device findings (12 May 2026)
 

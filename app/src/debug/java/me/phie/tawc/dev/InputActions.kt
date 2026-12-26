@@ -20,6 +20,7 @@ import me.phie.tawc.compositor.TawcInputConnection
 import me.phie.tawc.install.ChrootMethod
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.Sh
+import me.phie.tawc.notify.SessionBus
 import me.phie.tawc.ops.LogScreenActivity
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.terminal.TerminalTabBar
@@ -89,6 +90,7 @@ import me.phie.tawc.terminal.TerminalTabBar
  * | `input-ready` | succeeds only when the focused Activity has an active IC |
  * | `focused-editor-info` | returns the last test-created EditorInfo input fields |
  * | `ime-selection-updates` | dumps recorded `updateSelection` calls (what the editor told the IME) |
+ * | `tap-keyboard-button` | taps the floating keyboard button; fails while it isn't shown |
  * | `focused-activity-id` | returns the currently focused compositor Activity id |
  * | `focus-activity` | brings an existing compositor Activity document task forward |
  * | `test-init` | enter in-memory test settings, enable test input, close current client windows and lingering op log screens |
@@ -127,6 +129,7 @@ internal object InputActions {
         ActionRegistry.register("input-ready", InputReadyAction)
         ActionRegistry.register("focused-editor-info", FocusedEditorInfoAction)
         ActionRegistry.register("ime-selection-updates", ImeSelectionUpdatesAction)
+        ActionRegistry.register("tap-keyboard-button", TapKeyboardButtonAction)
         ActionRegistry.register("focused-activity-id", FocusedActivityIdAction)
         ActionRegistry.register("focus-activity", FocusActivityAction)
         ActionRegistry.register("clipboard-set-text", ClipboardSetTextAction)
@@ -694,6 +697,15 @@ internal object InputActions {
      * SharedPreferences; app process death restores normal persisted
      * settings and the production ImeOutput.
      */
+    private object TapKeyboardButtonAction : BrokerAction {
+        override fun run(args: Map<String, String>, ctx: ActionContext): Int {
+            var tapped = false
+            val status = withFocusedActivity(ctx) { tapped = it.tapKeyboardButtonForDev() }
+            if (status != 0) return status
+            return if (tapped) 0 else ctx.fail("the keyboard button isn't shown")
+        }
+    }
+
     private object TestInitAction : BrokerAction {
         override fun run(args: Map<String, String>, ctx: ActionContext): Int {
             val installId = args["installId"]
@@ -717,6 +729,8 @@ internal object InputActions {
             if (!ran) return ctx.fail("main loop did not run test-init within 5s")
             val closed = NativeBridge.nativeCloseAllClientsForTest()
             if (closed < 0) return ctx.fail("compositor did not process close-all-clients request")
+            // Left on by a test that failed (`set-session-bus`).
+            SessionBus.stopAll()?.get(10, TimeUnit.SECONDS)
             var killedRootfs = 0
             if (!installId.isNullOrBlank()) {
                 killedRootfs = cleanupRootfs(ctx, installId)

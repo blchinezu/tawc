@@ -92,6 +92,7 @@ class ChrootMethod(context: Context) : InstallationMethod {
         format: BootstrapFormat,
         stripPrefix: String?,
         tempFifo: File,
+        unneeded: List<String>,
         onLine: (String) -> Unit,
     ) {
         Archive.extractAsRoot(

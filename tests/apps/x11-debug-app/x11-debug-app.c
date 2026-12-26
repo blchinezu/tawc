@@ -1,15 +1,19 @@
 /*
- * x11-debug-app: small Xlib probe for TAWC's XWayland tests.
+ * x11-debug-app: small Xlib probe for TAWC's XWayland and IBus tests.
  *
  * Commands:
  *   paste-loop    Re-read CLIPBOARD every 250ms, reporting each attempt
  *   copy <text>   Own CLIPBOARD and serve text until killed
  *   window        Keep the window up until killed
+ *   keys          Report the keys typed into the window
+ *   ibus <kind>   A text field that talks IBus as Qt does: `field`, or
+ *                 `password`, which Qt keeps from IBus
  */
 
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <dbus/dbus.h>
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
@@ -441,10 +445,342 @@ static char *join_args(int argc, char **argv)
     return text;
 }
 
+/* ---- Keys and IBus -------------------------------------------------- */
+
+enum {
+    IBUS_CAP_PREEDIT_TEXT = 1 << 0,
+    IBUS_CAP_FOCUS = 1 << 3,
+};
+
+/* `keys` and `ibus` modes. An IBus client the way Qt's plugin is one:
+ * one context, FocusIn / FocusOut with the text field, every key offered
+ * to IBus first and handled when the answer comes. */
+struct typing {
+    struct x11_app *app;
+    DBusConnection *bus; /* NULL: no IBus */
+    char *context;
+    int field;       /* the window is a text field (not a password one) */
+    int in_field;    /* FocusIn was sent, FocusOut wasn't */
+    Window second;   /* window without a text field, 0 until F2 */
+};
+
+struct offered_key {
+    struct typing *typing;
+    char *name;
+};
+
+static void focus_context(struct typing *t, int focused);
+
+static Window open_second_window(struct x11_app *app)
+{
+    Display *dpy = app->dpy;
+    int screen = DefaultScreen(dpy);
+    Window win = XCreateSimpleWindow(dpy, RootWindow(dpy, screen), 0, 0, WIN_W,
+                                     WIN_H, 0, BlackPixel(dpy, screen),
+                                     WhitePixel(dpy, screen));
+    XStoreName(dpy, win, "x11-debug-app second");
+    long pid = (long)getpid();
+    XChangeProperty(dpy, win, atom(dpy, "_NET_WM_PID"), XA_CARDINAL, 32,
+                    PropModeReplace, (unsigned char *)&pid, 1);
+    XSelectInput(dpy, win, ExposureMask | KeyPressMask | FocusChangeMask);
+    XMapWindow(dpy, win);
+    XFlush(dpy);
+    return win;
+}
+
+/* The program gets a key: F2 opens a second window that has no text
+ * field, F3 puts the focus in a text field again. */
+static void key_arrived(struct typing *t, const char *name)
+{
+    debug_emit("KEY", name);
+    if (strcmp(name, "F2") == 0 && !t->second)
+        t->second = open_second_window(t->app);
+    else if (strcmp(name, "F3") == 0 && t->bus)
+        focus_context(t, 1);
+}
+
+static void check_reply(DBusMessage *reply, const char *what)
+{
+    if (dbus_message_get_type(reply) == DBUS_MESSAGE_TYPE_ERROR)
+        fatal("%s: %s", what, dbus_message_get_error_name(reply));
+}
+
+static DBusMessage *context_call(struct typing *t, const char *method)
+{
+    DBusMessage *msg = dbus_message_new_method_call(
+        "org.freedesktop.portal.IBus", t->context,
+        "org.freedesktop.IBus.InputContext", method);
+    if (!msg)
+        fatal("out of memory");
+    return msg;
+}
+
+static void focus_context(struct typing *t, int focused)
+{
+    DBusMessage *msg = context_call(t, focused ? "FocusIn" : "FocusOut");
+    dbus_message_set_no_reply(msg, TRUE);
+    dbus_connection_send(t->bus, msg, NULL);
+    dbus_connection_flush(t->bus);
+    dbus_message_unref(msg);
+    t->in_field = focused;
+    debug_emit(focused ? "FOCUS_IN" : "FOCUS_OUT", NULL);
+}
+
+static void on_key_answer(DBusPendingCall *call, void *data)
+{
+    struct offered_key *key = data;
+    DBusMessage *reply = dbus_pending_call_steal_reply(call);
+    dbus_bool_t handled = TRUE;
+
+    check_reply(reply, "ProcessKeyEvent");
+    if (!dbus_message_get_args(reply, NULL, DBUS_TYPE_BOOLEAN, &handled,
+                               DBUS_TYPE_INVALID))
+        fatal("ProcessKeyEvent answered something else");
+    dbus_message_unref(reply);
+    if (!handled)
+        key_arrived(key->typing, key->name);
+}
+
+static void free_offered_key(void *data)
+{
+    struct offered_key *key = data;
+    free(key->name);
+    free(key);
+}
+
+static void on_key_press(struct typing *t, XKeyEvent *ev)
+{
+    char text[32];
+    KeySym sym = NoSymbol;
+
+    XLookupString(ev, text, sizeof(text), &sym, NULL);
+    const char *name = XKeysymToString(sym);
+    if (!name || IsModifierKey(sym))
+        return;
+    if (!t->in_field) {
+        key_arrived(t, name);
+        return;
+    }
+
+    dbus_uint32_t keyval = (dbus_uint32_t)sym;
+    dbus_uint32_t code = ev->keycode - 8;
+    dbus_uint32_t state = ev->state;
+    DBusMessage *msg = context_call(t, "ProcessKeyEvent");
+    DBusPendingCall *call = NULL;
+    struct offered_key *key = calloc(1, sizeof(*key));
+    if (!key || !(key->name = strdup(name)))
+        fatal("out of memory");
+    key->typing = t;
+    if (!dbus_message_append_args(msg, DBUS_TYPE_UINT32, &keyval,
+                                  DBUS_TYPE_UINT32, &code, DBUS_TYPE_UINT32,
+                                  &state, DBUS_TYPE_INVALID) ||
+        !dbus_connection_send_with_reply(t->bus, msg, &call, 10000) || !call ||
+        !dbus_pending_call_set_notify(call, on_key_answer, key,
+                                      free_offered_key))
+        fatal("ProcessKeyEvent: not sent");
+    dbus_connection_flush(t->bus);
+    dbus_pending_call_unref(call);
+    dbus_message_unref(msg);
+}
+
+/* The text of an IBusText: `(sa{sv}sv)` in a variant. */
+static const char *ibus_text(DBusMessageIter *args)
+{
+    DBusMessageIter variant, fields;
+    const char *text = NULL;
+
+    if (dbus_message_iter_get_arg_type(args) != DBUS_TYPE_VARIANT)
+        return NULL;
+    dbus_message_iter_recurse(args, &variant);
+    if (dbus_message_iter_get_arg_type(&variant) != DBUS_TYPE_STRUCT)
+        return NULL;
+    dbus_message_iter_recurse(&variant, &fields);
+    if (!dbus_message_iter_next(&fields) || !dbus_message_iter_next(&fields) ||
+        dbus_message_iter_get_arg_type(&fields) != DBUS_TYPE_STRING)
+        return NULL;
+    dbus_message_iter_get_basic(&fields, &text);
+    return text;
+}
+
+static DBusHandlerResult on_bus_message(DBusConnection *bus, DBusMessage *msg,
+                                        void *data)
+{
+    struct typing *t = data;
+    const char *iface = "org.freedesktop.IBus.InputContext";
+    DBusMessageIter args;
+
+    (void)bus;
+    if (dbus_message_is_signal(msg, DBUS_INTERFACE_LOCAL, "Disconnected"))
+        fatal("the session bus is gone");
+    if (!dbus_message_has_path(msg, t->context ? t->context : ""))
+        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+
+    if (dbus_message_is_signal(msg, iface, "CommitText")) {
+        dbus_message_iter_init(msg, &args);
+        const char *text = ibus_text(&args);
+        if (!text)
+            fatal("CommitText without a text");
+        debug_emit("COMMIT", text);
+    } else if (dbus_message_is_signal(msg, iface, "UpdatePreeditText")) {
+        dbus_uint32_t cursor = 0;
+        dbus_bool_t visible = FALSE;
+        dbus_message_iter_init(msg, &args);
+        const char *text = ibus_text(&args);
+        if (!text || !dbus_message_iter_next(&args))
+            fatal("UpdatePreeditText without a text");
+        dbus_message_iter_get_basic(&args, &cursor);
+        dbus_message_iter_next(&args);
+        dbus_message_iter_get_basic(&args, &visible);
+        debug_emit("PREEDIT", visible ? text : "");
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%u", cursor);
+        debug_emit("PREEDIT_CURSOR", buf);
+    } else if (dbus_message_is_signal(msg, iface, "DeleteSurroundingText")) {
+        dbus_int32_t offset = 0;
+        dbus_uint32_t count = 0;
+        char buf[64];
+        dbus_message_get_args(msg, NULL, DBUS_TYPE_INT32, &offset,
+                              DBUS_TYPE_UINT32, &count, DBUS_TYPE_INVALID);
+        snprintf(buf, sizeof(buf), "%d,%u", offset, count);
+        debug_emit("DELETE_SURROUNDING", buf);
+    } else {
+        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    }
+    return DBUS_HANDLER_RESULT_HANDLED;
+}
+
+static void connect_ibus(struct typing *t)
+{
+    DBusError err;
+    DBusMessage *msg, *reply;
+    const char *name = "x11-debug-app";
+    const char *path = NULL;
+    dbus_uint32_t caps = IBUS_CAP_PREEDIT_TEXT | IBUS_CAP_FOCUS;
+
+    dbus_error_init(&err);
+    t->bus = dbus_bus_get(DBUS_BUS_SESSION, &err);
+    if (!t->bus)
+        fatal("no session bus: %s", err.message);
+    dbus_connection_set_exit_on_disconnect(t->bus, FALSE);
+    if (!dbus_connection_add_filter(t->bus, on_bus_message, t, NULL))
+        fatal("out of memory");
+
+    msg = dbus_message_new_method_call(
+        "org.freedesktop.portal.IBus", "/org/freedesktop/IBus",
+        "org.freedesktop.IBus.Portal", "CreateInputContext");
+    dbus_message_append_args(msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID);
+    reply = dbus_connection_send_with_reply_and_block(t->bus, msg, 10000, &err);
+    if (!reply)
+        fatal("CreateInputContext: %s", err.message);
+    if (!dbus_message_get_args(reply, &err, DBUS_TYPE_OBJECT_PATH, &path,
+                               DBUS_TYPE_INVALID))
+        fatal("CreateInputContext: %s", err.message);
+    t->context = strdup(path);
+    dbus_message_unref(reply);
+    dbus_message_unref(msg);
+
+    msg = context_call(t, "SetCapabilities");
+    dbus_message_append_args(msg, DBUS_TYPE_UINT32, &caps, DBUS_TYPE_INVALID);
+    reply = dbus_connection_send_with_reply_and_block(t->bus, msg, 10000, &err);
+    if (!reply)
+        fatal("SetCapabilities: %s", err.message);
+    dbus_message_unref(reply);
+    dbus_message_unref(msg);
+}
+
+static void on_window_focus(struct typing *t, Window win, int focused)
+{
+    if (win == t->second) {
+        debug_emit(focused ? "SECOND_FOCUSED" : "SECOND_UNFOCUSED", NULL);
+        return;
+    }
+    debug_emit(focused ? "FOCUSED" : "UNFOCUSED", NULL);
+    /* Qt sends no FocusOut when the focus moves to something of its own
+     * that isn't a text field. */
+    if (t->field && !t->second && focused != t->in_field)
+        focus_context(t, focused);
+}
+
+static int run_typing(struct typing *t)
+{
+    Display *dpy = t->app->dpy;
+    Window focus = None;
+    int revert = 0;
+    XWMHints hints = { .flags = InputHint, .input = True };
+
+    XSetWMHints(dpy, t->app->win, &hints);
+    XSelectInput(dpy, t->app->win, StructureNotifyMask | ExposureMask |
+                                   KeyPressMask | FocusChangeMask);
+    XGetInputFocus(dpy, &focus, &revert);
+    if (focus == t->app->win)
+        on_window_focus(t, focus, 1);
+    debug_emit("TYPING_READY", NULL);
+
+    int focused = focus == t->app->win;
+    while (running) {
+        while (t->bus &&
+               dbus_connection_dispatch(t->bus) == DBUS_DISPATCH_DATA_REMAINS)
+            ;
+        while (XPending(dpy) > 0) {
+            XEvent ev;
+            XNextEvent(dpy, &ev);
+            if (ev.type == Expose && ev.xexpose.window == t->app->win) {
+                draw_window(t->app);
+            } else if (ev.type == KeyPress) {
+                on_key_press(t, &ev.xkey);
+            } else if ((ev.type == FocusIn || ev.type == FocusOut) &&
+                       ev.xfocus.detail != NotifyPointer &&
+                       ev.xfocus.detail != NotifyInferior) {
+                int in = ev.type == FocusIn;
+                if (ev.xfocus.window == t->app->win) {
+                    if (in == focused)
+                        continue;
+                    focused = in;
+                }
+                on_window_focus(t, ev.xfocus.window, in);
+            }
+        }
+
+        struct pollfd fds[2] = {
+            { .fd = ConnectionNumber(dpy), .events = POLLIN },
+            { .fd = -1, .events = POLLIN },
+        };
+        if (t->bus)
+            dbus_connection_get_unix_fd(t->bus, &fds[1].fd);
+        if (poll(fds, 2, 1000) < 0 && errno != EINTR)
+            fatal("poll failed: %s", strerror(errno));
+        if (t->bus && !dbus_connection_read_write(t->bus, 0))
+            fatal("the session bus is gone");
+    }
+    return 0;
+}
+
+/* A window that takes keys and has no input method. */
+static int cmd_keys(struct x11_app *app, int argc, char **argv)
+{
+    (void)argv;
+    if (argc != 0)
+        fatal("keys takes no arguments");
+    struct typing t = { .app = app };
+    return run_typing(&t);
+}
+
+/* `field`: the window is a text field. `password`: a password field,
+ * which Qt keeps from IBus: a context that never gets the focus. */
+static int cmd_ibus(struct x11_app *app, int argc, char **argv)
+{
+    if (argc != 1 || (strcmp(argv[0], "field") && strcmp(argv[0], "password")))
+        fatal("usage: ibus field|password");
+    struct typing t = { .app = app, .field = strcmp(argv[0], "field") == 0 };
+    connect_ibus(&t);
+    return run_typing(&t);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2)
-        fatal("usage: %s paste-loop|copy <text>|window", argv[0]);
+        fatal("usage: %s paste-loop|copy <text>|window|keys|ibus field|password",
+              argv[0]);
 
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
@@ -453,6 +789,8 @@ int main(int argc, char **argv)
         { "paste-loop", "paste-loop", cmd_paste_loop },
         { "copy", "copy <text>", cmd_copy },
         { "window", "window", cmd_window },
+        { "keys", "keys", cmd_keys },
+        { "ibus", "ibus field|password", cmd_ibus },
     };
     const struct command *cmd = NULL;
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {

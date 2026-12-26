@@ -290,6 +290,7 @@ class TawcrootMethod(context: Context) : InstallationMethod {
             .onFailure { android.util.Log.w("tawc", "timezone: $rootfs failed", it) }
         runCatching { FirefoxDefaults.apply(File(rootfs)) }
             .onFailure { android.util.Log.w("tawc", "firefox defaults: $rootfs failed", it) }
+        ManDirs.apply(File(rootfs))
         File(rootfs, GUEST_TAWC_SHARE_DIR.removePrefix("/")).mkdirs()
         for (dir in LIBHYBRIS_BIND_DIRS) {
             File(rootfs, dir.removePrefix("/")).mkdirs()
@@ -463,10 +464,11 @@ class TawcrootMethod(context: Context) : InstallationMethod {
         format: BootstrapFormat,
         stripPrefix: String?,
         tempFifo: File,
+        unneeded: List<String>,
         onLine: (String) -> Unit,
     ) {
         File(rootfs).mkdirs()
-        ProotArchiveExtractor.extract(tarball, rootfs, stripPrefix, onLine)
+        ProotArchiveExtractor.extract(tarball, rootfs, stripPrefix, unneeded, onLine)
     }
 
     // ---- internals ---------------------------------------------------

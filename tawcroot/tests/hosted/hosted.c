@@ -190,6 +190,8 @@ void th_view_teardown_impl(TestCtx *test_ctx, th_view *v)
 	test_int_eq(count_fds(), v->fds_before);
 }
 
+int th_sys_rounds;
+
 long th_sys_impl(TestCtx *test_ctx, long nr, long a, long b, long c,
 		 long d, long e, long f)
 {
@@ -212,6 +214,7 @@ long th_sys_impl(TestCtx *test_ctx, long nr, long a, long b, long c,
 	/* Through the rescue wrapper, not the bare handler — that is what
 	 * the SIGSYS handler calls, and the DAC-override retry lives
 	 * there (rescue.h). */
+	th_sys_rounds = 0;
 	long rv = tawcroot_dispatch_call(&args, &uc);
 	/* Play the guest side of a rewind or handoff: issue what the frame
 	 * now holds (through the raw hook, like any raw call), then either
@@ -219,6 +222,7 @@ long th_sys_impl(TestCtx *test_ctx, long nr, long a, long b, long c,
 	 * marker (trampoline), which may chain another handoff. */
 	for (int round = 0; rv == TAWCROOT_RV_RESUMED; round++) {
 		test_true(round < 8);
+		th_sys_rounds++;
 		if (round >= 8) return -ENOSYS;
 		tawcroot_syscall_args f2;
 		tawcroot_arch_read_args(&uc, &f2);

@@ -24,7 +24,7 @@ fun Context.graphicsBackendGroup(
     onPick: (GraphicsBackend) -> Unit,
 ): RadioGroup {
     val rowPad = (6 * resources.displayMetrics.density).toInt()
-    val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+    val group = choiceGroup()
     for (backend in EnabledGraphicsBackends.enabled) {
         // Zink only where it can run, unless it's the current pick.
         if (backend == GraphicsBackend.LIBHYBRIS_ZINK && backend != current && !ZinkGpu.supported(this)) continue

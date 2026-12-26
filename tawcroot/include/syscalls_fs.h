@@ -41,3 +41,12 @@ void tawcroot_stat_to_statx(const struct stat *st, struct statx *sx);
  * at (dirfd, path); empty/NULL path means dirfd itself. Best-effort. */
 void tawcroot_statx_fill_mnt_id(int dirfd, const char *path,
 				unsigned int req_mask, struct statx *sx);
+
+/* The walk's look at the leaf (path.h), answering like a readlinkat of
+ * it: -EINVAL when it is no link, -ENOENT; 0 when the readlinkat has to
+ * be made, for a link's target or for an error it is to name. */
+long tawcroot_leaf_ask(struct tawcroot_leaf *l, int fd, const char *name);
+
+/* The leaf's stat: the walk's answer, or a call now, at the translated
+ * route. 0 with `l->sx` filled, or -errno. */
+long tawcroot_leaf_stat(struct tawcroot_leaf *l, int fd, const char *path);

@@ -7,6 +7,7 @@ import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.ui.ThemeMode
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Light / dark and the accent colour for Linux apps
@@ -14,7 +15,8 @@ import java.io.File
  * [SettingsPortal] on each distro's session bus, live; GTK 3 apps get
  * `gtk-application-prefer-dark-theme` in the guest's
  * `~/.config/gtk-3.0/settings.ini`, read when they start. That file also
- * gets [DOUBLE_CLICK_DISTANCE].
+ * gets [DOUBLE_CLICK_DISTANCE], and GTK 4's style file gets
+ * [FILES_ICON_RULE].
  */
 internal object LinuxAppearance {
     private const val TAG = "tawc"
@@ -27,6 +29,14 @@ internal object LinuxAppearance {
      * skips the check for touch. A value the user set stays.
      */
     const val DOUBLE_CLICK_DISTANCE = 48
+
+    /**
+     * Files puts a shadow of one pixel under every icon, as a CSS filter:
+     * GTK 4 draws each icon aside and blurs it, again in every frame.
+     * Without it scrolling makes two to three times the frames
+     * (notes/performance.md). Thumbnails have a cheap one and keep it.
+     */
+    const val FILES_ICON_RULE = ".view .nautilus-image { filter: none; }"
 
     /** The portal's settings for the current [ThemeMode] and Android accent. */
     fun portalValues(context: Context): Map<String, Map<String, Variant>> =
@@ -91,6 +101,35 @@ internal object LinuxAppearance {
         } catch (t: Throwable) {
             Log.w(TAG, "appearance: writing ${file.path} failed", t)
         }
+    }
+
+    /**
+     * Put [FILES_ICON_RULE] in [rootfs]'s `/root/.config/gtk-4.0/gtk.css`,
+     * which every GTK 4 app loads over its own style. A link there is a
+     * theme the user set up: it stays as it is.
+     */
+    fun writeGtk4(rootfs: File) {
+        if (!File(rootfs, "usr").isDirectory) return
+        val file = File(rootfs, "root/.config/gtk-4.0/gtk.css")
+        try {
+            if (listOf(file, file.parentFile!!).any { Files.isSymbolicLink(it.toPath()) }) return
+            val old = if (file.isFile) file.readText() else ""
+            val updated = withFilesIconRule(old)
+            if (updated == old) return
+            file.parentFile?.mkdirs()
+            file.writeText(updated)
+        } catch (t: Throwable) {
+            Log.w(TAG, "appearance: writing ${file.path} failed", t)
+        }
+    }
+
+    /** [css] with [FILES_ICON_RULE], unless it already says something about Files' icons. */
+    fun withFilesIconRule(css: String): String {
+        if (".nautilus-image" in css) return css
+        val before = if (css.isEmpty() || css.endsWith("\n")) css else css + "\n"
+        return before + "/* From TAWC: Files scrolls much faster without the shadow under its icons.\n" +
+            "   To have it back, put your own rule for .nautilus-image here instead. */\n" +
+            FILES_ICON_RULE + "\n"
     }
 
     /** [ini] with `gtk-application-prefer-dark-theme` set in its `[Settings]` group. */

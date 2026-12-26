@@ -37,7 +37,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- SessionService's opt-in "Keep awake" (CPU + Wi-Fi locks). -->
+    <!-- SessionService's opt-in "Keep awake" (CPU lock). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- The distro lock asks for the fingerprint (notes/distro-lock.md). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
@@ -376,6 +376,11 @@
 
         <receiver
             android:name=".notify.NotificationDismissReceiver"
+            android:exported="false" />
+
+        <!-- The buttons of a Linux program's media player. -->
+        <receiver
+            android:name=".notify.LinuxMedia$ButtonReceiver"
             android:exported="false" />
 
         <service

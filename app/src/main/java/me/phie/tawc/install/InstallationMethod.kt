@@ -150,7 +150,9 @@ interface InstallationMethod {
      * chroot path (zstd → kernel FIFO → toybox tar); the Kotlin
      * extractor pipes via zstd-jni in-process. [stripPrefix] flattens
      * a single top-level dir if the tarball wraps everything in one
-     * (as Arch x86_64's `root.x86_64/` does).
+     * (as Arch x86_64's `root.x86_64/` does). What [unneeded] names
+     * ([me.phie.tawc.install.distro.TarballBootstrap.unneeded]) is left
+     * out where the extractor can; `configure` deletes it anyway.
      */
     fun extractBootstrap(
         tarball: File,
@@ -158,6 +160,7 @@ interface InstallationMethod {
         format: BootstrapFormat,
         stripPrefix: String?,
         tempFifo: File,
+        unneeded: List<String>,
         onLine: (String) -> Unit,
     )
 

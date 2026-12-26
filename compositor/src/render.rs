@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use log::{error, info};
 
+use crate::partial_draw;
 use smithay::backend::egl::display::PixelFormat;
 use smithay::backend::egl::{EGLContext, EGLDisplay};
 use smithay::backend::egl::EGLSurface;
@@ -28,7 +29,7 @@ use smithay::backend::renderer::element::AsRenderElements;
 use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::{buffer_type, Bind, BufferType, Color32F, Frame, Renderer};
 use smithay::backend::renderer::utils::{
-    draw_render_elements, CommitCounter, DamageSet, OpaqueRegions,
+    CommitCounter, DamageSet, OpaqueRegions,
 };
 use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface};
 use smithay::desktop::utils::{send_frames_surface_tree, OutputPresentationFeedback};
@@ -42,6 +43,7 @@ use crate::compositor::TawcState;
 use crate::egl_android::AndroidNativeSurface;
 use crate::gl_import::AhbTextureImporter;
 use crate::host::{ActivityId, OutputHost};
+use crate::window_fit::Area;
 use crate::placement::Layout;
 use crate::wlegl::{wlegl_buffer_data, BufferOrigin};
 
@@ -128,6 +130,8 @@ pub struct RenderState {
     pub egl_display: EGLDisplay,
     pub egl_pixel_format: PixelFormat,
     pub egl_config_id: *const c_void,
+    /// `None` where the driver can't: every frame is drawn whole.
+    partial: Option<crate::egl_android::PartialUpdate>,
     /// Last so it drops after the renderer is done with the context.
     _raw_context: RawEglContext,
 }
@@ -182,6 +186,7 @@ impl RenderState {
             egl_display,
             egl_pixel_format,
             egl_config_id,
+            partial: crate::egl_android::PartialUpdate::load(raw_display),
             _raw_context: raw,
         })
     }
@@ -269,6 +274,19 @@ impl LazyRenderState {
         }
         self.ready.as_mut()
     }
+
+    /// Free the textures nobody holds any more. Dropping one only puts it on
+    /// a list that the renderer works off when it draws, so what a window
+    /// leaves behind when it was the last one on screen, or a hidden one,
+    /// would stay: about 47 MB on a 2560x1536 screen.
+    pub fn free_textures(&mut self) {
+        let Some(render) = self.ready.as_mut() else { return };
+        let freed = render.renderer.cleanup_texture_cache();
+        // The driver may keep them until its next flush.
+        if let Err(e) = freed.and_then(|()| render.renderer.with_context(|gl| unsafe { gl.Flush() })) {
+            error!("cannot free textures: {}", e);
+        }
+    }
 }
 
 impl Drop for LazyRenderState {
@@ -337,6 +355,8 @@ fn compile_tint_shader(renderer: &mut GlesRenderer) -> Option<GlesTexProgram> {
     }
 }
 
+// `v_coords` in full precision: half precision rounds the corners of a window
+// drawn in part, which shifts its picture by up to half a pixel.
 const SHADER_SOURCE_PLAIN: &str = r#"
 #version 100
 
@@ -355,7 +375,7 @@ uniform sampler2D tex;
 
 uniform float alpha;
 uniform float force_opaque;
-varying vec2 v_coords;
+varying highp vec2 v_coords;
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -396,7 +416,7 @@ uniform float alpha;
 uniform float force_opaque;
 uniform vec3 tint_color;
 uniform float edge_fade;
-varying vec2 v_coords;
+varying highp vec2 v_coords;
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -442,6 +462,8 @@ struct TawcWaylandRenderElement<'a> {
     /// the scale passed at draw time, so it is folded in here; locations
     /// were already computed at the combined scale.
     window_scale: f64,
+    /// Drawn without its alpha: opaque, whatever the client says.
+    opaque: bool,
 }
 
 impl TawcWaylandRenderElement<'_> {
@@ -480,6 +502,9 @@ impl Element for TawcWaylandRenderElement<'_> {
     }
 
     fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        if self.opaque && self.inner.alpha() == 1.0 {
+            return OpaqueRegions::from_slice(&[Rectangle::from_size(self.geometry(scale).size)]);
+        }
         self.inner.opaque_regions(self.scale(scale))
     }
 
@@ -565,6 +590,7 @@ fn wrap_wayland_render_element<'a>(
         shader,
         uniforms: uniforms.into_iter().map(|u| u.into_owned()).collect(),
         window_scale,
+        opaque: implicit_opaque,
     }
 }
 
@@ -664,23 +690,49 @@ impl RenderElement<GlesRenderer> for TawcRenderElement<'_> {
     }
 }
 
+/// Draw `elements`, front to back, over the background, within `area` only.
+/// What something opaque covers isn't drawn, not even the background, and
+/// opaque parts are drawn without blending: the GPU has a whole window's
+/// pixels less to fill or to read back.
 fn draw_elements(
     elements: &[TawcRenderElement<'_>],
     frame: &mut GlesFrame<'_, '_>,
     scale: f64,
-    size: Size<i32, Physical>,
+    area: Rectangle<i32, Physical>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let output_damage = Rectangle::from_size(size);
-    draw_render_elements::<GlesRenderer, _, _>(
-        frame,
-        Scale::from(scale),
-        &elements,
-        &[output_damage],
-    )?;
+    let scale = Scale::from(scale);
+    let mut uncovered = vec![area];
+    let mut visible = Vec::with_capacity(elements.len());
+    for element in elements {
+        let geometry = element.geometry(scale);
+        let parts: Vec<_> = uncovered
+            .iter()
+            .filter_map(|part| part.intersection(geometry))
+            .filter(|part| !part.is_empty())
+            .map(|part| Rectangle::new(part.loc - geometry.loc, part.size))
+            .collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let opaque = element.opaque_regions(scale);
+        if !opaque.is_empty() {
+            let on_screen = opaque.iter().map(|r| Rectangle::new(r.loc + geometry.loc, r.size));
+            uncovered = Rectangle::subtract_rects_many_in_place(uncovered, on_screen);
+        }
+        visible.push((element, geometry, parts, opaque));
+    }
+    if !uncovered.is_empty() {
+        // Flat background matching the Material3 dark surface used by the rest
+        // of the app (home / install / distro-info screens).
+        frame.clear(BACKGROUND_COLOR, &uncovered)?;
+    }
+    for (element, geometry, parts, opaque) in visible.iter().rev() {
+        element.draw(frame, element.src(), *geometry, parts, opaque, None)?;
+    }
     Ok(())
 }
 
-/// What `host_id` shows, front to back as `draw_render_elements` expects:
+/// What `host_id` shows, front to back as [`draw_elements`] expects:
 /// its windows at their placements, with a scrim under the topmost dialog.
 /// `size` is the target's, `scale` its pixels per logical point and `at`
 /// where the host's top left corner goes. `shaders` are the plain one and,
@@ -693,7 +745,7 @@ fn host_elements<'a>(
     shaders: (Option<&'a GlesTexProgram>, Option<&'a GlesTexProgram>),
     host_id: &ActivityId,
     scrim_id: &RenderElementId,
-    logical_size: (i32, i32),
+    (host_area, pan): (Area, f64),
     size: Size<i32, Physical>,
     scale: f64,
     at: (i32, i32),
@@ -702,7 +754,7 @@ fn host_elements<'a>(
     let Some(space) = desktop.host_space(host_id) else {
         return elements;
     };
-    let layout = Layout::new(space, Size::from(logical_size));
+    let layout = Layout::new(space, host_area, pan);
     for (i, entry) in layout.entries.iter().enumerate().rev() {
         let placement = entry.placement;
         let mut location = placement.offset.to_physical(scale).to_i32_round();
@@ -754,7 +806,7 @@ pub fn draw_shared_host(
     damage: &mut smithay::backend::renderer::damage::OutputDamageTracker,
 ) -> Result<Option<SyncPoint>, Box<dyn std::error::Error>> {
     let host = state.hosts.get(host_id).ok_or("window gone")?;
-    let (logical_size, scrim_id) = (host.logical_size, host.scrim_id.clone());
+    let (area, scrim_id) = ((host.area(), host.pan), host.scrim_id.clone());
     let (fit, at) = crate::share_frame::fit(source.0, size);
     let scale = source.1 * fit;
     let size = Size::from(size);
@@ -765,7 +817,7 @@ pub fn draw_shared_host(
         (render.plain_shader.as_ref(), None),
         host_id,
         &scrim_id,
-        logical_size,
+        area,
         size,
         scale,
         at,
@@ -775,18 +827,18 @@ pub fn draw_shared_host(
     }
     let mut target = render.renderer.bind(texture)?;
     let mut frame = render.renderer.render(&mut target, size, Transform::Normal)?;
-    frame.clear(BACKGROUND_COLOR, &[Rectangle::from_size(size)])?;
-    draw_elements(&elements, &mut frame, scale, size)?;
+    draw_elements(&elements, &mut frame, scale, Rectangle::from_size(size))?;
     Ok(Some(frame.finish()?))
 }
 
 /// Render one frame for the active desktop host: bind that host's EGL surface,
-/// clear, draw each window at its placement (with a scrim under the topmost
-/// dialog), and swap. Caller skips hosts whose `egl_surface` is `None`.
+/// draw what changed of each window at its placement (with a scrim under the
+/// topmost dialog), and swap. Caller skips hosts whose `egl_surface` is `None`.
 pub fn render_frame(
     state: &mut TawcState,
     host: &mut OutputHost,
 ) -> Result<bool, Box<dyn std::error::Error>> {
+    let area = (host.area(), host.pan);
     let egl_surface = host
         .egl_surface
         .as_mut()
@@ -805,7 +857,7 @@ pub fn render_frame(
         shaders,
         &host.activity_id,
         &host.scrim_id,
-        host.logical_size,
+        area,
         output_size,
         scale.fractional(),
         (0, 0),
@@ -837,14 +889,27 @@ pub fn render_frame(
     // Clients commit without a new picture all the time (Firefox asks for
     // its next frame callback that way, every refresh): when nothing
     // drawn would differ from the frame on screen, keep that frame.
-    let last_frame = host.last_frame.get_or_insert_with(|| {
-        smithay::backend::renderer::damage::OutputDamageTracker::new(
+    let last_frame = host.last_frame.get_or_insert_with(|| crate::host::LastFrame {
+        damage: smithay::backend::renderer::damage::OutputDamageTracker::new(
             output_size,
             scale.fractional(),
             Transform::Normal,
-        )
+        ),
+        history: Default::default(),
     });
-    let changed = last_frame.damage_output(1, &elements).map_or(true, |(damage, _)| damage.is_some());
+    let size = (output_size.w, output_size.h);
+    let whole = [0, 0, size.0, size.1];
+    let pixels = |w: i32, h: i32| i64::from(w) * i64::from(h);
+    // Its own sum: two small areas far apart are joined to a large one.
+    let mut new_pixels = pixels(size.0, size.1);
+    let damage = match last_frame.damage.damage_output(1, &elements) {
+        Ok((damage, _)) => damage.and_then(|areas| {
+            new_pixels = areas.iter().map(|r| pixels(r.size.w, r.size.h)).sum();
+            areas.iter().map(|r| [r.loc.x, r.loc.y, r.size.w, r.size.h]).reduce(partial_draw::join)
+        }),
+        Err(_) => Some(whole),
+    };
+    let changed = damage.is_some();
     // The app frames this shows, for the queue behind them.
     let now_ns = crate::frame_stats::monotonic_ns();
     for element in &elements {
@@ -858,29 +923,50 @@ pub fn render_frame(
             }
         }
     }
-    if !changed {
+    let Some(damage) = damage else {
         state.frame_stats.skipped();
         return Ok(false);
-    }
+    };
+    host.tempo.drew(now_ns, new_pixels, pixels(size.0, size.1));
+    host.speed.drew(now_ns, new_pixels, pixels(size.0, size.1));
+    state.frame_stats.picture(now_ns, new_pixels, pixels(size.0, size.1));
+    let damage = partial_draw::widen(damage, size);
+    let display_raw = **render.egl_display.get_display_handle() as *const c_void;
+    let surface_raw = egl_surface.get_surface_handle() as *const c_void;
+    let partial = render.partial.filter(|_| !state.frame_stats.draws_whole());
 
     let mut target = render.renderer.bind(egl_surface)?;
     let mut frame = render
         .renderer
         .render(&mut target, output_size, Transform::Flipped180)?;
 
-    // Flat background matching the Material3 dark surface used by the rest
-    // of the app (home / install / distro-info screens).
-    frame.clear(BACKGROUND_COLOR, &[Rectangle::from_size(output_size)])?;
-
-    draw_elements(&elements, &mut frame, scale.fractional(), output_size)?;
+    // `render` made the surface current, and nothing is drawn yet. Whole
+    // frames name their region too: Mali says 0 for the age of others.
+    let area = partial
+        .and_then(|egl| {
+            let age = egl.buffer_age(display_raw, surface_raw);
+            state.frame_stats.buffer_age(age);
+            let area = last_frame.history.missing(age, damage).unwrap_or(whole);
+            egl.set_region(display_raw, surface_raw, partial_draw::from_bottom(area, size.1)).then_some(area)
+        })
+        .unwrap_or(whole);
+    state.frame_stats.area(damage, area, size);
+    let area = Rectangle::new((area[0], area[1]).into(), (area[2], area[3]).into());
+    draw_elements(&elements, &mut frame, scale.fractional(), area)?;
 
     let sync = frame.finish()?;
     drop(target);
-    let display_raw = **render.egl_display.get_display_handle() as *const c_void;
-    let surface_raw = egl_surface.get_surface_handle() as *const c_void;
     let frame_id = state.frame_stats.before_swap(display_raw, surface_raw);
     let swap_start = crate::frame_stats::monotonic_ns();
-    egl_surface.swap_buffers(None)?;
+    match partial {
+        Some(egl) if damage != whole => {
+            if !egl.swap(display_raw, surface_raw, partial_draw::from_bottom(damage, size.1)) {
+                return Err("eglSwapBuffersWithDamageKHR failed".into());
+            }
+        }
+        _ => egl_surface.swap_buffers(None)?,
+    }
+    last_frame.history.drawn(damage);
     state.frame_stats.swapped(crate::frame_stats::monotonic_ns() - swap_start);
     state.frame_stats.after_swap(surface_raw, frame_id);
     state.frame_stats.poll_presents(display_raw);

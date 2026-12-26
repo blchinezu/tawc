@@ -6,6 +6,9 @@
 #include <cleat/test.h>
 
 #include <fcntl.h>
+#include <linux/stat.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -16,6 +19,7 @@
 
 #include "errno_neg.h"
 #include "path.h"
+#include "syscalls_fs.h"
 #include "sysnr.h"
 
 #define F TAWCROOT_PATH_FOLLOW
@@ -421,61 +425,71 @@ test(translate_binds_vs_well_known_links)
 	th_teardown(&v);
 }
 
-static int g_readlinks;
-static bool count_readlink_hook(long nr, const long args[6], long *ret)
+static int g_probes;
+static bool count_probe_hook(long nr, const long args[6], long *ret)
 {
 	(void)args;
 	(void)ret;
-	if (nr == TAWC_SYS_readlinkat) g_readlinks++;
+	if (nr == TAWC_SYS_readlinkat || nr == TAWC_SYS_fstatat) g_probes++;
 	return false;
 }
 
-/* readlinkat calls per translation: after its first read the memo answers
- * a well-known link without a syscall. */
-test(translate_readlink_counts)
+/* Calls per translation: after its first read the memo answers a
+ * well-known link without a syscall, and a leaf's parent walked once
+ * costs one from three levels on, however deep it is. */
+test(translate_probe_counts)
 {
 	th_view v;
 	th_setup(&v, "xlate-count");
 	mklink(test_ctx, &v, "libfoo.so.1", "usr/lib/libfoo.so");
 	mklink(test_ctx, &v, "libfoo.so.1.2", "usr/lib/libfoo.so.1");
 	mkdirs(test_ctx, &v, "a/b");
-	mkdirs(test_ctx, &v, "a/d");
+	mkdirs(test_ctx, &v, "a/d/e/f/g/leaf");
 	mklink(test_ctx, &v, "../d", "a/b/c");
 
 	static const struct {
 		const char *path;
 		tawcroot_path_mode mode;
-		int readlinks;
+		int probes;
 	} T[] = {
 		{ "/etc/probe",            N, 1 },
 		{ "/usr/lib/probe.so",     F, 3 },
+		{ "/usr/lib/probe.so",     F, 3 },
+		{ "/usr/lib/probe.so",     N, 2 },
 		{ "/lib/probe.so",         F, 4 },   /* reads "lib" ... */
 		{ "/lib/probe.so",         F, 3 },   /* ... only once */
 		/* A leaf chain re-probes only the new leaf. */
 		{ "/usr/lib/libfoo.so",    F, 5 },
-		/* "../d" keeps "a/" walked. */
-		{ "/a/b/c/leaf",           F, 5 },
+		/* "../d" keeps "a/" walked; a parent that is a link costs
+		 * one more: what is it, and where does it lead. */
+		{ "/a/b/c/leaf",           F, 6 },
+		{ "/a/d/e/f/g/leaf",       F, 6 },
+		{ "/a/d/e/f/g/leaf",       F, 2 },   /* remembers a/.../g */
+		{ "/a/d/e/f/g/leaf",       N, 1 },
+		{ "/a/d/e/f/g/nope",       F, 2 },
+		{ "/a/d/e/f/g/",           N, 5 },   /* its parent is new */
+		{ "/a/d/e/f/g/",           N, 2 },
 		/* One directory check per run of `..`, plus the names. */
 		{ "/a/b/../../etc/probe",  F, 5 },
 		{ "/lib/../lib/probe.so",  F, 5 },
 	};
-	tawcroot_test_raw_hook = count_readlink_hook;
+	tawcroot_test_raw_hook = count_probe_hook;
 	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
 		char out[4096];
-		g_readlinks = 0;
+		g_probes = 0;
 		tawcroot_path_result r = tawcroot_path_translate(
 			T[i].path, out, sizeof out, T[i].mode, R);
 		test_int_eq(r.err, 0);
-		if (g_readlinks != T[i].readlinks)
+		if (g_probes != T[i].probes)
 			printf("    row %zu: \"%s\"\n", i, T[i].path);
-		test_int_eq(g_readlinks, T[i].readlinks);
+		test_int_eq(g_probes, T[i].probes);
 	}
 	tawcroot_test_raw_hook = NULL;
 	th_teardown(&v);
 }
 
 /* A relative path costs its own components, not those of the cwd. */
-test(translate_relative_readlink_counts)
+test(translate_relative_probe_counts)
 {
 	th_view v;
 	th_setup(&v, "xlate-rel");
@@ -486,19 +500,19 @@ test(translate_relative_readlink_counts)
 	static const struct {
 		const char *path;
 		tawcroot_path_mode mode;
-		int readlinks;
+		int probes;
 	} T[] = {
 		{ "e", N, 0 }, { "e", F, 1 }, { "e/x", N, 1 },
 		{ "../d/e", F, 2 }, { "nope", F, 1 },
 	};
-	tawcroot_test_raw_hook = count_readlink_hook;
+	tawcroot_test_raw_hook = count_probe_hook;
 	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
-		g_readlinks = 0;
+		g_probes = 0;
 		tawcroot_path_result r = tawcroot_path_translate(
 			T[i].path, out, sizeof out, T[i].mode, R);
 		test_int_eq(r.err, 0);
 		test_int_eq(r.missing, (i == 4));
-		test_int_eq(g_readlinks, T[i].readlinks);
+		test_int_eq(g_probes, T[i].probes);
 	}
 	tawcroot_test_raw_hook = NULL;
 	th_teardown(&v);
@@ -519,5 +533,257 @@ test(translate_memoized_link_loop_is_eloop)
 		{ "/lib/x", F, R, TAWC_ELOOP, 0, 0, 0 },
 	};
 	CHECK(T);
+	th_teardown(&v);
+}
+
+/* What a caller's stat, lent to the walk, comes back with. */
+test(translate_leaf_answer)
+{
+	th_view v;
+	th_setup(&v, "xlate-leaf");
+	th_add_bind(&v, "/mnt");
+	mkdirs(test_ctx, &v, "a/b/c");
+	mklink(test_ctx, &v, "/etc/probe", "a/b/abs");
+	mklink(test_ctx, &v, "../../etc/probe", "a/b/up");
+	mklink(test_ctx, &v, "nowhere", "a/b/dangling");
+	mklink(test_ctx, &v, "c/", "a/b/slash");
+	mklink(test_ctx, &v, "/mnt/probe.txt", "a/b/bound");
+
+	static const struct {
+		const char *path;
+		tawcroot_path_mode mode;
+		long rv;           /* 1: left to the caller */
+		int found, missing;
+		const char *is;    /* the answer's file, in the rootfs */
+	} T[] = {
+		{ "/etc/probe",      F, 0, 1, 0, "etc/probe" },
+		{ "/etc/probe",      N, 1, 0, 0, 0 },
+		{ "/a/b/c",          F, 0, 1, 0, "a/b/c" },
+		{ "/a/b/c/",         F, 1, 0, 0, 0 },
+		{ "/a/b/c/",         N, 1, 0, 0, 0 },
+		{ "/a/b/abs",        F, 0, 1, 0, "etc/probe" },
+		{ "/a/b/up",         F, 0, 1, 0, "etc/probe" },
+		{ "/a/b/slash",      F, 1, 0, 0, 0 },
+		{ "/a/b/none",       F, TAWC_ENOENT, 0, 1, 0 },
+		{ "/a/b/none/",      F, 1, 0, 1, 0 },
+		{ "/a/b/dangling",   F, TAWC_ENOENT, 0, 1, 0 },
+		{ "/a/none/x/y",     F, 1, 0, 0, 0 },
+		{ "/a/b/bound",      F, 1, 0, 0, 0 },
+		{ "/mnt/probe.txt",  F, 1, 0, 0, 0 },
+		{ "/lib",            F, 0, 1, 0, "usr/lib" },
+		{ "/lib",            F, 0, 1, 0, "usr/lib" },
+		{ "/",               F, 1, 0, 0, 0 },
+		{ "/a/b/../..",      F, 1, 0, 0, 0 },
+	};
+	for (int x = 0; x < 2; x++)
+	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+		char out[4096], p[4300];
+		struct statx sx;
+		struct tawcroot_leaf leaf = {
+			.sx = &sx, .mask = 0x7ff, .use_statx = x, .rv = 0,
+		};
+		tawcroot_path_result r = tawcroot_path_translate_under(
+			T[i].path, 0, 0, out, sizeof out, T[i].mode, R, &leaf);
+		test_int_eq(r.err, 0);
+		if (leaf.rv != T[i].rv || r.found != T[i].found ||
+		    r.missing != T[i].missing)
+			printf("    row %zu: \"%s\"\n", i, T[i].path);
+		test_int_eq(leaf.rv, T[i].rv);
+		test_int_eq(r.found, T[i].found);
+		test_int_eq(r.missing, T[i].missing);
+		if (!T[i].is) continue;
+		struct stat st;
+		snprintf(p, sizeof p, "%s/%s", v.root, T[i].is);
+		test_int_eq(lstat(p, &st), 0);
+		test_int_eq(sx.stx_ino, st.st_ino);
+		test_int_eq(sx.stx_mode, st.st_mode);
+	}
+	/* Flags the kernel refuses are refused by the caller's own call. */
+	char out[4096];
+	struct statx sx;
+	struct tawcroot_leaf leaf = { .sx = &sx, .flags = 0x40000000 };
+	tawcroot_path_result r = tawcroot_path_translate_under(
+		"/etc/probe", 0, 0, out, sizeof out, F, R, &leaf);
+	test_int_eq(r.err, 0);
+	test_int_eq(leaf.rv, 1);
+	test_int_eq(tawcroot_leaf_stat(&leaf, r.base_fd, out), TAWC_EINVAL);
+	th_teardown(&v);
+}
+
+/* A directory the walk remembers is what the kernel finds there now, or
+ * the path is walked again. */
+test(translate_remembered_dir_replaced)
+{
+	th_view v;
+	th_setup(&v, "xlate-recall");
+	mkdirs(test_ctx, &v, "a/b/c");
+	mkdirs(test_ctx, &v, "a/keep");
+	mkdirs(test_ctx, &v, "o/p");
+	char b[4300], moved[4300], out[4096];
+	snprintf(b, sizeof b, "%s/a/b", v.root);
+	snprintf(moved, sizeof moved, "%s/o/p/b", v.root);
+
+	static const struct {
+		const char *link;    /* what a/b becomes; NULL: nothing */
+		const char *path;
+		long err;
+		const char *suffix;
+	} T[] = {
+		/* The same directory: this name still leads to it. */
+		{ "../o/p/b", "/a/b/c/x",       0, "a/b/c/x" },
+		{ "../o/p/b", "/a/b/c/../x",    0, "o/p/b/x" },
+		{ "/o/p/b",   "/a/b/c/x",       0, "o/p/b/c/x" },
+		{ "/o/p/b",   "/a/b/c/../../x", 0, "o/p/x" },
+		/* To a host path the guest doesn't have. */
+		{ "/proc/self/cwd", "/a/b/c/x", 0, "proc/self/cwd/c/x" },
+		{ "b",        "/a/b/c/x",       TAWC_ELOOP, 0 },
+		{ 0,          "/a/b/c/x",       0, "a/b/c/x" },
+	};
+	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+		for (int k = 0; k < 2; k++) {
+			tawcroot_path_result r = tawcroot_path_translate(
+				"/a/b/c/x", out, sizeof out, N, R);
+			test_int_eq(r.err, 0);
+			test_str_eq(out, "a/b/c/x");
+		}
+		test_int_eq(rename(b, moved), 0);
+		if (T[i].link) test_int_eq(symlink(T[i].link, b), 0);
+		tawcroot_path_result r = tawcroot_path_translate(
+			T[i].path, out, sizeof out, N, R);
+		test_int_eq(r.err, T[i].err);
+		if (!r.err) test_str_eq(out, T[i].suffix);
+		if (T[i].link) test_int_eq(unlink(b), 0);
+		test_int_eq(rename(moved, b), 0);
+	}
+
+	/* A link to a host directory of the same shape: the kernel would go
+	 * there, out of the rootfs, by the remembered name. */
+	char outside[4300];
+	snprintf(outside, sizeof outside, "%s-outside", v.root);
+	snprintf(moved, sizeof moved, "%s-outside/c", v.root);
+	test_true(rh_mkdir_p(moved, 0755));
+	snprintf(moved, sizeof moved, "%s/o/p/b", v.root);
+	test_int_eq(tawcroot_path_translate("/a/b/c/x", out, sizeof out, N, R)
+			    .err, 0);
+	test_int_eq(rename(b, moved), 0);
+	test_int_eq(symlink(outside, b), 0);
+	for (int k = 0; k < 2; k++) {
+		char want[4400];
+		snprintf(want, sizeof want, "%s/c/x", outside + 1);
+		test_int_eq(tawcroot_path_translate("/a/b/c/x", out, sizeof out,
+						    N, R).err, 0);
+		test_str_eq(out, want);
+	}
+	test_int_eq(unlink(b), 0);
+	test_int_eq(rename(moved, b), 0);
+	rh_rmrf(outside);
+
+	/* A link that leads to the very same directory: the names in it
+	 * are right, its parent is the one the link leads to. */
+	mklink(test_ctx, &v, "../up", "a/b/c/climb");
+	mklink(test_ctx, &v, "../../up", "a/b/c/climb2");
+	test_int_eq(tawcroot_path_translate("/a/b/c/x", out, sizeof out, N, R)
+			    .err, 0);
+	test_int_eq(rename(b, moved), 0);
+	test_int_eq(symlink("../o/p/b", b), 0);
+	test_int_eq(tawcroot_path_translate("/a/b/c/climb", out, sizeof out, F,
+					    R).err, 0);
+	test_str_eq(out, "o/p/b/up");
+	test_int_eq(tawcroot_path_translate("/a/b/c/climb2", out, sizeof out, F,
+					    R).err, 0);
+	test_str_eq(out, "o/p/up");
+	test_int_eq(unlink(b), 0);
+	test_int_eq(rename(moved, b), 0);
+
+	/* A bind added on the way wins over the memory. */
+	test_int_eq(tawcroot_path_translate("/a/b/c/x", out, sizeof out, N, R)
+			    .err, 0);
+	th_add_bind(&v, "/a/b");
+	tawcroot_path_result r = tawcroot_path_translate(
+		"/a/b/c/x", out, sizeof out, N, R);
+	test_int_eq(r.err, 0);
+	test_int_eq(r.base_fd, tawcroot_binds[0].src_fd);
+	test_str_eq(out, "c/x");
+	th_teardown(&v);
+}
+
+/* More directories than the memory holds, names too long for it, and
+ * none of it once it is off (chroot). */
+test(translate_remembered_dir_limits)
+{
+	th_view v;
+	th_setup(&v, "xlate-dirs");
+	char p[4300], out[4096], want[4096];
+	for (int i = 0; i < 40; i++) {
+		snprintf(p, sizeof p, "d/n%d/s", i);
+		mkdirs(test_ctx, &v, p);
+	}
+	for (int round = 0; round < 3; round++)
+		for (int i = 0; i < 40; i++) {
+			snprintf(want, sizeof want, "/d/n%d/s/x", i);
+			test_int_eq(tawcroot_path_translate(
+					    want, out, sizeof out, N, R).err, 0);
+			test_str_eq(out, want + 1);
+		}
+	char longp[400] = "/";
+	for (int i = 0; i < 3; i++) {
+		size_t n = strlen(longp);
+		memset(longp + n, 'l', 60);
+		strcpy(longp + n + 60, "/");
+	}
+	mkdirs(test_ctx, &v, longp + 1);
+	strcat(longp, "x");
+	tawcroot_test_raw_hook = count_probe_hook;
+	for (int i = 0; i < 2; i++) {
+		g_probes = 0;
+		test_int_eq(tawcroot_path_translate(longp, out, sizeof out, N, R)
+				    .err, 0);
+		test_int_eq(g_probes, 3);
+	}
+	test_int_eq(tawcroot_path_translate("/d/n1/s/x", out, sizeof out, N, R)
+			    .err, 0);
+	g_probes = 0;
+	tawcroot_path_translate("/d/n1/s/x", out, sizeof out, N, R);
+	test_int_eq(g_probes, 1);
+	tawcroot_path_memo_set(0);
+	g_probes = 0;
+	tawcroot_path_translate("/d/n1/s/x", out, sizeof out, N, R);
+	test_int_eq(g_probes, 3);
+	tawcroot_test_raw_hook = NULL;
+	th_teardown(&v);
+}
+
+static _Atomic int g_torn;
+
+static void *dir_worker(void *arg)
+{
+	unsigned seed = (unsigned)(uintptr_t)arg;
+	char path[64], out[4096];
+	for (int i = 0; i < 20000; i++) {
+		seed = seed * 1103515245u + 12345u;
+		snprintf(path, sizeof path, "/d/n%u/s/x", (seed >> 16) % 24);
+		tawcroot_path_result r = tawcroot_path_translate(
+			path, out, sizeof out, N, R);
+		if (r.err || strcmp(out, path + 1) != 0) g_torn++;
+	}
+	return NULL;
+}
+
+/* Threads replacing each other's entries all the time. */
+test(translate_remembered_dir_threads)
+{
+	th_view v;
+	th_setup(&v, "xlate-thr");
+	char p[4300];
+	for (int i = 0; i < 24; i++) {
+		snprintf(p, sizeof p, "d/n%d/s", i);
+		mkdirs(test_ctx, &v, p);
+	}
+	pthread_t t[4];
+	for (long i = 0; i < 4; i++)
+		test_int_eq(pthread_create(&t[i], NULL, dir_worker,
+					   (void *)(i + 1)), 0);
+	for (int i = 0; i < 4; i++) test_int_eq(pthread_join(t[i], NULL), 0);
+	test_int_eq(g_torn, 0);
 	th_teardown(&v);
 }

@@ -9,14 +9,14 @@ import org.junit.Test
 class DisplaySettingsTest {
     @Test
     fun roundTrip() {
-        val all = DisplaySettings(resolution = 70, guiScale = 1.25f)
+        val all = DisplaySettings(resolution = 70, guiScale = 1.25f, minRate = 30)
         assertEquals(all, DisplaySettings.fromJson(JSONObject(all.toJson().toString())))
     }
 
     @Test
     fun badValuesFallBackToTheDefault() {
         assertNull(DisplaySettings.fromJson(null))
-        assertNull(DisplaySettings.fromJson(JSONObject("""{"resolution":10,"guiScale":"big"}""")))
+        assertNull(DisplaySettings.fromJson(JSONObject("""{"resolution":10,"guiScale":"big","minRate":0}""")))
         assertEquals(
             DisplaySettings(resolution = 100),
             DisplaySettings.fromJson(JSONObject("""{"resolution":100,"guiScale":99}""")),
@@ -30,6 +30,12 @@ class DisplaySettingsTest {
         assertEquals(WindowScale(3f, 0.5f), WindowScale.of(null, distro))
         assertEquals(WindowScale(3f, 1f), WindowScale.of(DisplaySettings(resolution = 100), distro))
         assertEquals(WindowScale(1.5f, 0.5f), WindowScale.of(DisplaySettings(guiScale = 1.5f), distro))
+        val fast = DisplaySettings(minRate = 60)
+        assertEquals(60, WindowScale.of(null, fast).minRate)
+        // The slowest of all is a choice, too.
+        assertEquals(10, WindowScale.of(DisplaySettings(minRate = 10), fast).minRate)
+        assertEquals(24, WindowScale.of(null, distro).minRate)
+        assertEquals(10, WindowScale.of(null, DisplaySettings(minRate = 10)).minRate)
     }
 
     @Test

@@ -1,2 +1,3 @@
 # GNOME app; dconf so its settings are saved.
-tawc_install gnome-text-editor dconf
+packages=(gnome-text-editor dconf)
+tawc_install "${packages[@]}"

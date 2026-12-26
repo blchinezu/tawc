@@ -158,6 +158,12 @@ dereferences missing ones.
 | `touch` / `subsurface` / `popup` | Touch routing scenes |
 | `clipboard-copy` / `clipboard-copy-double` / `clipboard-paste` | Wayland/Android clipboard bridge probes (`-double` replays GTK3's set-twice-with-SAVE_TARGETS copy) |
 
+### `x11-debug-app`
+
+The same for X11 programs, with Xlib and libdbus: `paste-loop`, `copy <text>`, `window`, `keys` (reports keys, no input method) and `ibus field|password` (an IBus client the way Qt's plugin is one, for `ibus::`; F2 opens a second window without a text field, F3 sends `FocusIn`). It reports `COMMIT`, `PREEDIT`, `PREEDIT_CURSOR`, `DELETE_SURROUNDING`, `KEY` (X key names, no modifiers), `FOCUS_IN` / `FOCUS_OUT` for its IBus context and `FOCUSED` / `UNFOCUSED` for its window.
+
+Tests run without a session bus; `ibus::` turns it on with `adb::set_session_bus` (broker `set-session-bus`), which the next `test-init` undoes.
+
 ### Building
 
 ```bash

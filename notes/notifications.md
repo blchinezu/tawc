@@ -38,6 +38,20 @@ Every tap and button goes to `NotificationTapActivity`, an invisible trampoline 
 
 When a bus goes away its notifications are removed unless "keep" is on. At app start, with "keep" off, every leftover Linux notification is removed (no bus survives the app process). Turning "keep" off removes those whose bus is gone.
 
+## Media controls
+
+What a Linux program plays is an Android media player too (since 1.57.0): a notification with title, artist, artwork, a seek bar and previous / play / pause / next, which also reach the lock screen, the quick settings and headset buttons. No setting: Android's channel "Media players" (low importance) turns it off.
+
+- `MediaPlayers`, one per bus on `NotificationServer`'s connection, follows the names `org.mpris.MediaPlayer2.*` (MPRIS). Firefox, Zen, Chromium and VLC offer that by themselves. Every signal of a player (`PropertiesChanged`, `Seeked`) has all its properties read again 60 ms later: Firefox signals neither `CanSeek` nor `Position`. Nothing is asked on a timer, since a call wakes a paused program ([battery.md](battery.md)); Android counts the position on by itself.
+- `LinuxMedia` has one `MediaSession` and one notification (tag `media:<distro>:<bus run>:<unique name>`) per program, from its first playing until it says "Stopped", ends or is swiped away while paused. After that only playing brings it back.
+- Artwork: `mpris:artUrl` as a `file://` path in the distro, confined like notification images. Firefox and Chromium save the page's picture for that. A web address isn't fetched. Without artwork the program's launcher icon. Without a title the file's name (VLC).
+- A command first lets a paused program run (`AppPower.wake`): Zen is stopped 60 s after its sound ended, and "play" on the notification has to work after that as well.
+- A tap goes through `NotificationTapActivity`: MPRIS `Raise` (Firefox selects the playing tab) and the program's window to the front, the one whose title contains the media's title if there are several, else the one used last.
+- A distro with a lock hides the title on Android's lock screen if the user hides sensitive notifications.
+- One UI 8.5 shows the player in the quick settings panel, not among the notifications.
+- Android 13 and newer take the buttons from the session's `PlaybackState`, older ones from the notification's actions; both are set.
+- Still no audio focus: another player's sound doesn't pause Linux programs ([audio.md](audio.md)).
+
 ## Testing
 
 - Unit tests (`app/src/test/.../notify/`): marshalling round trips and a hand-built big-endian message, the server against a fake bus over a loopback socket, image conversion, guest path confinement, the service filter.

@@ -1,3 +1,4 @@
 # LibreOffice Calc. Arch ships the suite as one package; launchers of the parts not picked stay hidden.
 . ../_libreoffice/parts.sh
-tawc_lo_install calc libreoffice-fresh
+packages=(libreoffice-fresh)
+tawc_lo_install calc "${packages[@]}"

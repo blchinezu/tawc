@@ -17,6 +17,7 @@ use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::{ExternalBuffer, ExternalBufferData, ExternalBufferImportError};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::wayland_server::backend::ClientId;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
@@ -616,5 +617,9 @@ impl Dispatch<WlBuffer, ExternalBufferData> for TawcState {
         _dhandle: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
+    }
+
+    fn destroyed(state: &mut Self, _client: ClientId, _resource: &WlBuffer, _data: &ExternalBufferData) {
+        state.buffers_destroyed = true;
     }
 }

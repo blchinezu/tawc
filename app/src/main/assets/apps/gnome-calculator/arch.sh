@@ -1,2 +1,3 @@
 # GNOME app; dconf so its settings are saved.
-tawc_install gnome-calculator dconf
+packages=(gnome-calculator dconf)
+tawc_install "${packages[@]}"

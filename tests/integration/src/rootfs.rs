@@ -84,6 +84,20 @@ pub fn ensure_egl_second_connection() -> io::Result<String> {
     memoized(&BIN, || check_rootfs_app("egl-second-connection"))
 }
 
+/// `egl-buffer-age`: draws only what changed since the picture in the back
+/// buffer, and checks the result.
+pub fn ensure_egl_buffer_age() -> io::Result<String> {
+    static BIN: OnceLock<io::Result<String>> = OnceLock::new();
+    memoized(&BIN, || check_rootfs_app("egl-buffer-age"))
+}
+
+/// `egl-dmabuf-share`: WebGL's way from Firefox's drawing thread to its
+/// compositor, with every picture checked.
+pub fn ensure_egl_dmabuf_share() -> io::Result<String> {
+    static BIN: OnceLock<io::Result<String>> = OnceLock::new();
+    memoized(&BIN, || check_rootfs_app("egl-dmabuf-share"))
+}
+
 /// `libhybris-tls-repro` — regression test for the libhybris bionic
 /// linker's TLS-module unregister assertion (`linker_tls.cpp:93`).
 /// Returns the absolute path to the `libhybris-tls-repro` binary

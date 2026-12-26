@@ -23,7 +23,7 @@ fun Context.startFullscreenGroup(
 ): RadioGroup {
     val rowPad = (6 * resources.displayMetrics.density).toInt()
     val choices = listOf(null) + StartFullscreen.entries
-    val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+    val group = choiceGroup()
     choices.forEachIndexed { i, mode ->
         val (name, detail) = when (mode) {
             null -> R.string.start_fullscreen_off to R.string.start_fullscreen_off_detail

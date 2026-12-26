@@ -53,8 +53,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.RefreshRate
 import me.phie.tawc.Settings
+import me.phie.tawc.preferDisplayRate
+import me.phie.tawc.ratesMhz
 import me.phie.tawc.battery.WindowScale
 import me.phie.tawc.gamepad.Gamepads
+import me.phie.tawc.keepsScreenOn
 import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.launcher.Launch
 import me.phie.tawc.launcher.LaunchRegistry
@@ -208,8 +211,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
                 val bars = surfaceInsets(insets)
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                keyboardHeight = bars.bottom - systemInsets(insets).bottom
                 if (::keyboardButton.isInitialized) {
                     val ime = insets.isVisible(WindowInsetsCompat.Type.ime())
+                    // The wish for a slow display depends on it.
+                    if (ime != keyboardButton.imeVisible && (displayRateMhz != 0 || NativeBridge.isTerminal(activityId))) frameRateChanged()
                     keyboardButton.imeVisible = ime
                     // Key mode lasts while the keyboard it raised is up.
                     if (!ime) NativeBridge.setKeyMode(activityId, false)
@@ -228,7 +234,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         surfaceView.setOnTouchListener { _, event ->
             dispatchTouchToCompositor(event).also {
                 // A movement may start: don't wait for the compositor to say so.
-                if (displayRests) frameRateChanged()
+                setDisplayRate(0)
             }
         }
         applyPenHandwriting()
@@ -247,15 +253,17 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         followScale()
     }
 
-    /** The resolution and GUI scale follow the window's program and edits
+    /** The resolution, GUI scale and slowest display rate follow the window's program and edits
      *  made while it runs. */
     private fun followScale() {
         metadataScope.launch {
             combine(windowApp, LauncherStore.writes, WindowScale.changes) { app, _, _ -> app }.collectLatest { app ->
                 if (app == null) return@collectLatest
                 val new = withContext(Dispatchers.IO) { WindowScale.load(applicationContext, app.first, app.second) }
-                if (new == scale) return@collectLatest
+                val old = scale
                 scale = new
+                if (new.minRate != old.minRate) frameRateChanged()
+                if (new.copy(minRate = old.minRate) == old) return@collectLatest
                 sizeSurface(surfaceView.width, surfaceView.height)
                 // A new resolution ends up in surfaceChanged.
                 if (!surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) {
@@ -286,8 +294,16 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         return (width.toFloat() / screen).coerceAtMost(1f)
     }
 
+    /** What the on-screen keyboard takes from the window's height, in screen
+     *  pixels: programs keep their size, whatever is left. */
+    private var keyboardHeight = 0
+
+    private fun surfaceKeyboard(width: Int): Int = (keyboardHeight * surfaceResolution(width)).roundToInt()
+
     private fun surfaceChanged(width: Int, height: Int) =
-        NativeBridge.nativeOnActivitySurfaceChanged(activityId, width, height, scale.gui, surfaceResolution(width))
+        NativeBridge.nativeOnActivitySurfaceChanged(
+            activityId, width, height, surfaceKeyboard(width), scale.gui, surfaceResolution(width),
+        )
 
     /** The keyboard button's program, place and setting follow the window
      *  and edits made while it runs. */
@@ -360,11 +376,19 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private fun followKeepScreenOn() {
         metadataScope.launch {
             combine(windowApp, LauncherStore.writes) { app, _ -> app }.collectLatest { app ->
-                rootView.keepScreenOn = app != null && withContext(Dispatchers.IO) {
+                entryKeepsScreenOn = app != null && withContext(Dispatchers.IO) {
                     LauncherStore(applicationContext).load(app.first)?.keepsScreenOn(app.second) == true
                 }
+                keepScreenOnChanged()
             }
         }
+    }
+
+    private var entryKeepsScreenOn = false
+
+    /** The entry says so, or the program does while a video plays. */
+    fun keepScreenOnChanged() {
+        window.keepsScreenOn = entryKeepsScreenOn || NativeBridge.keepsScreenOn(activityId)
     }
 
     private fun showLaunchSplash(launch: Launch) {
@@ -389,6 +413,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     fun finishFromCompositor() {
         // An error log must not hold the screen.
         windowApp.value = null
+        NativeBridge.setKeepScreenOn(activityId, false)
         val id = launchId
         if (launchSplash != null && id != null) {
             if (LaunchRegistry.windowClosed(id)) return
@@ -453,10 +478,26 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     var started = false
         private set
 
+    private var resumed = false
+
     override fun onStart() {
         super.onStart()
         started = true
         if (initialized) compositorService?.setWindowVisible(activityId, true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (initialized && !surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) {
+            displaySpeedsUp()
+            reportRefreshRate()
+        }
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
     }
 
     override fun onStop() {
@@ -484,47 +525,49 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         // to ANativeWindow_get{Width,Height} if these come in as 0.
         val frame = holder.surfaceFrame
         NativeBridge.nativeRegisterActivitySurface(
-            activityId, holder.surface, frame.width(), frame.height(), scale.gui, surfaceResolution(frame.width()),
+            activityId, holder.surface, frame.width(), frame.height(), surfaceKeyboard(frame.width()),
+            scale.gui, surfaceResolution(frame.width()),
         )
-        requestMaxRefreshRate(holder)
+        // A new surface starts at the full rate, in the compositor too.
+        displayRateMhz = 0
+        requestRefreshRate(holder)
     }
 
     /**
-     * Ask for the display's fastest mode. Without a request Android keeps
-     * the app at 60 Hz on a faster panel. The compositor renders on demand
-     * from vsync, so an idle window still costs nothing per frame. An app
-     * throttled on screen asks for half of it, and draws no more than that
-     * even if Android doesn't follow (notes/battery.md). A still window
-     * asks for nothing ([setDisplayRests]).
+     * Ask for the display's fastest rate, or a slower one while the window
+     * needs no more ([setDisplayRate]). Without a request Android keeps the app at 60 Hz
+     * on a faster panel. The compositor renders on demand from vsync, so an
+     * idle window still costs nothing per frame. An app throttled on screen
+     * asks for half of the fastest, and draws no more than that even if
+     * Android doesn't follow (notes/battery.md).
      */
-    private fun requestMaxRefreshRate(holder: SurfaceHolder) {
-        val rested = displayRests
-        displayRests = false
+    private fun requestRefreshRate(holder: SurfaceHolder) {
         val display = currentDisplay() ?: return
         val modes = display.supportedModes
         val maxMhz = RefreshRate.maxUsableMhz(modes.map { it.refreshRate }) ?: return
+        val rates = RefreshRate.from(scale.minRate, display.ratesMhz())
         val half = NativeBridge.halfFrameRate(activityId)
-        val mhz = if (half) maxMhz / 2 else maxMhz
-        NativeBridge.nativeSetMaxFrameRate(activityId, if (half) mhz else 0)
-        val hz = mhz / 1000f
-        val attributes = window.attributes
+        // A terminal needs no more than 60 Hz.
+        val enough = rates.takeIf { NativeBridge.isTerminal(activityId) }?.firstOrNull { it in 59_000..61_000 } ?: maxMhz
+        val fullMhz = if (half) maxMhz / 2 else enough
+        NativeBridge.nativeSetMaxFrameRate(activityId, if (half) fullMhz else 0)
+        NativeBridge.nativeSetDisplayRates(activityId, rates.toIntArray())
+        val hz = minOf(displayRateMhz.takeIf { it > 0 } ?: fullMhz, fullMhz) / 1000f
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            attributes.preferredRefreshRate = hz
+            // Samsung only looks at the surface's, unless the window has one.
+            // The window's changes with its next frame, too late to speed up.
+            window.preferDisplayRate(if (displayRateMhz == 0) hz else 0f, hz)
+            setSurfaceFrameRate(holder.surface, hz)
         } else {
             // API 29 has no per-window rate preference; name the mode.
             val current = display.mode
+            val attributes = window.attributes
             modes.filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
                 .minByOrNull { kotlin.math.abs(it.refreshRate - hz) }
                 ?.let { attributes.preferredDisplayModeId = it.modeId }
+            window.attributes = attributes
         }
-        window.attributes = attributes
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setSurfaceFrameRate(holder.surface, hz)
-        if (rested) {
-            // The display is only on its way back to that rate.
-            surfaceView.postDelayed({ reportRefreshRate() }, 1000)
-        } else {
-            reportRefreshRate()
-        }
+        reportRefreshRate()
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -539,21 +582,39 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    /** The window is still: Android may choose the display's rate. */
-    private var displayRests = false
+    /** A slower rate that shows the window as well, or 0
+     *  (notes/rendering.md "Refresh rate"). */
+    private var displayRateMhz = 0
 
-    /** The compositor saw the window become still, or no longer be. */
-    fun setDisplayRests(rests: Boolean) {
-        if (rests == displayRests || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (!rests) return frameRateChanged()
-        if (!initialized || surfaceAwaitsCompositor || !surfaceView.holder.surface.isValid) return
-        displayRests = true
-        window.attributes = window.attributes.apply { preferredRefreshRate = 0f }
-        setSurfaceFrameRate(surfaceView.holder.surface, 0f)
+    /** Until then the display is only on its way back to the full rate. */
+    private var speedsUpUntilMs = 0L
+
+    /** From the compositor, and from a touch that doesn't wait for it. */
+    fun setDisplayRate(mhz: Int) {
+        if (mhz == displayRateMhz || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        displayRateMhz = mhz
+        if (mhz == 0) displaySpeedsUp()
+        frameRateChanged()
+    }
+
+    private var gamepadUsedMs = 0L
+
+    /** Its events go past the compositor, which has to know now and then. */
+    private fun gamepadUsed() {
+        val now = SystemClock.uptimeMillis()
+        if (now - gamepadUsedMs < 1000) return
+        gamepadUsedMs = now
+        setDisplayRate(0)
+        NativeBridge.nativeOtherInput()
+    }
+
+    private fun displaySpeedsUp() {
+        speedsUpUntilMs = SystemClock.uptimeMillis() + SPEED_UP_MS
+        surfaceView.postDelayed({ if (resumed) reportRefreshRate() }, SPEED_UP_MS)
     }
 
     fun frameRateChanged() {
-        if (initialized && !surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) requestMaxRefreshRate(surfaceView.holder)
+        if (initialized && !surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) requestRefreshRate(surfaceView.holder)
     }
 
     /**
@@ -562,11 +623,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      * changes later when the mode switch lands.
      */
     private fun reportRefreshRate() {
-        // Slower for a moment, not a slower display.
-        if (displayRests) return
         val mhz = currentDisplay()?.let { RefreshRate.usableMhz(it.refreshRate) } ?: return
-        Settings.outputRefreshMhz = mhz
-        NativeBridge.nativeSetOutputRefreshRate(mhz)
+        // Slower for a moment, not a slower display.
+        val forNow = displayRateMhz != 0 || SystemClock.uptimeMillis() < speedsUpUntilMs
+        if (!forNow) Settings.outputRefreshMhz = mhz
+        NativeBridge.nativeSetOutputRefreshRate(mhz, forNow)
     }
 
     private fun currentDisplay(): Display? =
@@ -579,7 +640,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayChanged(displayId: Int) {
-            if (displayId == currentDisplay()?.displayId) reportRefreshRate()
+            // Behind another window the rate is that window's, like 24 Hz on
+            // a still home screen.
+            if (resumed && displayId == currentDisplay()?.displayId) reportRefreshRate()
         }
         override fun onDisplayAdded(displayId: Int) = Unit
         override fun onDisplayRemoved(displayId: Int) = Unit
@@ -634,6 +697,19 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     }
 
     internal fun activityIdForDev(): String = activityId
+
+    /** Tap the keyboard button. False while it isn't shown. */
+    internal fun tapKeyboardButtonForDev(): Boolean {
+        if (!initialized || !keyboardButton.view.isShown) return false
+        val v = keyboardButton.view
+        val now = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val e = MotionEvent.obtain(now, now, action, v.width / 2f, v.height / 2f, 0)
+            v.dispatchTouchEvent(e)
+            e.recycle()
+        }
+        return true
+    }
 
     internal fun updateEditableTextFromCompositor(
         text: String,
@@ -728,6 +804,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             }
         }
         applyTaskDescription(label, window.iconPath)
+        // Its program may have asked before the window knew its pid.
+        keepScreenOnChanged()
         // The launched entry, which a shortcut's window can't be traced back
         // to; else what the window itself says.
         windowApp.value = launchId?.let { LaunchRegistry.get(it) }?.let { it.installId to it.desktopId }
@@ -775,12 +853,15 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         if (::rootView.isInitialized) ViewCompat.requestApplyInsets(rootView)
     }
 
-    private fun surfaceInsets(insets: WindowInsetsCompat): Insets {
-        val system = if (compositorFullscreen || hideBars) {
+    private fun systemInsets(insets: WindowInsetsCompat): Insets =
+        if (compositorFullscreen || hideBars) {
             Insets.NONE
         } else {
             insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         }
+
+    private fun surfaceInsets(insets: WindowInsetsCompat): Insets {
+        val system = systemInsets(insets)
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
         return Insets.of(
             maxOf(system.left, ime.left),
@@ -837,6 +918,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
             // Controller buttons and D-pad go to /dev/input, not the keyboard.
             if (Gamepads.onKeyEvent(event)) {
+                gamepadUsed()
                 return true
             }
             releaseCaptureOnCtrlAlt(event)
@@ -881,6 +963,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         override fun onGenericMotionEvent(event: MotionEvent): Boolean {
             // Taken here, Android doesn't turn sticks and hats into D-pad keys.
             if (Gamepads.onMotionEvent(event)) {
+                gamepadUsed()
                 return true
             }
             if (isPenAsMouse(event)) {
@@ -1523,6 +1606,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     }
 
     companion object {
+        /** How long the display may take to reach a new rate. */
+        private const val SPEED_UP_MS = 1000L
+
         private const val TAG = "tawc"
         private const val TASK_ICON_SIZE_DP = 96
         private const val EXTRA_LAUNCH_ID = "launchId"

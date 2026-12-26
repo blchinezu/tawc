@@ -28,6 +28,9 @@ app/src/main/assets/vkredirect/
 # imtawc asset (built by the buildImTawc Gradle task)
 app/src/main/assets/imtawc/
 
+# gtk4lists asset (built by the buildGtk4Lists Gradle task)
+app/src/main/assets/gtk4lists/
+
 # Xwayland asset (built by the buildXwayland Gradle task)
 app/src/main/assets/xwayland/
 

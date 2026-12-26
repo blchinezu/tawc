@@ -4,6 +4,7 @@
 # Qt packages are its Wayland window and its GTK (light or dark) colors.
 extras="lsp-plugins-lv2 calf-plugins mda-lv2 qt6-wayland qt6-gtk-platformtheme"
 new=$(for p in $extras; do tawc_pkg_installed "$p" || echo "$p"; done)
+# No packages=(...) line: what the other apps bring has to be there by now.
 tawc_install easyeffects zam-plugins-lv2 $extras
 # Easy Effects or Qt recommends these, so they stay for it and go with it.
 [ -z "$new" ] || apt-mark "${TAWC_APT_OPTS[@]}" auto $new >/dev/null

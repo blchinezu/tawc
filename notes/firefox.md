@@ -1,23 +1,40 @@
 # Firefox
 
-Firefox renders via the libhybris Wayland EGL platform against the Adreno
-660 vendor driver. Window chrome goes through AHB; fragments of content can
-fall back to SHM (no `zwp_linux_dmabuf_v1` support yet in this compositor).
+Firefox renders via the libhybris Wayland EGL platform against Android's GPU driver, and its window goes through AHB. The compositor has no `zwp_linux_dmabuf_v1`; for WebGL alone libhybris stands in for DMABUFs inside the browser (see "WebGL").
 
 **Status (2026-05-19):** Works under tawcroot with **no Firefox-specific configuration needed to run**: no env vars, no autoconfig `firefox.cfg`, no GPU-process prefs. Tested on Arch Linux ARM (Firefox 150.0.1), Void Linux (150.0.2), and Manjaro ARM (141.0.3). The `libhybris::test_firefox_renders_via_ahb` integration test passes on the OnePlus 9 against all three distros. The earlier "Firefox closed unexpectedly while starting" recovery-dialog symptom and the tawcroot-side parent-process SEGV (Mozilla's `shm_open(3)` against an unbacked `/dev/shm`) are both fixed by the in-handler `/dev/shm` memfd emulation in `tawcroot/src/shm.c`.
 
 **Defaults TAWC adds.** `FirefoxDefaults` writes them when missing, before every spawn, so they also reach browsers installed by hand or by an older TAWC: OpenH264 back on where Debian turned it off (see "OpenH264" below), and the shader cache, `pref("gfx.webrender.program-binary-disk", true);` in `browser/defaults/preferences/tawc.js` under `/usr/lib/firefox`, `/usr/lib/firefox-esr` and, since 1.47.0, Zen's `/opt/zen` (Zen's updater keeps the file: it isn't in `precomplete`). Up to 1.46 the Firefox install scripts wrote it. Firefox keeps compiled shaders on disk by default only on Windows and Android; turning it on brought a warm start's first paint about 0.3 s sooner on the Lenovo Tab P11 Pro Gen 2 (2026-12-15). They are defaults, so about:config still overrides them.
 
-**Memory defaults** (`FirefoxDefaults.BROWSER_FILE`, `browser/defaults/preferences/tawc-browser.js` for Firefox and Zen alike; rewritten when missing or different, so further prefs for both browsers belong here). Checked against Firefox 162.0.1's source; none is set by Zen itself:
+**Memory defaults** (`FirefoxDefaults.BROWSER_FILE`, `browser/defaults/preferences/tawc-browser.js` for Firefox and Zen alike (Debian's Firefox keeps that folder in `/usr/share/firefox` behind a link, followed since 1.53.1; before, only Zen and Arch got these); rewritten when missing or different, so further prefs for both browsers belong here). Checked against Firefox 162.0.1's source; none is set by Zen itself:
 
 - `browser.tabs.unloadOnLowMemory` true (off by default on Linux) and `browser.low_commit_space_threshold_percent` 10 instead of 5: while the browser is used, it reads `/proc/meminfo` (Android's in the guest) every 5 s, every second when low, and each time that `MemAvailable` is at or below 10% of `MemTotal` it unloads one tab that wasn't looked at for 10 minutes (`browser.tabs.min_inactive_duration_before_unload`). Never the selected tab, one that plays media, is in a call or in picture-in-picture, or a private window's; pinned tabs last. With no tab left it sends itself one memory pressure event. 10% because Android frees memory by killing apps before 5% is reached; the Lenovo tablet (8 GB) has 50 to 65% available in normal use.
 - `dom.ipc.processPrelaunch.fission.number` 1 instead of 3, Firefox for Android's value: spare content processes kept ready for the next site.
+- `media.av1.enabled` false (since 1.54.0): sites that have several formats, YouTube first, then send VP9 or H.264, which cost less to decode in software. A video that exists only as AV1 doesn't play; `about:config` sets it back.
+- `network.captive-portal-service.enabled` false (since 1.54.0): only the browser's own periodic check for Wi-Fi login pages and its "log in to this network" bar. Android does the same check and shows its own notice; the login pages themselves open as before.
+- `gfx.webrender.pbo-uploads` false, only on Mali GPUs (`FirefoxDefaults.isMali`, since 1.54.0): video frames go to the GPU without a detour through a buffer.
+
+`MOZ_DISABLE_WAYLAND_PROXY=1` (`RootfsEnv`, since 1.54.0) leaves out Mozilla's own process-internal relay between the browser and the Wayland socket. It exists for compositors that stop reading; TAWC's sockets hold 4 MB (`roomy_socket`).
 
 **Zen's extra defaults** (1.48.0, `FirefoxDefaults.ZEN_FILES`, rewritten when missing or different, for every profile):
 
 - `browser/defaults/preferences/tawc-zen.js`: `zen.theme.content-element-separation` 0 instead of 8, so no border around the page.
-- `tawc.cfg` plus `defaults/pref/tawc-config.js` (AutoConfig with the sandbox off): registers a style sheet that hides Zen's top bar in fullscreen (F11). Zen moves `#nav-bar` out of `#navigator-toolbox`, the part Firefox slides away, so it stayed. The rule follows Firefox's own `fullscreenNavToolboxHidden` mark: the bar comes back with the mouse or a finger at the top edge (Firefox watches one pixel there, the sheet makes it 8) or Ctrl+L, a tap on the page hides it, and `browser.fullscreen.autohide` off keeps it. No pref in Zen does this; its compact mode "Hide both" also hides it outside fullscreen and, without borders, leaves nothing to tap.
+- **No Little Zen** (since 1.56.0, the user never uses it): `zen.little-window.link-activation-method` is `none` in `tawc-zen.js`, so Ctrl+Alt and a click on a link does nothing special. Where links from other apps open is no pref: `ZenSpaceRoutingManager.sys.mjs` reads it from `zen-space-routing.jsonlz4` in the profile and answers `little-window` when nothing was chosen. `tawc.cfg` wraps `getDefaultExternalRoute` so that it answers `most-recent-space` then, as if "Links" in Zen's settings had it off; a choice made there still counts. Checked on the S23 2026-12-25: a link opens in the window that is there, started with it or running, and with Little Zen chosen in the profile it gets one.
+- `tawc.cfg` plus `defaults/pref/tawc-config.js` (AutoConfig with the sandbox off): registers a style sheet that hides Zen's top bar in fullscreen (F11). Zen moves `#nav-bar` out of `#navigator-toolbox`, the part Firefox slides away, so it stayed. The rule follows Firefox's own `fullscreenNavToolboxHidden` mark: the bar comes back with the mouse or a finger at the top edge (Firefox watches one pixel there, the sheet makes it 8) or Ctrl+L, a tap on the page hides it, and `browser.fullscreen.autohide` off keeps it. No pref in Zen does this; its compact mode "Hide both" also hides it outside fullscreen and, without borders, leaves nothing to tap. Since 1.52.0 the sheet also lets Zen's welcome page (first start with a new profile) fill the window: Zen makes that window at most 1200 by 720 and holds the page to the size with inline `!important` on the root element (`lockWindowSize` in `ZenWelcome.mjs`), while TAWC's window fills the screen, so a strip on the right and at the bottom stayed empty. Only a user or agent sheet beats that; the rule applies only while the root element has `zen-welcome-stage`.
+- **Low windows** (since 1.56.4): the same sheet lets Zen be 120 high like Firefox instead of 495 (`--zen-browser-window-min-height`), so above the keyboard of a tablet or phone held sideways it lays itself out in what is left and its pages scroll (notes/rendering.md "The on-screen keyboard never changes a window's scale"). Zen centers its floating address bar for a bar of at least 333 (`updateTabsToolbar` in `ZenUIManager.mjs`): in a window 254 high its input was above the top edge. The sheet keeps it 8 from the top and its results within the window. Checked at 254 and 381 high.
+- **No developer toolbar over local pages** (since 1.57.0): Zen 1.28 puts its "Developer Mode" toolbar over every page from `localhost`, `127.0.0.1` and `::1`, which on a phone are pages like Syncthing's. No pref for that alone: `zen.browser-toolbar.enabled` false would also take the address bars of split views, `devtools.policy.disabled` the developer tools. The toolbar follows the site permission `zen-developer-mode`, so `tawc.cfg` denies it for such an address before Zen looks (`onLocationChange` and `observe` of `ZenBrowserToolbar.sys.mjs`), for the session only and only without a choice: the switch in the site panel still turns it on for good.
 - A browser doesn't start when `general.config.filename` names a missing file, hence the writing order. A config of the user's own (`defaults/pref/config-prefs.js`) sorts so that it wins; then the bar stays.
+
+**Zen's window sync:** by default Zen shows the same tabs in all its windows ("Keep Your Windows in Sync"). Since 1.56.7 (the user's wish, 2026-12-26) each window has its own: `tawc-zen.js` sets `zen.window-sync.sync-only-pinned-tabs`, which Zen's settings show as "Only sync pinned tabs between windows". Pinned tabs, Essentials, folders and spaces stay the same in all windows. A choice in a profile wins; each needs a restart of Zen.
+
+- **Why not `zen.window-sync.enabled` false:** close the last normal window while a private one is open, and Zen writes a session without windows. The next start then hangs on an empty window without spaces, also after turning sync back on (1.28b, tablet). Pins made in a second window go with it, too, and after a kill with `browser.startup.page` 1 the other tabs are gone.
+- **What Zen's session code leaves out:** it counts on every window having every tab. `tawc.cfg` wraps three methods of `ZenSessionStore` (`ZenSessionManager.sys.mjs`), each doing nothing while all tabs are shared:
+  - `saveState` runs right before the session file is written, with the same object. Firefox restores windows closed one after the other; Zen dropped that (`#clearRestoringWindows` in `onClose`), so TAWC closing Zen in the background (notes/battery.md) would have brought back only the last window. Now windows closed within 10 s of each other come back together, and so does the last normal one when a private window outlived it.
+  - `onFileRead`: a synced tab's page is only in the window that showed it last. On the first start with own tabs the other windows would show an empty "New Tab" for it; those are left out. Tabs with a page stay in every window that had them.
+  - `onCrashCheckpoints`: with `browser.startup.page` 1 the tabs come back after a kill, as they do with full sync, and not after a normal end.
+- **Closed windows:** Zen hides "Recently closed windows" (its menu, History) while sync is on; `tawc.cfg` shows it again. Ctrl+Shift+T also brings a closed window back.
+- "New Blank Window" (Ctrl+Shift+N) shares nothing, whatever the setting.
+- Tested in throwaway profiles with a pinned tab, an Essential, a folder and two spaces: normal end, kill, windows closed at once and 11 s apart, private window left over, switching over with one and two windows.
 
 **Zen** (checked 2026-12-22, 1.27.1b on Gecko 162.0.1): of its own defaults none changes graphics or media here (`gfx.webrender.compositor` is on in Firefox 162 too). OpenH264 is on. H.264 video needs the system's libavcodec, as in Debian's Firefox (notes/app-installer.md "Browser codecs"). On the Lenovo tablet it equals Debian's Firefox 162 (three rounds each, in turn): first paint 1.7 and 1.76 s, 98% of frames made while scrolling at 118 fps, 1080p H.264, VP9 and AV1 with 0 to 2 of 361 frames dropped, a call at 720p and 20 fps without freezes or lost sound (the camera's limit in a dim room).
 
@@ -35,11 +52,7 @@ set on every spawn by the in-rootfs `env -i` wrapper (see
 and hardware acceleration are auto-selected when `WAYLAND_DISPLAY` is set
 and no `DISPLAY` socket is reachable; the older `MOZ_ENABLE_WAYLAND=1` /
 `MOZ_ACCELERATED=1` / `DISPLAY=` opt-ins are no longer required, and the
-former `widget.dmabuf.force-enabled` / `gfx.webrender.*` / `layers.gpu-
-process.enabled` autoconfig has been removed — Firefox auto-detects
-WebRender + dmabuf via libhybris's EGL stubs (see "libhybris fixes for
-Firefox" below) and the GPU process spawns cleanly under tawcroot's
-seccomp denial path.
+former `widget.dmabuf.force-enabled` / `gfx.webrender.*` / `layers.gpu-process.enabled` autoconfig has been removed: Firefox finds WebRender by itself, and draws in its parent process. `MOZ_DRM_DEVICE`, set the same way, is for "WebGL" below.
 
 ### Sandbox
 
@@ -97,6 +110,21 @@ proot and chroot have no such workaround. We no longer set
 seals) anywhere, so Firefox tabs may crash under those debug methods
 when the reopen is denied; setting it by hand in the guest env is the
 escape hatch.
+
+### WebGL
+
+On Linux Firefox can hand a picture from its WebGL context to its compositor (another context and thread of the parent process) on the GPU only as a DMABUF; the kinds Firefox for Android uses aren't in the Linux build (`gfx/gl/SharedSurface.cpp`). Without DMABUFs it reads every picture back and uploads it again. Accelerated canvas 2D takes the same way. Source checked: 162.0.1, and 140 ESR for the parts that differ. On the tablet (Mali, 2560x1322, one triangle, 1.52.5) that made 34 to 40 into 117 frames per second at a third of the browser's CPU per frame, with no wrong or missing picture among 10,654 checked on test pages (a canvas that resizes, a new canvas every 40 frames, two canvases, reading back, 2D). Not tested on Adreno yet.
+
+Android's EGL has no DMABUFs, but within one process an EGLImage does the same, as in Firefox for Android. So libhybris (`hybris/egl/dmabuf.c`, `TAWC_FORK.md` "EGL") offers `EGL_MESA_image_dma_buf_export` and `EGL_EXT_image_dma_buf_import`, and the file descriptor between the two is only a ticket: the end of a pipe, whose inode leads back to the driver's EGLImage. It also does the waiting a DMABUF would do: the compositor's GPU work waits for the WebGL context's last fence at the import, and the WebGL context waits for the compositor's last frame but one when it gets a buffer back.
+
+- Only programs with `libxul.so` loaded and `MOZ_DRM_DEVICE` set get any of it. `RootfsEnv` sets the variable to `/proc/self/comm` with libhybris graphics: Firefox wants a "DRM device" it can open for writing, and the distro's `libgbm` returns at once for anything that isn't a character device, so nothing is ever made through it (`GbmLib::CreateDevice() failed` in the log is expected). Firefox must find `libgbm.so.1` and `libdrm.so.2`; without them it stays with the copy.
+- WebGL 1 needs `EGL_ANGLE_*` out of the client extensions: Firefox takes any EGL that lists `EGL_ANGLE_platform_angle`, as Android's does, for ANGLE (`GLLibraryEGL::IsANGLE`) and asks for WebGL 1 contexts with an attribute Android's driver refuses. Its message ("tryNativeGL (FEATURE_FAILURE_EGL)") comes from the last try, desktop GL, and hides that. Fixed in libhybris's `eglQueryString`; up to 1.52.2 only WebGL 2 started.
+- Firefox opens `libEGL.so` before `libEGL.so.1`: a test library needs both names.
+- `SurfaceFactory_DMABUF::Create()` tries a 1x1 picture first and goes back to the copy when anything fails.
+- What else DMABUFs would switch on stays off: `gfx.webrender.compositor` (windows made of Wayland subsurfaces) and `media.hardware-video-encoding.enabled` by pref in `tawc-browser.js`; hardware decoding by Firefox's own probe, which finds no VA-API or V4L2; screen capture has its own check for EGL on GBM and stays with shared memory.
+- To switch it off: `widget.dmabuf.enabled` false in about:config, or start the browser with `MOZ_DRM_DEVICE=`. To look: `MOZ_LOG=Dmabuf:5`, where `fallback to SW buffers` means the copy.
+- On the S23 (Adreno 740, 2026-12-25) no wrong picture in any of Zen's test pages (1080x2316: triangles, `readPixels`, two canvases, changing size, many canvases, 2D) nor in `egl-dmabuf-share` in all sizes and loads, with 107 to 120 pictures per second. Zen 106% of a core at 120 instead of 148%, Firefox 90 instead of 128%.
+- Test: `egl-dmabuf-share` (`tests/apps/`, `test_egl_dmabuf_share`) makes Firefox's calls from two threads and compares every picture; `--copy` does it through memory for comparison.
 
 ### Why GDK_GL=gles:always
 
@@ -162,14 +190,7 @@ These live as patches in our libhybris fork (see `libhybris/TAWC_FORK.md`):
    commits its buffer itself, so the submission path doesn't depend on
    `eglSwapBuffers`. Without this patch: confirmed black screen on
    Pixel 4a (Adreno 618).
-3. **`NATIVE_WINDOW_BUFFER_AGE` returns `0`** — upstream libhybris
-   returned a hardcoded `2`. WebRender believes that, layers partial-
-   present damage on top of what was "2 frames ago", but the pool-slot
-   rotation means the slot actually holds some other old frame's
-   content. Result: the hamburger menu on Wikipedia flickers between
-   old scrolled states for ~10 frames after a tap burst. Returning `0`
-   ("content undefined") disables partial-present on the client and
-   fixes it. See `notes/wsi-layer.md`.
+3. **`NATIVE_WINDOW_BUFFER_AGE` is right or `0`**: upstream libhybris returned a hardcoded `2`. WebRender believed that and drew its changes on top of some other old picture: the hamburger menu on Wikipedia flickered between old scrolled states for about 10 frames after a tap burst. `0` ("content undefined") makes the client draw everything. See [wsi-layer.md](wsi-layer.md) "Buffer age: partial redraws".
 
 ## OpenH264: the camera in calls (2026-12-16)
 

@@ -58,6 +58,9 @@ internal object AppPower {
     private const val DEVICE_ALONE_MS = 60_000L
     /** After its last window an app gets this long to end by itself. */
     private const val LEFTOVER_CHECK_MS = 5_000L
+    /** How long PipeWire's "offers no device" is believed: asking starts a
+     *  program in the distro, and a browser is paused many times a day. */
+    private const val NO_DEVICE_MS = 10 * 60_000L
 
     // app_control.rs
     private const val PAUSE = 0
@@ -109,6 +112,9 @@ internal object AppPower {
         var soundDevice = false
         /** PipeWire didn't say; when to ask again. */
         var askDeviceAt = 0L
+        /** It said no for these processes, which holds for a while. */
+        var noDevice: Set<Int> = emptySet()
+        var noDeviceUntil = 0L
         /** Something that could use the device runs beside it, or did. */
         var company = false
         var hadCompany = false
@@ -254,6 +260,7 @@ internal object AppPower {
         next?.cancel(false)
         next = null
         val recheckIn = try {
+            continueShown()
             follow()
             (apps + windowless).mapNotNull { step(it) }.minOrNull()
         } catch (t: Throwable) {
@@ -265,6 +272,12 @@ internal object AppPower {
         if (recheckIn != null) {
             next = executor.schedule(::evaluate, recheckIn.coerceAtLeast(100), TimeUnit.MILLISECONDS)
         }
+    }
+
+    /** A paused app is on screen again: it runs before anything else is looked at. */
+    private fun continueShown() {
+        val shown = windows.filter { it.visible }.mapTo(HashSet()) { it.id }
+        for (a in apps) if (a.level >= Level.SLICED && a.windows.any { it.id in shown }) setLevel(a, Level.NORMAL)
     }
 
     /** Bring [apps] up to date with [windows]. */
@@ -438,6 +451,8 @@ internal object AppPower {
         a.level = level
         a.slicer?.cancel(false)
         a.slicer = null
+        // Running again first, at full speed a moment later.
+        if (old >= Level.SLICED && level != Level.PAUSED) NativeBridge.nativeAppSignal(a.roots, a.sids, RESUME)
         for (w in a.watches) runCatching { w.close() }
         a.watches = emptyList()
         if (level == Level.PAUSED) {
@@ -446,8 +461,6 @@ internal object AppPower {
             NativeBridge.nativeAppSignal(a.roots, a.sids, PAUSE)
             return
         }
-        // Running again first, at full speed a moment later.
-        if (old >= Level.SLICED) NativeBridge.nativeAppSignal(a.roots, a.sids, RESUME)
         val throttled = level == Level.SLOW || level == Level.SLICED
         if (throttled != a.throttled) {
             a.throttled = throttled
@@ -488,11 +501,16 @@ internal object AppPower {
         fun values(key: String) = lines.filter { it.startsWith("$key ") }.map { it.substring(key.length + 1) }
         a.pids = values("pid").mapNotNullTo(HashSet()) { it.toIntOrNull() }
         a.programs = values("program")
-        if ("pipewire" in lines && (!a.soundDevice || a.askDeviceAt in 1..now)) {
+        val known = now < a.noDeviceUntil && a.noDevice.containsAll(a.pids)
+        if ("pipewire" in lines && !known && (!a.soundDevice || a.askDeviceAt in 1..now)) {
             val offers = SoundDevices.offeredBy(app, a.installId, a.pids)
             // Unknown counts as one: pausing it would hang other apps' sound.
             a.soundDevice = offers ?: true
             a.askDeviceAt = if (offers == null) now + BUSY_CHECK_MS else 0L
+            if (offers == false) {
+                a.noDevice = a.pids
+                a.noDeviceUntil = now + NO_DEVICE_MS
+            }
             followSoundDevice(a, now)
         }
     }

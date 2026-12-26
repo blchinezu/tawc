@@ -165,7 +165,7 @@ data class Installation(
         if (andoEnabled) put("andoEnabled", true)
         if (hostnameSet) put("hostnameSet", true)
         if (locked) put("locked", true)
-        if (battery != null) put("battery", battery.toJson())
+        if (battery != null) put("battery", battery.toJson().put(BATTERY_PICKED, true))
         if (display != null) put("display", display.toJson())
         if (importedAtMillis != null) put("importedAtMillis", importedAtMillis)
         if (importedFromPackage != null) put("importedFromPackage", importedFromPackage)
@@ -274,6 +274,10 @@ data class Installation(
             failure = detail,
         )
 
+        /** In "battery": saved by a version that leaves out what is the
+         *  default, so what is there was picked. */
+        private const val BATTERY_PICKED = "picked"
+
         fun fromJson(text: String): Installation {
             val obj = JSONObject(text)
             // Forward-compat gate: a version we don't know means the
@@ -332,7 +336,12 @@ data class Installation(
                 andoEnabled = obj.optBoolean("andoEnabled", false),
                 hostnameSet = obj.optBoolean("hostnameSet", false),
                 locked = obj.optBoolean("locked", false),
-                battery = me.phie.tawc.battery.BatterySettings.fromJson(obj.optJSONObject("battery")),
+                battery = obj.optJSONObject("battery")?.let { o ->
+                    // Until 1.54.2, 30 minutes were the default, and going
+                    // back to the default saved it as a choice.
+                    if (!o.has(BATTERY_PICKED) && o.optInt("afterMinutes") == 30) o.remove("afterMinutes")
+                    me.phie.tawc.battery.BatterySettings.fromJson(o)
+                },
                 display = me.phie.tawc.battery.DisplaySettings.fromJson(obj.optJSONObject("display")),
                 bootstrapFlavor = obj.optString("bootstrapFlavor", FLAVOR_TARBALL),
                 importedAtMillis = if (obj.has("importedAtMillis")) obj.getLong("importedAtMillis") else null,

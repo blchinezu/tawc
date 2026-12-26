@@ -8,8 +8,8 @@
 //! `untrusted_app` is allowed to exec from on Android 10+.
 //! `CompositorService.ensureXwaylandExtracted` (Kotlin) lays down symlinks at
 //! `<filesDir>/xwayland/bin/{Xwayland,xkbcomp}` pointing at those real files,
-//! exports the dir to us via `TAWC_NATIVE_LIB_DIR`, and extracts the XKB data
-//! tree into `<filesDir>/xwayland/share/`. We set Xwayland's cwd to
+//! exports the dir to us via `TAWC_NATIVE_LIB_DIR`, and extracts the XKB data,
+//! which our own keyboard uses too, into `<filesDir>/xkb`. We set Xwayland's cwd to
 //! `<appData>` so the relative XKB paths baked by `scripts/build-xwayland.sh`
 //! resolve correctly, and put `<install>/bin` on `PATH` for
 //! `Command::new("Xwayland")` and point `LD_LIBRARY_PATH` at
@@ -67,7 +67,8 @@ enum StartResult {
 /// Toplevels fill their host, grown in its shape when their minimum size
 /// doesn't fit (`window_fit::fill_size`). Transients (dialogs) keep the
 /// size they ask for (`requested`, else their current one), clamped to the
-/// host; their placement centers them over the parent.
+/// host without its keyboard: nothing would make them grow back after it.
+/// Their placement centers them over the parent.
 fn configure_x11_toplevel_for_host(
     state: &TawcState,
     surface: &X11Surface,
@@ -80,29 +81,29 @@ fn configure_x11_toplevel_for_host(
 
     // A window can map before its host registers: take the output size
     // for now, so the first frame isn't drawn at the app's own size.
-    let (w, h) = state.host_logical_size(host_id).or_else(|| {
+    let area = state.host_area(host_id).or_else(|| {
         let (w, h) = state.output_logical_size;
-        (w > 0 && h > 0).then_some((w, h))
+        (w > 0 && h > 0).then_some((w, h).into())
     })?;
     let mut geo = surface.geometry();
     geo.loc = (0, 0).into();
     geo.size = if surface.is_transient_for().is_some() {
         let size = requested.unwrap_or(geo.size);
-        (size.w.clamp(1, w), size.h.clamp(1, h)).into()
+        (size.w.clamp(1, area.w), size.h.clamp(1, area.full_h)).into()
     } else {
-        x11_fill_size(surface, (w, h))
+        x11_fill_size(surface, area)
     };
     if let Err(e) = surface.configure(geo) {
         warn!("xwayland: configure failed: {}", e);
         return None;
     }
-    Some((w, h))
+    Some((area.w, area.h))
 }
 
-/// The size a toplevel X11 window gets on a `host`-sized host.
-fn x11_fill_size(surface: &X11Surface, host: (i32, i32)) -> Size<i32, Logical> {
+/// The size a toplevel X11 window gets.
+fn x11_fill_size(surface: &X11Surface, area: crate::window_fit::Area) -> Size<i32, Logical> {
     let min = surface.min_size().unwrap_or_default();
-    crate::window_fit::fill_size(host, (min.w, min.h)).into()
+    crate::window_fit::fill_size(area, (min.w, min.h)).into()
 }
 
 pub fn configure_x11_toplevels_for_hosts(state: &TawcState) -> bool {
@@ -773,10 +774,10 @@ impl XwmHandler for TawcState {
             }
             // A new minimum size may change the size it should get.
             WmWindowProperty::NormalHints if window.is_transient_for().is_none() => {
-                let Some(size) = self.host_logical_size(&host) else {
+                let Some(area) = self.host_area(&host) else {
                     return;
                 };
-                if !window.is_override_redirect() && window.geometry().size != x11_fill_size(&window, size) {
+                if !window.is_override_redirect() && window.geometry().size != x11_fill_size(&window, area) {
                     configure_x11_toplevel_for_host(self, &window, &host, None);
                 }
             }

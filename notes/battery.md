@@ -12,27 +12,31 @@ Settings, the distro's card, Battery and display; for one app: long-press it, Ed
 |---|---|---|
 | On screen | normal, throttled | normal |
 | In the background (after 10 s) | normal, throttled, pause | pause |
-| After X minutes in the background | no change, throttled, pause, close | close, X = 30 |
+| After X minutes in the background | no change, throttled, pause, close | close, X = 60 (30 until 1.54.2) |
 | Force close | on, off | off |
 | Only while on battery | on, off | off |
 | Resolution | 50% to 100% | 100% |
+| Minimum refresh rate (since 1.58.0) | the display's rates | 24 Hz (since 1.58.2, before its slowest) |
 | GUI scale | 0.5 to 4.0 | the app-wide one in Settings |
 
-Stored in `Installation.battery`/`display` and `EntryFields.battery`/`display`. A missing field means the default, so existing installs need no migration. Off in test mode (`Settings.batterySaving`), and only for tawcroot installs.
+A distro's choice that equals the default isn't saved, so it follows a new default. Before 1.54.4 it was: a distro's saved 30 minutes without the `picked` mark counts as the default (`Installation.fromJson`). An app's own 30 minutes stay, there "Default" is a separate item.
 
+Stored in `Installation.battery`/`display` and `EntryFields.battery`/`display`. A missing field means the default. Off in test mode (`Settings.batterySaving`), and only for tawcroot installs.
+
+- **Minimum refresh rate:** `DisplaySettings.minRate` in Hz. The display goes no slower for a window where little moves ([rendering.md](rendering.md) "Refresh rate"). A distro's also counts for its terminal and app list. A rate the display doesn't have (chosen on another one, or the default 24) means the next faster one. Nothing is stored for a distro on the default, so a new default reaches it; 10 Hz is a stored choice. An open window follows at once. Not shown below Android 11 and on displays with one rate.
 - **Throttled on screen:** slow cores, nice 19, half the display's frame rate (`TawcState::frame_limits` holds every second frame callback, and the Activity asks Android for half the refresh rate, which not every device follows).
 - **Throttled in the background:** slow cores, nice 19, and running 0.3 s in every 3 s.
 - **Pause:** SIGSTOP. No CPU use at all, but no messages or notifications either.
-- **Close:** asks the windows to close, like swiping the card away. After 30 s an app that is still there (unsaved work) is paused again with its question. With Force close: SIGTERM, 5 s later SIGKILL, also for what an app without windows leaves running. Without it such a leftover goes on, shown as "Running: ...".
+- **Close:** asks the windows to close, like swiping the card away. Zen with several windows brings them all back (notes/firefox.md "Zen's window sync"). After 30 s an app that is still there (unsaved work) is paused again with its question. With Force close: SIGTERM, 5 s later SIGKILL, also for what an app without windows leaves running. Without it such a leftover goes on, shown as "Running: ...".
 
 ## Rules
 
 - **Background** means that Android shows none of the app's windows (`CompositorActivity` stopped). An app beside another one in split screen is on screen, focused or not.
 - **Left alone** (no slices, pause or close): while the microphone or a camera is in use, while sound plays (and 60 s after either; a stream that has been silent for 10 s is no sound, [audio.md](audio.md)), while a window or the screen is shared, while the app downloads or installs something. Whose call or sound it is isn't known, so it holds for every app, except those already paused: they can't be the ones. A share does wake them.
 - **Downloads and installs** are recognised by the files the app has open right before it would be paused or closed (`app_group::is_busy_file`: `*.part`, `*.crdownload`, `*.opdownload`, the locks of dpkg, apt and pacman), then again every 30 s while there is one. Uploads can't be seen this way.
-- **Apps with a sound device** (Easy Effects), recognised by the PipeWire device they offer (`SoundDevices`): slow cores and low priority only while other apps run, since pausing one stops everybody's sound. They close 60 s after the last other app. Without its window one goes on in the background (Easy Effects' service mode), so it is followed there too (`AppPower.windowless`), whoever closed the window, and ended with SIGTERM: it has nothing to ask or to lose. PipeWire is asked about every app that has its library loaded (a browser after its first screen share, too); without an answer the app counts as a device and PipeWire is asked again 30 s later.
+- **Apps with a sound device** (Easy Effects), recognised by the PipeWire device they offer (`SoundDevices`): slow cores and low priority only while other apps run, since pausing one stops everybody's sound. They close 60 s after the last other app. Without its window one goes on in the background (Easy Effects' service mode), so it is followed there too (`AppPower.windowless`), whoever closed the window, and ended with SIGTERM: it has nothing to ask or to lose. PipeWire is asked about every app that has its library loaded (a browser after its first screen share, too); without an answer the app counts as a device and PipeWire is asked again 30 s later. Its "no" is believed for 10 minutes, as long as the app has no new process: asking starts `pw-dump` in the distro, and a browser is paused many times a day.
 - **Never touched:** a program with a terminal in its session (so also an editor with a terminal open), Syncthing, TAWC's own services.
-- **Keep awake** in the notification only holds the CPU and Wi-Fi locks ([session-service.md](session-service.md)). Apps in the background are paused all the same (user decision, 2026-12-23).
+- **Keep awake** in the notification only holds the CPU lock ([session-service.md](session-service.md)). Apps in the background are paused all the same (user decision, 2026-12-23).
 - **Timers** stand still while the device sleeps; nothing here wakes it. Idle time is elapsed real time, so an app can be due right after a wake-up: closing waits another 5 s in case the user is coming back.
 
 ## What is one app
@@ -106,7 +110,12 @@ Hence "visible is foreground". Pause and slices never apply to a visible window.
 | Throttled | 2.60 W (2.57 to 2.62) | 1.99 W |
 | 50% resolution | 2.81 W (2.78 to 2.84) | 2.00 W |
 
-- A still window withdraws its request for the display's fastest rate ([rendering.md](rendering.md) "Refresh rate"). Checked on the tablet: the request is back right after a tap and gone again within 4 s. No saving there, its own setting keeps the panel at 120 Hz. On the S23 (checked 2026-12-23) the request is gone 1.0 to 1.4 s after the last motion and back on touch, but Android keeps its 120 Hz mode for any still screen, Settings too; what the panel itself saves can't be seen from outside.
+- **60 Hz when that is enough** ([rendering.md](rendering.md) "Refresh rate"), S23 Ultra on battery, brightness 30 of 255, Wi-Fi on, blocks of 2 minutes in turns, 2026-12-25: a small spinner in Zen 262 mA against 304 at 120 Hz (12 readings each: 43 less, +- 9, 14%), a nearly still page 247 against 270 (6 each: 23 less, +- 19, the same in both halves). 24 Hz on the still page saved another 6, inside the noise. The tablet doesn't follow requests, so nothing changes there.
+- **Films and videos at their own rate**, same phone, battery and brightness, fullscreen in landscape in Zen, display capped with `peak_refresh_rate`, blocks of 76 to 108 s in turns, 2026-12-26: a 24 fps film takes 372 mA at 120 Hz (+- 4, 7 readings), 310 at 48 (+- 2, 6) and 292 at 24 (+- 2, 7): 80 less, 22%. A 30 fps video takes 358 at 60 Hz and about 329 at 30 (two blocks, a third one disturbed): about 8%. A nearly still page takes 208 at 60 Hz, 215 at 30 and 200 at 10: whatever still pages save is inside the noise. Since 1.57.17 they get 10 Hz all the same, as every bit counts on battery (user, 2026-12-26). TAWC's own app list went from 120 Hz all the time to 10 when still, which saves nothing measurable either: 180 mA at 120 (+- 1, 10 readings) against 186 at 10 (+- 5, 9; 181 without one outlier), S23 unplugged, brightness 30, 8 blocks of 110 s in turns, 2026-12-26. What saves is drawing less, and films.
+- **What a higher minimum buys** in TAWC's own terminal, first letter after a pause: about 200 ms from 10 Hz, 90 from 30, 50 from 60 (3 each, key events). Linux windows don't need it (`Pace.hurry`).
+- Measuring current on the S23: the gauge gives a new value every 30 s. `cmd battery get -f current_average` (its average since the last) scatters by about 30 mA, `current_now` (one moment) by 80; the charge counter moves in steps of 4.65 mAh. Leave out the first value after a switch. `settings put system peak_refresh_rate` caps the display from outside; `min_refresh_rate` does nothing there.
+- S23 (One UI 8.5, 2026-12-25, `Test`): "Throttled" on screen brings the display to 60 Hz, with half the pictures and cores 0 to 2; in the background Zen pauses 10 s after leaving (0 ms CPU, running again within 1 s), "Throttled" gives it its short turn every 3 s, "1 minute, Close" closes it at 60 s, and with sound it is neither paused nor closed. Resolution 75% and a GUI scale of its own arrive in the programs.
+- **"Restricted" in Android's battery settings for TAWC** (`cmd appops get <pkg> RUN_ANY_IN_BACKGROUND` = `ignore`): Android takes TAWC's foreground services down as soon as another app is in front. A whole-screen share ends then, and programs with sound go on in the `/background` cpuset (the three slowest cores on the S23) after 2 s instead of `/foreground`. TAWC needs "Unrestricted" or "Optimized" there.
 - Pausing saves about 0.06 W either way: within the noise with the screen on, about a quarter of the use with it off. Closing saves nothing measurable on top.
 - In front, both settings save only while something moves: throttled 16%, 50% resolution 9%. The test page moved a fixed step per frame, so throttled it also scrolled at half the speed.
 - Screen-off segments include up to a few seconds of lit screen, the same for all states.

@@ -7,6 +7,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Paths
 
 class FirefoxDefaultsTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -106,6 +108,10 @@ class FirefoxDefaultsTest {
                     "pref(\"browser.tabs.unloadOnLowMemory\", true);",
                     "pref(\"browser.low_commit_space_threshold_percent\", 10);",
                     "pref(\"dom.ipc.processPrelaunch.fission.number\", 1);",
+                    "pref(\"gfx.webrender.compositor\", false);",
+                    "pref(\"media.hardware-video-encoding.enabled\", false);",
+                    "pref(\"media.av1.enabled\", false);",
+                    "pref(\"network.captive-portal-service.enabled\", false);",
                 ),
                 prefs,
             )
@@ -115,6 +121,40 @@ class FirefoxDefaultsTest {
         assertTrue(FirefoxDefaults.apply(r))
         for (f in files) assertEquals(FirefoxDefaults.BROWSER_CONTENT, f.readText())
         assertFalse(FirefoxDefaults.apply(r))
+    }
+
+    /** Debian's packages: `browser/defaults` is a link into `/usr/share`. */
+    @Test
+    fun debiansLinkedDefaultsAreReached() {
+        val r = rootfs()
+        program(r, "usr/lib/firefox")
+        val shared = File(r, "usr/share/firefox/browser/defaults").apply { mkdirs() }
+        val link = File(r, "usr/lib/firefox/browser/defaults").apply { parentFile!!.mkdirs() }.toPath()
+        Files.createSymbolicLink(link, Paths.get("../../../share/firefox/browser/defaults"))
+        assertTrue(FirefoxDefaults.apply(r))
+        assertEquals(FirefoxDefaults.BROWSER_CONTENT, File(shared, "preferences/tawc-browser.js").readText())
+        assertEquals(FirefoxDefaults.PROGRAM_CONTENT, File(shared, "preferences/tawc.js").readText())
+        assertFalse(FirefoxDefaults.apply(r))
+
+        // Any other link stays unfollowed.
+        shared.deleteRecursively()
+        Files.delete(link)
+        val outside = File(r, "outside").apply { mkdirs() }
+        Files.createSymbolicLink(link, outside.toPath())
+        FirefoxDefaults.apply(r)
+        assertEquals(emptyList<String>(), outside.list()!!.toList())
+    }
+
+    @Test
+    fun maliGetsItsOwnPrefsAndOthersDont() {
+        val r = rootfs()
+        val dir = File(r, "opt/zen").apply { mkdirs() }
+        File(dir, "libxul.so").writeText("")
+        val file = File(dir, FirefoxDefaults.BROWSER_FILE)
+        FirefoxDefaults.apply(r, mali = true)
+        assertEquals(FirefoxDefaults.BROWSER_CONTENT + FirefoxDefaults.MALI_CONTENT, file.readText())
+        assertTrue(FirefoxDefaults.apply(r, mali = false))
+        assertEquals(FirefoxDefaults.BROWSER_CONTENT, file.readText())
     }
 
     private fun zenFile(r: File, i: Int) = File(r, "opt/zen/${FirefoxDefaults.ZEN_FILES[i].first}")
@@ -127,6 +167,17 @@ class FirefoxDefaultsTest {
         assertTrue(FirefoxDefaults.apply(r))
         assertTrue(zenFile(r, 0).readText().contains("\npref(\"zen.theme.content-element-separation\", 0);\n"))
         assertTrue(zenFile(r, 1).readText().contains("#zen-appcontent-navbar-wrapper"))
+        assertTrue(zenFile(r, 1).readText().contains(":root[zen-welcome-stage] { min-width: 0 !important; max-width: none !important;"))
+        // Above a phone's keyboard it lays itself out in what is left.
+        assertTrue(zenFile(r, 1).readText().contains("#main-window:not([popup-window]) { min-height: 120px !important; }"))
+        assertTrue(zenFile(r, 1).readText().contains("{ top: max(8px, var(--zen-urlbar-top)) !important; }"))
+        assertTrue(zenFile(r, 1).readText().contains("#zen-welcome-title { max-width: none !important; font-size: min("))
+        assertTrue(zenFile(r, 0).readText().contains("\npref(\"zen.little-window.link-activation-method\", \"none\");\n"))
+        assertTrue(zenFile(r, 1).readText().contains("(chosen ? get() : \"most-recent-space\")"))
+        assertTrue(zenFile(r, 0).readText().contains("\npref(\"zen.window-sync.sync-only-pinned-tabs\", true);\n"))
+        for (hook in listOf("saveState", "onFileRead", "onCrashCheckpoints")) {
+            assertTrue(zenFile(r, 1).readText().contains("wrap(\"$hook\", state => {"))
+        }
         // The name it is asked for under, next to libxul.so.
         assertTrue(zenFile(r, 2).readText().contains("pref(\"general.config.filename\", \"${zenFile(r, 1).name}\");"))
         assertEquals(File(r, "opt/zen"), zenFile(r, 1).parentFile)

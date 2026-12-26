@@ -277,12 +277,16 @@ enum class BootstrapFlavor(val id: String) {
  *   verify stage must carry a concrete policy; static placeholders use
  *   [BootstrapVerification.ResolvedAtInstallTime], which throws there,
  *   so a distro cannot end up unverified by omission.
+ * @property unneeded what `configure` deletes right after the extract, so
+ *   that it needn't be written first: absolute paths, a directory with
+ *   everything in it, `*` for any part of a name.
  */
 data class TarballBootstrap(
     val url: String,
     val format: BootstrapFormat,
     val stripPrefix: String?,
     val verification: BootstrapVerification,
+    val unneeded: List<String> = emptyList(),
 ) : DistroBootstrap
 
 /**

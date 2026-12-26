@@ -36,11 +36,10 @@ use smithay::utils::{Rectangle, Size, Transform};
 use crate::compositor::TawcState;
 use crate::frame_stats::monotonic_ns;
 use crate::host::ActivityId;
-use crate::share_frame::{copy_rows, copy_to_bgrx, stream_size};
+use crate::share_frame::{copy_rows, copy_to_bgrx, due, stream_size, Turns, MAX_FPS};
 
 /// Guest path `/usr/share/tawc/share.sock`.
 const SOCKET: &str = "share.sock";
-const MAX_FPS: i64 = 30;
 /// A window keeps a new size this long before the stream takes it: the
 /// on-screen keyboard resizes it in steps.
 const SETTLE_NS: i64 = 300_000_000;
@@ -96,7 +95,7 @@ struct Share {
     /// Something was drawn since the last capture.
     dirty: bool,
     last_capture_ns: i64,
-    last_callback_ns: i64,
+    callbacks: Turns,
     capture: Option<Capture>,
     /// The copy thread is at the last capture.
     copying: bool,
@@ -431,23 +430,17 @@ impl Shares {
 
     /// The watched windows that get no frame callbacks this refresh when
     /// they aren't on screen: there they need no more than [`MAX_FPS`].
-    pub fn held_callbacks(&mut self, time_ns: i64, period_ns: i64) -> Vec<ActivityId> {
+    /// `limited` get none in any case.
+    pub fn held_callbacks(&mut self, time_ns: i64, period_ns: i64, limited: &[ActivityId]) -> Vec<ActivityId> {
         let mut held = Vec::new();
         for share in &mut self.list {
             let Some(host) = share.window_watched().cloned() else { continue };
-            if due(share.last_callback_ns, time_ns, period_ns) {
-                share.last_callback_ns = time_ns;
-            } else {
+            if !share.callbacks.take(time_ns, period_ns, limited.contains(&host)) {
                 held.push(host);
             }
         }
         held
     }
-}
-
-/// The stream's next frame is due at the refresh `now_ns`.
-fn due(last_ns: i64, now_ns: i64, period_ns: i64) -> bool {
-    now_ns - last_ns >= 1_000_000_000 / MAX_FPS - period_ns / 2
 }
 
 /// Share `source` as `token`. `None` if there is no such window or the
@@ -493,7 +486,7 @@ pub fn start(data: &mut TawcState, token: u32, source: Source) -> Option<(i32, i
         free: VecDeque::new(),
         dirty: true,
         last_capture_ns: 0,
-        last_callback_ns: 0,
+        callbacks: Turns::default(),
         capture: None,
         copying: false,
         repeat: Repeat::No,

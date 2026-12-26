@@ -119,6 +119,14 @@ client segfaulted. Set `HYBRIS_LD_LIBRARY_PATH` at runtime to experiment.
 Vendor libs a real app reaches through `public.libraries.txt` (e.g.
 `libOpenCL.so`) aren't visible this way; tawc doesn't use them.
 
+### Shared driver code
+
+libhybris patches every read of the thread register in Android's libraries (`tls_patcher.c`), and with Android's stack protector nearly every page of the GPU driver has one. Each program thus had its own copy of about 30 MB of code and spent about 40 ms of CPU to make it. `hybris/common/patch_cache.c` keeps the patched segments in a file per library, which later programs map instead of the original; only the small thunks behind the library, which hold this process's offset, are written anew.
+
+- Files are named by the library's build ID, and a header names size, layout and patcher. A few patched places are compared with the library on every load. Anything that doesn't fit (cut off, damaged, another library's) is patched the old way and written again, through a temporary file. Libraries without a build ID or with less than 64 KB of code aren't kept.
+- `HYBRIS_PATCH_CACHE` names the folder; unset or empty turns it all off. TAWC sets it to `/usr/share/tawc/driver-code` (`DriverCode.kt`, 37 MB on the tablet), one folder for all distros, and empties it when Android or TAWC was updated.
+- Numbers: [performance.md](performance.md) "Second round of 2026-12-25".
+
 ### libhybris on Stock (Unpatched) Android (SOLVED 2026-03-31)
 
 All prior libhybris deployments required patched Android firmware. We solved this:
@@ -259,7 +267,7 @@ Two fixes were needed:
    Upstream hardcoded age=2; Adreno's Vulkan WSI used that as a hint to
    preserve 2-frame-old content and did `LOAD_OP_LOAD` on images still
    in `VK_IMAGE_LAYOUT_UNDEFINED`, so the frame was effectively
-   discarded.
+   discarded. Vulkan windows still always answer 0.
 2. **Spec-correct undefined `currentExtent` + swapchain resize** —
    per the Vulkan spec for Wayland, `vkGetPhysicalDeviceSurfaceCapabilitiesKHR`
    reports `currentExtent = {0xFFFFFFFF, 0xFFFFFFFF}` (undefined), letting the

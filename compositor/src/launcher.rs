@@ -475,6 +475,8 @@ pub struct DesktopAppMetadata {
     pub desktop_id: String,
     pub name: String,
     pub icon_path: String,
+    /// It shows terminals.
+    pub terminal: bool,
 }
 
 /// Resolve a Wayland app_id / XWayland WM_CLASS against every installed
@@ -500,6 +502,7 @@ pub fn resolve_metadata_for_app_id(app_id: &str, install_id: &str) -> Option<Des
             if desktop_id_matches_app_id(&entry.id, query) {
                 let icon_path = IconResolver::new(&rootfs).entry_icon(&entry);
                 return Some(DesktopAppMetadata {
+                    terminal: entry.categories.iter().any(|c| c == "TerminalEmulator"),
                     desktop_id: entry.id,
                     name: entry.name,
                     icon_path,

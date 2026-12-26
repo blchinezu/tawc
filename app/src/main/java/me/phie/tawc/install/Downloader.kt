@@ -2,8 +2,10 @@ package me.phie.tawc.install
 
 import android.util.Log
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
@@ -13,14 +15,28 @@ import kotlin.concurrent.thread
  * second, follows redirects manually so we can switch between HTTP and
  * HTTPS cleanly.
  *
- * No resume via Range header: a download that breaks starts again from
- * zero (about 50 MB for Debian, 830 MB for Arch Linux ARM).
+ * A download that breaks (830 MB for Arch Linux ARM) goes on where it
+ * stopped: at once a few times, and in a later call, which finds the bytes
+ * in `<dest>.part` and the server's name for that version of the file in
+ * `<dest>.part.id`. Without such a name it starts from zero.
  */
 object Downloader {
     private const val TAG = "tawc-install"
     private const val MAX_REDIRECTS = 5
     private const val CHUNK_BYTES = 64 * 1024
     private const val PROGRESS_MS = 250L
+    private const val HTTP_RANGE_NOT_SATISFIABLE = 416
+    private val CONTENT_RANGE = Regex("""bytes (\d+)-\d+/(\d+|\*)""")
+
+    /** What a download in progress adds to the file's name. */
+    const val PART = ".part"
+    const val PART_ID = ".part.id"
+
+    /** Pauses before each new try, in ms: two minutes without a byte in all. */
+    private val PAUSES = listOf(2_000L, 5_000L, 10_000L, 20_000L, 30_000L, 30_000L, 30_000L)
+
+    /** A failure that another try won't change. */
+    private class Final(message: String?, cause: Throwable? = null) : IOException(message, cause)
 
     /** What [download] and its network thread share. */
     private class State {
@@ -28,6 +44,12 @@ object Downloader {
         @Volatile var total: Long? = null
         @Volatile var conn: HttpURLConnection? = null
         @Volatile var cancelled = false
+
+        /** How far this call's own bytes reached; [read] counts older ones too. */
+        @Volatile var arrived = 0L
+
+        /** Why the last try ended, until the caller has heard of it. */
+        @Volatile var broken: IOException? = null
 
         fun check() {
             if (cancelled) throw InterruptedIOException("download cancelled")
@@ -39,22 +61,26 @@ object Downloader {
      * matching size advertised by the server, the download is skipped.
      *
      * An interrupt gives up at once. Nothing interrupts a blocked socket
-     * read (5 minutes on a stalled server), so the network part has a
+     * read (a minute on a stalled server), so the network part has a
      * thread of its own, which then ends without touching [dest].
      *
      * @param onProgress called with (bytesRead, totalBytes-or-null), on
      *   the calling thread.
+     * @param onBroken called on the calling thread when the connection was
+     *   lost and is about to be tried again.
      */
     fun download(
         url: String,
         dest: File,
+        pauses: List<Long> = PAUSES,
+        onBroken: (IOException) -> Unit = {},
         onProgress: (Long, Long?) -> Unit = { _, _ -> },
     ) {
         val state = State()
         var failure: Throwable? = null
         val worker = thread(name = "tawc-download", isDaemon = true) {
             try {
-                fetch(url, dest, state)
+                fetch(url, dest, state, pauses)
             } catch (t: Throwable) {
                 failure = t
             }
@@ -68,6 +94,10 @@ object Downloader {
                 val read = state.read
                 if (read != reported) onProgress(read, state.total)
                 reported = read
+                state.broken?.let {
+                    state.broken = null
+                    onBroken(it)
+                }
             } while (running)
         } catch (_: InterruptedException) {
             state.cancelled = true
@@ -79,10 +109,40 @@ object Downloader {
         failure?.let { throw it }
     }
 
-    private fun fetch(url: String, dest: File, state: State) {
+    /**
+     * [fetchOnce] until it's through. A connection that breaks after bytes
+     * arrived is tried again after each of [pauses], which start over with
+     * every new byte. A download that never got one fails at once: there is
+     * no network, or nothing at that address.
+     */
+    private fun fetch(url: String, dest: File, state: State, pauses: List<Long>) {
+        var furthest = 0L
+        var failures = 0
+        while (true) {
+            try {
+                return fetchOnce(url, dest, state)
+            } catch (e: IOException) {
+                state.check()
+                if (state.arrived > furthest) {
+                    furthest = state.arrived
+                    failures = 0
+                }
+                if (e is Final || furthest == 0L || failures == pauses.size) throw e
+                Log.d(TAG, "Download broke at ${state.read} (${e.message}), trying again: $url")
+                state.broken = e
+                val until = System.nanoTime() + pauses[failures++] * 1_000_000
+                while (System.nanoTime() < until) {
+                    state.check()
+                    Thread.sleep(50)
+                }
+            }
+        }
+    }
+
+    private fun fetchOnce(url: String, dest: File, state: State) {
         val (resolvedUrl, contentLength) = try {
             head(url, state)
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             // HEAD failed (likely DNS / network). If we already have a
             // non-empty cache, trust it — the integrity layer
             // ([SignatureVerifier.verify]) catches a corrupt file.
@@ -105,36 +165,80 @@ object Downloader {
 
         // Caller (BootstrapCache) owns the parent dir lifecycle and has
         // already mkdir'd by the time we're here.
-        val tmp = File(dest.parentFile, dest.name + ".part")
+        val part = File(dest.parentFile, dest.name + PART)
+        val partId = File(dest.parentFile, dest.name + PART_ID)
+        val id = if (partId.isFile) partId.readText() else ""
+        // At least one byte is asked for, so a complete part gets its answer too.
+        var from = if (id.isEmpty()) 0 else minOf(part.length(), (contentLength ?: Long.MAX_VALUE) - 1)
 
         val conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 30_000
-            readTimeout = 300_000
+            readTimeout = 60_000
             instanceFollowRedirects = true
+            // The file as it is: offsets count in it, and Android would
+            // otherwise unpack a body the server calls gzip.
+            setRequestProperty("Accept-Encoding", "identity")
+            if (from > 0) {
+                setRequestProperty("Range", "bytes=$from-")
+                // The whole file instead, if it's another one by now.
+                setRequestProperty("If-Range", id)
+            }
         }
         state.conn = conn
 
         try {
             state.check()
-            val total = contentLength ?: conn.contentLengthLong.takeIf { it > 0 }
+            val code = conn.responseCode
+            if (from > 0 && code == HTTP_RANGE_NOT_SATISFIABLE) {
+                partId.delete()
+                return fetchOnce(url, dest, state)
+            }
+            if (code !in 200..299) throw httpError("GET", resolvedUrl, code)
+            val range = if (code == HttpURLConnection.HTTP_PARTIAL) {
+                CONTENT_RANGE.matchEntire(conn.getHeaderField("Content-Range").orEmpty())
+            } else {
+                null
+            }
+            if (range == null) {
+                from = 0
+            } else if (range.groupValues[1].toLong() != from) {
+                partId.delete()
+                throw IOException("Asked for bytes from $from, got ${range.value} for $url")
+            }
             // For the truncation check below, the GET's own header is
             // authoritative for the stream we actually read — a redirect
             // can serve a different representation than the HEAD probe.
-            val expectedBytes = conn.contentLengthLong.takeIf { it > 0 } ?: total
-            state.total = total
-            var read = 0L
+            val expectedBytes = if (range != null) {
+                range.groupValues[2].toLongOrNull()
+            } else {
+                conn.contentLengthLong.takeIf { it > 0 }
+            } ?: contentLength
+            state.total = expectedBytes
+            var read = from
             conn.inputStream.use { input ->
                 state.check()
-                tmp.delete()
-                tmp.outputStream().use { out ->
+                onDisk {
+                    if (from > 0) {
+                        RandomAccessFile(part, "rw").use { it.setLength(from) }
+                    } else {
+                        partId.delete()
+                        part.delete()
+                        // What the rest can be asked for with. A weak tag can't.
+                        val tag = conn.getHeaderField("ETag")?.takeIf { it.startsWith('"') }
+                        (tag ?: conn.getHeaderField("Last-Modified"))?.let(partId::writeText)
+                    }
+                }
+                state.read = read
+                onDisk { FileOutputStream(part, true) }.use { out ->
                     val buf = ByteArray(CHUNK_BYTES)
                     while (true) {
                         val n = input.read(buf)
                         state.check()
                         if (n < 0) break
-                        out.write(buf, 0, n)
+                        onDisk { out.write(buf, 0, n) }
                         read += n
                         state.read = read
+                        state.arrived = maxOf(state.arrived, read)
                     }
                 }
             }
@@ -145,6 +249,7 @@ object Downloader {
             // every shipping distro, but keep truncation impossible to
             // cache by mechanism, not policy.
             if (expectedBytes != null && read != expectedBytes) {
+                if (read > expectedBytes) partId.delete()
                 throw IOException("Truncated download: got $read of $expectedBytes bytes for $url")
             }
         } finally {
@@ -152,9 +257,23 @@ object Downloader {
         }
 
         state.check()
-        if (!tmp.renameTo(dest)) {
-            throw IOException("Failed to rename ${tmp.path} -> ${dest.path}")
+        partId.delete()
+        if (!part.renameTo(dest)) {
+            throw Final("Failed to rename ${part.path} -> ${dest.path}")
         }
+    }
+
+    /** A failure of the storage, such as a full one: trying again won't help. */
+    private inline fun <T> onDisk(block: () -> T): T =
+        try {
+            block()
+        } catch (e: IOException) {
+            throw Final(e.message, e)
+        }
+
+    private fun httpError(method: String, url: String, code: Int): IOException {
+        val message = "$method $url returned HTTP $code"
+        return if (code in 400..499 && code != 408 && code != 429) Final(message) else IOException(message)
     }
 
     /**
@@ -184,7 +303,7 @@ object Downloader {
                         val len = conn.contentLengthLong.takeIf { it > 0 }
                         return url to len
                     }
-                    else -> throw IOException("HEAD $url returned HTTP $code")
+                    else -> throw httpError("HEAD", url, code)
                 }
             } finally {
                 conn.disconnect()

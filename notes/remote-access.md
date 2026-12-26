@@ -87,7 +87,7 @@ default), the notification's Exit, or the distro's uninstall.
 | `remote/src/sid/` | session ids (below); the RFC 1751 dictionary (checked against the RFC text) |
 | `remote/src/mux.rs` | the `yamux` crate behind a small open/accept/close handle (below) |
 | `remote/src/tunnel.rs` | WebSocket dial (rustls + ring + webpki-roots), byte pump, pings |
-| `remote/src/sshd/` | russh server: auth policy, session channels, `-L`/`-R` |
+| `remote/src/sshd/` | russh server: auth policy, session channels, `-L`/`-R`, flow control (`flow.rs`, below) |
 | `remote/src/spawn.rs` | `Launcher` trait; pty/pipe spawn in a new session |
 | `remote/src/agent.rs` | transports (relay loop / local listeners), login, idle close, status, one thread |
 | `remote/sftp-server/` | build of OpenSSH's `sftp-server` for the rootfs (below) |
@@ -204,6 +204,9 @@ ping every 25 s, the tunnel drops after 75 s with nothing received
   over a `Ctl` channel.
 - `auth_rejection_time` is zero; the only stall is ours (counted wrong
   guesses). `inactivity_timeout` off; keepalive every 60 s, 3 misses.
+- **Flow control** (`flow.rs`): russh gives the client new window when data arrives, not when it's used, and a full channel queue (100 messages) stops the whole connection, output included. Data both ways at once (`ssh ... cat`) then hung for good: with AES-GCM in 9 of 12 runs of 200 MB, with ChaCha20 once the client read late. Now the queue is too long to fill, and `flow.rs` counts what waits: above 4 MB the client gets little window, up to 16 MB each message waits a little while output goes on, and there the connection does stop, so memory stays bounded. Left: a client that reads nothing for a quarter of a minute or so with 16 MB waiting can still hang.
+- **Speed**: the window is 4 MB (russh's 2 MB gave about 0.9 MB per round trip), a program's pipes hold 256 KB, and output goes to russh without a copy (`pump`). ChaCha20 isn't offered where the CPU has AES instructions, as OpenSSH asks for it first and it took about 60 % of the time; a client that knows nothing else gets it from its second try on (`offer_all`). `sshd` over the relay has the same limits; `yamux` and the WebSocket add little.
+- **End of output**: what a program wrote before it ended is sent however late the client reads (it used to be cut after 1 s). Its background children get 1 s, then at most one pipe's worth.
 - `-R` listeners open `forwarded-tcpip` channels through the session
   `Handle`; OpenSSH's "Allocated port" works for port 0.
 - Logs: the compositor's logger filters `russh` to `error`.
@@ -263,7 +266,7 @@ UnifiedPush/ntfy): [../plans/remote-wake.md](../plans/remote-wake.md).
   bye/drop reconnects keeping the id, fatal bye/v2/foreign id,
   unreachable relay, idle close (and a login holding it off), key login
   (Ed25519 + RSA, any user, others refused), local mode (secret and
-  keys, command shape, busy port), Stop
+  keys, command shape, busy port), bulk data both ways with a late reader, complete output after exit, ciphers, Stop
   hanging up pty and pipe logins, the envelope launcher with sftp/scp
   both ways. No network.
 - `TAWC_LIVE_RELAY=1 cargo test --test e2e live_relay` — host agent

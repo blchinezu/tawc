@@ -284,6 +284,8 @@ object NativeBridge {
         surface: Surface,
         width: Int,
         height: Int,
+        /** What the on-screen keyboard takes from [height]. */
+        keyboard: Int,
         /** The window's own scale, 0 for the app-wide one. */
         guiScale: Float,
         /** Surface pixels per screen pixel. */
@@ -292,7 +294,14 @@ object NativeBridge {
 
     /** Notify the compositor that an Activity's Surface dimensions or scale
      *  changed; see [nativeRegisterActivitySurface]. */
-    external fun nativeOnActivitySurfaceChanged(activityId: String, width: Int, height: Int, guiScale: Float, resolution: Float)
+    external fun nativeOnActivitySurfaceChanged(
+        activityId: String,
+        width: Int,
+        height: Int,
+        keyboard: Int,
+        guiScale: Float,
+        resolution: Float,
+    )
 
     /** Notify the compositor that an Activity's Surface was destroyed.
      *  The host record is retained — the Activity may rebind on resume. */
@@ -426,8 +435,12 @@ object NativeBridge {
      *  this through wl_output, fractional-scale, and xdg configure events. */
     external fun nativeSetOutputScale(scale: Float)
 
-    /** Display refresh rate (mHz) for `wl_output.mode`. */
-    external fun nativeSetOutputRefreshRate(mhz: Int)
+    /** Input that goes past the compositor: the display has to be fast. */
+    external fun nativeOtherInput()
+
+    /** Display refresh rate (mHz) for `wl_output.mode`, or [forNow]: TAWC has
+     *  the display run slower, and the programs aren't told. */
+    external fun nativeSetOutputRefreshRate(mhz: Int, forNow: Boolean)
 
     /** Start/stop the compositor-owned Xwayland server live. */
     external fun nativeSetXwaylandEnabled(enabled: Boolean)
@@ -518,6 +531,8 @@ object NativeBridge {
     external fun nativeCloseWindows(activityId: String)
     /** Frames a window may draw per 1000 seconds, 0 for no limit. */
     external fun nativeSetMaxFrameRate(activityId: String, mhz: Int)
+    /** The rates (mHz) the window's display can take. */
+    external fun nativeSetDisplayRates(activityId: String, mhz: IntArray)
 
     // --- Reverse JNI: Compositor → Android (called from compositor thread) ---
 
@@ -671,11 +686,49 @@ object NativeBridge {
         if (changed) mainHandler.post { serviceRef?.get()?.getActivity(activityId)?.frameRateChanged() }
     }
 
-    /** Reverse-JNI: [activityId]'s window is still, so the display may run
-     *  slower, or no longer is. */
+    private val terminals = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun isTerminal(activityId: String): Boolean = activityId in terminals
+
+    /** Reverse-JNI: [activityId]'s window is a terminal program's. */
     @JvmStatic
-    fun setDisplayRests(activityId: String, rests: Boolean) {
-        mainHandler.post { serviceRef?.get()?.getActivity(activityId)?.setDisplayRests(rests) }
+    fun setTerminal(activityId: String) {
+        if (terminals.add(activityId)) mainHandler.post { serviceRef?.get()?.getActivity(activityId)?.frameRateChanged() }
+    }
+
+    /** Reverse-JNI: the display rate that is enough for [activityId]'s
+     *  window, 0 for the fastest. */
+    @JvmStatic
+    fun setDisplayRate(activityId: String, mhz: Int) {
+        mainHandler.post { serviceRef?.get()?.getActivity(activityId)?.setDisplayRate(mhz) }
+    }
+
+    private val keepScreenOn = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Programs that asked on their session bus, by bus ([me.phie.tawc.notify.ScreenSaver]). */
+    private val keepScreenOnPids = java.util.concurrent.ConcurrentHashMap<String, Set<Int>>()
+
+    /** Whether [activityId]'s program wants the screen on: a video plays. */
+    fun keepsScreenOn(activityId: String): Boolean {
+        if (activityId in keepScreenOn) return true
+        val pid = openWindows().firstOrNull { it.activityId == activityId }?.pid ?: 0
+        return pid > 0 && keepScreenOnPids.values.any { pid in it }
+    }
+
+    /** The programs [pids] of the distro's [bus] want the screen on. Any thread. */
+    fun setKeepScreenOnPids(bus: String, pids: Set<Int>) {
+        if (pids.isEmpty()) keepScreenOnPids.remove(bus) else keepScreenOnPids[bus] = pids
+        mainHandler.post {
+            val service = serviceRef?.get() ?: return@post
+            for (window in openWindows()) service.getActivity(window.activityId)?.keepScreenOnChanged()
+        }
+    }
+
+    /** Reverse-JNI: [keepsScreenOn] changed (keep_on.rs). */
+    @JvmStatic
+    fun setKeepScreenOn(activityId: String, on: Boolean) {
+        if (on) keepScreenOn.add(activityId) else keepScreenOn.remove(activityId)
+        mainHandler.post { serviceRef?.get()?.getActivity(activityId)?.keepScreenOnChanged() }
     }
 
     fun fullscreenForActivity(activityId: String): Boolean =

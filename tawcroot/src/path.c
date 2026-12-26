@@ -20,6 +20,7 @@
 #include "raw_sys.h"
 #include "rescue.h"
 #include "seqlock.h"
+#include "syscalls_fs.h"
 #include "sysnr.h"
 #include "tawc_string.h"
 #include "tawc_uapi.h"
@@ -681,11 +682,13 @@ long tawcroot_open_in_view(const char *guest_path)
 	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
 	int base = AT_FDCWD;
 	const char *p = guest_path;
+	struct statx sx;
+	struct tawcroot_leaf leaf = { .sx = &sx, .rv = 1 };
 	if (tawcroot_rootfs_fd >= 0) {
 		char *suffix = scratch->buf[0];
-		tawcroot_path_result r = tawcroot_path_translate(
-			guest_path, suffix, TAWCROOT_PATH_SCRATCH_SIZE,
-			TAWCROOT_PATH_FOLLOW, TAWCROOT_PATH_INTENT_READ);
+		tawcroot_path_result r = tawcroot_path_translate_under(
+			guest_path, 0, 0, suffix, TAWCROOT_PATH_SCRATCH_SIZE,
+			TAWCROOT_PATH_FOLLOW, TAWCROOT_PATH_INTENT_READ, &leaf);
 		if (r.err) return r.err;
 		if (suffix[0] == 0) return TAWC_EISDIR;
 		base = r.base_fd;
@@ -694,9 +697,9 @@ long tawcroot_open_in_view(const char *guest_path)
 	/* execve takes regular files only: anything else but a directory
 	 * (EISDIR, which callers map) is EACCES before any open, which for
 	 * a FIFO or a tty could wait inside the handler. */
-	struct stat st;
-	if (TAWC_RAW(TAWC_SYS_fstatat, base, (long)p, (long)&st, 0, 0, 0) == 0 &&
-	    !S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode))
+	long e = tawcroot_leaf_stat(&leaf, base, p);
+	if (e == TAWC_ENOENT) return e;
+	if (e == 0 && !S_ISREG(sx.stx_mode) && !S_ISDIR(sx.stx_mode))
 		return TAWC_EACCES;
 	return tawc_openat(base, p, O_RDONLY | O_CLOEXEC, 0);
 }
@@ -1014,7 +1017,8 @@ static int ends_in_dots(const char *path)
 static tawcroot_path_result translate_once(const char *guest_path, size_t known,
 					   char *out_suffix, size_t out_cap,
 					   tawcroot_path_mode mode,
-					   tawcroot_path_intent intent)
+					   tawcroot_path_intent intent,
+					   struct tawcroot_leaf *leaf)
 {
 	tawcroot_path_result r = { .base_fd = -1 };
 	if (tawcroot_rootfs_fd < 0) {
@@ -1042,7 +1046,7 @@ static tawcroot_path_result translate_once(const char *guest_path, size_t known,
 	int kind = TAWCROOT_PROC_MAGIC_NONE;
 	for (int hop = 0; ; hop++) {
 		r = tawcroot_path_walk(path, hop ? 0 : known, out_suffix,
-				       out_cap, mode, intent);
+				       out_cap, mode, intent, dots ? 0 : leaf);
 		ml = 0;
 		kind = TAWCROOT_PROC_MAGIC_NONE;
 		if (r.err || r.base_fd == tawcroot_rootfs_fd) break;
@@ -1084,7 +1088,7 @@ tawcroot_path_result tawcroot_path_translate(const char *guest_path,
 					     tawcroot_path_intent intent)
 {
 	return tawcroot_path_translate_under(guest_path, 0, 0, out_suffix,
-					     out_cap, mode, intent);
+					     out_cap, mode, intent, 0);
 }
 
 tawcroot_path_result tawcroot_path_translate_under(const char *guest_path,
@@ -1092,7 +1096,8 @@ tawcroot_path_result tawcroot_path_translate_under(const char *guest_path,
 						   char *out_suffix,
 						   size_t out_cap,
 						   tawcroot_path_mode mode,
-						   tawcroot_path_intent intent)
+						   tawcroot_path_intent intent,
+						   struct tawcroot_leaf *leaf)
 {
 	tawcroot_path_result r = { .base_fd = -1 };
 	if (!guest_path || !out_suffix || out_cap == 0) {
@@ -1103,7 +1108,7 @@ tawcroot_path_result tawcroot_path_translate_under(const char *guest_path,
 	do {
 		s = view_read_begin();
 		r = translate_once(guest_path, s == view ? known : 0,
-				   out_suffix, out_cap, mode, intent);
+				   out_suffix, out_cap, mode, intent, leaf);
 	} while (view_read_retry(s));
 	/* THE recording point for the DAC-override rescue (rescue.h):
 	 * every path-bearing handler funnels through here. */

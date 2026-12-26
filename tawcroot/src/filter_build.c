@@ -132,6 +132,12 @@ static void emit_match(struct bld *b, const struct tawcroot_trap *t)
 		}
 		LD(b, ARG_LO(p->arg));
 		switch (p->op) {
+		case TAWC_TRAP_ARG_NONNULL:
+			/* Either word: a pointer's low one may be 0. */
+			emit(b, BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 2);
+			LD(b, ARG_HI(p->arg));
+			emit(b, BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0);
+			break;
 		case TAWC_TRAP_ARG_BITS_CLEAR:
 			/* Any bit set: next predicate; else trap. */
 			emit(b, BPF_JMP | BPF_JSET | BPF_K, p->k, 1, 0);
@@ -194,7 +200,7 @@ long tawcroot_build_filter(struct sock_filter *prog, size_t prog_cap,
 		for (int j = 0; j < traps[i].n_preds; j++) {
 			const tawcroot_trap_pred *p = &traps[i].preds[j];
 			if (p->arg > 5 || p->op < TAWC_TRAP_ARG_GE ||
-			    p->op > TAWC_TRAP_ARG_BITS_CLEAR)
+			    p->op > TAWC_TRAP_ARG_NONNULL)
 				return TAWC_EINVAL;
 			if (p->op == TAWC_TRAP_ARG_NONNULL_OUTSIDE &&
 			    (p->lo == 0 || p->hi <= p->lo ||

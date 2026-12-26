@@ -2,6 +2,7 @@ package me.phie.tawc.install
 
 import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.Settings
+import kotlin.math.roundToInt
 
 /**
  * Environment variables passed to the in-rootfs login shell.
@@ -85,6 +86,11 @@ internal object RootfsEnv {
         // portal, GNOME apps' settings (notes/notifications.md). Unset
         // in test mode, where no bus runs.
         if (Settings.sessionBus) put("DBUS_SESSION_BUS_ADDRESS", me.phie.tawc.notify.SessionBus.ADDRESS)
+        // Mozilla's programs relay all their Wayland traffic through a
+        // thread of their own, against compositors that drop a client when
+        // it hangs with a full socket. TAWC's sockets hold 4 MB
+        // (`roomy_socket`), so that only costs time on every frame.
+        put("MOZ_DISABLE_WAYLAND_PROXY", "1")
         // Qt apps follow GTK's light / dark (the settings.ini TAWC
         // writes, notes/appearance.md) through Qt's GTK 3 theme plugin.
         // Without the plugin Qt warns once and uses its default theme.
@@ -100,6 +106,14 @@ internal object RootfsEnv {
         put("QT_IM_MODULES", "wayland;ibus")
         put("QT_IM_MODULE", "ibus")
         put("GTK_IM_MODULE", "tawc")
+        // The same file as a module of every GTK 3 program: without it
+        // popovers can show their last change late (notes/text-input.md
+        // "Popovers"). GTK 2 and 4 don't read this variable.
+        put("GTK3_MODULES", me.phie.tawc.launcher.X11InputMethod.GUEST_MODULE)
+        // Where GTK 4 finds TAWC's module for its lists (notes/gtk4-lists.md).
+        put("GTK_PATH", me.phie.tawc.launcher.Gtk4Lists.GUEST_GTK_PATH)
+        // An app with a GUI scale of its own gets it from [EntryLauncher].
+        putAll(javaScale(Settings.outputScale))
         when (backend) {
             GraphicsBackend.LIBHYBRIS -> {
                 // libhybris is laid down by [TawcInstaller] /
@@ -117,6 +131,7 @@ internal object RootfsEnv {
                 // already point at where [LibhybrisInstallProvider] copies the
                 // plugin tree. Build-time bake > per-entry env override.
                 put("HYBRIS_EGLPLATFORM", "wayland")
+                put("HYBRIS_PATCH_CACHE", DriverCode.GUEST_DIR)
                 // GTK uses libhybris GLES (→ AHB) instead of falling back to
                 // its software/cairo path (→ wl_shm, optionally magenta-tinted —
                 // see Settings.tintBuffersByType). See
@@ -124,6 +139,12 @@ internal object RootfsEnv {
                 // under gfxstream we don't have a working GL path yet, so
                 // GDK auto-pick / software fallback is the right behaviour.
                 put("GDK_GL", "gles:always")
+                // Only Mozilla's programs read it. They keep WebGL pictures on
+                // the GPU when they have a DRM device, and libhybris does the
+                // rest (notes/firefox.md "WebGL"). Any file does that they
+                // can open for writing; not being a device, it makes the
+                // distro's libgbm give up at once.
+                put("MOZ_DRM_DEVICE", "/proc/self/comm")
             }
             GraphicsBackend.CPU -> {
                 // Software-only path: don't put libhybris on
@@ -176,6 +197,7 @@ internal object RootfsEnv {
                 // /dev/dri/* first and falls back to llvmpipe when nothing
                 // matches — never reaching Zink.
                 put("MESA_LOADER_DRIVER_OVERRIDE", "zink")
+                put("HYBRIS_PATCH_CACHE", DriverCode.GUEST_DIR)
                 // Libglvnd's libEGL otherwise hits libhybris's vendor JSON
                 // (00_libhybris.json) before Mesa's (50_mesa.json) and
                 // dispatches EGL straight to libhybris's GLES-only libEGL,
@@ -220,6 +242,14 @@ internal object RootfsEnv {
             put("MOZ_DISABLE_VR_SANDBOX", "1")
         }
     }
+
+    /**
+     * Java draws at the GUI scale (Swing, AWT: X11 programs). It ignores
+     * `Xft.dpi` and knows whole numbers only, rounded here as for GTK
+     * (`advertise_dpi` in xwayland.rs).
+     */
+    fun javaScale(scale: Float): Map<String, String> =
+        mapOf("J2D_UISCALE" to scale.roundToInt().coerceAtLeast(1).toString())
 
     /**
      * `/usr/bin/env -i -C /root KEY=VAL …` argv prefix. Each entry is

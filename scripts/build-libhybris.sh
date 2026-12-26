@@ -413,7 +413,7 @@ ln -sf libGLESv2.so.2 "$SHIM_DIR/libGL.so.1"
     -Wl,--version-script="$REPO_DIR/deps/libhybris-shims/glx-stubs.map" \
     -Wl,-soname,libGL.so.1
 
-check_glx_export() {
+check_gl_export() {
     local so="$1"
     local sym="$2"
     if ! "${HOST_TRIPLE}-readelf" -Ws "$so" | awk -v sym="$sym" '
@@ -426,10 +426,11 @@ check_glx_export() {
 }
 
 for shim in "$SHIM_DIR/libGLESv2.so.2" "$SHIM_DIR/libGL.so"; do
-    check_glx_export "$shim" glXGetCurrentContext
-    check_glx_export "$shim" glXGetCurrentDisplay
-    check_glx_export "$shim" glXChooseFBConfig
-    check_glx_export "$shim" glXGetProcAddressARB
+    check_gl_export "$shim" glXGetCurrentContext
+    check_gl_export "$shim" glXGetCurrentDisplay
+    check_gl_export "$shim" glXChooseFBConfig
+    check_gl_export "$shim" glXGetProcAddressARB
+    check_gl_export "$shim" glMatrixMode
 done
 
 # The shims export GL only through DT_NEEDED; --as-needed would drop it.
@@ -442,5 +443,9 @@ check_needed() {
 check_needed "$SHIM_DIR/libGLESv2.so.2" libGLESv2_hybris.so
 check_needed "$SHIM_DIR/libGL.so" libGLESv2.so.2
 check_needed "$LIB_DIR/libEGL.so.1.0.0" libhardware.so.2
+
+# Debug data is three quarters of the size and only a debugger on the build
+# machine reads it. The symbols stay, for crash reports.
+find "$LIB_DIR" -type f -name '*.so*' -exec "$STRIP" --strip-debug {} +
 
 echo "==> done. Output in $LIB_DIR"

@@ -17,4 +17,15 @@ class RefreshRateTest {
         assertNull(RefreshRate.maxUsableMhz(listOf(0f, 1000f)))
         assertNull(RefreshRate.maxUsableMhz(emptyList()))
     }
+
+    @Test
+    fun `a minimum leaves the rates from there on`() {
+        val rates = listOf(120_000, 59_940, 30_000, 10_000)
+        assertEquals(rates, RefreshRate.from(0, rates))
+        assertEquals(listOf(120_000, 59_940), RefreshRate.from(60, rates))
+        assertEquals(listOf(120_000), RefreshRate.from(144, rates))
+        // 23.976 is 24.
+        assertEquals(listOf(60_000, 23_976), RefreshRate.from(24, listOf(60_000, 23_976, 10_000)))
+        assertEquals(emptyList<Int>(), RefreshRate.from(60, emptyList()))
+    }
 }

@@ -12,6 +12,7 @@ import android.util.Log
 import me.phie.tawc.AppPaths
 import me.phie.tawc.BuildConfig
 import me.phie.tawc.Settings
+import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.InstallationMethod
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.MethodRunHelper
@@ -22,6 +23,7 @@ import me.phie.tawc.tasks.ProcessScanner
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -198,10 +200,10 @@ internal object SessionBus {
         }
     }
 
-    /** Stop every bus (Exit). Async. */
-    fun stopAll() {
-        if (!::app.isInitialized) return
-        executor.execute { for (b in buses.values.toList()) stop(b) }
+    /** Stop every bus (Exit). Async; the result says when it is done. */
+    fun stopAll(): Future<*>? {
+        if (!::app.isInitialized) return null
+        return executor.submit { for (b in buses.values.toList()) stop(b) }
     }
 
     /**
@@ -229,6 +231,7 @@ internal object SessionBus {
         // distro's GTK 3 module cache, which GTK updates rewrite
         // (GTK_IM_MODULE=tawc, notes/text-input.md "X11 programs").
         me.phie.tawc.launcher.X11InputMethod.install(app, File(rootfs))
+        me.phie.tawc.launcher.Gtk4Lists.install(app)
         if (!Settings.sessionBus) return
         buses[distroId]?.let { b ->
             if (b.proc.isAlive) {
@@ -249,6 +252,7 @@ internal object SessionBus {
             return
         }
         LinuxAppearance.writeGtk3(File(rootfs), me.phie.tawc.ui.ThemeMode.isDark(app))
+        LinuxAppearance.writeGtk4(File(rootfs))
         if (orphansStopped.add(distroId)) stopOrphans(distroId)
         // The next one to show up is the new daemon's.
         File(rootfs, SOCKET).delete()
@@ -303,10 +307,16 @@ internal object SessionBus {
                     val screenCast = ScreenCastPortal(conn, ScreenShares.forDistro(bus.distroId, bus.rootfs))
                     val portal = SettingsPortal(conn, screenCast) { LinuxAppearance.portalValues(app) }
                     val ibus = IbusPortal(conn)
+                    val screenSaver = ScreenSaver(conn) { NativeBridge.setKeepScreenOnPids(bus.distroId, it) }
+                    val media = MediaPlayers(
+                        conn, LinuxMedia.sinkFor(bus.distroId, bus.generation), SystemClock::elapsedRealtime,
+                        me.phie.tawc.battery.AppPower::wake,
+                    )
                     val server = NotificationServer(
                         conn, LinuxNotifications.sinkFor(bus.distroId, bus.generation), BuildConfig.VERSION_NAME,
-                        { ibus.handle(it) || portal.handle(it) },
-                        { screenCast.senderGone(it); ibus.senderGone(it) },
+                        { ibus.handle(it) || portal.handle(it) || screenSaver.handle(it) },
+                        { screenCast.senderGone(it); ibus.senderGone(it); screenSaver.senderGone(it) },
+                        media::onSignal,
                     )
                     if (!server.register(ownName = Settings.linuxNotifications)) {
                         Log.w(TAG, "dbus: another notification service runs in ${bus.distroId}")
@@ -314,13 +324,17 @@ internal object SessionBus {
                     if (!portal.register()) Log.w(TAG, "dbus: another portal runs in ${bus.distroId}")
                     // Before the program starts: Qt looks for IBus once, at startup.
                     if (!ibus.register()) Log.w(TAG, "dbus: another IBus portal runs in ${bus.distroId}")
+                    if (!screenSaver.register()) Log.w(TAG, "dbus: another screen saver runs in ${bus.distroId}")
                     conn.onClosed = {
                         screenCast.closeAll()
                         ibus.close()
+                        media.close()
+                        screenSaver.close()
                         executor.execute { onServerClosed(bus) }
                     }
                     // Dropped before onClosed was set.
                     if (!conn.isOpen) throw java.io.IOException("the bus closed the connection")
+                    media.start()
                     bus.server = server
                     bus.portal = portal
                     bus.reconnectDelay.connected(SystemClock.uptimeMillis())

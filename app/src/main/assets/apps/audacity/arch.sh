@@ -1,9 +1,10 @@
 # Audacity.
-tawc_install audacity
-# Audacity 4 crashes in Qt Quick's OpenGL setup on Android GPUs (see TAWC's
-# issues/qt-quick-no-eglconfig-libhybris.md). This wrapper, which comes first
-# on PATH, writes Audacity's own graphics fallback file (software rendering)
-# for the installed version, since a new version ignores an older file.
+packages=(audacity)
+tawc_install "${packages[@]}"
+# Audacity 4 draws in software: the GPU gains it nothing, and on Graphics "CPU"
+# it would be far slower (TAWC's notes/app-installer.md). This wrapper, which
+# comes first on PATH, writes Audacity's own graphics fallback file for the
+# installed version, since a new version ignores an older file.
 tawc_write_file /usr/local/bin/audacity 755 <<'WRAPPER'
 #!/bin/sh
 # Installed by TAWC: make Audacity 4+ render Qt Quick in software.

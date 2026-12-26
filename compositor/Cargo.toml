@@ -19,7 +19,8 @@ ndk = { version = "0.9", features = ["api-level-29"] }
 ndk-sys = "0.6"
 libloading = "0.8"
 log = "0.4"
-android_logger = "0.14"
+# Without its regex engine: the filter in lib.rs is a fixed text.
+android_logger = { version = "0.14", default-features = false }
 rustix = { version = "0.38", features = ["net"] }
 libc = "0.2"
 # Used by wayland-scanner's generated code (protocol.rs).
@@ -74,3 +75,8 @@ cc = "1.0"
 # The actual repo + commit pin lives in deps/deps.list.
 [patch.crates-io]
 smithay = { path = "deps/smithay" }
+
+# Optimized across all crates: smaller and faster code for a longer link.
+[profile.release]
+lto = "fat"
+codegen-units = 1

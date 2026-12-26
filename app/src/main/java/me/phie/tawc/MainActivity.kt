@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -48,6 +49,7 @@ import me.phie.tawc.install.DistroInfoView
 import me.phie.tawc.install.InstallActivity
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationMethod
+import me.phie.tawc.battery.WindowScale
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.install.distro.DistroRegistry
@@ -252,6 +254,29 @@ class MainActivity : AppCompatActivity() {
         remoteWatch = lifecycleScope.launch { RemoteSession.state.collect { updateRemoteIcon() } }
     }
 
+    /** A terminal needs no more than 60 Hz. */
+    private val displayRate = OwnDisplayRate(this) { onTerminal() }
+
+    private fun onTerminal(): Boolean =
+        (pane as? Pane.Home)?.home?.let { it.selectedIndex != TerminalTabBar.APPS } == true
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // hasFocus is false, and never true again, when a terminal launch
+        // pauses and resumes the activity.
+        displayRate.inFront(window.decorView.hasWindowFocus())
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        displayRate.input()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        displayRate.input()
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onStop() {
         super.onStop()
         remoteWatch?.cancel()
@@ -290,6 +315,7 @@ class MainActivity : AppCompatActivity() {
         val installations = store.list()
         val inst = OpenDistro.resolve(installations)
         open = inst
+        displayRate.minRate = WindowScale.of(inst?.display).minRate
 
         val kind = when {
             inst == null -> Kind.INTRO
@@ -395,6 +421,7 @@ class MainActivity : AppCompatActivity() {
     private fun onSelectionChanged() {
         styleBars()
         updateFab()
+        displayRate.look()
     }
 
     /**
@@ -406,7 +433,7 @@ class MainActivity : AppCompatActivity() {
         val home = (pane as? Pane.Home)?.home
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val terminal = home != null && home.selectedIndex != TerminalTabBar.APPS
+        val terminal = onTerminal()
         screen.root.background = home?.let {
             SystemBands(screen.root, it.barColor, if (terminal) Color.BLACK else getColor(R.color.tawc_window_bg))
         }

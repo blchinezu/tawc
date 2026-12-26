@@ -61,8 +61,8 @@ matches the tagged source.
 - `scripts/lib/repro.sh` is the single source of `SOURCE_DATE_EPOCH`
   (HEAD's commit time, 0 outside git) and the tar flags (`repro_tar`:
   fixed order, owner, modes, mtime). Gradle exports the epoch onto every
-  `Exec` task and uses the flags for `packDebootstrap`, `packLibhybris`
-  and `packXwaylandShare`. Runtime extractors read only names, link
+  `Exec` task and uses the flags for `packDebootstrap` and
+  `packLibhybris`. Runtime extractors read only names, link
   targets and the exec bit, so normalising the rest is safe.
 - `fdroid build` runs `git clean -dffx`, so every run builds the whole
   native stack from scratch.

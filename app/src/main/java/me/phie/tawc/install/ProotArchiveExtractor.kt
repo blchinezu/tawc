@@ -55,7 +55,8 @@ internal object ProotArchiveExtractor {
      * Extract [tarball] into [destDir]. Creates [destDir] if missing.
      * Optionally flattens a single top-level prefix (`stripPrefix` set
      * to `"root.x86_64"` for the Arch bootstrap that wraps everything
-     * in that dir).
+     * in that dir). Leaves out what [unneeded] names, see
+     * [me.phie.tawc.install.distro.TarballBootstrap.unneeded].
      *
      * @throws IOException on any extraction failure.
      */
@@ -63,11 +64,21 @@ internal object ProotArchiveExtractor {
         tarball: File,
         destDir: String,
         stripPrefix: String?,
+        unneeded: List<String> = emptyList(),
         onLine: (String) -> Unit,
     ) {
         openTarStream(tarball).use { tin ->
-            extractStream(tin, destDir, stripPrefix, onLine)
+            extractEntries({ tin.nextEntry }, tin, destDir, stripPrefix, onLine, unneeded = unneeded)
         }
+    }
+
+    /** Matches a path in the rootfs (no leading slash) against [paths]. */
+    private fun matcher(paths: List<String>): (String) -> Boolean {
+        if (paths.isEmpty()) return { false }
+        val re = paths.joinToString("|", "(?:", ")(?:/.*)?") { path ->
+            path.trim('/').split('*').joinToString("[^/]*") { Regex.escape(it) }
+        }.toRegex(RegexOption.DOT_MATCHES_ALL)
+        return { rel -> re.matches(rel.removePrefix("./")) }
     }
 
     /**
@@ -106,7 +117,10 @@ internal object ProotArchiveExtractor {
         preserveMtime: Boolean = false,
         roots: List<String>? = null,
         restoreXattrs: Boolean = false,
+        unneeded: List<String> = emptyList(),
     ) {
+        val isUnneeded = matcher(unneeded)
+        var leftOut = 0
         fun chmodSafe(path: File, mode: Int) = fs.chmod(path.absolutePath, mode)
         // Before the chmod: user.* xattrs need write permission.
         fun xattrs(entry: TarArchiveEntry, target: File) {
@@ -171,6 +185,10 @@ internal object ProotArchiveExtractor {
                 val entry: TarArchiveEntry = next() ?: break
                 val rel = stripped(entry.name, stripPrefix) ?: continue
                 if (rel.isEmpty() || rel == "/" || rel == ".") continue
+                if (isUnneeded(rel)) {
+                    leftOut++
+                    continue
+                }
                 val target = resolveInside(rel, "entry")
                 when {
                     entry.isDirectory -> {
@@ -220,6 +238,10 @@ internal object ProotArchiveExtractor {
                         target.delete()
                         val linkRel = stripped(entry.linkName, stripPrefix)
                             ?: throw IOException("hardlink target outside archive: ${entry.linkName}")
+                        // Its bytes were never written. No tarball had one so far.
+                        if (isUnneeded(linkRel)) {
+                            throw IOException("$rel is a hardlink to $linkRel, which was left out")
+                        }
                         val src = resolveInside(linkRel, "hardlink target")
                         if (!fs.link(src.absolutePath, target.absolutePath)) {
                             // EACCES / EPERM: SELinux denied `link` on
@@ -270,6 +292,7 @@ internal object ProotArchiveExtractor {
         // setLastModified works on 0500 dirs (owner-only check).
         for ((dir, mtime) in deferredDirMtimes) dir.setLastModified(mtime)
 
+        if (leftOut > 0) onLine("left out $leftOut unneeded entries")
         onLine("extracted ${deferredDirModes.size} dirs into $destDir")
     }
 

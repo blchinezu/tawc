@@ -21,6 +21,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/netlink.h>
+#include <netinet/in.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -516,5 +517,105 @@ test(hosted_unix_addrlen_high_bits_ignored)
 	test_int_eq(th_sys(TAWC_SYS_connect, fd, &sa, len, 0, 0, 0), -ENOENT);
 	test_int_eq(th_sys(TAWC_SYS_sendto, fd, "x", 1, 0, &sa, len), -ENOENT);
 	close(fd);
+	th_teardown(&v);
+}
+
+static int g_sends;
+
+/* No packet leaves the test: a send that gets this far is counted. */
+static bool swallow_sends_hook(long nr, const long args[6], long *ret)
+{
+	(void)args;
+	if (nr != TAWC_SYS_sendto && nr != TAWC_SYS_sendmsg &&
+	    nr != TAWC_SYS_sendmmsg && nr != TAWC_SYS_connect)
+		return false;
+	g_sends++;
+	*ret = 1;
+	return true;
+}
+
+/* A destination the net policy refuses reaches the kernel by none of the
+ * calls that take one. */
+test(hosted_net_policy_covers_every_send)
+{
+	th_view v;
+	th_setup(&v, "sock-policy");
+	char p[4400];
+	snprintf(p, sizeof p, "%s/distros/t", v.root);
+	test_true(rh_mkdir_p(p, 0755));
+	snprintf(p, sizeof p, "%s/distros/t/netpolicy", v.root);
+	test_true(rh_write_text(p, "tun 0 0\ndeny 192.0.2.0/24\n"));
+	size_t n = tawcroot_rootfs_host_path_len;
+	snprintf(tawcroot_rootfs_host_path + n,
+		 sizeof tawcroot_rootfs_host_path - n, "/distros/t/rootfs");
+	tawcroot_rootfs_host_path_len = strlen(tawcroot_rootfs_host_path);
+
+	struct sockaddr_in no = { .sin_family = AF_INET, .sin_port = 9 };
+	struct sockaddr_in yes = no;
+	no.sin_addr.s_addr = __builtin_bswap32(0xc0000207);    /* 192.0.2.7 */
+	yes.sin_addr.s_addr = __builtin_bswap32(0xc6336401);   /* 198.51.100.1 */
+	struct sockaddr_in6 no6 = { .sin6_family = AF_INET6, .sin6_port = 9 };
+	no6.sin6_addr.s6_addr[10] = no6.sin6_addr.s6_addr[11] = 0xff;
+	memcpy(no6.sin6_addr.s6_addr + 12, &no.sin_addr, 4);
+	/* As callers pass it: a storage larger than the address. */
+	struct sockaddr_storage big = { 0 };
+	memcpy(&big, &no, sizeof no);
+	struct ucred cr = { getpid(), 0, 0 };
+	union { char b[CMSG_SPACE(sizeof cr)]; struct cmsghdr h; } ctl = {
+		.h = { .cmsg_len = CMSG_LEN(sizeof cr), .cmsg_level = SOL_SOCKET,
+		       .cmsg_type = SCM_CREDENTIALS },
+	};
+	memcpy(CMSG_DATA(&ctl.h), &cr, sizeof cr);
+
+	const struct { void *sa; socklen_t len; long want; } T[] = {
+		{ &no, sizeof no, -ENETUNREACH },
+		{ &no6, sizeof no6, -ENETUNREACH },
+		{ &big, sizeof big, -ENETUNREACH },
+		{ &yes, sizeof yes, 1 },
+	};
+	char byte[] = "x";
+	struct iovec iov = { byte, 1 };
+	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+	int waits = socket(AF_INET, SOCK_DGRAM, 0);
+	test_true(fd >= 0 && waits >= 0);
+	tawcroot_test_raw_hook = swallow_sends_hook;
+	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++)
+	for (int c = 0; c < 6; c++) {
+		int s = c % 2 || T[i].want == 1 ? fd : waits;
+		struct msghdr mh = { .msg_name = T[i].sa, .msg_namelen = T[i].len,
+				     .msg_iov = &iov, .msg_iovlen = 1 };
+		struct mmsghdr mm[2] = { { .msg_hdr = mh }, { .msg_hdr = mh } };
+		g_sends = 0;
+		long rv = 0;
+		switch (c) {
+		case 0:
+		case 1: rv = th_sys(TAWC_SYS_sendto, s, "x", 1, 0, T[i].sa,
+				    T[i].len); break;
+		case 2: mh.msg_control = &ctl;
+			mh.msg_controllen = sizeof ctl;
+			/* fallthrough */
+		case 3: rv = th_sys(TAWC_SYS_sendmsg, s, &mh, 0, 0, 0, 0); break;
+		case 4: mm[0].msg_hdr.msg_name = &yes;
+			mm[0].msg_hdr.msg_namelen = sizeof yes;
+			rv = th_sys(TAWC_SYS_sendmmsg, s, mm, 2, 0, 0, 0); break;
+		case 5: rv = th_sys(TAWC_SYS_connect, s, T[i].sa, T[i].len, 0,
+				    0, 0); break;
+		}
+		if (rv != T[i].want) printf("    row %zu call %d\n", i, c);
+		test_int_eq(rv, T[i].want);
+		test_int_eq(g_sends, (T[i].want == 1));
+	}
+	/* An address that can't be read is no way round it either. */
+	struct msghdr mh = { .msg_name = (void *)0x1000L, .msg_namelen = 16,
+			     .msg_iov = &iov, .msg_iovlen = 1 };
+	g_sends = 0;
+	test_int_eq(th_sys(TAWC_SYS_sendto, fd, "x", 1, 0, 0x1000L, 16), -EFAULT);
+	test_int_eq(th_sys(TAWC_SYS_connect, fd, 0x1000L, 16, 0, 0, 0), -EFAULT);
+	test_int_eq(th_sys(TAWC_SYS_sendmsg, fd, &mh, 0, 0, 0, 0), -EFAULT);
+	test_int_eq(th_sys(TAWC_SYS_sendmsg, fd, 0x1000L, 0, 0, 0, 0), -EFAULT);
+	test_int_eq(g_sends, 0);
+	tawcroot_test_raw_hook = NULL;
+	close(fd);
+	close(waits);
 	th_teardown(&v);
 }

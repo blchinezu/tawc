@@ -280,6 +280,18 @@ pub fn wait_for_active_input_connection(timeout: Duration) -> Result<(), String>
     }
 }
 
+/// Tap the floating keyboard button of the focused window. Fails while it
+/// isn't shown.
+pub fn tap_keyboard_button() -> io::Result<Output> {
+    broker_action("tap-keyboard-button", &[])
+}
+
+/// Whether programs get a session bus with TAWC's services on it (IBus,
+/// notifications, portal). Off after `test_init`; turning it off stops it.
+pub fn set_session_bus(enabled: bool) -> io::Result<Output> {
+    broker_action("set-session-bus", &[("enabled", if enabled { "true" } else { "false" })])
+}
+
 pub fn focused_activity_id() -> io::Result<String> {
     let output = broker_action("focused-activity-id", &[])?;
     let stdout = String::from_utf8_lossy(&output.stdout);

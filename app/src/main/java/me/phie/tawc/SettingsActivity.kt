@@ -36,6 +36,7 @@ import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.licenses.LicensesActivity
 import me.phie.tawc.session.Capture
 import me.phie.tawc.ui.buildChildScreen
+import me.phie.tawc.ui.choiceGroup
 import me.phie.tawc.ui.graphicsBackendGroup
 import me.phie.tawc.ui.pointerEmulationGroup
 import me.phie.tawc.ui.tawcCard
@@ -282,7 +283,7 @@ class SettingsActivity : AppCompatActivity() {
      */
     private fun buildAppearanceSettings(): android.view.View {
         val rowPad = (6 * resources.displayMetrics.density).toInt()
-        val group = android.widget.RadioGroup(this).apply { orientation = android.widget.RadioGroup.VERTICAL }
+        val group = choiceGroup()
         for (mode in Settings.Appearance.entries) {
             val (name, detail) = when (mode) {
                 Settings.Appearance.FOLLOW -> R.string.appearance_follow to R.string.appearance_follow_detail

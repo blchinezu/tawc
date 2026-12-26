@@ -102,9 +102,17 @@ APK's `libhybris/<abi>.tar` asset, extracted at runtime, and exposed
 in the rootfs at `/usr/lib/hybris/gl-shims/` (real file copy via
 `TawcInstaller`/`LibhybrisInstallProvider`).
 
+`glx-stubs.c` also exports the four OpenGL 1 functions that Debian's and Arch's `libQt5Gui.so.5` name directly (`glMatrixMode`, `glLoadIdentity`, `glLoadMatrixf`, `glOrtho`), as empty functions; the rest of Qt 5 looks its GL up at run time. Without them a program that binds at load fails to start with `undefined symbol: glMatrixMode` (PyQt5 on Debian; on Arch, built with `-z now`, probably every Qt 5 program). Qt calls them only for the old `QGLWidget` with the fixed pipeline, which can't work on ES anyway. `scripts/build-libhybris.sh` checks that the shim exports them.
+
 If we ever switch back on `--enable-glvnd` in libhybris and arrange
 for libglvnd to be present *without* Mesa (or with Mesa neutered),
 the shims become unnecessary. Until then they're the lesser evil.
+
+## Qt Quick and other Qt OpenGL
+
+Distros build Qt for desktop GL (`openGLModuleType() == LibGL`), so `QEglConfigChooser` asks `eglChooseConfig` for `EGL_OPENGL_BIT`. Android has no such config: Mali returns 0 of them, Adreno `EGL_BAD_ATTRIBUTE`, and Qt then maps a window that stays blank ("Cannot find EGLConfig, returning null config"). The config request is the only thing wrong: Qt binds the ES API anyway and reads the kind of GL from the config it gets. So libhybris's `eglChooseConfig` answers a process that has `libQt6Gui.so.6` or `libQt5Gui.so.5` loaded with an ES config (since 1.52.0, `TAWC_FORK.md` "Qt programs find an EGLConfig"). Checked on the Lenovo tablet (Mali: Qt 6 and Qt 5 Quick on Wayland and X11, Kalk, Easy Effects, Audacity 4, rotation, keyboard) and, as a prototype, on a OnePlus 9 (Adreno 660, qmlkonsole). Every other process keeps the honest answer: a program that probes for desktop GL and falls back to ES would otherwise fail later, at its context (plans/gl-on-gles-translator.md is about giving those a real one).
+
+To see what Qt decides: `QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="qt.qpa.wayland*=true;qt.scenegraph.general=true" PROGRAM`.
 
 ## libhybris fork: AHB gralloc backend
 
@@ -190,8 +198,8 @@ desktop hit testing.
 
 ## `wl_buffer.release` for libhybris's pool
 
-libhybris's wayland-egl plugin allocates a fixed pool of `wl_buffer`s
-(`setBufferCount(3)` in `WaylandNativeWindow`'s ctor,
+libhybris's wayland-egl plugin has a pool of at most three `wl_buffer`s, made as they are needed
+(`m_maxBufs` in `WaylandNativeWindow`,
 `hybris/platforms/wayland/wayland_window_common.cpp`) and blocks
 in `dequeueBuffer` only when all three are outstanding and none has
 been released. With three slots plus the per-swap frame callback (swap
@@ -217,21 +225,38 @@ flicker race for wlegl buffers" for the prior scheme.
 
 The release at the replacing commit can still arrive while the GPU is reading the old buffer for the frame just swapped, since `render_frame` doesn't wait for its fence. misiku saw that corrupt Zink clients over X11; `render::WAIT_FRAME_FENCE` makes the compositor wait after each swap, and only turns on once a program has been launched on the Zink trial ([libhybris-zink.md](libhybris-zink.md) "Compositor fence wait").
 
-## `EGL_BUFFER_AGE_EXT` and partial-present clients
+## Buffer age: partial redraws
 
-Upstream libhybris hardcoded `NATIVE_WINDOW_BUFFER_AGE` to `2` (in
-`hybris/platforms/common/nativewindowbase.cpp`). The vendor EGL driver
-reports that same value via `eglQuerySurface(EGL_BUFFER_AGE_EXT)`, so
-clients believe the just-dequeued pool slot holds exactly what was on
-screen 2 frames ago. With libhybris's 3-slot pool and a partial-present
-client — Firefox/WebRender on Adreno is the one we hit — damage gets
-layered on top of whatever *actually* lived in that slot, not on top
-of the 2-frames-ago state, and you get a visible A-B-A alternation as
-the slot rotation disagrees with the reported age. Fork patches this to
-return `0` ("content undefined, redraw everything"), which disables
-partial-present at a small cost in client work but is always correct.
-See `libhybris/TAWC_FORK.md`. Accurate per-slot ages would recover
-partial-present but we don't track them yet.
+A program that knows how old the picture in its next buffer is redraws only what changed since. GTK 3 and 4 do so when the display lists `EGL_EXT_buffer_age`; they look for no other name. Firefox and Zen ask by `EGL_KHR_partial_update` and name the region they draw (`eglSetDamageRegionKHR`), which Mali answers by itself, with or without TAWC: they always redrew only what changed there (checked on the tablet with Firefox 162 and Zen 1.28b: age 3, regions set for nearly every picture). A wrong age is worse than none: upstream libhybris's hardcoded `2` made Firefox flicker between old and new pictures.
+
+What it saves, Mousepad (GTK 3) full screen on the tablet, 1.50.5 against 1.50.3's libraries, app CPU per picture, 2026-12-24:
+
+| | whole window | partial |
+| --- | --- | --- |
+| caret blink | 34 ms | 11 ms |
+| letter | 37 ms | 22 ms |
+| arrow down | 74 ms | 28 ms |
+| page down | 168 ms | 146 ms |
+
+The GPU needs about 1 ms per picture either way.
+
+**Mali** lists `EGL_KHR_partial_update`, not `EGL_EXT_buffer_age`, and never asks the window. By that extension the old picture is only there for programs that also set a damage region: for GTK everything it didn't paint came out empty. So the EGL platform (`eglplatform_wayland.cpp`) lists `EGL_EXT_buffer_age` itself and has the driver keep the picture (`EGL_SWAP_BEHAVIOR` = `EGL_BUFFER_PRESERVED`, age 1) from the first question on, which it answers with 0. A program that sets a damage region is left to the driver's own way for good (`WaylandNativeWindow::AgeMode`).
+
+- **Resizes:** to keep the picture, Mali takes the next buffer inside `eglSwapBuffers`, right after handing over the last one. A resize after that is too late, and the next picture had the old size. When the age is asked and the driver holds a buffer of another size, an extra swap makes it hand that one back; it is never shown, and the answer is 0.
+- **No free buffer:** that early dequeue can wait inside the swap. Buffers of a synchronized subsurface (GTK 3's popovers) are released when a later one replaces them, which TAWC did only at the parent's commit, on the same thread: programs got stuck. Fixed in Smithay (below); as a safety net the window takes a fourth buffer after 100 ms. Never seen since.
+
+**Adreno** (S23, 2026-12-25) also lists only `EGL_KHR_partial_update`, so GTK takes the same way there, and has since 1.50.5. It differs in two things:
+
+- **The next buffer is taken late,** only when the picture is asked about or drawn. After a resize it is a new, empty one, and the driver still says age 1. So the window compares its size with that of the last picture (`resizedSincePicture()`, 1.55.2) and answers 0. Before, a program that trusted the age right after a resize would have left black areas; GTK draws a resized window whole anyway.
+- **It asks the window for the age** (`NATIVE_WINDOW_BUFFER_AGE`) for programs that set damage regions, Firefox and Zen. The window counts real ages as Android's BufferQueue does. Until 1.55.2 it answered 0, "draw everything", because it wasn't tested there. With real ages (3 nearly always), a small moving part in Zen takes 3% of the GPU instead of 6%, at its lowest clock.
+
+Vulkan windows always answer 0.
+
+**What changed, for TAWC:** the damage a program names when it swaps reaches TAWC as `wl_surface.damage_buffer`, and TAWC redraws only that part of the screen ([rendering.md](rendering.md) "Partial drawing"). Two ways were missing until 1.51.0, and TAWC was told that the whole window changed: `eglSwapBuffersWithDamageKHR` (Firefox, Zen, GTK 4 with GL), which libhybris left to the driver while it handled the `EXT` name, and Vulkan's `VK_KHR_incremental_present`, which libhybris now reads in its own `vkQueuePresentKHR`. Android's Vulkan passes it to the window only outside mailbox mode, the mode GTK 4 uses, since its own queue may skip pictures there.
+
+**Synchronized subsurfaces in TAWC:** Smithay gave each of their commits its own transaction, so every buffer attached before the parent's commit stayed busy until then. In the fork (`src/wayland/compositor/tree.rs`) further commits replace the cached state, which releases the buffer it had. The frame queue (`frame_queue.rs`) leaves these surfaces alone: their pictures apply with the parent's.
+
+**Tests:** `egl-buffer-age` (`tests/apps/`, `test_egl_buffer_age`) redraws only changed cells, resizes in between and reads the result back; `--subsurface` is the case that got stuck. On the tablet GTK 3 and 4 windows were also compared, pixel by pixel, with their own full redraw after random small changes: while resizing, turning, hiding, with the keyboard opening, in split screen, with popovers, menus and dialogs. GTK 3's popovers need a fix of their own: [text-input.md](text-input.md) "Popovers". On the S23 the same was done with 1.55.2's library: `egl-buffer-age` in all modes, GTK 3 (small changes, resizes, turning, hiding, popover, menu, dialog; identical), GTK 4 with `ngl` and `vulkan` (at most 2 of 255 off, in the letters), and Firefox and Zen with a panel that opens and closes under quick taps next to something that always moves, also turned (only the two right pictures ever appeared). `egl-buffer-age` reads the first picture of a new size only within the old one: Adreno's `glReadPixels` gives garbage beyond it until the picture is sent, though it is drawn.
 
 ## What this replaces
 

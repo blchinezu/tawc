@@ -1,16 +1,7 @@
-# IBus and the keyboard button have no integration tests
+# IBus and keyboard button tests never ran on a device
 
-The feature shipped in 1.38.0 to 1.39.2 (notes/text-input.md "X11 programs", "IBus", "Keyboard button"). It was tried by hand on the tablet and the IBus service has unit tests; what is missing is the part below. It needs the dev package (`me.phie.tawc.dev`), a test distro installed through the cache proxy, and a device run.
+`tests/integration/tests/ibus.rs` covers IBus typing and the keyboard button's key mode (notes/text-input.md "IBus", "Keyboard button"): text and preedit, a refused replacement, a word before the Enter typed after it, focus moving to a second window of the program, and key mode in a password field and in a plain X11 window. They were written on 2026-12-25 and compile. Their client (`x11-debug-app ibus` and `keys`) was tried on the PC under Xvfb against a stand-in IBus service, where it behaved.
 
-## Test client
+What is missing is a run on a device: they need the dev package, a distro in it and a `full` sysroot with libdbus, both of which come through the cache proxy. On the tablet that was left open on 2026-12-25: the proxy isn't set up there, and the user asked why a dev build is needed at all. The features themselves were checked by hand there with the release build (notes/text-input.md "Checks").
 
-An `ibus` mode for `tests/apps/x11-debug-app`: an X11 window and an IBus client in one process, talking to `org.freedesktop.portal.IBus` on the session bus with libdbus (added to the test sysroot), printing `TAWC_DEBUG` events like `wayland-debug-app`'s text-input modes: `COMMIT`, `PREEDIT`, `DELETE_SURROUNDING`, `KEY` (with the X key), and its own `FocusIn` / `FocusOut`.
-
-## Tests
-
-Driven through the `ic-*` broker actions (notes/text-input.md "Test infrastructure note"):
-
-- focus raises the keyboard request; commit arrives as `CommitText`; preedit as `UpdatePreeditText`; a combined replace as `DeleteSurroundingText` then `CommitText`;
-- a word committed, then Enter: the client sees the commit before the key;
-- a second X11 window of the same process taking focus drops IBus focus until the client sends `FocusIn`;
-- the keyboard button's key mode: with no context focused, `ic-commit-text` arrives as X keys.
+When the suite runs somewhere next: `scripts/run-integration-tests.sh ibus`. Expect to adjust details such as when the keyboard button shows in test mode. The existing sysroot is a `prod` one that production builds use too; build the `full` one in a separate checkout, or its newer packages end up in them. Delete this file after the first green run.

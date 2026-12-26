@@ -81,3 +81,11 @@ GLX_SGI_swap_control {
     global:
         glXSwapIntervalSGI;
 } GLX_1.4;
+
+TAWC_GL_1 {
+    global:
+        glLoadIdentity;
+        glLoadMatrixf;
+        glMatrixMode;
+        glOrtho;
+};

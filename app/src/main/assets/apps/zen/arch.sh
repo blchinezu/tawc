@@ -1,6 +1,7 @@
 # Zen Browser from the official tarball in /opt/zen (it updates itself there),
 # plus the system libraries it links against (GTK 3 and a few X11 libs).
-tawc_install gtk3 libxcomposite libxcursor libxdamage libxfixes libxi libxrandr
+packages=(gtk3 libxcomposite libxcursor libxdamage libxfixes libxi libxrandr ffmpeg libnotify)
+tawc_install "${packages[@]}"
 tawc_install_tarball "https://github.com/zen-browser/desktop/releases/latest/download/zen.linux-$(tawc_arch).tar.xz" /opt/zen
 ln -sfn /opt/zen/zen /usr/local/bin/zen
 tawc_browser_codecs /opt/zen/libxul.so || tawc_note "No H.264 video support yet; TAWC tries again when the browser starts."

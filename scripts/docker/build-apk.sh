@@ -79,6 +79,8 @@ if [ "${1:-}" = "--release" ]; then
         KEYSTORE_PASS="$(cat "$pass_file")"
         export KEYSTORE_PASS
     fi
+    # This fork's releases have Zink since 1.29.0; upstream's don't.
+    export TAWC_RELEASE_GRAPHICS="${TAWC_RELEASE_GRAPHICS:-libhybris,libhybris-zink,cpu}"
     env_args+=(-e KEYSTORE_PATH -e KEYSTORE_PASS -e KEY_PASS -e KEY_ALIAS -e TAWC_RELEASE_GRAPHICS -e TAWC_LOCAL_VERSION)
 else
     [ "$#" -gt 0 ] || set -- --abi=arm64-v8a --no-mesa

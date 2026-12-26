@@ -85,7 +85,7 @@ Checked 2026-12-22 on x86_64 copies of TAWC's Debian and Arch installs and, with
 
 ## Known limits
 
-- No audio focus: Linux sound mixes with other Android apps instead of pausing them, and Android media keys don't reach Linux players.
+- No audio focus: Linux sound mixes with other Android apps instead of pausing them. Media keys reach players that offer MPRIS ([notifications.md](notifications.md) "Media controls").
 - No echo cancellation on the Android side: `MIC` is unprocessed apart from the device's defaults; WebRTC apps run their own. Use headphones for calls.
 - Android's speaker path isn't ours to shorten: Bluetooth adds its own delay, and the fast path needs a device that offers it.
 

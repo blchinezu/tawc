@@ -71,6 +71,7 @@ class TawcApplication : Application() {
         AudioStack.init(this)
         me.phie.tawc.notify.SessionBus.init(this)
         me.phie.tawc.notify.LinuxNotifications.init(this)
+        me.phie.tawc.notify.LinuxMedia.init(this)
         me.phie.tawc.share.ScreenShares.init(this)
         me.phie.tawc.syncthing.Syncthing.init(this)
         me.phie.tawc.battery.AppPower.init(this)
@@ -135,6 +136,8 @@ class TawcApplication : Application() {
                 // Unlink the single shared ando socket older versions
                 // bound here (before ando went per-distro).
                 appPaths.legacyAndoSocket.delete()
+                runCatching { me.phie.tawc.install.DriverCode.prepare(appPaths.shareDir) }
+                    .onFailure { Log.w(TAG, "driver code folder failed", it) }
                 AndoBrokers.refresh(this)
             } catch (t: Throwable) {
                 Log.w(TAG, "ando broker start failed", t)

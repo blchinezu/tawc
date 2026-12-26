@@ -67,7 +67,7 @@ data class BatterySettings(
 data class BatteryRules(
     val foreground: PowerMode = PowerMode.NORMAL,
     val background: PowerMode = PowerMode.PAUSE,
-    val afterMinutes: Int = 30,
+    val afterMinutes: Int = 60,
     private val chosenAfter: PowerMode = PowerMode.CLOSE,
     val forceClose: Boolean = false,
     val onlyOnBattery: Boolean = false,

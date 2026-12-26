@@ -8,7 +8,8 @@
 //! through and has not been drawn. While a surface has one, its later
 //! buffer commits are held with a commit blocker and released one per
 //! drawn refresh. Only surfaces being drawn queue: one that isn't
-//! (hidden host, covered) has no recent draw and its commits pass.
+//! (hidden host, covered) has no recent draw and its commits pass. So do
+//! those of a synchronized subsurface: they apply with its parent's.
 //!
 //! An app frame that came late once leaves the queue one deeper than it
 //! needs to be, and each frame after it a refresh later on screen. While
@@ -23,7 +24,7 @@ use smithay::backend::renderer::utils::CommitCounter;
 use smithay::reexports::wayland_server::backend::ObjectId;
 use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface};
 use smithay::reexports::wayland_server::{Client, Resource};
-use smithay::wayland::compositor::{add_blocker, Barrier, CompositorHandler};
+use smithay::wayland::compositor::{add_blocker, is_sync_subsurface, Barrier, CompositorHandler};
 
 use crate::compositor::TawcState;
 use crate::pacing::Surplus;
@@ -151,7 +152,8 @@ pub fn arrived(state: &mut TawcState, surface: &WlSurface, buffer: &WlBuffer) ->
     let entry = queue.surfaces.entry(frame.surface.clone()).or_default();
     let on_screen = now_ns - entry.last_draw_ns < stale_ns;
     entry.last_seen_ns = now_ns;
-    if entry.in_flight > 0 && on_screen {
+    let sync = is_sync_subsurface(surface);
+    if entry.in_flight > 0 && on_screen && !sync {
         if let Some(client) = surface.client() {
             let barrier = Barrier::new(false);
             add_blocker(surface, barrier.clone());
@@ -168,7 +170,7 @@ pub fn arrived(state: &mut TawcState, surface: &WlSurface, buffer: &WlBuffer) ->
     }
     // Not drawn lately: nothing may stay held behind this one.
     let leftover = entry.let_all_through();
-    entry.in_flight = 1;
+    entry.in_flight = if sync { 0 } else { 1 };
     entry.newest = Some(buffer.id());
     queue.released.extend(leftover);
     frame

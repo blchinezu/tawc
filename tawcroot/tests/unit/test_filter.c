@@ -100,6 +100,8 @@ static uint32_t reference(const struct tawcroot_trap *t, size_t n,
 			uint32_t v = (uint32_t)w;
 			if (p->op == TAWC_TRAP_ARG_NONNULL_OUTSIDE)
 				hit |= w != 0 && (w < p->lo || w >= p->hi);
+			else if (p->op == TAWC_TRAP_ARG_NONNULL)
+				hit |= w != 0;
 			else if (p->op == TAWC_TRAP_ARG_BITS_CLEAR)
 				hit |= (v & p->k) == 0;
 			else if (pred_holds(p, v))
@@ -146,7 +148,7 @@ static const uint64_t IPS[] = {
 	(STUB2 & 0xffffffffu) | (STUB & 0xffffffff00000000ULL),
 };
 static const uint64_t ARGS[] = { 0, 7, 17, 999, 1000, 1001, 0xffffffffu,
-				 0x100000000ULL | 1000 };
+				 0x100000000ULL | 1000, 0x7f0000000000ULL, 31 };
 
 /* Every registered nr and its neighbours, each IP, each argument shape,
  * both arches' prologues: program == reference. */
@@ -268,6 +270,14 @@ test(filter_registered_predicates)
 		{ TAWC_SYS_socket, 0, 1, SECCOMP_RET_ALLOW },  /* UNIX */
 		{ TAWC_SYS_socket, 0, 2, SECCOMP_RET_ALLOW },  /* INET */
 		{ TAWC_SYS_socket, 0, 16, TRAP },  /* NETLINK */
+		/* rt_sigaction: queries, but for SIGSYS. */
+		{ TAWC_SYS_rt_sigaction, 0, 10, SECCOMP_RET_ALLOW },
+		{ TAWC_SYS_rt_sigaction, 0, 31, TRAP },
+		{ TAWC_SYS_rt_sigaction, 0, 0x100000000ULL | 31, TRAP },
+		{ TAWC_SYS_rt_sigaction, 1, 0x7f0000001000ULL, TRAP },
+		{ TAWC_SYS_rt_sigaction, 1, 0x7f0000000000ULL, TRAP },
+		{ TAWC_SYS_rt_sigaction, 2, 0x7f0000001000ULL,
+		  SECCOMP_RET_ALLOW },
 	};
 	for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) {
 		memset(d.args, 0, sizeof d.args);
@@ -317,8 +327,11 @@ test(filter_predicates)
 		{ .nr = 60, .n_preds = 2,
 		  .preds = { { TAWC_TRAP_ARG_MASK_EQ, 1, 0x5600, 0xff00 },
 			     { TAWC_TRAP_ARG_RANGE, 4, 1000, 0x7fffffff } } },
+		{ .nr = 61, .n_preds = 2,
+		  .preds = { { TAWC_TRAP_ARG_NONNULL, 1 },
+			     { TAWC_TRAP_ARG_EQ, 0, 7 } } },
 	};
-	long len = build(t, 4, AUDIT_ARCH_X86_64);
+	long len = build(t, 5, AUDIT_ARCH_X86_64);
 	struct seccomp_data d = { .nr = 3, .arch = AUDIT_ARCH_X86_64,
 				  .instruction_pointer = STUB + 2 };
 	const struct { int nr; int arg; uint64_t v; uint32_t want; } T[] = {
@@ -346,6 +359,12 @@ test(filter_predicates)
 		{ 60, 4, 0x80000000u, SECCOMP_RET_ALLOW },
 		{ 60, 4, 0xffffffffu, SECCOMP_RET_ALLOW },
 		{ 60, 0, 1000, SECCOMP_RET_ALLOW },
+		{ 61, 1, 0, SECCOMP_RET_ALLOW },
+		{ 61, 1, 1, TRAP },
+		{ 61, 1, 0x100000000ULL, TRAP },
+		{ 61, 1, 0xffffffffffffffffULL, TRAP },
+		{ 61, 0, 7, TRAP },   /* the next predicate still runs */
+		{ 61, 0, 8, SECCOMP_RET_ALLOW },
 	};
 	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
 		d.nr = T[i].nr;

@@ -14,7 +14,8 @@
 # Output:
 #   build/xwayland-<abi>/install/bin/Xwayland     # the binary the compositor exec()s
 #   build/xwayland-<abi>/install/lib/*.so         # libraries Xwayland dlopen/DT_NEEDED's
-#   build/xwayland-<abi>/install/share/X11/xkb/   # XKB data (subset)
+#
+# The XKB data is app/src/main/assets/xkb, the compositor's own (-Dxkb_dir).
 #
 # Usage:
 #   scripts/build-xwayland.sh           # incremental
@@ -562,26 +563,6 @@ stage_xkbcomp() {
     build_autotools xkbcomp
 }
 
-stage_xkeyboard_config() {
-    stage_should_run xkeyboard-config || return 0
-    # Noarch data package — XKB rules / symbols / geometry text files
-    # consumed by Xwayland at runtime. We bake the on-device path relative to
-    # <appData> into Xwayland via -Dxkb_dir, so this stage stages those files
-    # into $PREFIX/share/X11/xkb.
-    clone_pinned xkeyboard-config
-    build_meson xkeyboard-config \
-        -Dxorg-rules-symlinks=false \
-        -Dcompat-rules=false
-    # The install creates `share/X11/xkb` as an *absolute* symlink to
-    # `<host-prefix>/share/xkeyboard-config-2`, which is meaningless on
-    # the device. Rewrite it relative so the packed APK asset stays
-    # portable. Idempotent — re-runs leave the relative form in place.
-    local link="$PREFIX/share/X11/xkb"
-    if [ -L "$link" ]; then
-        ( cd "$PREFIX/share/X11" && rm xkb && ln -s ../xkeyboard-config-2 xkb )
-    fi
-}
-
 stage_xwayland() {
     stage_should_run xwayland || return 0
     clone_pinned xwayland
@@ -614,7 +595,7 @@ stage_xwayland() {
         -Dxwayland_ei=false \
         -Dsha1=libmd \
         -Dxkb_default_rules=evdev \
-        -Dxkb_dir="files/xwayland/share/X11/xkb" \
+        -Dxkb_dir="files/xkb" \
         -Dxkb_bin_dir="files/xwayland/bin" \
         -Dxkb_output_dir="$TAWC_TMP_PREFIX/xkb"
 }
@@ -649,7 +630,6 @@ stage_libxfont2
 stage_libdrm
 stage_libxshmfence
 stage_libmd
-stage_xkeyboard_config
 stage_xkbcomp
 stage_xwayland
 

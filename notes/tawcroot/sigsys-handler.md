@@ -162,9 +162,7 @@ clears the classic `0x400000` ET_EXEC base and is far below where guest
 for tawcroot itself: it is not a security boundary (overview.md), and
 the guest can read `/proc/self/maps` anyway.
 
-Future: `PR_SET_SYSCALL_USER_DISPATCH` (5.11+) allows a PC *range*
-outside seccomp's stacking rules and would permit PIE; not usable while
-5.4 devices are supported.
+`PR_SET_SYSCALL_USER_DISPATCH` would allow a PC *range* outside seccomp's stacking rules and so permit PIE, but arm64 kernels don't have it.
 
 ### Threading and `vfork` invariants
 
@@ -209,11 +207,7 @@ with ordinary syscalls, so `src/syscalls_control.c` virtualizes them:
 - **`rt_sigaction(SIGSYS)`**: reads and writes hit a process-wide
   shadow (`src/signal_shadow.c`); the kernel disposition stays ours,
   whatever the guest sets (`SIG_DFL`, `SIG_IGN`, a handler).
-- **`rt_sigaction(other)`**: forwarded with SIGSYS cleared from
-  `sa_mask`; a per-signal bitmap ORs it back into `oldact` readback. A
-  guest handler running with SIGSYS really blocked is killed by its
-  first trapped syscall — OpenSSL-style SIGILL probes run with a full
-  mask and `siglongjmp` into a trapped `rt_sigprocmask`.
+- **`rt_sigaction(other)`**: forwarded with SIGSYS cleared from `sa_mask`; a per-signal bitmap ORs it back into `oldact` readback. A guest handler running with SIGSYS really blocked is killed by its first trapped syscall: OpenSSL-style SIGILL probes run with a full mask and `siglongjmp` into a trapped `rt_sigprocmask`. A pure query (NULL `act`) isn't trapped (seccomp-filter.md) and reads the kernel's mask, without that bit.
 - **`rt_sigprocmask`**: SIGSYS is stripped from the new mask and kept
   in a per-thread shadow that readback ORs in. The change is written to
   `uc->uc_sigmask`, not issued: sigreturn restores the mask from there,
@@ -382,7 +376,7 @@ or is justified there.
 
 Three mechanisms, simplest first (`src/resume.c`, `include/resume.h`):
 
-- **Don't trap it.** Filter predicates (seccomp-filter.md) keep calls the handler has nothing to do for off it: `fcntl` traps only for reserved fds and the seal commands, `dup`/`dup3` only for reserved fds, `ioctl` only for its table. (Upstream leaves `accept4` untrapped too; this tree traps it for the ZeroTier net policy and hands it off, see below.)
+- **Don't trap it.** Filter predicates (seccomp-filter.md) keep calls the handler has nothing to do for off it: `fcntl` traps only for reserved fds and the seal commands, `dup`/`dup3` only for reserved fds, `rt_sigaction` only when it sets something (or for SIGSYS), `ioctl` only for its table. (Upstream leaves `accept4` untrapped too; this tree traps it for the ZeroTier net policy and hands it off, see below.)
 - **Rewind.** For `ppoll`, `pselect6`, `epoll_pwait{,2}`,
   `rt_sigsuspend` and `io_pgetevents` (`syscalls_wait.c`), which trap
   only for a non-NULL mask (or `{mask, size}` pack) pointer outside

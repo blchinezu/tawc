@@ -50,6 +50,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [input.md](input.md) - touch, mouse/pointer, cursor, and Android Back behavior.
 - [drag-and-drop.md](drag-and-drop.md) - drags within a window, and the finger gesture for them.
 - [text-input.md](text-input.md) - Android IME to `zwp_text_input_v3` bridge.
+- [gtk4-lists.md](gtk4-lists.md) - TAWC's GTK 4 module: long lists scroll without filling rows again, the fault in GTK, how it is tested.
 - [clipboard.md](clipboard.md) - Android/Wayland clipboard bridge: announce-only syncs, paste-time fetch, eager client mirror.
 - [audio.md](audio.md) - PipeWire in the rootfs bridged to AudioTrack/AudioRecord over FIFOs: lifetime, microphone gating, device picks.
 - [camera.md](camera.md) - virtual `/dev/video*` webcams: tawcroot's V4L2 emulation and the app's camera server protocol.

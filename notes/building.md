@@ -32,7 +32,7 @@ and launch as documented in AGENTS.md's Common Commands.
 
 `scripts/docker/build-apk.sh [build-app.sh args]` builds the debug APK in a Debian trixie container instead of on the host; the host needs only Docker. Without arguments it passes `--abi=arm64-v8a --no-mesa` (the release graphics set, no Mesa/gfxstream sysroots). The image (`scripts/docker/Dockerfile`, ~1.6 GB) holds just the "Host packages" apt set below, minus `rustup`. On first run `scripts/docker/inside.sh` installs Android cmdline-tools, the SDK platform, build-tools and the pinned NDK (accepting the SDK licenses), rustup with the `rust-toolchain.toml` toolchain, and cargo-ndk into the container's `$HOME`, bind-mounted from `tmp/docker-home/`; later runs reuse them. The repo is mounted at its host path and the container runs as the host uid, so outputs and deps land in the repo owned by the host user, exactly as a host build would leave them. The debug signing key lives in `tmp/docker-home/.android/`; keep it so later builds install over earlier ones. Reclaim the space with `rm -rf tmp/docker-home && docker rmi tawc-build`. For a debug APK with the `libhybris-zink` backend (the per-program Zink trial, notes/libhybris-zink.md) pass `--abi=arm64-v8a --no-gfxstream`; the image also carries Mesa's build tools (`flex`, Python `mako`, `yaml`, `packaging`) for that.
 
-`scripts/docker/build-apk.sh --release --version X.Y.Z --name some-feature [build-release-apk.sh args]` runs `scripts/build-release-apk.sh` in the same container instead: a `me.phie.tawc` release APK signed with a locally held key, for a personal build that replaces the official app (it can't update a maintainer-signed install; uninstall that first, which deletes its distros). Create the key once with `scripts/docker/new-release-key.sh`: `signing/tawc-release.jks` plus its generated password in `signing/tawc-release.pass` (both mode 600, gitignored; back them up, every later build must use the same key). The wrapper reads the password file unless `KEYSTORE_PASS` is set, and `KEYSTORE_PATH` overrides the key (it must be inside the repo, the only host dir the container sees). Every such release takes its own version, above all of those recorded in `signing/releases.txt` (the wrapper refuses anything else and appends the new one after a successful build). `TAWC_LOCAL_VERSION` (`X.Y.Z-some-feature`) makes the app's `versionName` `X.Y.Z-some-feature-v<upstream>` (shown in Settings, About and in Android's app info), while `versionCode` stays upstream's, so these builds install over each other. Output: `app/build/outputs/apk/release/tawc-vX.Y.Z-some-feature-v<upstream>.apk`, copied to the repo root. This is not the release process in [release.md](release.md), whose APKs come from the F-Droid rig. `TAWC_RELEASE_GRAPHICS=libhybris,libhybris-zink,cpu` in front of the command adds the Zink backend (see [libhybris-zink.md](libhybris-zink.md) "Release builds" before handing such a build out).
+`scripts/docker/build-apk.sh --release --version X.Y.Z --name some-feature [build-release-apk.sh args]` runs `scripts/build-release-apk.sh` in the same container instead: a `me.phie.tawc` release APK signed with a locally held key, for a personal build that replaces the official app (it can't update a maintainer-signed install; uninstall that first, which deletes its distros). Create the key once with `scripts/docker/new-release-key.sh`: `signing/tawc-release.jks` plus its generated password in `signing/tawc-release.pass` (both mode 600, gitignored; back them up, every later build must use the same key). The wrapper reads the password file unless `KEYSTORE_PASS` is set, and `KEYSTORE_PATH` overrides the key (it must be inside the repo, the only host dir the container sees). Every such release takes its own version, above all of those recorded in `signing/releases.txt` (the wrapper refuses anything else and appends the new one after a successful build). `TAWC_LOCAL_VERSION` (`X.Y.Z-some-feature`) makes the app's `versionName` `X.Y.Z-some-feature-v<upstream>` (shown in Settings, About and in Android's app info), while `versionCode` stays upstream's, so these builds install over each other. Output: `app/build/outputs/apk/release/tawc-vX.Y.Z-some-feature-v<upstream>.apk`, copied to the repo root. This is not the release process in [release.md](release.md), whose APKs come from the F-Droid rig. These builds have the Zink backend (`TAWC_RELEASE_GRAPHICS`, `libhybris,libhybris-zink,cpu` unless set otherwise, since 1.54.1; before, it had to be put in front of the command, and 1.53.2 to 1.54.0 lack Zink because it wasn't).
 
 For a build that is only tried out, `--no-lint` skips Android's release lint (`lintVital`), about 40 of the 100 s that follow the native parts; everything that goes into the APK is byte for byte the same (compared 2026-12-23). Leave it out for an APK that gets published. A larger Gradle heap (4 GB instead of 2) doesn't make R8 or lint faster. Containers that run at the same time each need a Gradle home of their own (`-v DIR:/home/builder/.gradle`): Gradle's cache locks don't work between containers, and the second one fails after a minute with "Timeout waiting to lock journal cache".
 
@@ -61,7 +61,7 @@ For a build that is only tried out, `--no-lint` skips Android's release lint (`l
 | Vulkan headers (libhybris cross-build) | `vulkan-headers`        | `libvulkan-dev`                                      |
 | PipeWire headers (`tawc-share`, screen sharing; `tawc-audio`, sound) | `libpipewire` | `libpipewire-0.3-dev` (headers and pkg-config files only; `screenshare/build.sh` and `audiobridge/build.sh` link against a stub) |
 | X11/xcb headers (libhybris's X11 EGL platform, `eglplatform_x11.so`) | `libx11 libxcb`   | `libx11-dev libx11-xcb-dev libxcb1-dev`              |
-| GTK 3 headers (`im-tawc.so`, the X11 on-screen keyboard) | `gtk3` | `libgtk-3-dev` (headers and pkg-config files only; `imtawc/build.sh` links against stubs) |
+| GTK 3 headers (`im-tawc.so`, the X11 on-screen keyboard; `libtawc-lists.so` uses the GLib headers that come with them) | `gtk3` | `libgtk-3-dev` (headers and pkg-config files only; `imtawc/build.sh` links against stubs) |
 | `patchelf` (libhybris GL shims) | `patchelf`                  | `patchelf`                                           |
 | `file` (libhybris build verify step) | `file`                 | `file`                                               |
 | nginx (dev-time mirror cache, optional) | `nginx`                       | `nginx`                                              |
@@ -109,7 +109,7 @@ dev builds. Release signing also needs build-tools 35 or newer, for
 
 ### aarch64 glibc cross-toolchain (libhybris)
 
-Also builds the guest helpers `screenshare/build.sh` (`tawc-share`), `audiobridge/build.sh` (`tawc-audio`, the Gradle task `buildAudioHelper`), `vkredirect/build.sh` (`libtawc-vkredirect.so`, the Gradle task `buildVkRedirect`; libc only) and `imtawc/build.sh` (`im-tawc.so`, the Gradle task `buildImTawc`; the host GTK 3 and Wayland headers plus `wayland-scanner`, linked against stubs).
+Also builds the guest helpers `screenshare/build.sh` (`tawc-share`), `audiobridge/build.sh` (`tawc-audio`, the Gradle task `buildAudioHelper`), `vkredirect/build.sh` (`libtawc-vkredirect.so`, the Gradle task `buildVkRedirect`; libc only), `imtawc/build.sh` (`im-tawc.so`, the Gradle task `buildImTawc`; the host GTK 3 and Wayland headers plus `wayland-scanner`, linked against stubs) and `gtk4lists/build.sh` (`libtawc-lists.so`, the Gradle task `buildGtk4Lists`; GLib headers, stubs).
 
 | Distro | Packages |
 |--------|----------|
@@ -364,6 +364,8 @@ proot/chroot (at install time and on first app start after an APK
 upgrade).
 End-to-end automatic — no manual steps after `scripts/build-app.sh`.
 
+The build script strips debug data from the installed files (10.8 to 3.0 MB) but keeps the symbols, for crash reports. For a debugger, use the unstripped `.libs/` in the source tree.
+
 #### Why the cross-compile and not the NDK
 
 libhybris is loaded by glibc Wayland clients in the chroot. Its
@@ -465,11 +467,10 @@ scripts/build-xwayland.sh --only=libx11   # rebuild one stage
 Output: `build/xwayland-<abi>/install/{bin/Xwayland,bin/xkbcomp,lib,share}`.
 Gradle's `stageXwaylandJniLibs<Abi>` task copies the binaries + `.so` deps
 into `app/src/main/jniLibs/<abi>/lib*.so` (so untrusted_app can
-exec them out of `nativeLibraryDir`), and `packXwaylandShare` tars
-the XKB data tree into `assets/xwayland/share.tar`.
-`CompositorService.ensureXwaylandExtracted` extracts the share tar
-and lays down `<filesDir>/xwayland/bin/{Xwayland,xkbcomp}` symlinks
-into `nativeLibraryDir`.
+exec them out of `nativeLibraryDir`).
+`CompositorService.ensureXwaylandExtracted` lays down
+`<filesDir>/xwayland/bin/{Xwayland,xkbcomp}` symlinks
+into `nativeLibraryDir`. The XKB data is the compositor's ("Vendored xkb data" below).
 
 Host packages (in addition to the always-required set above): `perl`
 (needed by xorgproto/libxcb/font-util autotools macros), expat
@@ -522,6 +523,8 @@ host tests (`cd remote && cargo test`); unlike the compositor it builds
 and tests on the host.
 
 It also links `zerotier/` (`tawc_zerotier`, the embedded ZeroTier node; see [zerotier.md](zerotier.md)). Its `build.rs` compiles the ZeroTierOne core from `deps/ZeroTierOne` with the `cc` crate (C++17, the `CORE_OBJS` list from upstream's `objects.mk`) plus `zerotier/src/shim.cpp`, and on Android links libc++ statically (`c++_static`, `c++abi`) because release APKs don't ship `libc++_shared.so`. For arm64 it passes `-march=armv8-a+crypto`, as upstream does: without it the core's AES and GMAC code for these CPUs isn't compiled in. `zerotier/src/stubs/` comes first on the include path: its `prometheus/save_to_file.h` replaces the core's metrics-file writer, whose global instance otherwise starts a thread at library load that wakes every 10 ms for the life of the app. Like `remote/`, it builds and tests on the host with its own `Cargo.lock` (`cd zerotier && cargo test`; one test starts a real node, offline).
+
+Release profile (`compositor/Cargo.toml`): link-time optimization over all crates with one codegen unit. It makes `libcompositor.so` 13.9 instead of 19.7 MB and the APK 1.2 MB smaller, no faster in the tablet's frame times (1.52.5 against 1.52.6, 2026-12-25), and a rebuild about two minutes longer. While iterating: `CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`.
 
 ### sftp-server (OpenSSH → ships in APK as jniLib)
 
@@ -922,11 +925,7 @@ via `magiskpolicy --live` on every chroot entry.
 
 ## Vendored xkb data
 
-The compositor needs xkeyboard-config data for `libxkbcommon` to load
-keymaps. This is **not** built — it's a pure data drop, vendored in
-`app/src/main/assets/xkb/` and extracted to the app's data dir
-(`files/xkb`) by `CompositorService.onCreate` before `nativeStartCompositor`.
-Versioned via `files/xkb/.version`.
+The compositor needs xkeyboard-config data for `libxkbcommon` to load keymaps, and Xwayland reads the same files (`-Dxkb_dir`). This is **not** built: it's a pure data drop, vendored in `app/src/main/assets/xkb/` and extracted to the app's data dir (`files/xkb`) by `CompositorService.onCreate` before `nativeStartCompositor`. Versioned via `files/xkb/.version`.
 
 The data came from the chroot's `/usr/share/xkeyboard-config-2/`
 (Arch Linux ARM `xkeyboard-config` package). To update:
@@ -937,7 +936,7 @@ adb shell "su -c 'cd /data/data/me.phie.tawc/distros/arch/rootfs/usr/share/xkeyb
 adb pull /data/local/tmp/tawc-dev/xkb-data.tar tmp/xkb-data.tar
 rm -rf app/src/main/assets/xkb
 mkdir -p app/src/main/assets/xkb
-tar xf tmp/xkb-data.tar -C app/src/main/assets/xkb/
+tar xf tmp/xkb-data.tar -C app/src/main/assets/xkb/ --exclude='*.xml' --exclude='*.lst' --exclude='*.dtd'  # lists for settings programs
 rm tmp/xkb-data.tar
 adb shell "rm /data/local/tmp/tawc-dev/xkb-data.tar"
 ```

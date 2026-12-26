@@ -23,7 +23,7 @@ fun Context.keyboardButtonGroup(
 ): RadioGroup {
     val rowPad = (6 * resources.displayMetrics.density).toInt()
     val choices = listOf(null) + KeyboardButtonMode.entries
-    val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+    val group = choiceGroup()
     choices.forEachIndexed { i, mode ->
         val (name, detail) = when (mode) {
             null -> R.string.keyboard_button_auto to R.string.keyboard_button_auto_detail

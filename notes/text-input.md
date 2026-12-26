@@ -210,6 +210,7 @@ The caret rectangle alone can't tell: it is 0 by 0 until the search field was us
 
 - `TAP`, any tap or click: version 1 clients (Firefox, GTK 3, Qt 6) with a field, as described above.
   A version 1 client that enabled without describing a field (no text, content type or caret since) counts as not enabled, so the keyboard goes down and stays down. Qt 6 enables on every `enter`, whatever has focus, and sends the rest only for a real text field; before 1.47.5 every tap in Easy Effects raised the keyboard. Leaving a field, Qt stays enabled too and reports a caret of 0 by 0 and empty text: that counts as no field again, only after a caret with a size in the same enable cycle, so a client that starts with an empty rectangle is not affected.
+  SDL enables text input by itself for every program, games included, and never describes a field: it always sends a content type of normal text, on sdl2-compat with the hint "multiline", so those two count as describing nothing (a program on SDL 3 that asks for text adds spell checking and capitals). Up to 1.51 every tap in a game raised the keyboard. Its own enable is part of how it handles keyboard focus (all of SDL 2, classic and sdl2-compat; classic SDL 2 also enables once at its start), so when focus moves the compositor sends an `xdg_wm_base.ping` right behind the focus events. Programs handle events in order: an enable before the pong is SDL's own, one after it is the program's (`SDL_StartTextInput`), however slowly it loads (`FocusReply` and `TextWish`, text_wish.rs). SDL enables again by itself when focus comes back, so what the program asked for holds until it disables with focus. A text rectangle (`SDL_SetTextInputRect`) counts as a field too. Left over: a program on sdl2-compat that wants text from the start, or starts it without having stopped it before, sends nothing that could be told apart; "Keyboard button: Always" in Edit program is the way there (Automatic shows no button over a Wayland window).
 - `CLICK`, only a mouse click: a version 2 client with a caret. GTK doesn't ask for mouse clicks.
 - `NEVER`: a version 2 client without a caret.
 - `ASKED`, one moment: the client sent `show_input_panel`. Raises it now.
@@ -398,6 +399,14 @@ TAWC's GTK 3 input-method module gives GTK programs on X11 the keyboard. Chromiu
 - **Reset:** Chromium resets a field (a cancelled composition, a changed field value) by `focus_out` plus `focus_in`. The module syncs the wire from a high-priority idle, so this becomes one re-enable, which clears the IME's state, rather than a keyboard down and up.
 - **Password fields (Chromium only):** Chromium sends their text to a `GtkIMContextSimple` of its own (`InputMethodContextImplGtk::GetIMContext`), which ignores the module's commits and preedit, and it sets no input purpose. In a Chromium-family process (found like the launcher does, `chrome_100_percent.pak` next to `/proc/self/exe` or in `/usr/lib/<name>/`), the module emits an empty `preedit-changed` before each enable. When Chromium doesn't ask for the preedit string back, the field is a password field: the module asks for a password keyboard (hidden text, sensitive data, so no learning). It also emits commits on the most recently focused plain `GtkIMContextSimple`, which it tracks by hooking that class's `focus_in` / `focus_out` (hence `-z nodelete`). Other programs aren't probed: Sublime Text never reads the preedit back, so every field would look like a password field; their password fields say so by their input purpose.
 
+### Popovers
+
+`im-tawc.so` is also a plain GTK 3 module (`imtawc/popovers.c`), loaded into every GTK 3 program by `GTK3_MODULES` (`RootfsEnv`). It fixes popovers and tooltips that stayed one change behind on Wayland.
+
+A popover is a subsurface that starts synchronized: what it draws shows with its window's next commit. GDK ends that at the window's `committed` signal, which only its own commit sends. When the window draws with GL in the same frame, `gdk_window_impl_wayland_end_paint` takes the swap for that commit and the signal never comes (GTK 3.24.52). TAWC sets `GDK_GL=gles:always`, so this happened all the time; elsewhere GTK 3 rarely draws with GL. The module sends the signal after a window's frame if somebody still waits for it. The compositor can't fix it: applying a synchronized subsurface early would break programs that rely on it.
+
+Tablet, test program with 40 changes in popover and window: without the module the popover ended on the 39th every time, with it on the 40th.
+
 ### Programs without the keyboard
 
 Checked from source on 2026-12-19; the IBus part was then tried on the tablet. A commit with no enabled instance is dropped (`handle_android_event` returns without a target): a window that enables no text input gets typed text only through the keyboard button's key mode.
@@ -442,7 +451,10 @@ By hand in the Test distro with Unexpected Keyboard (kit in `tmp/chromium-checks
 - **GTK module:** Sublime Text's editor; Firefox (Wayland passthrough, after the 1.39.0 crash fix); Electron's password field still gets a password keyboard.
 - **Keyboard button:** shown for the Qt programs and XTerm, not for Firefox, Sublime Text, Chromium or Electron; hidden while the keyboard is up; drag, place kept after a restart and through rotation; opacity setting; key mode typed a shell command into XTerm.
 - **Split screen (1.40.0):** VLC next to Android's Calculator: IBus typing into its URL field, the button inside VLC's half and following the divider, hidden while the keyboard was up, its tap opening key mode (notes/multi-activity.md).
-- **Not tried:** a physical keyboard (hiding, `show_ime_with_hard_keyboard`), Remmina, Java, Audacity 4, Arch, the S23.
+- **More programs (tablet, 1.54.4, 2026-12-25), text always exact:** Remmina 1.4 over VNC (letters, symbols, Ctrl+C), Java Swing (OpenJDK 25), Audacity 4.0.2 (Debian, search field by itself through IBus), and on Arch xterm, GTK 3 on X11 and Qt 6 on xcb. Split screen: the button stays in its program's half and follows the divider. A physical keyboard (Android's `hid` tool) hides button and on-screen keyboard while it is connected.
+- **Needs the button, not TAWC's fault:** Remmina's quick connect field (its handler for `focus-in-event` stops GTK's own) and Audacity 4's track name (it reports no focus). Qt's IBus plugin sends no `FocusOut` when focus leaves for something that isn't a text field, so in Audacity a tap next to a field just used can raise the keyboard.
+- **Known gap:** TAWC lists its GTK 3 module when a program or terminal tab starts. An X11 GTK 3 program installed and started within one tab has no keyboard until its next start from the app list or a new tab.
+- **Not tried:** Remmina with RDP, a real USB or Bluetooth keyboard, Java on Arch and Ubuntu, the S23.
 
 ## Open Questions
 

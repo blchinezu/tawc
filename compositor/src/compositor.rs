@@ -59,7 +59,7 @@ use smithay::wayland::shell::kde::decoration::{
     KdeDecorationHandler, KdeDecorationState,
 };
 use smithay::wayland::shell::xdg::{
-    PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
+    PopupSurface, PositionerState, ShellClient, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
     XdgShellState, XdgToplevelSurfaceData,
 };
 use smithay::wayland::shell::xdg::decoration::{XdgDecorationHandler, XdgDecorationState};
@@ -76,6 +76,8 @@ use smithay::xwayland::{X11Surface, X11Wm, XWaylandActivation, XWaylandClientDat
 
 use crate::host::{ActivityId, OutputHost};
 use crate::keyboard_focus::KeyboardFocus;
+use crate::placement::Role;
+use crate::window_fit::Area;
 use crate::launcher;
 use crate::pointer_focus::PointerFocus;
 use crate::protocol::android_wlegl::server::android_wlegl::AndroidWlegl;
@@ -109,6 +111,9 @@ pub struct WindowMetadata {
 // ---------------------------------------------------------------------------
 // TawcState — Wayland protocol state
 // ---------------------------------------------------------------------------
+
+/// Above and below a press, in logical pixels: about the text field it was on.
+const PRESS_REACH: f64 = 16.0;
 
 /// Wayland protocol state for the compositor.
 ///
@@ -201,10 +206,15 @@ pub struct TawcState {
     pub cursor: crate::cursor::State,
     /// The surface holding a pointer lock and the Activity capturing for it.
     pub pointer_capture: crate::pointer_capture::CaptureState,
+    pub keep_on: crate::keep_on::KeepOn,
 
     /// What touch does to `wl_pointer`: global mode, launch overrides and
     /// live gestures. See `pointer_emulation.rs`.
     pub pointer_emulation: crate::pointer_emulation::State,
+
+    /// Where the last press without the on-screen keyboard was, from the
+    /// top of its window ([`Self::follow_caret`]).
+    pressed: Option<(ActivityId, f64)>,
 
     /// Output scale factor (physical pixels per logical pixel). Canonical source
     /// of truth — lib.rs sets this at startup and render.rs reads it back.
@@ -362,6 +372,10 @@ pub struct TawcState {
     /// Set when buffer contents change; cleared after rendering.
     /// Skips GPU work when the screen hasn't changed.
     pub needs_render: bool,
+
+    /// A client buffer went away: its texture, which keeps the memory, is
+    /// freed by the next draw or, when none comes, by `after_dispatch`.
+    pub buffers_destroyed: bool,
     pub frame_clock: crate::vsync::FrameClock,
     /// Opt-in frame counters (frame_stats.rs).
     pub frame_stats: crate::frame_stats::FrameStats,
@@ -385,6 +399,9 @@ pub struct TawcState {
     /// from `AChoreographer_registerRefreshRateCallback`: that reports the
     /// display mode, not a per-app frame-rate override.
     pub output_refresh_mhz: u32,
+    /// What the display runs at now: lower while no window needs more
+    /// (`display_speed::Speed`). Clients aren't told.
+    display_mhz: u32,
     /// Number of toplevels visible in the last rendered frame.
     /// Used by the state query to verify the screen actually reflects cleanup.
     pub last_rendered_toplevels: usize,
@@ -467,6 +484,8 @@ impl TawcState {
         // returned state has no Drop impl — the global lives for the
         // lifetime of the Display.
         CursorShapeManagerState::new::<Self>(&dh);
+        // Videos keep the screen on (keep_on.rs).
+        smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<Self>(&dh);
         // Pointer lock and relative motion for games, confinement
         // (pointer_capture.rs).
         smithay::wayland::pointer_constraints::PointerConstraintsState::new::<Self>(&dh);
@@ -505,12 +524,14 @@ impl TawcState {
             dnd: None,
             cursor: crate::cursor::State::new(),
             pointer_capture: Default::default(),
+            keep_on: Default::default(),
             pointer_location: Point::from((0.0, 0.0)),
             pointer_focus: None,
             pointer_screen_location: Point::from((0.0, 0.0)),
             pointer_frame: None,
             touch_frames: HashMap::new(),
             pointer_emulation: crate::pointer_emulation::State::new(pointer_emulation),
+            pressed: None,
             output_scale,
             advertised_scale: output_scale,
             x11_scale: output_scale,
@@ -563,6 +584,7 @@ impl TawcState {
             start_time: std::time::Instant::now(),
             frame_count: 0,
             needs_render: true,
+            buffers_destroyed: false,
             frame_clock: Default::default(),
             frame_stats: Default::default(),
             frame_queue: Default::default(),
@@ -573,6 +595,7 @@ impl TawcState {
             wake: None,
             shares: Default::default(),
             output_refresh_mhz: DEFAULT_OUTPUT_REFRESH_MHZ,
+            display_mhz: DEFAULT_OUTPUT_REFRESH_MHZ,
             last_rendered_toplevels: 0,
         };
 
@@ -651,14 +674,15 @@ impl TawcState {
         }
     }
 
-    /// Adopt a new output refresh rate and re-publish the mode.
-    /// Implausible values are ignored.
-    pub fn set_output_refresh_mhz(&mut self, mhz: u32) {
+    /// Adopt a new output refresh rate and, unless it is only `for_now`,
+    /// re-publish the mode. Implausible values are ignored.
+    pub fn set_output_refresh_mhz(&mut self, mhz: u32, for_now: bool) {
         if !(MIN_OUTPUT_REFRESH_MHZ..=MAX_OUTPUT_REFRESH_MHZ).contains(&mhz) {
             warn!("Ignoring implausible output refresh rate: {} mHz", mhz);
             return;
         }
-        if self.output_refresh_mhz == mhz {
+        self.display_mhz = mhz;
+        if for_now || self.output_refresh_mhz == mhz {
             return;
         }
         self.output_refresh_mhz = mhz;
@@ -666,9 +690,10 @@ impl TawcState {
         info!("Output refresh rate: {} mHz", mhz);
     }
 
-    /// One frame at the current output refresh rate.
+    /// One frame at the display's current rate.
     pub fn output_refresh_period(&self) -> std::time::Duration {
-        std::time::Duration::from_nanos(1_000_000_000_000 / u64::from(self.output_refresh_mhz.max(1)))
+        let mhz = if self.pace.hurries() { self.output_refresh_mhz } else { self.display_mhz };
+        std::time::Duration::from_nanos(1_000_000_000_000 / u64::from(mhz.max(1)))
     }
 
     /// Move the seat's keyboard focus and the text-input v3 focus to the
@@ -719,6 +744,24 @@ impl TawcState {
         let text_target = target.map(|surface| crate::x11_text_input::target_for(self, surface));
         self.text_input_state
             .update_focus(target, text_target.as_ref(), target_activity_id.as_ref());
+        if focus_moved {
+            let sent = self.ping_focused();
+            self.text_input_state.focus_reply.focus_moved(sent);
+        }
+    }
+
+    /// The Wayland shell client whose window has keyboard focus.
+    fn focused_shell_client(&self) -> Option<ShellClient> {
+        let focus = self.text_input_state.focused_surface.as_ref()?;
+        let toplevels = self.xdg_shell_state.toplevel_surfaces();
+        toplevels.iter().find(|t| t.wl_surface() == focus).map(|t| t.client())
+    }
+
+    /// Asks the focused program for a sign that it handled its events so
+    /// far (text_wish.rs). False if it still owes one, or has no window.
+    fn ping_focused(&self) -> bool {
+        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        self.focused_shell_client().is_some_and(|c| c.send_ping(serial).is_ok())
     }
 
     /// Advertise the current scale to one surface through both scale paths:
@@ -834,6 +877,79 @@ impl TawcState {
             .filter(|(w, h)| *w > 0 && *h > 0)
     }
 
+    /// What the windows of `host_id` fill, if it has a size.
+    pub fn host_area(&self, host_id: &ActivityId) -> Option<Area> {
+        self.host_logical_size(host_id)?;
+        self.hosts.get(host_id).map(|host| host.area())
+    }
+
+    /// The user pressed at `y` in a window of `host_id`, or outside all of
+    /// them. With the keyboard already there the place was in sight.
+    pub fn note_press(&mut self, host_id: &ActivityId, y: Option<f64>) {
+        if self.host_area(host_id).is_some_and(|area| !area.keyboard()) {
+            self.pressed = y.map(|y| (host_id.clone(), y));
+        }
+    }
+
+    /// Keep the text cursor in sight above the on-screen keyboard: a window
+    /// that can't be as low as what is left there is moved up. Where a
+    /// program doesn't say where its cursor is, the press that brought the
+    /// keyboard counts. Not under a finger or a held button, whose place in
+    /// the window would change.
+    pub fn follow_caret(&mut self, host_id: &ActivityId) {
+        let (Some(area), Some(host)) = (self.host_area(host_id), self.hosts.get(host_id)) else {
+            return;
+        };
+        let pan = if !area.keyboard() {
+            0.0
+        } else if self.pace.touch.held() || self.seat.get_pointer().is_some_and(|p| p.is_grabbed()) {
+            return;
+        } else {
+            match self.caret_pan(host_id, area, host.pan) {
+                Some(pan) => pan,
+                None => return,
+            }
+        };
+        if pan == host.pan {
+            return;
+        }
+        if let Some(host) = self.hosts.get_mut(host_id) {
+            host.pan = pan;
+        }
+        self.needs_render = true;
+        self.shares.mark_dirty();
+    }
+
+    fn caret_pan(&self, host_id: &ActivityId, area: Area, pan: f64) -> Option<f64> {
+        use smithay::wayland::seat::WaylandFocus;
+        let layout = self.host_layout(host_id)?;
+        let window = &layout.entries.iter().rev().find(|e| e.role != Role::OverrideRedirect)?.window;
+        let geometry = window.geometry();
+        if geometry.is_empty() {
+            return None;
+        }
+        let (gw, gh) = (geometry.size.w as f64, geometry.size.h as f64);
+        let scale = crate::window_fit::fit_scale((gw, gh), (area.w as f64, area.full_h as f64));
+        // Until the program has answered, the size it was asked for counts.
+        let asked = window.toplevel().and_then(|toplevel| {
+            let size = toplevel.with_pending_state(|state| state.size)?;
+            let taken = toplevel.with_committed_state(|state| state.is_some_and(|s| s.size == Some(size)));
+            (!taken).then_some(size.h as f64)
+        });
+        let caret = self
+            .text_input_state
+            .caret_in(&*window.wl_surface()?)
+            .or_else(|| {
+                let (id, y) = self.pressed.as_ref()?;
+                (id == host_id).then_some((y - PRESS_REACH, y + PRESS_REACH))
+            })
+            .map(|(top, bottom)| {
+                let from_top = |y: f64| (y - geometry.loc.y as f64) * scale;
+                (from_top(top), from_top(bottom))
+            });
+        Some(crate::window_fit::pan(pan, area.h as f64, asked.unwrap_or(gh) * scale, caret))
+    }
+
     pub fn toplevel_host_ready(&self, toplevel: &ToplevelSurface) -> bool {
         self.desktop
             .assigned_host(toplevel.wl_surface())
@@ -847,6 +963,7 @@ impl TawcState {
         host_id: &ActivityId,
     ) -> Option<(i32, i32)> {
         let (w, h) = self.host_logical_size(host_id)?;
+        let area = self.host_area(host_id)?;
         if toplevel.parent().is_some() {
             // Dialogs pick their natural size, capped by bounds, and are
             // centered over their dimmed parent (placement.rs). One that
@@ -860,7 +977,7 @@ impl TawcState {
             return Some((w, h));
         }
         let fullscreen = self.host_fullscreen(host_id);
-        let size = crate::window_fit::fill_size((w, h), toplevel_min_size(toplevel));
+        let size = crate::window_fit::fill_size(area, toplevel_min_size(toplevel));
         toplevel.with_pending_state(|state| {
             state.size = Some(size.into());
             // Clients that ignore Maximized still need a cap for their
@@ -889,7 +1006,7 @@ impl TawcState {
         let Some(host_id) = self.desktop.assigned_host(surface) else {
             return;
         };
-        let Some(host) = self.host_logical_size(host_id) else {
+        let Some(host) = self.host_area(host_id) else {
             return;
         };
         if toplevel.parent().is_some() {
@@ -1049,7 +1166,23 @@ impl TawcState {
                 held.push(host.clone());
             }
         }
+        for (id, host) in &mut self.hosts {
+            if !self.frame_limits.contains_key(id) && !host.tempo.send(time_ns, period_ns) {
+                held.push(id.clone());
+            }
+        }
         held
+    }
+
+    /// When every window on screen is calm (`pacing::Tempo`): from when on
+    /// to ask for the next refresh.
+    pub fn calm_until(&self, period_ns: i64) -> Option<i64> {
+        let mut until = None;
+        for (id, host) in self.hosts.iter().filter(|(_, host)| host.egl_surface.is_some()) {
+            let next = host.tempo.next_ns(period_ns).filter(|_| !self.frame_limits.contains_key(id))?;
+            until = Some(until.map_or(next, |until: i64| until.min(next)));
+        }
+        until
     }
 
     /// The process of the window with keyboard focus.
@@ -1189,10 +1322,15 @@ impl TawcState {
                         desktop_id: m.desktop_id.clone(),
                         name: m.desktop_name.clone(),
                         icon_path: m.icon_path.clone(),
+                        terminal: false,
                     })
             })
         } else {
-            self.resolve_cached_app_metadata(&app_id, &install_id)
+            let found = self.resolve_cached_app_metadata(&app_id, &install_id);
+            if found.as_ref().is_some_and(|d| d.terminal) {
+                crate::terminal_from_native(host_id);
+            }
+            found
         };
         let metadata = WindowMetadata {
             title,
@@ -1267,9 +1405,9 @@ impl TawcState {
 
     /// Placement of every window on `host_id`, if the host has a size.
     pub fn host_layout(&self, host_id: &ActivityId) -> Option<crate::placement::Layout> {
-        let size = self.host_logical_size(host_id)?;
+        let area = self.host_area(host_id)?;
         let space = self.desktop.host_space(host_id)?;
-        Some(crate::placement::Layout::new(space, size.into()))
+        Some(crate::placement::Layout::new(space, area, self.hosts.get(host_id)?.pan))
     }
 
     /// Current placement of `window` on its host.
@@ -1370,6 +1508,7 @@ impl BufferHandler for TawcState {
     fn buffer_destroyed(&mut self, _buffer: &wl_buffer::WlBuffer) {
         // Smithay drops wl_buffer userdata, including any WleglBufferData
         // AHB ref. SHM state is keyed by surface and cleaned up elsewhere.
+        self.buffers_destroyed = true;
     }
 }
 
@@ -1382,6 +1521,12 @@ impl ShmHandler for TawcState {
 impl CompositorHandler for TawcState {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.compositor_state
+    }
+
+    /// GTK 3 closes menus and popovers without a last commit: without a
+    /// redraw they stayed on screen until something else changed.
+    fn destroyed(&mut self, _surface: &WlSurface) {
+        self.needs_render = true;
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
@@ -1420,6 +1565,12 @@ impl CompositorHandler for TawcState {
         smithay::backend::renderer::utils::on_commit_buffer_handler::<TawcState>(surface);
         self.desktop.commit_surface(surface);
         self.refit_committed_toplevel(surface);
+        // It may have a new size, or have just taken the one for the keyboard.
+        if let Some(host_id) = self.desktop.assigned_host(surface).cloned() {
+            if self.host_area(&host_id).is_some_and(|area| area.keyboard()) {
+                self.follow_caret(&host_id);
+            }
+        }
         self.sync_desktop_hosts();
         // Smithay imports textures while building render elements; this
         // only wakes the frame clock for new buffers, damage, viewport
@@ -1436,6 +1587,12 @@ impl CompositorHandler for TawcState {
 impl XdgShellHandler for TawcState {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell_state
+    }
+
+    fn client_pong(&mut self, client: ShellClient) {
+        if self.focused_shell_client() == Some(client) && self.text_input_state.focus_reply.pong() {
+            self.ping_focused();
+        }
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
@@ -1629,6 +1786,10 @@ impl XdgShellHandler for TawcState {
                 surface.send_pending_configure();
             }
         }
+    }
+
+    fn popup_destroyed(&mut self, _surface: PopupSurface) {
+        self.needs_render = true;
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {

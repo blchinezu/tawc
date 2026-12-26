@@ -63,18 +63,25 @@ fn wants_callback(surface: &WlSurface) -> bool {
 /// `time_ns` is the refresh they are sent for, or now if they had to wait
 /// within it.
 pub fn before_tick(state: &mut TawcState, time_ns: i64) {
-    let roots: Vec<ObjectId> = state
+    let (slow, shown): (Vec<_>, Vec<_>) = state
         .desktop
         .shown_host_ids(&state.hosts)
-        .iter()
+        .into_iter()
         .filter(|host| state.desktop.host_on_screen(&state.hosts, host))
-        // Those are meant to be slow.
-        .filter(|host| !state.frame_limits.contains_key(*host))
+        .partition(|host| {
+            state.frame_limits.contains_key(host) || state.hosts.get(host).is_some_and(|host| host.tempo.calm())
+        });
+    let sent = &mut state.late_callbacks.last_sent_ns;
+    // Those are meant to be slow.
+    for root in slow.iter().flat_map(|host| state.desktop.roots_for_host(host)) {
+        sent.remove(&root.id());
+    }
+    let roots: Vec<ObjectId> = shown
+        .iter()
         .flat_map(|host| state.desktop.roots_for_host(host))
         .filter(|root| wants_callback(root))
         .map(|root| root.id())
         .collect();
-    let sent = &mut state.late_callbacks.last_sent_ns;
     for id in roots {
         if sent.insert(id, time_ns).is_none() {
             // Not once per tick: only a new window makes the list longer.

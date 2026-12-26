@@ -251,6 +251,7 @@ fn pointer_button(data: &mut TawcState, activity_id: &ActivityId, code: u32, pre
         // held.
         let screen = data.pointer_screen_location;
         let resolution = resolve_touch_down(data, activity_id, screen);
+        data.note_press(activity_id, resolution.hit.as_ref().map(|hit| hit.local.y));
         end_popup_grab_if_outside(
             data,
             resolution.hit.as_ref().map(|hit| &hit.surface),
@@ -288,6 +289,7 @@ fn touch_down(
     let mode = resolution.hit.as_ref().map_or(Emulation::None, |hit| {
         data.pointer_emulation_for(&hit.surface, activity_id)
     });
+    data.note_press(activity_id, resolution.hit.as_ref().map(|hit| hit.local.y));
     if resolution.hit.is_some() {
         crate::xwayland::raise_host(data, activity_id);
         data.pointer_emulation.last_touch = Some(mode);
@@ -520,6 +522,11 @@ fn hold_became_drag(data: &mut TawcState, id: i32, screen: Point<f64, Logical>, 
         Finger::Resting => return false,
         Finger::Swipes => {
             data.pointer_emulation.hold = None;
+            // Each row that passes under a pointer lights up: GTK 4 lists
+            // scrolled at 60 instead of 92 frames/s with it.
+            if !focus_polls_pointer(data) {
+                clear_pointer_focus(data);
+            }
             return false;
         }
         Finger::Drags => {}
@@ -606,10 +613,23 @@ fn drag_up(data: &mut TawcState, time: u32) {
     }
 }
 
+/// Whether the client under the pointer may ask where it is instead of
+/// reading touch events (Nemo's rubberband). GTK 3 has such code, and is the
+/// toolkit that takes a seat of version 5. In Firefox, another GTK 3 client,
+/// bars that open under a pointer would close.
+fn focus_polls_pointer(data: &TawcState) -> bool {
+    let client = data.pointer_focus.as_ref().and_then(|(focus, _)| focus.surface.client());
+    let Some((pointer, client)) = data.seat.get_pointer().zip(client) else {
+        return false;
+    };
+    let polls = pointer.client_pointers(&client).any(|pointer| pointer.version() <= 5);
+    polls
+}
+
 /// `Hover` emulation: put the pointer (no buttons) on the touched surface.
 /// It stays pinned to that surface for the gesture, like a mouse implicit
-/// grab, and rests there after the lift — no leave, since crossing pairs
-/// close GTK menus.
+/// grab, until a swipe takes it away (`hold_became_drag`), and rests there
+/// after a tap, with no leave: crossing pairs close GTK menus.
 fn hover_down(data: &mut TawcState, hit: &Hit, screen: Point<f64, Logical>, time: u32) {
     let Some(pointer) = data.seat.get_pointer() else {
         return;
@@ -1383,7 +1403,10 @@ pub fn run(
     // `after_dispatch`.
     let (vsync, vsync_channel) = crate::vsync::Vsync::spawn()?;
     loop_handle.insert_source(vsync_channel, |event, _, data: &mut TawcState| {
-        if let ChannelEvent::Msg(event) = event {
+        if let ChannelEvent::Msg(mut event) = event {
+            data.pace.beat(event.time_ns);
+            // After a tick of our own it can lie before that.
+            event.time_ns = event.time_ns.max(data.frame_clock.last_vsync_ns + 1);
             frame_tick(data, event);
         }
     })?;
@@ -1473,11 +1496,29 @@ pub fn wake() {
 pub struct Pace {
     motion: Motion,
     draws: DrawCost,
-    touch: TouchWait,
+    pub touch: TouchWait,
     /// When the last refresh's callbacks went out.
     callbacks_ns: i64,
     waits: Option<Waiting>,
+    hurry: Option<Hurry>,
 }
+
+/// Input came while the display was slow: its next beats are still far
+/// apart, a tenth of a second at 10 Hz. Until they aren't, TAWC goes by its
+/// own clock, or the program's answer would wait for two of them.
+struct Hurry {
+    until_ns: i64,
+    next_ns: i64,
+    armed: bool,
+    /// Android's last beat.
+    beat_ns: i64,
+    /// Android takes no more than one per beat.
+    pictures: u32,
+}
+
+const HURRY_NS: i64 = 400_000_000;
+/// Beats further apart are slow.
+const SLOW: Duration = Duration::from_millis(20);
 
 /// A refresh that isn't over: its timer, or an event before that, goes on
 /// with it.
@@ -1498,6 +1539,20 @@ enum Next {
 impl Pace {
     fn waits_for_touch(&self) -> bool {
         self.waits.as_ref().is_some_and(|w| w.next == Next::Callbacks)
+    }
+
+    /// The display's rate of now doesn't count.
+    pub fn hurries(&self) -> bool {
+        self.hurry.is_some()
+    }
+
+    /// A beat of Android's.
+    fn beat(&mut self, time_ns: i64) {
+        let Some(hurry) = &mut self.hurry else { return };
+        let gap = time_ns - std::mem::replace(&mut hurry.beat_ns, time_ns);
+        if gap < SLOW.as_nanos() as i64 {
+            self.hurry = None;
+        }
     }
 }
 
@@ -1539,6 +1594,7 @@ fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
 
     data.desktop.retain_live_assignments();
     crate::screenshare::retain_live(data);
+    crate::keep_on::refresh(data);
 
     data.popup_manager.cleanup();
     if data
@@ -1579,11 +1635,19 @@ fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
     // Also before a draw that was put off: it can end after the next vsync,
     // which would then pass unused. The tick waits in its channel instead.
     if data.pace.waits.is_some() || needs_refresh(data) {
-        vsync.request(data.frame_clock.back_to_back);
+        match skipped_until(data) {
+            Some(at) => wake_by(data, at),
+            None => {
+                vsync.request(data.frame_clock.back_to_back);
+                hurry(data);
+            }
+        }
+    } else if std::mem::take(&mut data.buffers_destroyed) {
+        data.render.free_textures();
     }
 
     check_idle(data);
-    rest_displays(data);
+    pace_displays(data);
     // The rest of what waits for a time.
     let now = Instant::now();
     let keyboard_button = data.text_input_state.focus_since.map(|since| since + KEYBOARD_BUTTON_AFTER);
@@ -1605,6 +1669,16 @@ fn needs_refresh(data: &TawcState) -> bool {
         || data.shares.needs_tick()
         || !data.pending_fences.is_empty()
         || data.frame_queue.holds()
+}
+
+/// While only small things move, every second refresh is left out: when to
+/// ask for the one after it.
+fn skipped_until(data: &TawcState) -> Option<Instant> {
+    if data.pace.waits.is_some() || data.shares.watched() {
+        return None;
+    }
+    let left = data.calm_until(data.output_refresh_period().as_nanos() as i64)? - crate::frame_stats::monotonic_ns();
+    (left > 0).then(|| Instant::now() + Duration::from_nanos(left as u64))
 }
 
 /// Run `after_dispatch` at `at` or earlier, for what waits for a time
@@ -1632,30 +1706,76 @@ fn wake_by(data: &mut TawcState, at: Instant) {
 /// Input: the display has to be at full speed.
 fn wake_displays(data: &mut TawcState) {
     let now_ns = crate::frame_stats::monotonic_ns();
+    // Some displays ignore the wish for a slower rate.
+    let slow = data.output_refresh_period() > SLOW;
     for (id, host) in &mut data.hosts {
-        if host.rest.input(now_ns) {
-            crate::display_rests_from_native(id, false);
+        host.tempo.input(now_ns);
+        if host.speed.input(now_ns) {
+            if slow {
+                data.pace.hurry = Some(Hurry {
+                    until_ns: now_ns + HURRY_NS,
+                    next_ns: now_ns,
+                    armed: false,
+                    beat_ns: 0,
+                    pictures: 0,
+                });
+            }
+            data.frame_stats.display_rate(now_ns, 0, false);
+            crate::display_rate_from_native(id, 0);
         }
     }
 }
 
-/// Let the display slow down for windows that have become still
-/// (`pacing::Rest`, notes/battery.md).
-fn rest_displays(data: &mut TawcState) {
+/// Let the display slow down for windows that don't need its full rate
+/// (display_speed.rs, notes/rendering.md "Refresh rate").
+fn pace_displays(data: &mut TawcState) {
     let now_ns = crate::frame_stats::monotonic_ns();
     let mut next_ns: Option<i64> = None;
     for (id, host) in &mut data.hosts {
         if host.egl_surface.is_none() {
             continue;
         }
-        match host.rest.check(now_ns) {
-            Ok(true) => crate::display_rests_from_native(id, true),
-            Ok(false) => {}
-            Err(at_ns) => next_ns = Some(next_ns.map_or(at_ns, |next| next.min(at_ns))),
+        let (mhz, at_ns) = host.speed.check(now_ns);
+        if let Some(mhz) = mhz {
+            data.frame_stats.display_rate(now_ns, mhz, false);
+            crate::display_rate_from_native(id, mhz);
         }
+        next_ns = next_ns.into_iter().chain(at_ns).min();
     }
     if let Some(at_ns) = next_ns {
         wake_by(data, Instant::now() + Duration::from_nanos((at_ns - now_ns).max(0) as u64));
+    }
+}
+
+/// The next tick without waiting for Android's ([`Hurry`]).
+fn hurry(data: &mut TawcState) {
+    let now_ns = crate::frame_stats::monotonic_ns();
+    let Some(hurry) = data.pace.hurry.as_mut().filter(|hurry| now_ns < hurry.until_ns && hurry.pictures < 2) else {
+        data.pace.hurry = None;
+        return;
+    };
+    if std::mem::replace(&mut hurry.armed, true) {
+        return;
+    }
+    let timer = Timer::from_duration(Duration::from_nanos((hurry.next_ns - now_ns).max(0) as u64));
+    let timer = data.loop_handle().insert_source(timer, |_, _, data: &mut TawcState| {
+        let period_ns = data.output_refresh_period().as_nanos() as i64;
+        let now_ns = crate::frame_stats::monotonic_ns();
+        if let Some(hurry) = &mut data.pace.hurry {
+            (hurry.armed, hurry.next_ns) = (false, now_ns + period_ns);
+            if needs_refresh(data) {
+                let drawn = data.frame_count;
+                frame_tick(data, VsyncEvent { time_ns: now_ns, deadlines: Default::default() });
+                if let Some(hurry) = &mut data.pace.hurry {
+                    hurry.pictures += u32::from(data.frame_count != drawn);
+                }
+            }
+        }
+        TimeoutAction::Drop
+    });
+    if let Err(e) = timer {
+        error!("cannot set a timer: {}", e.error);
+        data.pace.hurry = None;
     }
 }
 
@@ -1746,7 +1866,7 @@ fn send_callbacks(data: &mut TawcState, vsync: VsyncEvent, sent_ns: i64) {
     data.pace.callbacks_ns = crate::frame_stats::monotonic_ns();
     let limited = data.limited_hosts(time_ns, period_ns);
     crate::late_callback::before_tick(data, sent_ns);
-    let held = data.shares.held_callbacks(time_ns, period_ns);
+    let held = data.shares.held_callbacks(time_ns, period_ns, &limited);
     data.frame_callbacks_pending = render::send_frame_callbacks(data, time, &held, &limited) && pending;
     if let Err(e) = data.display_handle.flush_clients() {
         error!("flush_clients error in frame tick: {}", e);
@@ -1883,6 +2003,8 @@ fn render_host(data: &mut TawcState, id: &ActivityId) -> Option<bool> {
         Ok(drew) => Some(drew),
         Err(e) => {
             error!("Render error on host {}: {}", id, e);
+            // Whether the frame counts for the next buffer's age is unknown.
+            host.last_frame = None;
             None
         }
     };
@@ -1893,11 +2015,6 @@ fn render_host(data: &mut TawcState, id: &ActivityId) -> Option<bool> {
 
     if rendered == Some(true) {
         data.frame_count += 1;
-        if let Some(host) = data.hosts.get_mut(id) {
-            if host.rest.drew(crate::frame_stats::monotonic_ns()) {
-                crate::display_rests_from_native(id, false);
-            }
-        }
     }
     if rendered.is_some() {
         data.last_rendered_toplevels = toplevel_count(data);
@@ -1988,7 +2105,7 @@ fn handle_surface_event(
     evt: SurfaceEvent,
 ) {
     match evt {
-        SurfaceEvent::Register { activity_id, native_window, width, height, window_scale } => {
+        SurfaceEvent::Register { activity_id, native_window, width, height, keyboard, window_scale } => {
             let nw = native_window as *mut c_void;
             let (size, app_wide) = ((width, height), data.output_scale);
             // If this Activity already has a host, replace its native_window
@@ -1997,12 +2114,12 @@ fn handle_surface_event(
             match data.hosts.get_mut(&activity_id) {
                 Some(host) => {
                     // The Activity asks for the fastest rate again.
-                    host.rest = Default::default();
+                    host.speed = Default::default();
                     host.replace_native_window(nw);
-                    host.update_size(size, window_scale, app_wide);
+                    host.update_size(size, keyboard, window_scale, app_wide);
                 }
                 None => {
-                    let host = OutputHost::new(activity_id.clone(), nw, size, window_scale, app_wide);
+                    let host = OutputHost::new(activity_id.clone(), nw, size, keyboard, window_scale, app_wide);
                     data.hosts.insert(activity_id.clone(), host);
                 }
             }
@@ -2030,6 +2147,7 @@ fn handle_surface_event(
             }
             data.send_host_scale(&activity_id);
             reconfigure_all_toplevels(data);
+            data.follow_caret(&activity_id);
             info!(
                 "Host registered: {} ({}x{}) — bound={}, total hosts={}",
                 activity_id, width, height,
@@ -2038,14 +2156,14 @@ fn handle_surface_event(
             );
             render_changed_host(data, &activity_id);
         }
-        SurfaceEvent::SurfaceChanged { activity_id, width, height, window_scale } => {
+        SurfaceEvent::SurfaceChanged { activity_id, width, height, keyboard, window_scale } => {
             let app_wide = data.output_scale;
             let Some(host) = data.hosts.get_mut(&activity_id) else {
                 info!("SurfaceChanged for unknown host {}", activity_id);
                 return;
             };
             let before = host.scale;
-            host.update_size((width, height), window_scale, app_wide);
+            host.update_size((width, height), keyboard, window_scale, app_wide);
             if host.scale != before {
                 // An X11 window keeps the scale it started with, and has its
                 // picture scaled: few X11 apps could follow.
@@ -2054,6 +2172,7 @@ fn handle_surface_event(
             data.sync_advertised_output_to_host_if_visible(&activity_id);
             data.sync_desktop_hosts();
             reconfigure_all_toplevels(data);
+            data.follow_caret(&activity_id);
             render_changed_host(data, &activity_id);
         }
         SurfaceEvent::SurfaceDestroyed { activity_id, done } => {
@@ -2099,6 +2218,11 @@ fn handle_surface_event(
                 data.frame_limits.remove(&activity_id);
             }
         }
+        SurfaceEvent::DisplayRates { activity_id, rates } => {
+            if let Some(host) = data.hosts.get_mut(&activity_id) {
+                host.speed.set_rates(rates);
+            }
+        }
         SurfaceEvent::CloseWindows { activity_id } => {
             data.request_close_windows_for_host(&activity_id);
         }
@@ -2128,8 +2252,13 @@ fn handle_surface_event(
         SurfaceEvent::OutputScaleChanged { scale } => {
             apply_output_scale(data, OutputScale::new(scale));
         }
-        SurfaceEvent::OutputRefreshChanged { mhz } => {
-            data.set_output_refresh_mhz(mhz);
+        SurfaceEvent::OtherInput => wake_displays(data),
+        SurfaceEvent::OutputRefreshChanged { mhz, for_now } => {
+            data.set_output_refresh_mhz(mhz, for_now);
+            data.frame_stats.display_rate(crate::frame_stats::monotonic_ns(), mhz as i32, true);
+            for host in data.hosts.values_mut() {
+                host.speed.given(mhz as i32);
+            }
         }
         SurfaceEvent::XwaylandChanged { enabled } => {
             crate::xwayland::set_enabled(loop_handle, data, enabled);
@@ -2150,9 +2279,11 @@ fn handle_surface_event(
             crate::pointer_capture::capture_changed(data, &activity_id, captured, time);
         }
         SurfaceEvent::BackPressed { activity_id } => {
+            wake_displays(data);
             handle_back_pressed(data, &activity_id);
         }
         SurfaceEvent::HardwareKey { activity_id, evdev_keycode, pressed, repeat_count } => {
+            wake_displays(data);
             handle_hardware_key(data, &activity_id, evdev_keycode, pressed, repeat_count);
         }
         SurfaceEvent::ReserveLaunch { launch_id, desktop_id, pointer_emulation, fullscreen, window_scale, response } => {
@@ -2239,12 +2370,6 @@ fn live_surfaces(state: &TawcState) -> Vec<WlSurface> {
     surfaces
 }
 
-/// Bring the `Activated`/`Suspended` state of a host's toplevels in line
-/// with whether it has Android window focus and whether Android shows it.
-/// Only sends a configure when the pending state actually changed: Vulkan
-/// WSI clients (vkcube) hang after recreating their swapchain on a
-/// redundant Activated configure that arrives mid-frame, so we go through
-/// `send_pending_configure` rather than the unconditional `send_configure`.
 /// A paused app reads nothing (notes/battery.md), and wayland-backend drops a
 /// client whose socket is full: leave room for hours of small events.
 fn roomy_socket(stream: &std::os::unix::net::UnixStream) {
@@ -2262,6 +2387,12 @@ fn roomy_socket(stream: &std::os::unix::net::UnixStream) {
     }
 }
 
+/// Bring the `Activated`/`Suspended` state of a host's toplevels in line
+/// with whether it has Android window focus and whether Android shows it.
+/// Only sends a configure when the pending state actually changed: Vulkan
+/// WSI clients (vkcube) hang after recreating their swapchain on a
+/// redundant Activated configure that arrives mid-frame, so we go through
+/// `send_pending_configure` rather than the unconditional `send_configure`.
 pub fn sync_host_toplevel_states(state: &mut TawcState, host_id: &ActivityId) {
     let focused = state.desktop.foreground_host() == Some(host_id);
     let shown = state.desktop.host_shown(&state.hosts, host_id);

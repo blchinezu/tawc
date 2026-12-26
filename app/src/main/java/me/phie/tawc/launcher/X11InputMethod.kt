@@ -16,6 +16,9 @@ import java.io.IOException
  * reads another cache and never sees it. The distro rewrites the cache
  * when GTK or a module changes, which drops the entry; each launch that
  * needs it puts it back.
+ *
+ * The same file is a plain GTK 3 module that fixes popovers on Wayland
+ * (`GTK3_MODULES`, "Popovers" there).
  */
 internal object X11InputMethod {
     private const val ASSET = "im-tawc.so"
@@ -63,7 +66,8 @@ internal object X11InputMethod {
         false
     }
 
-    private fun replace(dest: File, bytes: ByteArray, same: () -> Boolean) {
+    /** Write [dest] in one step, unless it is the [same] already. */
+    internal fun replace(dest: File, bytes: ByteArray, same: () -> Boolean) {
         if (same()) return
         dest.parentFile?.mkdirs()
         val fresh = File(dest.path + ".tawc-new")

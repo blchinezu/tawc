@@ -52,10 +52,10 @@ int  tawc_np_shown4(const char *text, size_t n, uint32_t addr);
  * closed), else 0. */
 int tawcroot_netpol_accepted(int fd);
 
-/* Before connect / an addressed send of `fd` to the guest sockaddr
- * `gaddr` (`len` bytes): 0 to go ahead, or a negative errno. Non-inet
- * addresses return 0 at once. */
-long tawcroot_netpol_dest(int fd, const void *gaddr, long len);
+/* Before connect / an addressed send of `fd`: 0 to go ahead, or a
+ * negative errno. `addr` is the handler's copy of the guest's sockaddr
+ * (`len` bytes, 0: none). Non-inet addresses return 0 at once. */
+long tawcroot_netpol_dest(int fd, const void *addr, long len);
 
 /* rtnetlink filtering: fills `info` and returns 1 when interfaces must
  * be hidden; the caller then keeps only what tawcroot_netpol_keep_*

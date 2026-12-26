@@ -53,19 +53,21 @@ class BootstrapCache(private val dir: File) {
         arch: String,
         url: String,
         format: BootstrapFormat,
+        onBroken: (IOException) -> Unit = {},
         onProgress: (Long, Long?) -> Unit,
     ): File {
         val dest = pathFor(arch, format)
         markUsed(dest)
-        Downloader.download(url, dest, onProgress)
+        Downloader.download(url, dest, onBroken = onBroken, onProgress = onProgress)
         markUsed(dest)
         return dest
     }
 
     /**
      * Drop the cached tarball for [arch] / [format]. Called by
-     * [me.phie.tawc.install.Installer] after a verification failure:
-     * the local file is by definition not what we want, and the
+     * [me.phie.tawc.install.Installer] once the distro is ready (the file
+     * is only worth its space for another try), and after a verification
+     * failure: the local file is by definition not what we want, and the
      * bootstrap URLs are mutable `latest` paths, so a re-download may
      * well pick up the rebuild the live signature actually covers.
      */
@@ -101,12 +103,12 @@ class BootstrapCache(private val dir: File) {
      * Two-pass janitor:
      *
      * 1. **TTL pass** — canonical `bootstrap-<arch>.tar.{zst,gz}` files
-     *    older than [MAX_AGE_MILLIS] are deleted.
+     *    and downloads that broke off (`.part`, `.part.id`), which the
+     *    next one continues, are deleted when older than [MAX_AGE_MILLIS].
      * 2. **Unconditional pass** — any `bootstrap-<arch>.tar.fifo`
      *    (the [Archive] FIFO; or `.tmp`, the historical zstd-
-     *    decompression target left over from older builds) or `*.part`
-     *    (the [Downloader] in-flight suffix) is deleted regardless of
-     *    mtime, since these are never valid across processes — they
+     *    decompression target left over from older builds) is deleted
+     *    regardless of mtime, since these are never valid across processes: they
      *    only exist inside one install-time call's `try/finally`.
      *    Anything found at app start is by definition stranded by a
      *    crash. `.md5.verified` joins them: nothing reads it since
@@ -178,23 +180,23 @@ class BootstrapCache(private val dir: File) {
         private const val DAY_MILLIS = 24L * 60 * 60 * 1000
 
         /**
-         * 7 days. Long enough that an install→test→uninstall→reinstall
-         * loop within the same week reuses the cache; short enough that
-         * a forgotten cache doesn't squat for months.
+         * 7 days. Long enough to try again after an install that failed
+         * or a download that broke off; short enough that a forgotten
+         * file doesn't squat for months.
          */
         private const val MAX_AGE_MILLIS = 7 * DAY_MILLIS
 
-        /** `bootstrap-<arch>.tar.{zst,gz,xz}`. */
-        private val CANONICAL_NAME_RE = Regex("""^bootstrap-[A-Za-z0-9_-]+\.tar\.(zst|gz|xz)$""")
+        /** `bootstrap-<arch>.tar.{zst,gz,xz}`, also the part of one ([Downloader]). */
+        private val CANONICAL_NAME_RE =
+            Regex("""^bootstrap-[A-Za-z0-9_-]+\.tar\.(zst|gz|xz)(\.part(\.id)?)?$""")
 
         /** `bootstrap-pkgs-<cacheKey>/` package-pool directories. */
         private val POOL_DIR_RE = Regex("""^bootstrap-pkgs-[A-Za-z0-9_.-]+$""")
 
         /**
          * `bootstrap-<arch>.tar.fifo` (Archive's FIFO; `.tmp` is the
-         * historical zstd-decompression target from older builds),
-         * `bootstrap-<arch>.tar.{zst,gz,xz}.part` (Downloader's
-         * in-flight suffix), or `.md5.verified` (the ALARM cross-mirror
+         * historical zstd-decompression target from older builds) or
+         * `.md5.verified` (the ALARM cross-mirror
          * sidecar, dead since that distro moved to PGP — matched here so
          * upgraded installs drop the leftover). Always evicted on app
          * start.
@@ -202,7 +204,7 @@ class BootstrapCache(private val dir: File) {
         private val TRANSIENT_NAME_RE =
             Regex(
                 """^bootstrap-[A-Za-z0-9_-]+\.tar\.""" +
-                    """(fifo|tmp|(zst|gz|xz)\.(part|md5\.verified))$""",
+                    """(fifo|tmp|(zst|gz|xz)\.md5\.verified)$""",
             )
     }
 }

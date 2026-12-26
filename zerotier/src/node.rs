@@ -23,7 +23,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::bridge::{Bridge, NetState, OutFrame, Prefix4, Route4};
+use crate::batch::{Addr, Inbox, Outbox, RECV_MAX};
+use crate::bridge::{Bridge, Header, NetState, OutFrame, Prefix4, Route4, ETH_IPV4};
 use crate::exits::Exit;
 use crate::ffi::{self, TztAddr, TztCallbacks, TztNetinfo};
 use crate::uplink::{Families, Rescue};
@@ -31,6 +32,9 @@ use crate::uplink::{Families, Rescue};
 const SOCK_V4: i64 = 1;
 const SOCK_V6: i64 = 2;
 const MTU_DEFAULT: u32 = 2800;
+/// Packets taken from one socket or the tunnel before the others get their
+/// turn, so that a call goes on beside a download.
+const ROUND: usize = 64;
 /// `_IOR('T', 210, unsigned int)`.
 const TUNGETIFF: libc::c_ulong = 0x8004_54d2;
 
@@ -297,7 +301,7 @@ fn v4(a: &TztAddr) -> Option<Ipv4Addr> {
     (a.family == 4).then(|| Ipv4Addr::new(a.ip[0], a.ip[1], a.ip[2], a.ip[3]))
 }
 
-fn sockaddr_from(a: &TztAddr) -> (libc::sockaddr_storage, u32) {
+fn sockaddr_from(a: &TztAddr) -> Addr {
     let mut ss: libc::sockaddr_storage = unsafe { zeroed() };
     if a.family == 4 {
         let sa = unsafe { &mut *(&mut ss as *mut _ as *mut libc::sockaddr_in) };
@@ -396,6 +400,13 @@ struct Ctx {
     bridge: Bridge,
     /// Frames to hand to the core once the current call returns.
     out: Vec<OutFrame>,
+    /// Datagrams collected while the tunnel has more packets waiting.
+    outbox: Outbox,
+    /// Whether to collect them; else each leaves at once.
+    collect: bool,
+    /// Datagrams go out. While they fail none are collected: the core has
+    /// to know.
+    wire_ok: bool,
     families: Families,
     /// The core is being replaced: what the old one says doesn't count.
     renewing: bool,
@@ -431,6 +442,22 @@ impl Ctx {
             unsafe { libc::write(t.as_raw_fd(), pkt.as_ptr() as *const c_void, pkt.len()) };
         }
     }
+
+    /// Sends the collected datagrams.
+    fn flush_wire(&mut self) {
+        let (families, wire_ok) = (&mut self.families, &mut self.wire_ok);
+        self.outbox.flush(|to, e| {
+            if to.0.ss_family as c_int == libc::AF_INET {
+                families.v4_failed(e);
+            }
+            *wire_ok &= full(e);
+        });
+    }
+}
+
+/// The socket's buffer is full: the datagram is dropped, as on any busy link.
+fn full(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::WouldBlock
 }
 
 fn ctx<'a>(p: *mut c_void) -> &'a mut Ctx {
@@ -471,16 +498,32 @@ extern "C" fn cb_wire_send(c: *mut c_void, sock: i64, to: *const TztAddr, data: 
         _ => None,
     };
     let Some(fd) = fd else { return -1 };
-    let (ss, sl) = sockaddr_from(to);
+    let addr = sockaddr_from(to);
     let fd = fd.as_raw_fd();
+    if c.collect && ttl == 0 {
+        let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, len as usize) };
+        if c.outbox.push(fd, &addr, bytes) {
+            return 0;
+        }
+        c.flush_wire();
+        if c.wire_ok && c.outbox.push(fd, &addr, bytes) {
+            return 0;
+        }
+    }
+    c.flush_wire();
     let set_ttl = ttl > 0 && to.family == 4;
     if set_ttl {
         let t: c_int = ttl as c_int;
         unsafe { libc::setsockopt(fd, libc::IPPROTO_IP, libc::IP_TTL, &t as *const _ as *const c_void, 4) };
     }
-    let r = unsafe { libc::sendto(fd, data, len as usize, 0, &ss as *const _ as *const libc::sockaddr, sl) };
-    if r < 0 && to.family == 4 {
-        c.families.v4_failed(&io::Error::last_os_error());
+    let r = unsafe { libc::sendto(fd, data, len as usize, 0, &addr.0 as *const _ as *const libc::sockaddr, addr.1) };
+    c.wire_ok = true;
+    if r < 0 {
+        let e = io::Error::last_os_error();
+        if to.family == 4 {
+            c.families.v4_failed(&e);
+        }
+        c.wire_ok = full(&e);
     }
     if set_ttl {
         let t: c_int = 64;
@@ -496,11 +539,9 @@ extern "C" fn cb_wire_send(c: *mut c_void, sock: i64, to: *const TztAddr, data: 
 extern "C" fn cb_frame(c: *mut c_void, nwid: u64, src: u64, _dst: u64, ethertype: c_uint, data: *const c_void, len: c_uint) {
     let c = ctx(c);
     let data = unsafe { std::slice::from_raw_parts(data as *const u8, len as usize) };
-    let (to_tun, out) = c.bridge.from_zerotier(nwid, src, ethertype as u16, data, now_ms());
-    if let Some(pkt) = to_tun {
-        c.write_tun(&pkt);
+    if c.bridge.from_zerotier(nwid, src, ethertype as u16, data, now_ms(), &mut c.out) {
+        c.write_tun(data);
     }
-    c.out.extend(out);
 }
 
 extern "C" fn cb_net_config(c: *mut c_void, nwid: u64, op: c_int, info: *const TztNetinfo) {
@@ -608,6 +649,9 @@ fn run(
         tun_index: 0,
         bridge: Bridge::default(),
         out: Vec::new(),
+        outbox: Outbox::new(),
+        collect: false,
+        wire_ok: false,
         families: Families::new(0),
         renewing: false,
         online: false,
@@ -653,6 +697,7 @@ fn run(
     // Whether the IPv6 ones are among them.
     let mut local_v6 = false;
     let mut buf = vec![0u8; 65536];
+    let mut inbox = Inbox::new();
     // Cleared when Android has taken the tunnel away: its fd then reports
     // an error for good, and polling it would spin.
     let mut tun_ok = true;
@@ -739,20 +784,19 @@ fn run(
             if fds[i + 1].revents == 0 {
                 continue;
             }
-            for _ in 0..256 {
-                let mut ss: libc::sockaddr_storage = unsafe { zeroed() };
-                let mut sl = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
-                let n = unsafe {
-                    libc::recvfrom(fd, buf.as_mut_ptr() as *mut c_void, buf.len(), 0, &mut ss as *mut _ as *mut libc::sockaddr, &mut sl)
-                };
-                if n <= 0 {
-                    break;
-                }
-                if let Some(from) = tzt_from(&ss) {
+            for _ in 0..ROUND / RECV_MAX {
+                let n = inbox.recv(fd);
+                let now = now_ms();
+                for d in 0..n {
+                    let (from, data) = inbox.get(d);
+                    let Some(from) = tzt_from(from).filter(|_| !data.is_empty()) else { continue };
                     if from.family == 4 {
                         ctx(cp as *mut c_void).families.heard_v4();
                     }
-                    unsafe { ffi::tzt_process_wire(node, now_ms(), sock, &from, buf.as_ptr() as *const c_void, n as c_uint, &mut next) };
+                    unsafe { ffi::tzt_process_wire(node, now, sock, &from, data.as_ptr() as *const c_void, data.len() as c_uint, &mut next) };
+                }
+                if n < RECV_MAX {
+                    break;
                 }
             }
         }
@@ -761,7 +805,9 @@ fn run(
         // old fd is closed then.
         let same_tun = ctx(cp as *mut c_void).tun.as_ref().is_some_and(|f| f.as_raw_fd() == tun);
         if same_tun && fds[3].revents != 0 {
-            for _ in 0..256 {
+            // Those released by what just arrived are older.
+            send_frames(node, cp, &mut next);
+            for _ in 0..ROUND {
                 let n = unsafe { libc::read(tun, buf.as_mut_ptr() as *mut c_void, buf.len()) };
                 if n <= 0 {
                     let e = io::Error::last_os_error().kind();
@@ -770,10 +816,23 @@ fn run(
                     }
                     break;
                 }
-                let frames = ctx(cp as *mut c_void).bridge.from_tunnel(&buf[..n as usize], now_ms());
-                ctx(cp as *mut c_void).out.extend(frames);
+                let pkt = &buf[..n as usize];
+                let header = {
+                    let c = ctx(cp as *mut c_void);
+                    c.bridge.from_tunnel(pkt, now_ms(), &mut c.out)
+                };
+                if let Some(h) = header {
+                    process_frame(node, h, ETH_IPV4, pkt, &mut next);
+                }
                 send_frames(node, cp, &mut next);
+                // The first packet has left by itself, without waiting for
+                // others. If more are there already, they go together.
+                let c = ctx(cp as *mut c_void);
+                c.collect = c.wire_ok;
             }
+            let c = ctx(cp as *mut c_void);
+            c.flush_wire();
+            c.collect = false;
         }
 
         let now = now_ms();
@@ -981,19 +1040,12 @@ fn send_frames(node: *mut c_void, cp: *mut Ctx, next: &mut i64) {
             return;
         }
         for f in frames {
-            unsafe {
-                ffi::tzt_process_frame(
-                    node,
-                    now_ms(),
-                    f.nwid,
-                    f.src,
-                    f.dst,
-                    c_uint::from(f.ethertype),
-                    f.data.as_ptr() as *const c_void,
-                    f.data.len() as c_uint,
-                    next,
-                )
-            };
+            process_frame(node, Header { nwid: f.nwid, src: f.src, dst: f.dst }, f.ethertype, &f.data, next);
         }
     }
+}
+
+fn process_frame(node: *mut c_void, h: Header, ethertype: u16, data: &[u8], next: &mut i64) {
+    let (ptr, len) = (data.as_ptr() as *const c_void, data.len() as c_uint);
+    unsafe { ffi::tzt_process_frame(node, now_ms(), h.nwid, h.src, h.dst, c_uint::from(ethertype), ptr, len, next) };
 }

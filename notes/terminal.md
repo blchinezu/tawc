@@ -34,7 +34,7 @@ renderer then stretches mismatched glyphs per cell). Size is 13sp (so it
 follows system font size) times the "Terminal scale" setting, reapplied
 on resume. Pinch-zoom is disabled.
 
-Screen: the shown terminal holds the screen on while something changes in it, and for 5 s after the last change (`ChangeHold`): a key, typed text, a paste, or output of its program. Then Android's own screen timeout runs. A silent program (`sleep`, a compile without output) counts as nothing changing, and so would a blinking cursor, which only redraws the view (`onTextChanged` isn't called). Output in another tab or behind another app doesn't hold it. A program that redraws by itself (`htop`, a clock) keeps the screen on.
+Screen: the shown terminal holds the screen on while something changes in it, and for 5 s after the last change (`ChangeHold`): a key, typed text, a paste, or output of its program. Then Android's own screen timeout runs. A silent program (`sleep`, a compile without output) counts as nothing changing, and so would a blinking cursor, which only redraws the view (`onTextChanged` isn't called). Output in another tab or behind another app doesn't hold it. A program that redraws by itself (`htop`, a clock) keeps the screen on. The hold is the window's own flag, not the view's ([launcher.md](launcher.md) "Keep screen on"), and ends with the pane.
 
 Both modules are **Apache-2.0** (the explicit exception in termux-app's
 `LICENSE.md`; they descend from jackpal's Android-Terminal-Emulator).

@@ -57,6 +57,8 @@ Deliberate departures from kernel semantics, each judged not worth the
 cost of faithful emulation. Re-litigate only if a real guest trips over
 one.
 
+- **A directory swapped for a link to its own host path** still answers in a process that used it before: `/a/b/c` in use, `/a/b` moved away and replaced by a link that names the new place by its *host* path. The guest has no such path (`-ENOENT`), but the walk finds the remembered directory there (path-translation.md "The last directories are remembered"). Only ever that directory.
+- **A pure `sigaction` query** (NULL `act`) of any signal but SIGSYS isn't trapped, so its `sa_mask` lacks a SIGSYS bit the guest asked for; the `oldact` of a call that sets shows it (sigsys-handler.md).
 - **Calls handed off to guest context run at a tawcroot PC**
   (sigsys-handler.md §"Blocking calls"): during the wait, async
   handlers see tawcroot registers, and `pthread_cancel` of a thread
@@ -244,16 +246,14 @@ profiled win.
   has asked: `cmdline`, `filesystems`, `sys/kernel/osrelease`,
   `kallsyms`, `modules`, `vmstat`.
   The mount list (`tawcroot_proc_mounts_rewrite`, 2026-12-17): `/` is the mount the rootfs lies on, then the mounts in view at their guest paths; a bind that is no mount of its own isn't listed. Before, a guest saw Android's table, whose `/` is a read-only system partition. GIO looks up a file's mount where `st_dev` changes going up, so it called everything outside the external binds read-only: Files refused every copy, move and new file in `~/` ("The destination is read-only"), while `~/Downloads`, a bind with a device of its own and no entry, worked. The result is a memfd, so a program that polls the file for changes never sees one.
-- **Path-component negative cache** (perf): remember "not a symlink" prefixes so the walk skips its `readlinkat` per prefix (3-9 per path trap on the host bench). The yoro1836 fork has one (a4a9abcc, f6d9e00d): a `MAP_SHARED` table beside the link store keyed by host-path hashes, every namespace mutation stamping the name, a flush at each top-level start; 17-40% on filesystem-heavy work on an S24. Open before porting: changes the app's own code makes in a running distro (they would resolve a stale prefix on the host), and every mutation path stamping.
+- **Path-component negative cache** (perf): the walk remembers its last 16 parent directories per process and confirms each use with one `fstatat` (path-translation.md); a cache without that call would save it too. The yoro1836 fork has one (a4a9abcc, f6d9e00d): a `MAP_SHARED` table beside the link store keyed by host-path hashes, every namespace mutation stamping the name, a flush at each top-level start; 17-40% on filesystem-heavy work on an S24. Not taken: changes the app's own code makes in a running distro (they would resolve a stale prefix on the host), every mutation path stamping, and a fixed list of "plain" directories per process has the same hole for as long as the process lives.
 - **fd-provenance table** (perf): avoid the `/proc/self/fd/<n>` readlink of each dirfd lift (one per fd-relative call since the leaf shortcut). The fork's 3488d3d6 caches fd → guest path, revalidated by `fstat` dev/ino and the negative cache's stamps, so it comes after that.
 - **Link-object inode set** (perf): fd stats of an nlink-1 regular file on the store's fs readlink `/proc/self/fd` to spot emulated-hardlink objects (`stat_fd`), so every `fstat` in `tar`/`grep -r` pays it once the store exists. The fork's c871b921 keeps a shared set of object inodes (filled before `link_new`'s rename, seeded by one scan of `link/`) and skips the readlink for inodes outside it.
 - **aarch64 syscall-site rewriting** (perf, risky): the fork (fc102ca6, 2573c40b, 1e0aff46) patches hot `mov x8, #nr; svc #0` sites in file-backed text into branches to a stub that calls the dispatcher directly, skipping signal delivery (0.82-0.88x on find/ls/stat/tar). It rewrites guest code at run time: execmem/execmod and W^X, signal masking around the direct call, sites shared by JIT or self-modifying code, and debuggers or unwinders meeting a `b` where an `svc` was.
 
 Considered and rejected — don't re-propose without new evidence:
 
-- **`PR_SET_SYSCALL_USER_DISPATCH` (5.11+)** instead of seccomp-BPF: a
-  parallel trapping path for a modest win; BPF evaluation is cheap next
-  to SIGSYS delivery.
+- **`PR_SET_SYSCALL_USER_DISPATCH`** instead of seccomp-BPF: arm64 doesn't have it (checked in 5.15, 6.12 and 6.17: it needs `CONFIG_GENERIC_ENTRY`), and BPF evaluation is cheap next to SIGSYS delivery.
 - **`openat2(RESOLVE_IN_ROOT)` (5.6+) as a resolver fast path**: tried
   and reverted — it re-roots cross-bind absolute symlink targets at the
   bind src dirfd (broke `/system/lib64` → `/apex` bionic). See
@@ -266,8 +266,7 @@ kernel 5.4.284):
 
 - `Seccomp: 2` — the zygote filter is active in app processes.
 - `execveat` and `MAP_FIXED_NOREPLACE` (4.17+) are present.
-- No `openat2` (5.6) and no `PR_SET_SYSCALL_USER_DISPATCH` (5.11): the
-  manual symlink walk and the BPF IP check are the only paths anyway.
+- No `openat2` (5.6): the manual symlink walk is the only path anyway.
 - `PR_SET_NO_NEW_PRIVS` and `seccomp(SECCOMP_SET_MODE_FILTER)` work from
   the `untrusted_app` domain without `CAP_SYS_ADMIN`.
 - Executing from `nativeLibraryDir` (`apk_data_file`) works.

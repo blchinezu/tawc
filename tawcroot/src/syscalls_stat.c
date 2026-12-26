@@ -192,6 +192,26 @@ static long stat_raw(int fd, const char *p, int flags, unsigned int mask,
 	return rv;
 }
 
+long tawcroot_leaf_ask(struct tawcroot_leaf *l, int fd, const char *name)
+{
+	long rv = stat_raw(fd, name, l->flags | AT_SYMLINK_NOFOLLOW, l->mask,
+			   l->sx, l->use_statx);
+	if (rv == TAWC_ENOENT) return l->rv = rv;
+	if (rv != 0 || !(l->sx->stx_mask & STATX_TYPE) ||
+	    S_ISLNK(l->sx->stx_mode))
+		return 0;
+	l->rv = 0;
+	return TAWC_EINVAL;
+}
+
+long tawcroot_leaf_stat(struct tawcroot_leaf *l, int fd, const char *path)
+{
+	if (l->rv > 0)
+		l->rv = stat_raw(fd, path, l->flags, l->mask, l->sx,
+				 l->use_statx);
+	return l->rv;
+}
+
 static void set_nlink(struct statx *sx, unsigned long n)
 {
 	sx->stx_nlink = (__u32)n;
@@ -241,10 +261,15 @@ static long stat_core(int dirfd, const char *gpath, int flags,
 	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
 	int nofollow = flags & AT_SYMLINK_NOFOLLOW;
 	struct fs_path t;
-	long e = tawcroot_fs_translate_at(scratch, 0, dirfd, gpath,
-					  nofollow ? TAWCROOT_PATH_NOFOLLOW
-						   : TAWCROOT_PATH_FOLLOW,
-					  TAWCROOT_PATH_INTENT_READ, &t);
+	struct tawcroot_leaf leaf = {
+		.sx = sx, .mask = mask, .flags = flags, .use_statx = sx_mode,
+	};
+	long e = tawcroot_fs_fetch_path(scratch, 0, gpath);
+	if (!e) e = tawcroot_fs_translate_leaf(scratch, 0, dirfd,
+					       nofollow ? TAWCROOT_PATH_NOFOLLOW
+							: TAWCROOT_PATH_FOLLOW,
+					       TAWCROOT_PATH_INTENT_READ,
+					       &leaf, &t);
 	if (e) return e;
 
 	const char *shm_name;
@@ -273,8 +298,8 @@ static long stat_core(int dirfd, const char *gpath, int flags,
 		return tawcroot_proc_shadow_statx(kind, mask, sx);
 
 	const char *p = t.path;
-	if (t.is_root) flags |= AT_EMPTY_PATH;
-	e = stat_raw(t.fd, p, flags, mask, sx, sx_mode);
+	if (t.is_root) leaf.flags |= AT_EMPTY_PATH;
+	e = tawcroot_leaf_stat(&leaf, t.fd, p);
 	if (e) return e;
 	/* A game controller's marker reads as its char device. */
 	if (tawcroot_gamepad_statx_at(t.fd, p, sx)) {

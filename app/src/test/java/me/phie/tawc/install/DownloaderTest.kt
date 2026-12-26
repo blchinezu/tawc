@@ -13,8 +13,10 @@ import java.io.InterruptedIOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 class DownloaderTest {
@@ -29,6 +31,16 @@ class DownloaderTest {
 
     /** Bytes the server really sends of the [body] it announces. */
     private var sent = body.size
+
+    /** The server's name for this version of the file; none: no ranges. */
+    @Volatile private var tag: String? = null
+
+    /** How many answers to a GET end after 100 000 bytes. */
+    private val breaks = AtomicInteger()
+
+    /** The first byte each GET was answered with. */
+    private val starts = Collections.synchronizedList(ArrayList<Int>())
+    private val quick = List(3) { 20L }
 
     @After
     fun tearDown() {
@@ -45,8 +57,25 @@ class DownloaderTest {
                     s.use {
                         val request = s.getInputStream().bufferedReader()
                         val get = request.readLine().startsWith("GET")
-                        while (request.readLine().isNotEmpty()) Unit
+                        val headers = generateSequence { request.readLine().ifEmpty { null } }
+                            .associate { it.substringBefore(": ").lowercase() to it.substringAfter(": ") }
                         val out = s.getOutputStream()
+                        val etag = tag
+                        if (etag != null) {
+                            val asked = headers["range"]?.takeIf { headers["if-range"] == etag }
+                            val from = asked?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
+                            out.write(
+                                (
+                                    (if (asked != null) "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $from-${body.size - 1}/${body.size}\r\n" else "HTTP/1.1 200 OK\r\n") +
+                                        "ETag: $etag\r\nContent-Length: ${body.size - from}\r\nConnection: close\r\n\r\n"
+                                    ).toByteArray(),
+                            )
+                            if (!get) return@use
+                            starts += from
+                            val n = if (breaks.getAndDecrement() > 0) 100_000 else body.size - from
+                            out.write(body, from, minOf(n, body.size - from))
+                            return@use
+                        }
                         out.write(
                             "HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray(),
                         )
@@ -84,11 +113,86 @@ class DownloaderTest {
         serve(stall = false)
         val dest = File(dir, "f")
         try {
-            Downloader.download(url, dest)
+            Downloader.download(url, dest, quick)
             fail("a truncated download passed")
         } catch (_: IOException) {
         }
         assertFalse(dest.exists())
+    }
+
+    @Test
+    fun aBrokenDownloadGoesOnWhereItStopped() {
+        tag = "\"one\""
+        breaks.set(2)
+        serve(stall = false)
+        val dest = File(dir, "f")
+        var broken = 0
+        var last = 0L
+        Downloader.download(url, dest, quick, onBroken = { broken++ }) { read, _ ->
+            assertTrue("$read after $last", read >= last)
+            last = read
+        }
+        assertArrayEquals(body, dest.readBytes())
+        assertEquals(listOf(0, 100_000, 200_000), starts)
+        assertTrue("$broken", broken in 1..2)
+        assertEquals(listOf("f"), dir.list()!!.toList())
+    }
+
+    @Test
+    fun aLaterDownloadGoesOnToo() {
+        tag = "\"one\""
+        breaks.set(1)
+        serve(stall = false)
+        val dest = File(dir, "f")
+        try {
+            Downloader.download(url, dest, emptyList())
+            fail("a broken download passed")
+        } catch (_: IOException) {
+        }
+        assertFalse(dest.exists())
+        Downloader.download(url, dest, emptyList())
+        assertArrayEquals(body, dest.readBytes())
+        assertEquals(listOf(0, 100_000), starts)
+    }
+
+    @Test
+    fun anotherVersionOfTheFileStartsFromZero() {
+        tag = "\"new\""
+        serve(stall = false)
+        val dest = File(dir, "f")
+        File(dir, "f.part").writeBytes(ByteArray(50_000) { 1 })
+        File(dir, "f.part.id").writeText("\"old\"")
+        Downloader.download(url, dest, quick)
+        assertArrayEquals(body, dest.readBytes())
+        assertEquals(listOf(0), starts)
+    }
+
+    @Test
+    fun aPartWithoutANameOrACompleteOneIsHandled() {
+        tag = "\"one\""
+        serve(stall = false)
+        val dest = File(dir, "f")
+        File(dir, "f.part").writeBytes(ByteArray(50_000) { 1 })
+        Downloader.download(url, dest, quick)
+        assertArrayEquals(body, dest.readBytes())
+        // Killed right before the rename.
+        dest.renameTo(File(dir, "f.part"))
+        File(dir, "f.part.id").writeText("\"one\"")
+        Downloader.download(url, dest, quick)
+        assertArrayEquals(body, dest.readBytes())
+        assertEquals(listOf(0, body.size - 1), starts)
+    }
+
+    @Test
+    fun withoutANetworkItFailsAtOnce() {
+        server.close()
+        val before = System.nanoTime()
+        try {
+            Downloader.download(url, File(dir, "f"), listOf(60_000))
+            fail("no server, no error")
+        } catch (_: IOException) {
+        }
+        assertTrue(System.nanoTime() - before < 5_000_000_000)
     }
 
     @Test

@@ -8,7 +8,9 @@
 //! recomputed from current geometry whenever it is needed.
 
 use smithay::desktop::{Space, Window};
-use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::utils::{Logical, Point, Rectangle};
+
+use crate::window_fit::Area;
 
 /// `screen = offset + window_pt * scale`, in host logical coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,17 +28,21 @@ impl Placement {
     /// Scale `geometry` down to fit `host` (never up), keeping its aspect
     /// ratio, and center it. A window that fills the host exactly gets the
     /// identity; one in the host's shape, grown for its minimum size
-    /// (`window_fit::fill_size`), is scaled down to fill it.
-    pub fn fit(geometry: Rectangle<i32, Logical>, host: Size<i32, Logical>) -> Self {
+    /// (`window_fit::fill_size`), is scaled down to fill it. One that only
+    /// the keyboard leaves too little room keeps its scale and is moved up
+    /// by `pan`.
+    pub fn fit(geometry: Rectangle<i32, Logical>, host: Area, pan: f64) -> Self {
         if geometry.size.w <= 0 || geometry.size.h <= 0 || host.w <= 0 || host.h <= 0 {
             return Self::IDENTITY;
         }
         let (gw, gh) = (geometry.size.w as f64, geometry.size.h as f64);
         let (hw, hh) = (host.w as f64, host.h as f64);
-        let scale = crate::window_fit::fit_scale((gw, gh), (hw, hh));
+        let scale = crate::window_fit::fit_scale((gw, gh), (hw, host.full_h as f64));
+        let below = gh * scale - hh;
+        let top = if below < 1.0 { -below / 2.0 } else { -pan.clamp(0.0, below) };
         let offset = Point::from((
             (hw - gw * scale) / 2.0 - geometry.loc.x as f64 * scale,
-            (hh - gh * scale) / 2.0 - geometry.loc.y as f64 * scale,
+            top - geometry.loc.y as f64 * scale,
         ));
         Self { offset, scale }
     }
@@ -98,13 +104,13 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn new(space: &Space<Window>, host: Size<i32, Logical>) -> Self {
+    pub fn new(space: &Space<Window>, host: Area, pan: f64) -> Self {
         let mut entries: Vec<Entry> = Vec::new();
         for window in space.elements() {
             let role = Role::of(window);
             let placement = match role {
                 Role::OverrideRedirect => override_redirect_placement(window, &entries),
-                _ => Placement::fit(window.geometry(), host),
+                _ => Placement::fit(window.geometry(), host, pan),
             };
             entries.push(Entry { window: window.clone(), role, placement });
         }

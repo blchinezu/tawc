@@ -11,12 +11,12 @@ tawc_lo_install() {
     local part=$1 f p
     shift
     # A suite the single LibreOffice app (before 1.40.0) installed keeps the
-    # four launchers it showed.
+    # four launchers it showed. Not one that only came with this run.
     if [ ! -d "$TAWC_LO_PARTS" ]; then
         mkdir -p "$TAWC_LO_PARTS"
         for p in writer calc impress draw; do
             f=/usr/share/applications/libreoffice-$p.desktop
-            if [ -e "$f" ]; then : >"$TAWC_LO_PARTS/$p"; fi
+            if [ -e "$f" ] && tawc_was_there 'libreoffice-.*'; then : >"$TAWC_LO_PARTS/$p"; fi
         done
     fi
     tawc_install "$@"

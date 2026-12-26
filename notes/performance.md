@@ -22,7 +22,7 @@ The missing 4 to 5% of a fling is Firefox not making a frame while the page's ow
 - TAWC's draw: 1.8 ms of wall time (p50; p95 3.2), 2.5 to 5 ms of CPU over all its threads.
 - Firefox needs about 5.5 ms of CPU and 4 ms of GPU per frame. Waiting for its own GPU on one thread capped it at 105 frames per second.
 - YouTube, 720p60 VP9 in software: decoding 117% of a core, Firefox's compositing about 140%, the page about 160%, TAWC 81% (1.8.0). Decoding is a quarter of the cost of video.
-- A path call through tawcroot costs 8 to 12 us on a fast core and 37 to 52 us on a slow one, about ten times a native call; 6 us of it is the trap, each directory level adds about 1 us. A blocking socket send costs 25 us (16 before upstream's signal-safe handoff), a non-blocking one 18.
+- A path call through tawcroot costs 5 to 8 us on a fast core and 28 to 47 us on a slow one (since 1.53.0, table below), about ten times a native call; about 4 us of it is the trap. A blocking socket send costs 25 us (16 before upstream's signal-safe handoff), a non-blocking one 18.
 - Of a launch, TAWC's part before the program exists is 80 to 170 ms. Firefox then takes 1.5 to 1.8 s to its window and 0.4 to 0.7 s to first paint.
 - During flings Android holds every CPU cluster near 1.1 GHz although 2.6 GHz is there. Nothing unprivileged raises it: `uclamp.min` through `sched_setattr` is accepted and ignored, the ADPF hint HAL is missing, schedtune needs root.
 - One or two of the fast cores are parked at any time.
@@ -92,6 +92,22 @@ Galaxy S23 Ultra (Android 16), 1.49.0 against 1.49.9 and 1.49.10, the same day, 
 | Camera alone, 720p / 480p at 30 asked | 22.7 / 20.1 | 29.6 / 29.6 |
 | Video call with itself in Zen, 720p: pictures per 3 s, app CPU (one run) | 55 to 62, 14.5% | 85 to 89, 11.8% |
 
+The same phone on 2026-12-25, everything since 1.50.0 (1.55.1, with the libraries of 1.55.2 where window buffers matter), each against the same thing switched off:
+
+| What | Without | With |
+|---|---|---|
+| Zen with a small moving part: GPU load, ages of window buffers ([wsi-layer.md](wsi-layer.md)) | 6% | 3% |
+| TAWC, small change in a window: GPU time per frame | 1.0 ms | 0.5 ms |
+| Zen, small spinner: pictures per second ("Calm windows") | 120 | 60; finger scrolling stays at 120 |
+| YouTube 60 fps in Zen, AV1 and `pbo-uploads` off: Zen's CPU | 1438 and 1446 ms/s | 1156 and 1188 |
+| Files, icon view, 40 px per frame: icon shadow off | 83 and 84 frames/s, 8.0 and 7.5 ms CPU per frame | 112 and 110, 4.5 and 5.2 ms |
+| Files, icon view, the GTK 4 module ([gtk4-lists.md](gtk4-lists.md)) | 105 to 107 frames/s, 33 to 34 late | 108 to 110, 13 to 21 late |
+| Shared driver code: private memory of Files / Mousepad | 69.9 / 44.0 MB | 59.2 / 32.6 MB |
+| SFTP over adb, 50 MB, put / get, server CPU per MB | 15.2 / 13.5 MB/s, 8.6 / 10.0 ms | 16.8 / 15.2 MB/s, 6.6 / 7.4 ms |
+
+- tawcroot there, fast / slow core: stat 8.6 / 35 us, open and close 12.8 / 58 us, starting Python with ssl 40 / 107 ms.
+- Zen's window buffers are compressed (UBWC): 9,613,312 bytes at 1080x2188, 9,539,584 would be plain.
+- Performance hints (`APerformanceHint`) aren't worth building there: while a finger scrolls Zen, 99.5% of the pictures are on time, and TAWC is done 5.5 ms into the refresh (p99; 8.3 ms at 120 Hz).
 - Measure playback on both routes in the same state: the same threads cost 1.7% with the screen on and 5.1% with it off, because the clocks differ.
 
 ## Tried and dropped
@@ -107,20 +123,73 @@ Galaxy S23 Ultra (Android 16), 1.49.0 against 1.49.9 and 1.49.10, the same day, 
 | A lookup cache for paths in tawcroot | would save 0.03 to 0.08 s of a Firefox start |
 | Hardware video decoding for Firefox and Zen | costs more CPU than FFmpeg at 720p30 and falls behind at 1080p30 ([firefox.md](firefox.md) "Hardware video decoding") |
 | Hardware H.264 encoding for calls in Firefox and Zen (S23) | no CPU saved in Zen: 2237 against 2291 ms/s, runs 300 apart ([video.md](video.md)) |
-| Turning AV1 off in Firefox | same share of dropped frames at the quality YouTube picks |
+| Turning AV1 off in Firefox | same share of dropped frames at the quality YouTube picks; off since 1.54.0 for the CPU use |
 | Chromium's GPU thread inside the browser process (`--in-process-gpu`) | smooth, but it burns CPU at rest and when hidden ([issue](../issues/chromium-gpu-process-gl-init-fails.md)) |
 | Fast cores for all of TAWC during a launch | nothing |
+| Package installs without any disk sync | not worth it: dpkg already runs with `force-unsafe-io`, and a sync of a small file costs 0.17 ms on the tablet, so its other 23 or so per package are about 4 ms |
 | Less work per draw and dispatch (2026-12-23): GL debug mode off, no fence and flush before the swap, window cleanup once per refresh, windows fully covered by their opaque region drawn without blending | 3.41 and 3.50 ms of CPU per frame against 3.48 |
 
 Merging upstream's blocking-call handoff and IPC broker (1.20.0) changed nothing measurable in an interleaved comparison except the socket send above.
 
+## Second round of 2026-12-25
+
+Lenovo tablet, 1.52.2 against the builds 1.52.3 to 1.53.1.
+
+| What | Before | After |
+|---|---|---|
+| WebGL 2, one triangle on a full-window page (2560x1322), Zen / Firefox: pictures stay on the GPU ([firefox.md](firefox.md) "WebGL") | 34 to 40 frames/s, 51 ms of browser CPU per frame / not measured | 117 frames/s, 16 ms / 116 frames/s |
+| Files, ten one-second finger swipes: the pointer leaves at the start of a swipe ([input.md](input.md) "Swipes") | 56 to 69 frames/s, 10 to 15 ms of CPU per frame | 74 to 99 frames/s, mostly 90 (nine runs), 5.9 to 7.3 ms |
+| Chromium, the same swipes | 157% of a core | 129% |
+| Private memory of Files after its start: shared driver code ([gpu-strategy.md](gpu-strategy.md) "Shared driver code") | 88 MB | 59 MB |
+| Loading the GL driver, fast / slow core | 115 / 743 ms | 74 / 607 ms |
+| tawcroot: stat 5 levels deep, fast / slow core | 12.0 / 54.8 us | 6.6 / 37.0 us |
+| tawcroot: open and close, fast / slow core | 13.1 / 63.4 us | 8.2 / 46.9 us |
+| tawcroot: access, fast / slow core | 10.5 / 46.9 us | 4.9 / 28.2 us |
+| Starting Python with ssl, fast core | 105 ms | 76 ms |
+| SFTP over adb, 60 MB, put / get ([remote-access.md](remote-access.md)) | 17 / 30 MB/s, server CPU 14.3 / 12.7 ms per MB | 38 / 48 MB/s, 9.2 / 3.2 ms per MB |
+| `ssh ... cat`, 100 MB both ways (three runs) | 30 to 36 MB/s | 26 to 27 MB/s, but it no longer hangs |
+| ZeroTier, two nodes on the PC, system calls per MB, send / receive ([zerotier.md](zerotier.md)); not measured on a device | 1361 to 1444 / 1392 to 1464 | 566 to 622 / 561 to 707 |
+| First picture of a small EGL window: buffers made when needed | 1.5 to 2.1 ms | 1.1 to 1.3 ms |
+
+Tried in the same round and left out:
+
+- A single fullscreen window's buffer straight to Android (`ASurfaceTransaction_setBuffer` on a layer above the window's own, release by its fence). It worked, and the display hardware took the layer once the buffers had the `HW_COMPOSER` usage. TAWC used 1.2 to 2.4 ms less CPU per frame, but the programs lost: Android keeps a picture two refreshes longer than our own draw does, so three buffers run out (Zen under a finger 113 to 84 frames/s, Files 95 to 90). With five, Zen was back at 111, but the 8 ms shorter delay to the screen was gone again, Zen used 13.3 instead of 11.8 ms per frame, and each window had 28 MB more. In steady playback at 30 pictures per second the whole tablet used the same CPU (five rounds each, 1549 against 1577 MHz of busy cores). Without a finger on the screen Files scrolled 20% slower: MediaTek's scheduler looks for frame queues and saw none. GPU load and Adreno weren't measured.
+- mimalloc for Files: 58 to 59 against 54 to 55 frames/s when it scrolls through 60 px of new rows per frame (six pairs), nothing under a finger (99 and 91 without, 102 and 83 with), the same memory. Not worth a package that every install needs and a preloaded library that all programs started from Files inherit. glibc's own settings (trim and mmap threshold, tcache) change nothing; jemalloc crashed Files at start both times.
+
+## Power round for Zen, 1.54.0 (2026-12-25)
+
+Tablet at 120 Hz, a normal Zen window, 1.53.1 against 1.54.0. Mc/s are million CPU cycles per second of the whole tablet from a perfetto trace (the tracer itself is 20 to 190 of them), 6 to 10 s per case, mostly one run.
+
+| What | 1.53.1 | 1.54.0 |
+|---|---|---|
+| Small spinner in a page | 3923 Mc/s, 129 pictures per second | 1572 to 1664, 65 |
+| Page that only asks for the next frame | 829 | 632 |
+| Still page, an animated GIF downloaded | 1360, 21 pictures per second | 522, none |
+| Finger scrolling | 5319, 118 pictures per second | 5427, 121 |
+| YouTube 1080p60 | 6639 | 5097 and 5288 (1.54.2; 5159 with the same settings set by hand on 1.53.1). The first visit of a new profile took 6373: its databases, not the video |
+| Local H.264 1080p60 | 5035 | 4813 |
+| GPU per whole Zen picture, swap to done (p50) | 2.8 and 2.9 ms | 2.3 and 2.4 ms |
+
+- **A spinner with `position: fixed`** stays at the full rate: such an element is a layer of its own in WebRender, and when its outline changes (it turns or moves) Zen reports the whole window as changed (`dirty_rects_are_valid`), so TAWC can't tell that it is small.
+- Drawing compared pixel by pixel between the two versions: Files, LibreOffice Calc and a GTK 3 dialog over its window are identical; xterm's black scroll bar pixels, which let the background shine through before, are black now.
+- Returning to a paused Zen: all 9 processes run again at once, about 0.15 s after the tap in Recents.
+
 ## Not tried
 
-- S5, partial redraws: buffer age is always 0 for clients and Firefox's damage is dropped, so a blinking caret or a small animation redraws the whole window (Firefox 3.6 megapixels; GTK 3 repaints and uploads 14.5 MB).
-- S8, giving a single fullscreen window's buffer straight to Android: would save TAWC's whole draw and one queue stage, and is the only known way to a shorter delay to the screen. The largest change.
-- Package installs without a sync per file: faster, but an install cut off by a crash can leave a broken package.
 
-Files (GTK 4) stays at about 50 frames per second because of its own work per row: [issue](../issues/files-gtk4-list-scrolling-slow.md).
+## Files (GTK 4)
+
+Lenovo tablet, nautilus 51, GTK 4.24 with Vulkan, 2026-12-24. Files scrolled from inside (a preloaded library moves the list by a fixed step in every frame), so touch and fling don't blur the numbers; repeatable within 2 to 5%.
+
+Up to then we took the limit for row measuring and restyling. That is true only while new rows come in. In every frame, new rows or not, about 9.5 ms went into the paint phase, half of it for one CSS rule of Files: `.view .nautilus-image { filter: drop-shadow(0px 1px 1px rgba(0,0,0,0.3)); }`. GTK 4 has no cache for filters: for every icon in sight it makes an offscreen image, draws the icon into it and blurs it, each time with its own render pass and Vulkan objects. TAWC turns that shadow off (`LinuxAppearance.FILES_ICON_RULE`, [appearance.md](appearance.md)); thumbnails keep their cheap `box-shadow`.
+
+| Scrolling 40 px per frame | With the shadow | Without |
+|---|---|---|
+| Icons, folder of 559 files | 24 frames/s, 19.7 ms CPU per frame | 76 frames/s, 8.8 ms |
+| List, folder of 5000 files | 29 frames/s, 24.1 ms | 49 frames/s, 17.1 ms |
+| Icons, folder of 5000 files, only new rows | 8 frames/s, 83 ms | 17 frames/s, 49 ms |
+
+The slow part left was then new rows coming in, and most of that was GTK filling cells again that it already had: [gtk4-lists.md](gtk4-lists.md). With TAWC's module for it (2026-12-25, 5000 files, 40 pixels per frame, only new rows, the same build with and without, two runs each): icon view 17 to 69 and 71 pictures per second (main thread 50 to 9.2 ms per picture), list view 45 and 56 to 74 and 80 (16.8 to 9.3 ms). What is left of it: [issue](../issues/files-gtk4-list-scrolling-slow.md). `GSK_RENDERER=gl` is no better without the shadow either, and `GTK_A11Y=none` gains 5%, about the spread.
 
 ## How to measure
 
@@ -136,7 +205,7 @@ Tools:
 
 | What | How |
 |---|---|
-| Frames drawn, new app frames shown, frames replaced unseen, commit to display | TAWC's counters: in the distro `touch /usr/share/tawc/frame-stats.start`, run the case, `touch /usr/share/tawc/frame-stats.stop`, read `/usr/share/tawc/frame-stats.txt` (`frame_stats.rs`) |
+| Frames drawn, new app frames shown, frames replaced unseen, commit to display | TAWC's counters: in the distro `touch /usr/share/tawc/frame-stats.start`, run the case, `touch /usr/share/tawc/frame-stats.stop`, read `/usr/share/tawc/frame-stats.txt` (`frame_stats.rs`). `touch /usr/share/tawc/frame-stats.whole` before the start makes TAWC draw whole frames until the stop, starting with one at once, for comparisons with its partial drawing |
 | Frames Firefox made | `windowUtils.startFrameTimeRecording` / `stopFrameTimeRecording` through Marionette, or the Glean counter `wr.rendererTime`; they agree within 0.2% |
 | What Android did with TAWC's frames | `dumpsys SurfaceFlinger --timestats` |
 | Scrolling | replay the same recorded touch events on a fixed page; count only the time the page moves |

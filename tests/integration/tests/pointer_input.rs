@@ -42,7 +42,11 @@ const V120_PER_DETENT: i32 = 120;
 const LOGICAL_PX_PER_DETENT: f64 = 15.0;
 
 fn with_wayland_touch(run: impl FnOnce(&DebugApp)) {
-    let mut app = start_wayland_debug_touch(INPUT_BACKEND, WAYLAND_DEBUG_ENV);
+    with_wayland_touch_env(WAYLAND_DEBUG_ENV, run);
+}
+
+fn with_wayland_touch_env(env: &str, run: impl FnOnce(&DebugApp)) {
+    let mut app = start_wayland_debug_touch(INPUT_BACKEND, env);
     run(&app);
     app.stop()
         .expect("debug app crashed or failed to stop cleanly");
@@ -329,10 +333,11 @@ fn input_lines(app: &DebugApp, skip: usize) -> Vec<String> {
 /// Hover (the default): the pointer follows a touch drag with motion only,
 /// no buttons and no leave. Nemo's rubberband polls the client pointer and
 /// froze without this.
+/// GTK 3, known by its old seat, may poll the pointer during a drag.
 #[test]
 fn test_hover_emulation_touch_drag_moves_pointer() {
     tawc_integration::helpers::test_init();
-    with_wayland_touch(|app| {
+    with_wayland_touch_env("DEBUG_APP_SEAT_VERSION=5", |app| {
         let before = baseline(app);
         adb::inject_touch("drag").expect("inject-touch drag");
         app.wait_for_tag_count("TOUCH_UP", 1, TIMEOUT)
@@ -354,6 +359,27 @@ fn test_hover_emulation_touch_drag_moves_pointer() {
         let after = baseline(app);
         assert_eq!(after.button, before.button, "touch must not press a pointer button");
         assert_eq!(after.leave, before.leave, "touch must not send a pointer leave");
+    });
+}
+
+#[test]
+fn test_hover_emulation_swipe_takes_the_pointer_away() {
+    tawc_integration::helpers::test_init();
+    with_wayland_touch(|app| {
+        let before = baseline(app);
+        adb::inject_touch("drag").expect("inject-touch drag");
+        app.wait_for_tag_count("TOUCH_UP", 1, TIMEOUT)
+            .expect("touch up");
+        app.wait_for_more("POINTER_LEAVE", before.leave)
+            .expect("pointer leave when the swipe starts");
+        assert_eq!(baseline(app).button, before.button, "touch must not press a pointer button");
+
+        let before = baseline(app);
+        adb::inject_touch("tap").expect("inject-touch tap");
+        app.wait_for_tag_count("TOUCH_UP", 2, TIMEOUT)
+            .expect("second touch up");
+        app.wait_for_more("POINTER_ENTER", before.enter)
+            .expect("the next tap brings the pointer back");
     });
 }
 

@@ -107,12 +107,9 @@ file in the rootfs and read it back after replugging. Compare
 
 Manual, off by default, Termux-style. Holding the CPU for an idle shell
 costs battery, and only the user knows whether the job matters.
-`SessionWake` holds the state (main thread only). Work can also hold the locks for its own length (`SessionWake.hold`/`release`; an Install apps run, notes/app-installer.md); the service follows `SessionWake.locked` (toggle or any hold), the notification action follows the toggle alone. While on,
+`SessionWake` holds the state (main thread only). Work can also hold the lock for its own length (`SessionWake.hold`/`release`; an Install apps run, notes/app-installer.md); the service follows `SessionWake.locked` (toggle or any hold), the notification action follows the toggle alone. While on,
 `SessionService` holds a non-reference-counted `PARTIAL_WAKE_LOCK`
-`tawc:session` and a `WIFI_MODE_FULL_LOW_LATENCY` Wi-Fi lock. Android
-applies low-latency mode only in the foreground with the screen on, and
-`FULL_HIGH_PERF` is a no-op from API 34, so the Wi-Fi lock does little.
-The CPU lock is what keeps the network up. The lock never outlives the
+`tawc:session`, which also keeps the network up. There is no Wi-Fi lock (until 1.53.1 there was): Android applies `FULL_LOW_LATENCY` only in the foreground with the screen on, where it just costs power, and `FULL_HIGH_PERF` is a no-op from API 34. The lock never outlives the
 service. It is dropped on toggle-off, on Exit, and when the service stops,
 and each new service lifetime starts released. Nothing is persisted.
 

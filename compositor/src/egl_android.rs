@@ -81,6 +81,60 @@ pub unsafe fn create_raw_egl_context() -> Result<(*const c_void, *const c_void, 
     Ok((display, config, context))
 }
 
+const EGL_BUFFER_AGE_KHR: i32 = 0x313D;
+
+type FnRects = unsafe extern "C" fn(*const c_void, *const c_void, *const i32, i32) -> u32;
+
+/// `EGL_KHR_partial_update` and `EGL_KHR_swap_buffers_with_damage`, the
+/// pair Android's own apps draw with. All calls are for the current
+/// surface; areas count from the bottom left.
+#[derive(Clone, Copy)]
+pub struct PartialUpdate {
+    set_damage_region: FnRects,
+    swap_with_damage: FnRects,
+}
+
+impl PartialUpdate {
+    pub fn load(display: *const c_void) -> Option<Self> {
+        // SAFETY: an initialized display; the functions have these
+        // signatures by their extensions.
+        unsafe {
+            let ext = egl_ffi::egl::QueryString(display as _, egl_ffi::egl::EXTENSIONS as i32);
+            if ext.is_null() {
+                return None;
+            }
+            let ext = std::ffi::CStr::from_ptr(ext).to_string_lossy();
+            let function = |extension: &str, name: &std::ffi::CStr| {
+                let listed = ext.split(' ').any(|e| e == extension);
+                let f = listed.then(|| egl_ffi::egl::GetProcAddress(name.as_ptr()) as *const c_void)?;
+                (!f.is_null()).then(|| std::mem::transmute::<*const c_void, FnRects>(f))
+            };
+            Some(Self {
+                set_damage_region: function("EGL_KHR_partial_update", c"eglSetDamageRegionKHR")?,
+                swap_with_damage: function("EGL_KHR_swap_buffers_with_damage", c"eglSwapBuffersWithDamageKHR")?,
+            })
+        }
+    }
+
+    /// How many frames old the back buffer is, 0 if it holds none. Asked
+    /// before anything is drawn into it.
+    pub fn buffer_age(&self, display: *const c_void, surface: *const c_void) -> i32 {
+        let mut age = 0;
+        let ok = unsafe { egl_ffi::egl::QuerySurface(display as _, surface as _, EGL_BUFFER_AGE_KHR, &mut age) };
+        if ok == egl_ffi::egl::FALSE { 0 } else { age }
+    }
+
+    /// Only `area` will be drawn; the rest stays as the buffer has it.
+    pub fn set_region(&self, display: *const c_void, surface: *const c_void, area: [i32; 4]) -> bool {
+        unsafe { (self.set_damage_region)(display, surface, area.as_ptr(), 1) != 0 }
+    }
+
+    /// Swap and tell Android that only `area` differs from the last frame.
+    pub fn swap(&self, display: *const c_void, surface: *const c_void, area: [i32; 4]) -> bool {
+        unsafe { (self.swap_with_damage)(display, surface, area.as_ptr(), 1) != 0 }
+    }
+}
+
 /// Wraps a raw ANativeWindow pointer as an EGLNativeSurface for Smithay.
 pub struct AndroidNativeSurface {
     window: *mut c_void,

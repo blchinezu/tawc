@@ -8,113 +8,14 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.io.DataInputStream
 import java.io.FileDescriptor
-import java.io.OutputStream
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
 /**
- * [NotificationServer] against a fake bus on a loopback socket: the
- * fake answers the bus's own methods and lets the test act as a client.
+ * [NotificationServer] against a [FakeBus].
  */
 class NotificationServerTest {
-
-    private class FakeBus(private val acceptUid: String = "0") {
-        private val listener = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
-        private lateinit var socket: Socket
-        private lateinit var out: OutputStream
-        private var serial = 1000L
-        /** Messages from the server that aren't for the bus itself. */
-        val received = LinkedBlockingQueue<DBusMessage>()
-        val busCalls = LinkedBlockingQueue<DBusMessage>()
-
-        fun connectClient(): Socket = Socket(InetAddress.getLoopbackAddress(), listener.localPort)
-
-        fun serve() = thread(isDaemon = true) {
-            socket = listener.accept()
-            out = socket.getOutputStream()
-            val ins = DataInputStream(socket.getInputStream())
-            check(ins.read() == 0)
-            while (true) {
-                val line = readLine(ins)
-                if (line == "BEGIN") break
-                if (line == "NEGOTIATE_UNIX_FD") {
-                    out.write("AGREE_UNIX_FD\r\n".toByteArray())
-                    continue
-                }
-                val uid = line.removePrefix("AUTH EXTERNAL ").chunked(2).map { it.toInt(16).toChar() }.joinToString("")
-                out.write((if (uid == acceptUid) "OK 0123456789abcdef\r\n" else "REJECTED EXTERNAL\r\n").toByteArray())
-            }
-            try {
-                val head = ByteArray(16)
-                while (true) {
-                    ins.readFully(head)
-                    val bytes = head.copyOf(DBusMessage.length(head).toInt())
-                    ins.readFully(bytes, 16, bytes.size - 16)
-                    val msg = DBusMessage.decode(bytes)
-                    if (msg.destination == DBusConnection.BUS) answerBus(msg) else received.offer(msg)
-                }
-            } catch (_: Exception) {
-            }
-        }
-
-        private fun readLine(ins: DataInputStream): String {
-            val sb = StringBuilder()
-            while (true) {
-                val b = ins.read()
-                if (b == '\n'.code || b < 0) return sb.toString().trimEnd('\r')
-                sb.append(b.toChar())
-            }
-        }
-
-        private fun answerBus(call: DBusMessage) {
-            busCalls.offer(call)
-            val (sig, body) = when (call.member) {
-                "Hello" -> "s" to listOf(":1.1")
-                "RequestName" -> "u" to listOf(1L)
-                "GetConnectionUnixProcessID" -> "u" to listOf(4242L)
-                else -> "" to emptyList()
-            }
-            send(DBusMessage(DBusMessage.METHOD_RETURN, signature = sig, body = body, replySerial = call.serial,
-                destination = ":1.1", sender = DBusConnection.BUS))
-        }
-
-        @Synchronized
-        fun send(msg: DBusMessage): Long {
-            val s = ++serial
-            out.write(msg.encode(s))
-            out.flush()
-            return s
-        }
-
-        /** Call the server as client [sender] and return its reply. */
-        fun call(member: String, sig: String = "", body: List<Any?> = emptyList(), sender: String = ":1.9",
-                 path: String = NotificationServer.PATH, iface: String? = NotificationServer.IFACE): DBusMessage {
-            val s = send(DBusMessage(DBusMessage.METHOD_CALL, path, iface, member, sig, body,
-                destination = NotificationServer.NAME, sender = sender))
-            while (true) {
-                val m = received.poll(5, TimeUnit.SECONDS) ?: error("no reply to $member")
-                if (m.replySerial == s) return m
-            }
-        }
-
-        fun nextSignal(): DBusMessage {
-            while (true) {
-                val m = received.poll(5, TimeUnit.SECONDS) ?: error("no signal")
-                if (m.type == DBusMessage.SIGNAL) return m
-            }
-        }
-
-        fun close() {
-            runCatching { socket.close() }
-            runCatching { listener.close() }
-        }
-    }
 
     private class RecordingSink : NotificationServer.Sink {
         val shown = LinkedBlockingQueue<LinuxNotification>()
@@ -171,6 +72,9 @@ class NotificationServerTest {
     private lateinit var portal: SettingsPortal
     private lateinit var screenCast: ScreenCastPortal
     private lateinit var ibus: IbusPortal
+    private lateinit var screenSaver: ScreenSaver
+    /** The pids that want the screen on, after each change. */
+    private val keepingOn = LinkedBlockingQueue<Set<Int>>()
     /** What the IBus portal handed the compositor: (kind, ctx, a, b). */
     private val ibusEvents = LinkedBlockingQueue<List<Int>>()
     private val shares = FakeShares()
@@ -190,12 +94,36 @@ class NotificationServerTest {
             LinuxAppearance.portalValues(dark, null)
         }
         ibus = IbusPortal(conn) { kind, _, ctx, a, b -> ibusEvents.offer(listOf(kind, ctx, a, b)) }
+        screenSaver = ScreenSaver(conn) { keepingOn.offer(it) }
         server = NotificationServer(
-            conn, sink, "9", { ibus.handle(it) || portal.handle(it) }, { screenCast.senderGone(it); ibus.senderGone(it) },
+            conn, sink, "9", { ibus.handle(it) || portal.handle(it) || screenSaver.handle(it) },
+            { screenCast.senderGone(it); ibus.senderGone(it); screenSaver.senderGone(it) },
         )
         assertTrue(server.register())
         assertTrue(portal.register())
         assertTrue(ibus.register())
+    }
+
+    @Test
+    fun `programs keep the screen on until they take it back or end`() {
+        fun saver(member: String, sig: String = "", body: List<Any?> = emptyList(), sender: String = ":1.9") =
+            bus.call(member, sig, body, sender, "/ScreenSaver", ScreenSaver.NAME)
+        fun next() = keepingOn.poll(5, TimeUnit.SECONDS)
+        val first = saver("Inhibit", "ss", listOf("Zen", "video-playing")).body[0] as Long
+        assertEquals(setOf(4242), next())
+        val second = saver("Inhibit", "ss", listOf("VLC", "film"), sender = ":1.8").body[0] as Long
+        assertTrue(first > 0 && second > first)
+        next()
+        // Not somebody else's.
+        saver("UnInhibit", "u", listOf(second))
+        assertEquals(setOf(4242), next())
+        saver("UnInhibit", "u", listOf(first))
+        assertEquals(setOf(4242), next())
+        bus.send(DBusMessage(DBusMessage.SIGNAL, DBusConnection.BUS_PATH, DBusConnection.BUS, "NameOwnerChanged", "sss",
+            listOf(":1.8", ":1.8", ""), sender = DBusConnection.BUS))
+        assertEquals(emptySet<Int>(), next())
+        assertEquals(DBusMessage.ERROR, saver("Lock").type)
+        assertEquals(DBusMessage.ERROR, saver("Inhibit").type)
     }
 
     @Before

@@ -10,7 +10,7 @@ ifeq ($(origin CC),default)
 CC := $(or $(TAWC_AARCH64_CC),aarch64-linux-gnu-gcc)
 endif
 NDK_TRIPLE := aarch64-linux-android
-HYBRIS_APPS := tawc-dri-test libhybris-tls-repro egl-second-connection
+HYBRIS_APPS := tawc-dri-test libhybris-tls-repro egl-second-connection egl-buffer-age egl-dmabuf-share
 else ifeq ($(ABI),x86_64)
 ifeq ($(origin CC),default)
 CC := $(or $(TAWC_X86_64_CC),$(shell command -v x86_64-linux-gnu-gcc >/dev/null 2>&1 && echo x86_64-linux-gnu-gcc || echo gcc))
@@ -54,6 +54,8 @@ tawc-dri-test: $(OUT_ROOT)/tawc-dri-test/tawc-dri-test
 libhybris-tls-repro: $(OUT_ROOT)/libhybris-tls-repro/libhybris-tls-repro $(OUT_ROOT)/libhybris-tls-repro/tls_lib.so $(OUT_ROOT)/libhybris-tls-repro/weak_lib.so
 adreno-struct-varying: $(OUT_ROOT)/adreno-struct-varying/adreno-struct-varying
 egl-second-connection: $(OUT_ROOT)/egl-second-connection/egl-second-connection
+egl-buffer-age: $(OUT_ROOT)/egl-buffer-age/egl-buffer-age
+egl-dmabuf-share: $(OUT_ROOT)/egl-dmabuf-share/egl-dmabuf-share
 
 $(OUT_ROOT)/%/:
 	mkdir -p "$@"
@@ -125,7 +127,7 @@ $(OUT_ROOT)/eglx11-test/eglx11-test: eglx11-test/eglx11-test.c | sysroot $(OUT_R
 
 $(OUT_ROOT)/x11-debug-app/x11-debug-app: x11-debug-app/x11-debug-app.c | sysroot $(OUT_ROOT)/x11-debug-app/
 	$(CC) $(CFLAGS_SYSROOT) -o "$@" "$<" \
-		$$($(PC) --cflags x11) $$($(PC) --libs x11) \
+		$$($(PC) --cflags x11 dbus-1) $$($(PC) --libs x11 dbus-1) \
 		$(LDFLAGS_SYSROOT) -Wall -Wextra -Werror
 
 $(HYBRIS_COMMON): | sysroot
@@ -184,6 +186,30 @@ $(OUT_ROOT)/egl-second-connection/egl-second-connection: egl-second-connection/e
 		$$($(PC) --cflags wayland-client wayland-egl) \
 		-L"$(SYSROOT)/usr/lib/hybris" -Wl,-rpath,/usr/lib/hybris \
 		-lwayland-egl -lwayland-client -lEGL -lGLESv2 \
+		$(LDFLAGS_SYSROOT) -Wall -Wextra -Werror
+
+$(OUT_ROOT)/egl-buffer-age/xdg-shell-client-protocol.h: $(XDG_SHELL_XML) | sysroot $(OUT_ROOT)/egl-buffer-age/
+	wayland-scanner client-header "$<" "$@"
+
+$(OUT_ROOT)/egl-buffer-age/xdg-shell-protocol.c: $(XDG_SHELL_XML) | sysroot $(OUT_ROOT)/egl-buffer-age/
+	wayland-scanner private-code "$<" "$@"
+
+$(OUT_ROOT)/egl-buffer-age/egl-buffer-age: egl-buffer-age/egl-buffer-age.c \
+		$(OUT_ROOT)/egl-buffer-age/xdg-shell-client-protocol.h \
+		$(OUT_ROOT)/egl-buffer-age/xdg-shell-protocol.c $(HYBRIS_COMMON)
+	$(CC) $(CFLAGS_SYSROOT) -I"$(OUT_ROOT)/egl-buffer-age" -o "$@" \
+		egl-buffer-age/egl-buffer-age.c \
+		$(OUT_ROOT)/egl-buffer-age/xdg-shell-protocol.c \
+		$$($(PC) --cflags wayland-client wayland-egl) \
+		-L"$(SYSROOT)/usr/lib/hybris" -Wl,-rpath,/usr/lib/hybris \
+		-lwayland-egl -lwayland-client -lEGL -lGLESv2 \
+		$(LDFLAGS_SYSROOT) -Wall -Wextra -Werror
+
+# libhybris knows Firefox by the name of its engine.
+$(OUT_ROOT)/egl-dmabuf-share/egl-dmabuf-share: egl-dmabuf-share/egl-dmabuf-share.c $(HYBRIS_COMMON)
+	$(CC) $(CFLAGS_SYSROOT) -o "$@" egl-dmabuf-share/egl-dmabuf-share.c \
+		-L"$(SYSROOT)/usr/lib/hybris" -Wl,-rpath,/usr/lib/hybris \
+		-Wl,-soname,libxul.so -lEGL -lGLESv2 -lpthread \
 		$(LDFLAGS_SYSROOT) -Wall -Wextra -Werror
 
 clean:

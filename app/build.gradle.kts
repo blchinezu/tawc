@@ -275,6 +275,17 @@ android {
             // from the device — no hunting for the matching unstripped
             // artifact. Debugging beats megabytes here.
             keepDebugSymbols.add("**/*.so")
+            // Built along with Xwayland's libraries, loaded by nothing.
+            excludes.addAll(
+                listOf(
+                    "**/libX11-xcb.so",
+                    "**/libdrm.so",
+                    "**/libwayland-cursor.so",
+                    "**/libwayland-egl.so",
+                    "**/libwayland-server.so",
+                    "**/libxcb-*.so",
+                ),
+            )
         }
         resources {
             pickFirsts.add("META-INF/versions/9/OSGI-INF/MANIFEST.MF")
@@ -284,13 +295,14 @@ android {
             // The PGP verify path (SignatureVerifier) touches neither.
             excludes.add("org/bouncycastle/pqc/**")
             excludes.add("org/bouncycastle/x509/*.properties")
+            // commons-codec's tables for names that sound alike.
+            excludes.add("org/apache/commons/codec/language/**")
         }
     }
 
-    if (!xwaylandPackaged) {
-        androidResources {
-            ignoreAssetsPatterns.add("xwayland")
-        }
+    androidResources {
+        // The libraries' own texts, in some 75 languages; TAWC has English.
+        localeFilters.add("en")
     }
     if (!gfxstreamEnabled) {
         androidResources {
@@ -863,6 +875,19 @@ if ("arm64-v8a" in tawcAbis) {
         dependsOn(buildImTawcTask)
     }
 
+    // libtawc-lists.so (gtk4lists/): GTK 4 module, long lists scroll
+    // without redoing rows (notes/gtk4-lists.md).
+    val gtk4ListsFile = "src/main/assets/gtk4lists/$libhybrisAbi/libtawc-lists.so"
+    val buildGtk4ListsTask = tasks.register<Exec>("buildGtk4Lists") {
+        workingDir = tawcRoot
+        commandLine("gtk4lists/build.sh", "${project.projectDir}/$gtk4ListsFile")
+        inputs.files("$tawcRoot/gtk4lists/build.sh", "$tawcRoot/gtk4lists/lists.c")
+        outputs.file(gtk4ListsFile)
+    }
+    tasks.named("nativeParts") {
+        dependsOn(buildGtk4ListsTask)
+    }
+
     val packLibhybrisTask = tasks.register<Exec>("packLibhybris") {
         dependsOn(buildLibhybrisTask)
         // Use tar(1) on the host because the Android packager strips
@@ -1003,17 +1028,14 @@ if (xwaylandPackaged) {
     // dep tree) and stage the result for the APK. Binaries + DT_NEEDED
     // libs ride in `jniLibs/<abi>/lib*.so` (so they land in
     // `nativeLibraryDir`, the only on-disk place untrusted_app may
-    // exec on Android 10+); the XKB data tree is tarred into
-    // `assets/xwayland/share.tar` because Xwayland reads it via fopen
-    // at the baked-in `-Dxkb_dir` path. Extracted/symlinked at runtime
-    // by `CompositorService.ensureXwaylandExtracted` into
+    // exec on Android 10+); its XKB data is the
+    // compositor's own (`assets/xkb`). Symlinked at runtime by
+    // `CompositorService.ensureXwaylandExtracted` into
     // `<filesDir>/xwayland/`, which the compositor then exec()s as the
     // X server child for any X11 client. The cross-compile lives in
     // `scripts/build-xwayland.sh`; see notes/xwayland.md for the
     // full pipeline.
-    val xwaylandBuildTasks = mutableListOf<TaskProvider<Exec>>()
     val xwaylandStageTasks = mutableListOf<TaskProvider<Copy>>()
-    val xwaylandInstallDirForAbi = mutableMapOf<String, String>()
 
     // Stage Xwayland's exec'ables and runtime libs as `lib*.so` files
     // under `jniLibs/<abi>/`. Files in nativeLibraryDir get the
@@ -1037,7 +1059,6 @@ if (xwaylandPackaged) {
         val scriptAbi = xwaylandScriptAbiFor[abi]
             ?: error("Unsupported ABI for Xwayland: $abi")
         val xwaylandInstallDir = "$tawcRoot/build/xwayland-$scriptAbi/install"
-        xwaylandInstallDirForAbi[abi] = xwaylandInstallDir
 
         val buildXwaylandTask = tasks.register<Exec>("buildXwayland$capAbi") {
             workingDir = tawcRoot
@@ -1050,7 +1071,6 @@ if (xwaylandPackaged) {
             usesDeps("deps/xwayland-src/")
             outputs.dir(xwaylandInstallDir)
         }
-        xwaylandBuildTasks += buildXwaylandTask
 
         val stageXwaylandJniLibsTask = tasks.register<Copy>("stageXwaylandJniLibs$capAbi") {
             dependsOn(buildXwaylandTask)
@@ -1062,43 +1082,16 @@ if (xwaylandPackaged) {
         xwaylandStageTasks += stageXwaylandJniLibsTask
     }
 
-    // The XKB data files (`share/X11`, `share/xkeyboard-config-2`)
-    // can't be flattened into jniLibs — Xwayland reads them via fopen
-    // and the files reference each other by relative paths inside the
-    // tree. Ship them as a tar asset and extract at runtime as before.
-    val xwaylandShareAbi = xwaylandPackageAbis.first()
-    val xwaylandShareBuildTask = xwaylandBuildTasks.first()
-    val xwaylandShareInstallDir = xwaylandInstallDirForAbi[xwaylandShareAbi]
-        ?: error("No Xwayland install dir for $xwaylandShareAbi")
-    val xwaylandShareAssetFile = "src/main/assets/xwayland/share.tar"
-    val packXwaylandShareTask = tasks.register<Exec>("packXwaylandShare") {
-        dependsOn(xwaylandShareBuildTask)
-        doFirst { mkdir(file(xwaylandShareAssetFile).parentFile) }
-        workingDir = file(xwaylandShareInstallDir)
-        // Only the xkb symlink from share/X11: libX11's locale data,
-        // XErrorDB and Xcms.txt are looked up at absolute build-host
-        // paths, so copies on device are never read.
-        commandLine(listOf("tar") + deterministicTarArgs + listOf(
-            "-cf", "${project.projectDir}/$xwaylandShareAssetFile",
-            "share/X11/xkb", "share/xkeyboard-config-2"))
-        inputs.dir("$xwaylandShareInstallDir/share/xkeyboard-config-2")
-        inputs.property("tarArgs", deterministicTarArgs)
-        outputs.file(xwaylandShareAssetFile)
-    }
-
     tasks.named("nativeParts") {
         dependsOn(xwaylandStageTasks)
-        dependsOn(packXwaylandShareTask)
     }
 }
 
-// assets/xwayland must contain exactly share.tar. Generated files under
-// src/main/assets ship silently, so a stale artifact from a retired
-// packaging scheme rides along in every APK unnoticed (the pre-jniLibs
-// arm64-v8a.tar shipped ~3.6 MB of dead weight for two months). Prune
-// anything else before packaging.
+// Nothing goes into assets/xwayland any more. Generated files under
+// src/main/assets ship silently, so what an older build left there would
+// ride along in every APK.
 val pruneStaleXwaylandAssets = tasks.register<Delete>("pruneStaleXwaylandAssets") {
-    delete(fileTree("src/main/assets/xwayland") { exclude("share.tar") })
+    delete("src/main/assets/xwayland")
 }
 tasks.named("nativeParts") {
     dependsOn(pruneStaleXwaylandAssets)

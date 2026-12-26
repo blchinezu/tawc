@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -51,7 +50,6 @@ class SessionService : Service() {
     private var strayJob: Job? = null
     private var stopped = false
     private var wakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
     /** Microphone and camera types carried now, and whether they were asked for on screen. */
     private var captureTypes = 0
     private var captureOnScreen = false
@@ -194,16 +192,10 @@ class SessionService : Service() {
         // No timeout: the user asked for it, and it goes with the service.
         @Suppress("WakelockTimeout")
         wake.acquire()
-        val wifi = wifiLock ?: (getSystemService(WifiManager::class.java)
-            ?.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WAKE_LOCK_TAG)
-            ?.apply { setReferenceCounted(false) }
-            ?.also { wifiLock = it })
-        wifi?.acquire()
     }
 
     private fun releaseLocks() {
         wakeLock?.takeIf { it.isHeld }?.release()
-        wifiLock?.takeIf { it.isHeld }?.release()
     }
 
     private fun currentReasons(): List<Reason> {

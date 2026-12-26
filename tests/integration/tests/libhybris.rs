@@ -314,6 +314,58 @@ fn test_egl_second_wl_display() {
     assert_compositor_clean();
 }
 
+/// Partial redraws, as GTK 3 and 4 do them with `EGL_EXT_buffer_age`, with
+/// window resizes in between: right pictures of the right size. The same
+/// with `eglSetDamageRegionKHR`, and in a synchronized subsurface whose
+/// parent never commits, which got stuck when the compositor kept every
+/// buffer until then.
+#[test]
+#[cfg_attr(
+    tawc_skip_libhybris_on_target,
+    ignore = "libhybris skipped on x86 device"
+)]
+fn test_egl_buffer_age() {
+    tawc_integration::helpers::test_init();
+    let bin = rootfs::ensure_egl_buffer_age().expect("egl-buffer-age build");
+    for args in ["150 1", "150 2", "150 3 --region", "150 4 --region-late", "60 5 --subsurface"] {
+        let output = adb::rootfs_run_with(BACKEND, &format!("{bin} {args}")).expect("run egl-buffer-age");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if output.status.code() == Some(5) {
+            eprintln!("this driver has no EGL_EXT_buffer_age; skipped: {args}");
+            continue;
+        }
+        assert!(
+            output.status.success() && stderr.contains("egl-buffer-age: OK"),
+            "egl-buffer-age {args} failed ({:?}, exit codes in egl-buffer-age.c)\n{stderr}",
+            output.status.code()
+        );
+    }
+    assert_compositor_clean();
+}
+
+/// Pictures from one GL context to another by file descriptor, as Firefox's
+/// WebGL does it: each one whole when it is read and not drawn over while it
+/// is, nothing left behind, and none of it for programs that didn't ask.
+#[test]
+#[cfg_attr(
+    tawc_skip_libhybris_on_target,
+    ignore = "libhybris skipped on x86 device"
+)]
+fn test_egl_dmabuf_share() {
+    tawc_integration::helpers::test_init();
+    let bin = rootfs::ensure_egl_dmabuf_share().expect("egl-dmabuf-share build");
+    for args in ["--size 640x480 --load 0", "--load 40", "--load 200 --frames 200"] {
+        let output = adb::rootfs_run_with(BACKEND, &format!("{bin} {args}")).expect("run egl-dmabuf-share");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stderr.contains("egl-dmabuf-share: OK"),
+            "egl-dmabuf-share {args} failed ({:?}, exit codes in egl-dmabuf-share.c)\n{stderr}",
+            output.status.code()
+        );
+    }
+    assert_compositor_clean();
+}
+
 /// Vulkan client end-to-end: `vkcube` opens a Wayland surface via
 /// `vulkanplatform_wayland.so`, the swapchain hands out
 /// `ANativeWindowBuffer`s, and the compositor imports those as AHB

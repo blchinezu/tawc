@@ -232,10 +232,11 @@ class ProotMethod(context: Context) : InstallationMethod {
         format: BootstrapFormat,
         stripPrefix: String?,
         tempFifo: File,
+        unneeded: List<String>,
         onLine: (String) -> Unit,
     ) {
         File(rootfs).mkdirs()
-        ProotArchiveExtractor.extract(tarball, rootfs, stripPrefix, onLine)
+        ProotArchiveExtractor.extract(tarball, rootfs, stripPrefix, unneeded, onLine)
     }
 
     // ---- internals ---------------------------------------------------

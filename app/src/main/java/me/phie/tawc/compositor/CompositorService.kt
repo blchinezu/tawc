@@ -19,6 +19,7 @@ import android.util.Log
 import android.view.Display
 import me.phie.tawc.AppPaths
 import me.phie.tawc.BuildConfig
+import me.phie.tawc.launcher.ZinkGpu
 import me.phie.tawc.session.Hold
 import me.phie.tawc.session.Reason
 import me.phie.tawc.session.SessionHolds
@@ -101,7 +102,7 @@ class CompositorService : Service() {
         // 0 means none has run yet.
         me.phie.tawc.Settings.outputRefreshMhz
             .takeIf { it > 0 }
-            ?.let { NativeBridge.nativeSetOutputRefreshRate(it) }
+            ?.let { NativeBridge.nativeSetOutputRefreshRate(it, forNow = false) }
         NativeBridge.nativeSetXwaylandEnabled(me.phie.tawc.Settings.xwayland)
         NativeBridge.nativeSetPointerEmulation(me.phie.tawc.Settings.pointerEmulation.ordinal)
         // A fresh watcher re-seeds mouse presence; a surviving one would
@@ -369,8 +370,6 @@ class CompositorService : Service() {
             // The compositor PATH-resolves `Xwayland` against
             // `<filesDir>/xwayland/bin/`, where this call lays down
             // symlinks pointing at the real binaries in nativeLibraryDir.
-            // Only the XKB share tree (read by fopen via baked-in absolute
-            // path) still needs runtime extraction.
             val xwaylandAvailable = ensureXwaylandExtracted(app)
 
             // The Rust side adds nativeLibraryDir to LD_LIBRARY_PATH so
@@ -696,9 +695,16 @@ class CompositorService : Service() {
          * (`06-tawc-zink-nokms.patch`) that makes Zink usable without
          * `/dev/dri/`. Other backends never load these libs.
          *
-         * Returns true on success or if no asset is shipped for this ABI.
+         * Returns true on success, false if no asset is shipped for this ABI
+         * or the GPU can't run Zink ([ZinkGpu.supported]).
          */
         fun ensureMesaZinkExtracted(context: Context): Boolean = synchronized(MESA_ZINK_EXTRACT_LOCK) {
+            val destDir = File(context.filesDir, "mesa-zink")
+            if (!ZinkGpu.supported(context)) {
+                // Older versions extracted it everywhere (23 MB).
+                if (destDir.exists()) destDir.deleteRecursively()
+                return false
+            }
             val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: return false
             val assetPath = "mesa-zink/$abi/mesa-zink.tar"
             val available = try {
@@ -715,7 +721,6 @@ class CompositorService : Service() {
                 return false
             }
 
-            val destDir = File(context.filesDir, "mesa-zink")
             val currentStamp = currentExtractStamp(context)
             if (!isStampStale("mesa-zink", destDir, currentStamp)) {
                 return true
@@ -765,15 +770,13 @@ class CompositorService : Service() {
          *    `nativeLibraryDir/lib{xwayland,xkbcomp}.so`. The exec'ables
          *    live in `apk_data_file` context (where untrusted_app may
          *    exec), unlike anything we'd extract into filesDir.
-         *  - `share/X11/xkb`, `share/xkeyboard-config-2` — extracted from
-         *    `assets/xwayland/share.tar`. Xwayland reads these via
-         *    fopen at the baked-in `-Dxkb_dir` path and the files
-         *    cross-reference each other by relative path inside the
-         *    tree, so we can't flatten them into jniLibs.
+         *
+         * Its keyboard data is the compositor's, in `<filesDir>/xkb`
+         * ([ensureXkbDataExtracted]).
          *
          * Same versioned-stamp + staging-dir-then-rename pattern as
          * [ensureLibhybrisExtracted]. Returns true only when the build
-         * config, native binaries, and asset tree are all present. Otherwise
+         * config and native binaries are present. Otherwise
          * Xwayland won't spawn (X11 clients see :0 connection-refused) and
          * Wayland clients keep working.
          */
@@ -793,19 +796,6 @@ class CompositorService : Service() {
                 return false
             }
 
-            val assetPath = "xwayland/share.tar"
-            val available = try {
-                context.assets.open(assetPath).close()
-                true
-            } catch (_: java.io.IOException) {
-                false
-            }
-            if (!available) {
-                clearXwaylandExtraction(context)
-                Log.i(TAG, "No Xwayland asset shipped; X11 clients will fail to connect")
-                return false
-            }
-
             val destDir = File(context.filesDir, "xwayland")
             val currentStamp = currentExtractStamp(context)
             if (!isStampStale("xwayland", destDir, currentStamp)) {
@@ -815,33 +805,6 @@ class CompositorService : Service() {
             val stagingDir = File(context.filesDir, "xwayland.new")
             stagingDir.deleteRecursively()
             stagingDir.mkdirs()
-            val stagingReal = stagingDir.canonicalFile
-            val stagingPrefix = stagingReal.absolutePath + File.separator
-
-            context.assets.open(assetPath).use { raw ->
-                TarArchiveInputStream(raw).use { tar ->
-                    while (true) {
-                        val entry = tar.nextEntry ?: break
-                        val outFile = File(stagingDir, entry.name).canonicalFile
-                        val abs = outFile.absolutePath
-                        if (abs != stagingReal.absolutePath && !abs.startsWith(stagingPrefix)) {
-                            throw java.io.IOException("Xwayland tar entry escapes staging: ${entry.name}")
-                        }
-                        when {
-                            entry.isDirectory -> outFile.mkdirs()
-                            entry.isSymbolicLink -> {
-                                outFile.parentFile?.mkdirs()
-                                Os.symlink(entry.linkName, outFile.absolutePath)
-                            }
-                            else -> {
-                                outFile.parentFile?.mkdirs()
-                                outFile.outputStream().use { out -> tar.copyTo(out) }
-                            }
-                        }
-                    }
-                }
-            }
-
             // Symlink bin/{Xwayland,xkbcomp} → nativeLibraryDir/lib*.so.
             // PATH lookup in the compositor finds the symlink, execve(2)
             // follows to the real file, SELinux checks the *target's*

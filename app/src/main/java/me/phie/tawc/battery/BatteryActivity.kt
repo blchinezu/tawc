@@ -2,6 +2,7 @@ package me.phie.tawc.battery
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -19,11 +20,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.RefreshRate
 import me.phie.tawc.Settings
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.launcher.LauncherStore
+import me.phie.tawc.ratesMhz
 import me.phie.tawc.ui.ChoiceDropdown
 import me.phie.tawc.ui.ChoiceDropdown.Item
 import me.phie.tawc.ui.buildChildScreen
@@ -140,6 +143,7 @@ class BatteryActivity : AppCompatActivity() {
             if (entryId == null) null else getString(R.string.battery_default, percent(fullSize)),
         ) { display.copy(resolution = it?.takeUnless { entryId == null && it == fullSize }) }
         text(getString(R.string.display_resolution_detail))
+        minRate()
         val steps = ((Settings.MAX_OUTPUT_SCALE - Settings.MIN_OUTPUT_SCALE) / Settings.OUTPUT_SCALE_STEP).roundToInt()
         val scale = Settings.formatOutputScale(displayDefaults.screen)
         slider(
@@ -148,6 +152,23 @@ class BatteryActivity : AppCompatActivity() {
             getString(if (entryId == null) R.string.display_app_wide else R.string.battery_default, scale),
         ) { display.copy(guiScale = it) }
         text(getString(R.string.display_gui_scale_detail))
+    }
+
+    /** The rates are the display's own. Without a choice of them, or where
+     *  TAWC can't ask for one, there is nothing to set. */
+    private fun minRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val rates = (this as Context).display?.ratesMhz().orEmpty().map(RefreshRate::hz).distinct().sorted()
+        if (rates.size < 2) return
+        // One chosen on another display.
+        fun here(hz: Int) = rates.firstOrNull { it >= hz } ?: rates.last()
+        fun name(hz: Int) = getString(R.string.display_hz, hz)
+        val default = here(displayDefaults.minRate)
+        slider(
+            R.string.display_min_rate, rates, display.minRate?.let(::here), default, ::name,
+            if (entryId == null) null else getString(R.string.battery_default, name(default)),
+        ) { display.copy(minRate = it?.takeUnless { entryId == null && it == default }) }
+        text(getString(if (entryId == null) R.string.display_min_rate_detail_distro else R.string.display_min_rate_detail))
     }
 
     /** A slider over [values], with a checkbox [follow] that leaves the
@@ -240,7 +261,10 @@ class BatteryActivity : AppCompatActivity() {
             all += Item(null, getString(R.string.battery_default, name))
         }
         for (i in items) all += Item(i.value, i.name, i.detail)
-        val dropdown = ChoiceDropdown<T?>(this, all, chosen ?: default.takeIf { entryId == null }) { save(change(it)) }
+        val dropdown = ChoiceDropdown<T?>(this, all, chosen ?: default.takeIf { entryId == null }) {
+            // A distro's default is no choice: it follows a new one.
+            save(change(it.takeUnless { entryId == null && it == default }))
+        }
         form.addView(dropdown.view, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad))
     }
 

@@ -19,8 +19,15 @@ pub const KILL: i32 = 3;
 const SLOW_NICE: i32 = 19;
 const ALL_CORES: u64 = u64::MAX;
 
-/// Processes stopped by [`signal`].
-static PAUSED: Mutex<Option<HashSet<i32>>> = Mutex::new(None);
+/// Processes stopped by [`signal`], with the app they were stopped for.
+#[derive(Default)]
+struct Paused {
+    roots: Vec<i32>,
+    sids: Vec<i32>,
+    pids: HashSet<i32>,
+}
+
+static PAUSED: Mutex<Option<Vec<Paused>>> = Mutex::new(None);
 /// Slowed threads' own priorities, where they had one.
 static NICE: Mutex<Option<HashMap<i32, i32>>> = Mutex::new(None);
 
@@ -168,12 +175,31 @@ pub fn signal(roots: &[i32], sids: &[i32], what: i32) -> usize {
             }
         }
         let count = done.len();
-        locked(&PAUSED).as_mut().unwrap().extend(done);
+        let paused = Paused { roots: roots.to_vec(), sids: sids.to_vec(), pids: done };
+        locked(&PAUSED).as_mut().unwrap().push(paused);
         return count;
     }
+    // Those stopped before anything else: finding out what belongs to the
+    // app now takes a while, and what left it meanwhile isn't found.
+    let mut stopped = HashSet::new();
+    locked(&PAUSED).as_mut().unwrap().retain(|p| {
+        let same = p.roots.iter().any(|r| roots.contains(r)) || p.sids.iter().any(|s| sids.contains(s));
+        if same {
+            stopped.extend(&p.pids);
+        }
+        !same
+    });
     let mut count = 0;
+    if what == RESUME {
+        // To one that ended and whose pid is another of ours by now, it
+        // means nothing.
+        stopped.retain(|pid| send(*pid, libc::SIGCONT));
+        count = stopped.len();
+    }
     for p in members(roots, sids) {
-        locked(&PAUSED).as_mut().unwrap().remove(&p.pid);
+        if what == RESUME && stopped.contains(&p.pid) {
+            continue;
+        }
         // A stopped process gets SIGTERM only once it continues.
         let ok = match what {
             RESUME => send(p.pid, libc::SIGCONT),
@@ -183,13 +209,14 @@ pub fn signal(roots: &[i32], sids: &[i32], what: i32) -> usize {
         };
         count += ok as usize;
     }
-    // Dead ones, whose pids may be used again.
-    locked(&PAUSED).as_mut().unwrap().retain(|pid| Path::new(&format!("/proc/{pid}")).exists());
+    if what == TERMINATE {
+        stopped.iter().for_each(|pid| _ = send(*pid, libc::SIGCONT));
+    }
     count
 }
 
 pub fn is_paused(pid: i32) -> bool {
-    locked(&PAUSED).as_ref().unwrap().contains(&pid)
+    locked(&PAUSED).as_ref().unwrap().iter().any(|p| p.pids.contains(&pid))
 }
 
 /// Slow cores and the lowest priority, or back to what each thread had.

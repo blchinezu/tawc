@@ -39,6 +39,7 @@ mod clipboard;
 mod compositor;
 mod cursor;
 mod desktop;
+mod display_speed;
 mod dnd;
 mod render;
 mod placement;
@@ -48,6 +49,7 @@ mod event_loop;
 mod frame_queue;
 mod frame_stats;
 mod input;
+mod keep_on;
 mod keyboard_focus;
 mod late_callback;
 mod keymap;
@@ -63,9 +65,11 @@ mod screenshare;
 mod share_frame;
 mod text_input;
 mod text_offset;
+mod text_wish;
 mod x11_text_input;
 mod vsync;
 mod pacing;
+mod partial_draw;
 mod xwayland;
 
 use compositor::TawcState;
@@ -194,9 +198,10 @@ fn init_native_logging() {
             // focus change, and the jni crate logs every thread
             // attach/detach (one per reverse-JNI call, i.e. per tap).
             // Default everything to warn and keep only our crate at debug.
+            // calloop warns about each timer removed in the moment it is due.
             .with_filter(
                 android_logger::FilterBuilder::new()
-                    .parse("warn,compositor=debug,russh=error")
+                    .parse("warn,compositor=debug,russh=error,calloop=error")
                     .build(),
             ),
     );
@@ -503,6 +508,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeRegisterA
     surface: jobject,
     width: i32,
     height: i32,
+    keyboard: i32,
     gui_scale: f32,
     resolution: f32,
 ) {
@@ -527,6 +533,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeRegisterA
         native_window: window_ptr as usize,
         width: w,
         height: h,
+        keyboard: keyboard.max(0),
         window_scale: window_scale(gui_scale, resolution),
     });
 }
@@ -545,13 +552,15 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnActivit
     activity_id: JString,
     width: i32,
     height: i32,
+    keyboard: i32,
     gui_scale: f32,
     resolution: f32,
 ) {
     let activity_id = jstring_to_id(&mut env, activity_id);
     info!("nativeOnActivitySurfaceChanged({}): {}x{}", activity_id, width, height);
     let window_scale = window_scale(gui_scale, resolution);
-    host::send_surface_event(SurfaceEvent::SurfaceChanged { activity_id, width, height, window_scale });
+    let keyboard = keyboard.max(0);
+    host::send_surface_event(SurfaceEvent::SurfaceChanged { activity_id, width, height, keyboard, window_scale });
 }
 
 #[unsafe(no_mangle)]
@@ -682,6 +691,18 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetMaxFra
 ) {
     let activity_id = jstring_to_id(&mut env, activity_id);
     host::send_surface_event(SurfaceEvent::MaxFrameRate { activity_id, mhz });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetDisplayRates(
+    mut env: JNIEnv,
+    _class: JClass,
+    activity_id: JString,
+    mhz: JIntArray,
+) {
+    let activity_id = jstring_to_id(&mut env, activity_id);
+    let rates = jint_list(&mut env, &mhz);
+    host::send_surface_event(SurfaceEvent::DisplayRates { activity_id, rates });
 }
 
 /// Ask every window of an Activity to close; the Activity stays until they do.
@@ -1269,18 +1290,26 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetOutput
     }
 }
 
-/// Refresh rate (mHz) the Activity's display runs at for this app.
+/// Input that goes past the compositor (a gamepad): the display has to be fast.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOtherInput(_env: JNIEnv, _class: JClass) {
+    host::send_surface_event(SurfaceEvent::OtherInput);
+}
+
+/// Refresh rate (mHz) the Activity's display runs at for this app;
+/// `for_now` while TAWC itself has it run slower.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetOutputRefreshRate(
     _env: JNIEnv,
     _class: JClass,
     mhz: jint,
+    for_now: jboolean,
 ) {
     if mhz <= 0 {
         log::error!("Ignoring invalid output refresh rate: {}", mhz);
         return;
     }
-    host::send_surface_event(SurfaceEvent::OutputRefreshChanged { mhz: mhz as u32 });
+    host::send_surface_event(SurfaceEvent::OutputRefreshChanged { mhz: mhz as u32, for_now: for_now != 0 });
 }
 
 #[unsafe(no_mangle)]
@@ -1888,16 +1917,40 @@ pub fn update_window_metadata_from_native(
     });
 }
 
-/// Reverse-JNI: the display may run slower for `activity_id`'s window,
-/// which is still, or has to be at full speed again.
-pub fn display_rests_from_native(activity_id: &str, rests: bool) {
-    with_native_bridge("setDisplayRests", |env, class| {
+/// Reverse-JNI: `activity_id`'s window is a terminal program's.
+pub fn terminal_from_native(activity_id: &str) {
+    with_native_bridge("setTerminal", |env, class| {
+        let id_jstr = env.new_string(activity_id)?;
+        env.call_static_method(class, "setTerminal", "(Ljava/lang/String;)V", &[(&id_jstr).into()])?;
+        Ok(())
+    });
+}
+
+/// Reverse-JNI: the display rate in mHz that is enough for `activity_id`'s
+/// window, 0 for the fastest.
+pub fn display_rate_from_native(activity_id: &str, mhz: i32) {
+    with_native_bridge("setDisplayRate", |env, class| {
         let id_jstr = env.new_string(activity_id)?;
         env.call_static_method(
             class,
-            "setDisplayRests",
+            "setDisplayRate",
+            "(Ljava/lang/String;I)V",
+            &[(&id_jstr).into(), JValue::Int(mhz)],
+        )?;
+        Ok(())
+    });
+}
+
+/// Reverse-JNI: whether a program wants the screen kept on while
+/// `activity_id`'s window is there.
+pub fn keep_screen_on_from_native(activity_id: &str, on: bool) {
+    with_native_bridge("setKeepScreenOn", |env, class| {
+        let id_jstr = env.new_string(activity_id)?;
+        env.call_static_method(
+            class,
+            "setKeepScreenOn",
             "(Ljava/lang/String;Z)V",
-            &[(&id_jstr).into(), JValue::Bool(rests as jboolean)],
+            &[(&id_jstr).into(), JValue::Bool(on as jboolean)],
         )?;
         Ok(())
     });

@@ -68,12 +68,10 @@ launcher entry editor's "Override pointer emulation" sets one per entry
 | Mode | `wl_touch` | `wl_pointer` |
 |---|---|---|
 | None | yes | untouched |
-| Hover (default) | yes | the first finger moves it, no buttons; rest, then move = left drag ([drag-and-drop.md](drag-and-drop.md)) |
+| Hover (default) | yes | goes where the first finger taps, no buttons; in a swipe follows it (GTK 3) or leaves; rest, then move = left drag ([drag-and-drop.md](drag-and-drop.md)) |
 | Full | no | tap = left click, drag past 8 logical px = left drag, 500 ms still = right click |
 
-**Hover.** The pointer is pinned to the touch-down surface for the gesture,
-like a mouse implicit grab, and rests there after the lift with no leave
-(crossing pairs close GTK menus). It fixes two GTK3 bugs:
+**Hover.** The pointer is pinned to the touch-down surface for the gesture, like a mouse implicit grab, and after a tap rests there with no leave (crossing pairs close GTK menus). It fixes two GTK3 bugs:
 
 - Code that polls the client pointer instead of reading touch events: Nemo's
   rubberband timer calls `gdk_window_get_device_position`, so a touch drag
@@ -88,6 +86,8 @@ like a mouse implicit grab, and rests there after the lift with no leave
   `settings::test_gtk3_demo_application_menu_*` pin both sides. This
   replaced a "GTK3 broken menus workaround" that entered/left each new
   toplevel's center.
+
+**Swipes.** Once a finger swipes, the pointer leaves the window, unless the client may poll it (`focus_polls_pointer`: it has a `wl_pointer` of version 5 or less, which is GTK 3). A pointer inside a list that scrolls costs a restyle and a redraw for each row that passes under it: Files (GTK 4, tablet, ten one-second swipes) drew 56 to 69 frames/s at 10 to 15 ms of CPU each with the pointer there, resting or moving, and 74 to 99, mostly 90, at 5.9 to 7.3 ms with it gone (nine runs); Chromium went from 157% to 129% of a core. GTK 3 lists and Zen don't care. The next touch down brings the pointer back.
 
 **Tooltips.** GTK 3 and 4 show no tooltips for touch (`tooltips_enabled` skips touchscreen events), but the Hover pointer is a mouse to them, resting where the finger tapped, so the tapped widget's tooltip opened half a second later and took the next tap where it covered something (the sidebar Home's "Open your personal folder" over the first file row in a GTK 3 file chooser: 0 of 3 double taps there opened the folder, 3 of 3 with no tooltip, on the tablet with 1.43.1; with the scroll stop, 1.43.2, no tooltip showed and 3 of 3 opened it). `hover_down` therefore follows its motion with a finger-source scroll stop on both axes (how a touchpad scroll ends), which hides and cancels the pending tooltip in both (`GDK_SCROLL` in `gtk_tooltip_handle_event_internal`); not for X11 windows. Only at the touch down: a scroll stop after a touch scroll could end a browser's fling.
 

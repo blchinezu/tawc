@@ -1,10 +1,9 @@
 # The launcher TAWC puts first on PATH, sourced by both scripts.
 tawc_write_file /usr/local/bin/easyeffects 755 <<'WRAPPER'
 #!/bin/sh
-# Installed by TAWC: Easy Effects' window needs a GL that Android's GPU driver
-# doesn't have (it would crash or stay blank), so let Qt draw it in software.
-# That is also far cheaper than software GL (Graphics "CPU"); only
-# "libhybris+zink" has a real GL for it.
+# Installed by TAWC: let Qt draw Easy Effects' window in software. On the GPU its
+# meters redraw all of it 120 times a second, for six times the CPU use. Software
+# GL (Graphics "CPU") costs far more still.
 case ":$LD_LIBRARY_PATH:" in
 *:/usr/lib/mesa-zink:*) ;;
 *) export QT_QUICK_BACKEND="${QT_QUICK_BACKEND-software}" ;;

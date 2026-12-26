@@ -3,6 +3,7 @@
 //! thread ([`node`]), and [`bridge`] moves packets between Android's
 //! tunnel and the joined networks.
 
+mod batch;
 pub mod bridge;
 mod exits;
 mod ffi;

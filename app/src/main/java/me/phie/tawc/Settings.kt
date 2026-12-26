@@ -303,8 +303,9 @@ object Settings {
         override var appPickerPending: Set<String>
             get() = emptySet()
             set(@Suppress("UNUSED_PARAMETER") value) {}
-        // Off in tests: an extra guest process process-count tests would trip over.
-        override val sessionBus: Boolean get() = false
+        // Off in tests, until one asks for it: an extra guest process
+        // process-count tests would trip over.
+        @Volatile override var sessionBus: Boolean = false
         // Tests look at programs behind other windows.
         override val batterySaving: Boolean get() = false
     }
@@ -331,6 +332,13 @@ object Settings {
     fun enterTestMode() {
         requireStore()
         store = TestStore()
+    }
+
+    /** Test mode only: turn [sessionBus] on or off. False outside it. */
+    fun setSessionBusForTest(on: Boolean): Boolean {
+        val test = store as? TestStore ?: return false
+        test.sessionBus = on
+        return true
     }
 
     var graphicsBackend: GraphicsBackend

@@ -181,6 +181,11 @@ impl PtyMaster {
     }
 }
 
+/// Room in a program's stdin and stdout pipes: a few of sftp's messages, so
+/// that it and the connection take turns less often. The kernel's default
+/// is 64 KB.
+pub const PIPE_SIZE: usize = 256 * 1024;
+
 pub struct Pipes {
     pub stdin: tokio::process::ChildStdin,
     pub stdout: tokio::process::ChildStdout,
@@ -260,6 +265,10 @@ pub fn spawn(mut cmd: Command, pty: Option<PtySize>) -> io::Result<Spawned> {
     drop(cmd);
     let pid = child.id() as i32;
     let pipes = if pty.is_none() {
+        // Refused when this user's pipes hold too much already: then they
+        // stay as they are.
+        let _ = rustix::pipe::fcntl_setpipe_size(child.stdin.as_ref().unwrap(), PIPE_SIZE);
+        let _ = rustix::pipe::fcntl_setpipe_size(child.stdout.as_ref().unwrap(), PIPE_SIZE);
         Some(Pipes {
             stdin: tokio::process::ChildStdin::from_std(child.stdin.take().unwrap())?,
             stdout: tokio::process::ChildStdout::from_std(child.stdout.take().unwrap())?,

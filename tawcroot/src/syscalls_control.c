@@ -438,7 +438,14 @@ void tawcroot_control_register(void)
 	tawcroot_dispatch_install(TAWC_SYS_prctl,           handle_prctl);
 	tawcroot_dispatch_trap_if(TAWC_SYS_prctl, TAWC_TRAP_ARG_EQ, 0,
 				  PR_SET_SECCOMP);
+	/* A pure query (NULL act) of any signal but SIGSYS runs natively:
+	 * Python and Perl make over 60 at each start. It then reads the
+	 * kernel's sa_mask, without a SIGSYS bit the guest asked for. */
 	tawcroot_dispatch_install(TAWC_SYS_rt_sigaction,    handle_rt_sigaction);
+	tawcroot_dispatch_trap_if(TAWC_SYS_rt_sigaction, TAWC_TRAP_ARG_EQ, 0,
+				  SIGSYS);
+	tawcroot_dispatch_trap_if(TAWC_SYS_rt_sigaction, TAWC_TRAP_ARG_NONNULL,
+				  1, 0);
 	tawcroot_dispatch_install(TAWC_SYS_rt_sigprocmask,  handle_rt_sigprocmask);
 	tawcroot_dispatch_install(TAWC_SYS_sigaltstack,     handle_sigaltstack);
 	/* io_uring: -ENOSYS, so libraries fall back to plain syscalls we

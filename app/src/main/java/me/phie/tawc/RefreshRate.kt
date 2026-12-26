@@ -7,6 +7,7 @@ internal object RefreshRate {
     /** Rates outside this window are display bugs, not modes to use. */
     private const val MIN_PLAUSIBLE_MHZ = 10_000
     private const val MAX_PLAUSIBLE_MHZ = 240_000
+    const val MAX_HZ = MAX_PLAUSIBLE_MHZ / 1000
 
     /** [hz] in mHz, or null if implausible. */
     fun usableMhz(hz: Float): Int? =
@@ -14,4 +15,12 @@ internal object RefreshRate {
 
     /** Fastest plausible rate among [ratesHz], or null if none is. */
     fun maxUsableMhz(ratesHz: List<Float>): Int? = ratesHz.mapNotNull(::usableMhz).maxOrNull()
+
+    /** As shown to people: 59.94 is 60. */
+    fun hz(mhz: Int): Int = (mhz / 1000f).roundToInt()
+
+    /** Those of [ratesMhz] that are no slower than [minHz]; the fastest is
+     *  always one of them. */
+    fun from(minHz: Int, ratesMhz: List<Int>): List<Int> =
+        ratesMhz.filter { hz(it) >= minHz }.ifEmpty { listOfNotNull(ratesMhz.maxOrNull()) }
 }

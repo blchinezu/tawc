@@ -17,7 +17,8 @@ struct fs_path {
 	int         is_root;
 	int         ro;    /* in an RO part of the view; fidelity only
 	                    * (statfs, linkat src), never enforcement */
-	int         missing;  /* the lookup found no such leaf just now */
+	int         missing;  /* the lookup found no such leaf just now, */
+	int         found;    /* or found it, and it is no link */
 	const char *path;
 };
 
@@ -41,6 +42,13 @@ long tawcroot_fs_translate_local(struct tawcroot_path_scratch *scratch,
 				 int slot, int dirfd, tawcroot_path_mode mode,
 				 tawcroot_path_intent intent,
 				 struct fs_path *out);
+
+/* Same, for a caller about to stat the leaf (path.h; NULL: it is not). */
+long tawcroot_fs_translate_leaf(struct tawcroot_path_scratch *scratch,
+				int slot, int dirfd, tawcroot_path_mode mode,
+				tawcroot_path_intent intent,
+				struct tawcroot_leaf *leaf,
+				struct fs_path *out);
 
 /* "/proc/self/fd/<fd>/<suffix>" into scratch->buf[2], for the calls
  * with no *at form (pass tawcroot_fs_arg: "/." keeps l*xattr and

@@ -97,17 +97,70 @@ tawc_pacman_install() {
 }
 
 tawc_install() {
+    local p missing=()
+    for p; do
+        case " $TAWC_TOGETHER " in *" $p "*) ;; *) missing+=("$p") ;; esac
+    done
+    [ ${#missing[@]} -gt 0 ] || return 0
     case $TAWC_FAMILY in
-    debian) tawc_apt_install "$@" ;;
-    arch) tawc_pacman_install "$@" ;;
+    debian) tawc_apt_install "${missing[@]}" ;;
+    arch) tawc_pacman_install "${missing[@]}" ;;
     esac
 }
+
+# The packages apps name in a packages=(...) line of their script, on one line
+# of its own. packages_debian=(...) counts only where os-release says debian.
+tawc_app_packages() {
+    local id
+    for id; do
+        sed -n "s/^packages\(_$(tawc_os_id)\)\{0,1\}=(\(.*\))\$/\2/p" "$TAWC_APPS_DIR/$id/$TAWC_FAMILY.sh" 2>/dev/null
+    done | tr ' ' '\n' | sort -u
+}
+
+# tawc_install_together ID...: the packages of several apps in one go, so that
+# apt or pacman does its work before and after an install once and not per app.
+# The scripts then find them there. Nothing is lost when this fails or would
+# remove a package: each script installs its own, with the usual question.
+TAWC_TOGETHER=    # what it installed
+TAWC_BEFORE=      # what was there before it, one per line
+tawc_install_together() {
+    local packages
+    mapfile -t packages < <(tawc_app_packages "$@")
+    [ ${#packages[@]} -gt 0 ] || return 0
+    echo
+    tawc_note "==> Packages for all $# apps"
+    case $TAWC_FAMILY in
+    debian)
+        TAWC_BEFORE=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' | sed -n 's/^installed //p')
+        apt "${TAWC_APT_OPTS[@]}" install -y --no-remove "${packages[@]}"
+        ;;
+    arch)
+        TAWC_BEFORE=$(pacman -Qq)
+        pacman -S --needed --noconfirm "${packages[@]}"
+        ;;
+    esac || {
+        tawc_note "That didn't work for all of them together. Installing one app at a time."
+        return 0
+    }
+    TAWC_TOGETHER=${packages[*]}
+}
+
+# Whether a package whose name matches the (basic) regex was there before
+# tawc_install_together; yes if that didn't run.
+tawc_was_there() { [ -z "$TAWC_BEFORE" ] || grep -qx "$1" <<<"$TAWC_BEFORE"; }
 
 tawc_pkg_installed() {
     case $TAWC_FAMILY in
     debian) [ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" = installed ] ;;
     arch) pacman -Q "$1" >/dev/null 2>&1 ;;
     esac
+}
+
+# Debian: a package that came as another app's dependency stays when that app goes.
+# Arch's scripts name theirs in packages=(...), which does the same.
+tawc_keep() {
+    ! grep -A 3 "^Package: $1\$" /var/lib/apt/extended_states 2>/dev/null | grep -q '^Auto-Installed: 1' ||
+        apt-mark "${TAWC_APT_OPTS[@]}" manual "$1" >/dev/null || true
 }
 
 # What Firefox and Zen need to play H.264 video: the system's libavcodec. Debian's
@@ -122,7 +175,10 @@ tawc_browser_codecs() {
     fi
     versions=$(grep -aoE 'libavcodec\.so\.[0-9]+' "$1" | grep -oE '[0-9]+$' | sort -rnu)
     for v in $versions; do
-        ! compgen -G "/usr/lib/*-linux-gnu/libavcodec.so.$v" >/dev/null || return 0
+        if compgen -G "/usr/lib/*-linux-gnu/libavcodec.so.$v" >/dev/null; then
+            tawc_keep "libavcodec$v"
+            return 0
+        fi
     done
     for v in $versions; do
         # No "| grep -q": it would fail under the app scripts' pipefail.

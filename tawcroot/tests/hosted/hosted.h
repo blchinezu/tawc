@@ -73,6 +73,10 @@ typedef struct {
 	th_sys_impl(test_ctx, (long)(nr), (long)(a), (long)(b),          \
 		    (long)(c), (long)(d), (long)(e), (long)(f))
 
+/* Rewinds and handoffs the last th_sys() went through: 0 when the
+ * handler answered it. */
+extern int th_sys_rounds;
+
 /* d_type of `name` in a getdents64 buffer (`legacy`: an x86_64
  * getdents one) of `n` bytes, or -1 when it is not listed. */
 int th_dirent_type(const void *buf, long n, const char *name, int legacy);

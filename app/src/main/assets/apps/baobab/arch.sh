@@ -1,2 +1,3 @@
 # GNOME app; dconf so its settings are saved.
-tawc_install baobab dconf
+packages=(baobab dconf)
+tawc_install "${packages[@]}"

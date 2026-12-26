@@ -1,9 +1,36 @@
-//! Size and pixel math for shared windows. Plain std so it is
+//! Size, pixel and frame rate math for shared windows. Plain std so it is
 //! host-testable: `rustc --edition 2021 --test compositor/src/share_frame.rs`.
 
 /// The most pixels a shared picture has: 1920x1200. Call apps encode
 /// about 1080p, and every frame is copied by the CPU twice.
 const MAX_PIXELS: f64 = 1920.0 * 1200.0;
+
+/// The stream's frame rate.
+pub const MAX_FPS: i64 = 30;
+
+/// The stream's next frame is due at the refresh `now_ns`.
+pub fn due(last_ns: i64, now_ns: i64, period_ns: i64) -> bool {
+    now_ns - last_ns >= 1_000_000_000 / MAX_FPS - period_ns / 2
+}
+
+/// When a watched window that isn't on screen gets its frame callbacks.
+#[derive(Default)]
+pub struct Turns {
+    last_ns: i64,
+}
+
+impl Turns {
+    /// Whether they go out at the refresh `now_ns`. `limited`: something
+    /// else lets the window wait at this one. Its turn stays open then;
+    /// counted as taken, the two could miss each other for good.
+    pub fn take(&mut self, now_ns: i64, period_ns: i64, limited: bool) -> bool {
+        let take = !limited && due(self.last_ns, now_ns, period_ns);
+        if take {
+            self.last_ns = now_ns;
+        }
+        take
+    }
+}
 
 /// The stream size for a window of `host` physical pixels: its shape,
 /// shrunk to [`MAX_PIXELS`], both sides even (video encoders want that).
@@ -47,6 +74,22 @@ pub fn copy_to_bgrx(src: &[u8], src_stride: usize, dst: &mut [u8], dst_stride: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_limit_never_stops_the_callbacks() {
+        // Refreshes of 120 and 60 Hz; the other limit lets every `n`th pass.
+        for period in [8_333_333, 16_666_667] {
+            for n in 1..=5 {
+                for phase in 0..n {
+                    let mut turns = Turns::default();
+                    let sent = (1..=1200).filter(|i| turns.take(i * period, period, i % n != phase)).count() as f64;
+                    let seconds = (1200 * period) as f64 / 1e9;
+                    assert!(sent >= seconds * 11.0, "{sent} in {seconds} s, every {n}th from {phase}");
+                    assert!(sent <= seconds * MAX_FPS as f64 + 1.0, "{sent} in {seconds} s, every {n}th from {phase}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn small_windows_keep_their_size() {

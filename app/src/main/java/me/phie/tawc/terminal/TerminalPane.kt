@@ -33,6 +33,7 @@ import me.phie.tawc.Settings
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.TawcrootMethod
+import me.phie.tawc.keepsScreenOn
 import java.io.File
 import java.io.IOException
 import java.lang.ref.WeakReference
@@ -139,6 +140,8 @@ internal class TerminalPane(
         if (current?.get() === this) current = null
         view.removeCallbacks(relabel)
         view.removeCallbacks(endScreenHold)
+        // Nobody else ends it now.
+        activity.window.keepsScreenOn = false
         for (s in TerminalSessions.list(distroId)) {
             s.updateTerminalSessionClient(DetachedTerminalClient(distroId))
         }
@@ -304,6 +307,8 @@ internal class TerminalPane(
 
     override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
         holdScreen()
+        // The keyboard's text comes past the window's events.
+        activity.onUserInteraction()
         snapToBottom()
         return false
     }
@@ -334,14 +339,14 @@ internal class TerminalPane(
         // Not for output nobody sees: behind another app, screen off.
         if (detached || terminalView.windowVisibility != View.VISIBLE) return
         if (!screenHold.changed(SystemClock.uptimeMillis())) return
-        terminalView.keepScreenOn = true
+        activity.window.keepsScreenOn = true
         view.postDelayed(endScreenHold, SCREEN_HOLD_MS)
     }
 
     private val endScreenHold = object : Runnable {
         override fun run() {
             val left = screenHold.left(SystemClock.uptimeMillis())
-            if (left > 0) view.postDelayed(this, left) else terminalView.keepScreenOn = false
+            if (left > 0) view.postDelayed(this, left) else activity.window.keepsScreenOn = false
         }
     }
 

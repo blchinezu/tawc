@@ -2606,8 +2606,10 @@ static void registry_global(void *data, struct wl_registry *registry,
         /* v9 so wl_pointer reaches axis_value120 / axis_relative_direction
          * and wl_touch reaches shape / orientation. Both listener structs
          * carry every slot — libwayland dereferences missing ones. */
+        const char *wanted = getenv("DEBUG_APP_SEAT_VERSION");
+        uint32_t newest = wanted ? (uint32_t) atoi(wanted) : 9;
         app->seat = wl_registry_bind(registry, name, &wl_seat_interface,
-                                     version >= 9 ? 9 : version);
+                                     version >= newest ? newest : version);
         require_true(app->seat != NULL, "bind wl_seat failed");
         wl_seat_add_listener(app->seat, &seat_listener, app);
     } else if (strcmp(interface, wl_data_device_manager_interface.name) == 0) {

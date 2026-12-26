@@ -1,7 +1,8 @@
 //! When within a refresh TAWC does what while something moves
 //! (notes/rendering.md "Frame clock"): how long to wait for the finger's
 //! move, when to draw, when an app frame that waits in the queue is one
-//! too many, and when a window is still. Times are `CLOCK_MONOTONIC`
+//! too many, how fast the display has to be for a window, and when 60
+//! frame callbacks per second are enough for it. Times are `CLOCK_MONOTONIC`
 //! nanoseconds. Std only: `scripts/test-compositor-units.sh`.
 
 const MS: i64 = 1_000_000;
@@ -106,6 +107,11 @@ impl TouchWait {
         self.fingers = self.fingers.saturating_sub(1);
     }
 
+    /// A finger is on the screen.
+    pub fn held(&self) -> bool {
+        self.fingers > 0
+    }
+
     pub fn moved(&mut self, now_ns: i64) {
         self.last_move_ns = now_ns;
         self.missed = 0;
@@ -191,55 +197,83 @@ impl Surplus {
     }
 }
 
-/// Whether a window is still, so that the display may slow down: no input
-/// and nothing moving for a second. Frames further apart than
-/// [`SLOW_NS`] (a blinking caret, a clock) are not motion.
+/// Whether 60 frame callbacks per second are enough for a window: nobody
+/// touches it, and all that changes is small (a spinner, a progress bar)
+/// or nothing at all (a page that only asks for the next frame). A list
+/// that still coasts, a page transition or a game change much more.
 #[derive(Default)]
-pub struct Rest {
-    still: bool,
-    last_active_ns: i64,
-    last_drawn_ns: i64,
-    /// Frames in a row that came alone.
-    alone: u32,
+pub struct Tempo {
+    calm: bool,
+    /// When a callback last went out.
+    sent_ns: i64,
+    /// What happened since then.
+    since_ns: i64,
+    callbacks: u32,
+    pictures: u32,
+    large: bool,
 }
 
-const REST_NS: i64 = 1000 * MS;
-const SLOW_NS: i64 = 100 * MS;
+/// How long to look before deciding, and so also how long after input.
+const JUDGE_NS: i64 = 500 * MS;
+const CALM_NS: i64 = 1000 * MS / 60;
+/// More per second than a 60 Hz display would show.
+const FAST: i64 = 70;
+/// A small animation at 60, with room for a missed one.
+const CALM: i64 = 50;
+/// Fewer per second are a caret or a clock. Between those two it is likely
+/// a video in a small box: 24 per second would look uneven at 60.
+const FEW: i64 = 8;
 
-impl Rest {
-    /// Touch, pointer or key. True: it was still.
-    pub fn input(&mut self, now_ns: i64) -> bool {
-        self.last_active_ns = now_ns;
-        std::mem::take(&mut self.still)
+impl Tempo {
+    pub fn input(&mut self, now_ns: i64) {
+        self.calm = false;
+        self.restart(now_ns);
     }
 
-    /// A frame was drawn. True: it was still, and may no longer be.
-    pub fn drew(&mut self, now_ns: i64) -> bool {
-        let gap = now_ns - std::mem::replace(&mut self.last_drawn_ns, now_ns);
-        if gap < SLOW_NS {
-            self.alone = 0;
-            return self.input(now_ns);
+    /// A picture was drawn in which `changed` of the window's `whole`
+    /// pixels are new.
+    pub fn drew(&mut self, now_ns: i64, changed: i64, whole: i64) {
+        self.pictures += 1;
+        if changed * 10 >= whole {
+            if self.calm {
+                self.input(now_ns);
+            }
+            self.large = true;
         }
-        // Perhaps the first of a movement: that gets the full rate at once.
-        // After two that weren't, the next has to be followed by another.
-        self.alone += 1;
-        self.still && self.alone <= 2 && self.input(now_ns)
     }
 
-    /// `Ok(true)`: it has just become still. `Err`: look again then.
-    pub fn check(&mut self, now_ns: i64) -> Result<bool, i64> {
-        if self.still {
-            return Ok(false);
+    /// Whether the window gets its frame callbacks at the refresh `time_ns`.
+    pub fn send(&mut self, time_ns: i64, period_ns: i64) -> bool {
+        let passed = time_ns - self.since_ns;
+        if passed >= JUDGE_NS {
+            let per_second = |n: u32| i64::from(n) * 1000 * MS / passed;
+            let (callbacks, pictures) = (per_second(self.callbacks), per_second(self.pictures));
+            let all = if self.calm { CALM } else { FAST };
+            self.calm = !self.large && callbacks >= all && (pictures >= all || pictures < FEW);
+            self.restart(time_ns);
         }
-        if self.last_active_ns == 0 {
-            self.last_active_ns = now_ns;
+        // Only where that is every second refresh or fewer.
+        let may_skip = self.calm && period_ns * 2 <= CALM_NS + MS;
+        if may_skip && time_ns - self.sent_ns < CALM_NS - period_ns / 2 {
+            return false;
         }
-        let at = self.last_active_ns + REST_NS;
-        if now_ns < at {
-            return Err(at);
-        }
-        self.still = true;
-        Ok(true)
+        self.sent_ns = time_ns;
+        self.callbacks += 1;
+        true
+    }
+
+    pub fn calm(&self) -> bool {
+        self.calm
+    }
+
+    /// When to ask for the next refresh, so that the one in between, at
+    /// which nothing would be sent, passes unnoticed.
+    pub fn next_ns(&self, period_ns: i64) -> Option<i64> {
+        (self.calm && period_ns * 2 <= CALM_NS + MS).then_some(self.sent_ns + period_ns * 5 / 4)
+    }
+
+    fn restart(&mut self, now_ns: i64) {
+        (self.since_ns, self.callbacks, self.pictures, self.large) = (now_ns, 0, 0, false);
     }
 }
 
@@ -388,53 +422,97 @@ mod tests {
         assert_eq!(s.need, MAX_NEED);
     }
 
-    #[test]
-    fn video_and_input_keep_a_window_awake() {
-        let mut r = Rest::default();
-        let mut now = 5000 * MS;
-        assert!(r.check(now).is_err());
-        for _ in 0..100 {
-            now += 42 * MS;
-            r.drew(now);
-            assert!(r.check(now).is_err());
-        }
-        now += 999 * MS;
-        r.input(now);
-        assert_eq!(r.check(now + 999 * MS), Err(now + 1000 * MS));
-        assert_eq!(r.check(now + 1000 * MS), Ok(true));
-        assert_eq!(r.check(now + 1001 * MS), Ok(false));
-        assert!(r.input(now + 1002 * MS));
-        assert!(!r.input(now + 1003 * MS));
-    }
-
-    #[test]
-    fn a_blinking_caret_lets_it_rest() {
-        let mut r = Rest::default();
-        let mut now = 5000 * MS;
-        r.input(now);
-        let mut woken = 0;
-        let mut still = 0;
-        for i in 0..200 {
-            now += 100 * MS;
-            if i % 5 == 0 {
-                woken += r.drew(now) as u32;
+    /// Callbacks sent and pictures drawn within a second, for a program
+    /// that draws `every` so many callbacks and changes `changed` percent.
+    fn second(t: &mut Tempo, from_ns: i64, period_ns: i64, every: u32, changed: i64) -> (u32, u32) {
+        let (mut sent, mut drawn) = (0, 0);
+        for i in 0..1000 * MS / period_ns {
+            let now = from_ns + i * period_ns;
+            if t.send(now, period_ns) {
+                sent += 1;
+                if every > 0 && sent % every == 0 {
+                    t.drew(now + MS, changed, 100);
+                    drawn += 1;
+                }
             }
-            still += (r.check(now) == Ok(true)) as u32;
         }
-        assert!(woken <= 2 && still <= 3, "woken {woken}, still {still}");
-        assert!(r.still);
-        // A movement: the second frame wakes it.
-        assert!(!r.drew(now + 300 * MS));
-        assert!(r.drew(now + 316 * MS));
+        (sent, drawn)
     }
 
     #[test]
-    fn a_movement_in_a_still_window_wakes_it_at_once() {
-        let mut r = Rest::default();
-        r.input(MS);
-        r.drew(2 * MS);
-        r.drew(10 * MS);
-        assert_eq!(r.check(3000 * MS), Ok(true));
-        assert!(r.drew(4000 * MS));
+    fn a_small_animation_calms_down_and_input_ends_it() {
+        let mut t = Tempo::default();
+        t.input(1000 * MS);
+        second(&mut t, 1000 * MS, P, 1, 1);
+        assert!(t.calm());
+        let (sent, _) = second(&mut t, 2000 * MS, P, 1, 1);
+        assert!((59..=61).contains(&sent), "{sent}");
+        assert!(t.calm());
+        t.input(3000 * MS);
+        assert!(t.send(3000 * MS + 1, P) && t.send(3000 * MS + P, P));
+        // The next half second is at full rate again.
+        assert!((0..50).all(|i| t.send(3000 * MS + (i + 2) * P, P)));
+    }
+
+    #[test]
+    fn a_page_that_only_asks_calms_down() {
+        let mut t = Tempo::default();
+        second(&mut t, 1000 * MS, P, 0, 0);
+        second(&mut t, 2000 * MS, P, 0, 0);
+        assert!(t.calm());
+        assert!(t.next_ns(P).is_some());
+        // It begins to draw much.
+        t.drew(3000 * MS, 50, 100);
+        assert!(!t.calm() && t.next_ns(P).is_none());
+    }
+
+    #[test]
+    fn large_changes_keep_the_full_rate() {
+        let mut t = Tempo::default();
+        for i in 1..6 {
+            assert_eq!(second(&mut t, i * 1000 * MS, P, 1, 94).0, 120);
+        }
+        assert!(!t.calm());
+    }
+
+    #[test]
+    fn a_small_video_keeps_the_full_rate() {
+        for every in [2, 4, 5] {
+            let mut t = Tempo::default();
+            for i in 1..6 {
+                second(&mut t, i * 1000 * MS, P, every, 5);
+            }
+            assert!(!t.calm(), "every {every}");
+        }
+        // One that starts while only asking was calm.
+        let mut t = Tempo::default();
+        second(&mut t, 1000 * MS, P, 0, 0);
+        second(&mut t, 2000 * MS, P, 0, 0);
+        assert!(t.calm());
+        second(&mut t, 3000 * MS, P, 2, 5);
+        assert!(!t.calm());
+    }
+
+    #[test]
+    fn a_slow_display_is_left_alone() {
+        for hz in [60, 90] {
+            let mut t = Tempo::default();
+            let period = 1000 * MS / hz;
+            for i in 1..5 {
+                let (sent, _) = second(&mut t, i * 1000 * MS, period, 1, 1);
+                assert!(sent as i64 >= hz - 1, "{sent} at {hz}");
+            }
+            assert_eq!(t.next_ns(period), None);
+        }
+    }
+
+    #[test]
+    fn a_pause_starts_over() {
+        let mut t = Tempo::default();
+        second(&mut t, 1000 * MS, P, 1, 1);
+        second(&mut t, 2000 * MS, P, 1, 1);
+        assert!(t.calm());
+        assert!(t.send(9000 * MS, P));
+        assert!(!t.calm());
     }
 }
