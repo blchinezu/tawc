@@ -91,7 +91,8 @@ private fun WindowManager.LayoutParams.withMaxRate(max: Float): WindowManager.La
 /**
  * Keeps the display as slow as one of TAWC's own windows allows
  * ([OwnSpeed]). Without a wish a Galaxy S23 stays at 120 Hz even for a still
- * one. [usualIsEnough]: 60 Hz do when it is used, too.
+ * one. [usualIsEnough]: 60 Hz do when it is used, too. For most screens
+ * through [TawcActivity].
  */
 internal class OwnDisplayRate(
     private val activity: Activity,
@@ -103,7 +104,7 @@ internal class OwnDisplayRate(
     private var keyboard = false
 
     /** In Hz: the display doesn't get slower. */
-    var minRate = WindowScale.DEFAULT.minRate
+    var minRate = ofOpenDistro
         set(value) {
             if (field == value) return
             field = value
@@ -164,5 +165,10 @@ internal class OwnDisplayRate(
         if (activity.window.attributes.preferredRefreshRate == hz && shown == keyboard) return
         keyboard = shown
         activity.window.preferDisplayRate(hz)
+    }
+
+    companion object {
+        /** The open distro's [minRate], for the screens opened from its home. */
+        var ofOpenDistro = WindowScale.DEFAULT.minRate
     }
 }

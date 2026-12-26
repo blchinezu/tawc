@@ -19,6 +19,17 @@ internal object RefreshRate {
     /** As shown to people: 59.94 is 60. */
     fun hz(mhz: Int): Int = (mhz / 1000f).roundToInt()
 
+    /**
+     * The fastest of [ratesMhz] without input: half of the display's, or the
+     * one it has below that, but none below the usual 60 Hz. Without one, the
+     * slowest above. `Speed::most` in compositor/src/display_speed.rs.
+     */
+    fun unusedMhz(ratesMhz: List<Int>): Int {
+        val fastest = ratesMhz.maxOrNull() ?: return 0
+        val usual = ratesMhz.filter { it >= 59_000 }
+        return usual.filter { it * 2 <= fastest + fastest / 100 }.maxOrNull() ?: usual.minOrNull() ?: fastest
+    }
+
     /** Those of [ratesMhz] that are no slower than [minHz]; the fastest is
      *  always one of them. */
     fun from(minHz: Int, ratesMhz: List<Int>): List<Int> =

@@ -19,7 +19,6 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -32,7 +31,6 @@ import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -88,7 +86,7 @@ import me.phie.tawc.ui.verticalLp
  * broken graphics backend doesn't keep the home screen from opening.
  * See notes/android.md "Home screen".
  */
-class MainActivity : AppCompatActivity() {
+class MainActivity : TawcActivity() {
 
     private val store by lazy { InstallationStore(this) }
     private val pad by lazy { (16 * resources.displayMetrics.density).toInt() }
@@ -255,27 +253,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A terminal needs no more than 60 Hz. */
-    private val displayRate = OwnDisplayRate(this) { onTerminal() }
+    override fun usualRateIsEnough(): Boolean = onTerminal()
 
     private fun onTerminal(): Boolean =
         (pane as? Pane.Home)?.home?.let { it.selectedIndex != TerminalTabBar.APPS } == true
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        // hasFocus is false, and never true again, when a terminal launch
-        // pauses and resumes the activity.
-        displayRate.inFront(window.decorView.hasWindowFocus())
-    }
-
-    override fun onUserInteraction() {
-        super.onUserInteraction()
-        displayRate.input()
-    }
-
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        displayRate.input()
-        return super.dispatchTouchEvent(event)
-    }
 
     override fun onStop() {
         super.onStop()
@@ -316,6 +297,7 @@ class MainActivity : AppCompatActivity() {
         val inst = OpenDistro.resolve(installations)
         open = inst
         displayRate.minRate = WindowScale.of(inst?.display).minRate
+        OwnDisplayRate.ofOpenDistro = displayRate.minRate
 
         val kind = when {
             inst == null -> Kind.INTRO

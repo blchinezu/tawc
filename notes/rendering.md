@@ -282,27 +282,28 @@ TAWC's CPU per frame and the time until a picture shows are the same.
   `preferredRefreshRate` + `Surface.setFrameRate(…, DEFAULT)` on API 30+,
   `preferredDisplayModeId` on 29. Without a request Android keeps the app
   at 60 Hz on a faster panel.
-- asks for the slowest rate that shows the window well enough, API 30+ (`display_speed.rs`, `setDisplayRate`; since 1.57.17 in this form). The rates come from the display (`Display.ratesMhz`: its modes at the size of now, and the steps of an adaptive display on API 36), nothing is hardcoded. What counts is how many pictures TAWC draws per second and how many of them change more than 1/20 of the window; the display goes down after three seconds without input:
+- asks for the slowest rate that shows the window well enough, API 30+ (`display_speed.rs`, `setDisplayRate`; since 1.57.17 in this form). The rates come from the display (`Display.ratesMhz`: its modes at the size of now, and the steps of an adaptive display on API 36), nothing is hardcoded. What counts is how many pictures TAWC draws per second and how many of them change more than 1/20 of the window; the display goes down after three seconds without input. Only input gets more than half of the fastest rate (user, 2026-12-26; `Speed::most`, `RefreshRate.unusedMhz`): 60 of 120, 72 of 144. Without exactly half it is the next slower one, but none below 60; without that the slowest above, 60 of 90. A minimum above half stays:
 
   | What is drawn per second | Rate asked for | On the S23 |
   |---|---|---|
-  | input, or 66 pictures and more for the first 10 s | the fastest | 120 |
+  | input, a window that just opened | the fastest | 120 |
   | 24 or 30 fps video (23.976 and 29.97 too) | the slowest multiple of it, once or more | 24, 30 |
-  | 50 fps video | the same, else the fastest | 120 |
-  | 25 fps video, anything else, fast motion after 10 s | a multiple of 60 | 60 |
+  | 50 fps video | a multiple of it, else 60 | 60 |
+  | 25 fps video, anything else | a multiple of 60 | 60 |
   | up to 22 pictures, or only small things move | from 29.5 up | 30 |
   | up to 11 pictures (a terminal's status line) | from 19.5 up | 24 |
   | up to 5 pictures (a caret, a clock) | the slowest | 10 |
 
   - A video is found by its beat: the share of 24, 25 or 30 (48, 50) beats per second that have a large picture within 9 ms. Counting pictures isn't enough: YouTube's dark theme draws a glow around the video about 15 times per second, out of step. Real videos reach 93 to 100%, chance 94% for 30 and 89% for 24, so the limits are 95 and 90.
-  - 48 fps would get 48 Hz or the fastest, but in Zen on a 60 Hz display only 88% of its beats have a picture, and chance reaches 90: such a film runs at 60. 50 fps reaches 100% (film at 5/3 speed, 2026-12-26).
+  - 48 fps would get 48 Hz, but in Zen on a 60 Hz display only 88% of its beats have a picture, and chance reaches 90: such a film runs at 60. 50 fps reaches 100% (film at 5/3 speed, 2026-12-26).
   - The minimum refresh rate chosen for a distro or an app ([battery.md](battery.md)) shortens the list of rates (`RefreshRate.from`); the rules stay the same. The default is 24 Hz since 1.58.2, so the last row of the table is 24 as well until someone picks 10. TAWC's own home and terminal follow the open distro's.
   - Touch, pointer, key, back and gamepad (`nativeOtherInput`, at most once a second) bring the full rate back at once. Without input, a still window goes up with the second refresh in a row that has a large picture, 24 and 30 Hz with the sixth.
-  - At a video's own rate nothing can be seen to draw more than that. So a gap of 250 ms ends it (a pause, the next video loading), and every 30 s the display runs faster for a second to see whether it is still that video.
+  - At a video's own rate nothing can be seen to draw more than that. So a gap of 250 ms ends it (a pause, the next video loading), and every 30 s the display runs at the most it may without input for a second to see whether it is still that video. For 24 fps that was the fastest until 1.58.3, an even multiple; at 60 Hz that second is as uneven as any 24 fps film there.
   - Android may give another rate than asked. If the video doesn't come evenly at that one, TAWC doesn't ask for it for 5 minutes (`Speed::given`).
   - ttyd draws its terminal with WebGL, so the whole page is new for every character: how often counts there, not how much.
   - Terminals never get more than 60 Hz: programs with `TerminalEmulator` in their `.desktop` file (`NativeBridge.setTerminal`) and TAWC's own terminal tab.
-  - TAWC's own windows (home, terminal) follow the same rules without the videos (`OwnSpeed`, `OwnDisplayRate`). They asked for nothing before, which on the S23 means 120 Hz all the time.
+  - TAWC's own windows follow the same rules without the videos (`OwnSpeed`, `OwnDisplayRate`): home and terminal since 1.57.17, the other screens since 1.59.0 (`TawcActivity`). They asked for nothing before, which on the S23 means 120 Hz all the time. A dialog is a window of its own and still asks for nothing, and the screen under it doesn't either, or it would slow down the notifications pulled over it.
+  - What programs send themselves is no input: an IBus client's calls, and `finishComposingText`, with which keyboards answer a caret that a program moved.
   - `Activity.onWindowFocusChanged(false)` can come without a later `true` while the window has the focus (a launch that pauses and resumes the Activity): ask `decorView.hasWindowFocus()`.
 
   Programs aren't told: the lower rate reaches the compositor as "for now" (`nativeSetOutputRefreshRate`), which uses it for its own timing (`output_refresh_period`) and leaves `wl_output.mode` and `Settings.outputRefreshMhz` alone. The same for the second in which the display is on its way back.

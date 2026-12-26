@@ -24,7 +24,6 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.color.MaterialColors
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
 import me.phie.tawc.Settings
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.ui.Scaffold
@@ -48,7 +48,7 @@ import java.io.IOException
  * to connect. State lives in [RemoteSession], so rotation and leaving the
  * screen change nothing. See notes/remote-access.md.
  */
-class RemoteAccessActivity : AppCompatActivity() {
+class RemoteAccessActivity : TawcActivity() {
 
     private val store by lazy { InstallationStore(this) }
     private lateinit var installId: String

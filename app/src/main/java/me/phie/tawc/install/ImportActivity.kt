@@ -16,7 +16,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
@@ -27,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import me.phie.tawc.OpenDistro
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.install.util.HostArch
 import me.phie.tawc.ops.LogScreenActivity
@@ -48,7 +48,7 @@ import java.util.Date
  * hidden entries) aren't listed; binds that would fail here get a
  * warning. Unimportable archives replace the form with the reason.
  */
-class ImportActivity : AppCompatActivity() {
+class ImportActivity : TawcActivity() {
 
     private val store by lazy { InstallationStore(this) }
     private lateinit var scaffold: Scaffold

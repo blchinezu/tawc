@@ -22,7 +22,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -30,6 +29,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.ui.buildChildScreen
@@ -46,7 +46,7 @@ import me.phie.tawc.ui.verticalLp
  * While open, the node runs and every configured network is joined, so
  * authorization in ZeroTier Central shows up here.
  */
-class ZeroTierActivity : AppCompatActivity() {
+class ZeroTierActivity : TawcActivity() {
 
     private lateinit var body: LinearLayout
     private var uiJob: Job? = null

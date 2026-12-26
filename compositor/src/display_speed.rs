@@ -1,6 +1,7 @@
 //! The slowest display rate that shows a window well enough, from what is
 //! drawn in it (notes/rendering.md "Refresh rate"). The rates are the
-//! display's own, none is assumed.
+//! display's own, none is assumed. Only input gets more than half of the
+//! fastest.
 
 use std::collections::VecDeque;
 
@@ -10,10 +11,6 @@ const SECOND_NS: i64 = 1000 * MS;
 /// How long after input before the display slows down, and how much of
 /// what is drawn is looked at. One still second is enough, though.
 const LOOK_BACK_NS: i64 = 3 * SECOND_NS;
-/// Fast motion without a touch gets the full rate this long.
-const FAST_NS: i64 = 10 * SECOND_NS;
-/// More pictures per second than a display at 60 shows.
-const FAST: i64 = 66;
 /// So few pictures in a second are a caret or a clock, and up to so many
 /// don't end it.
 const STILL: i64 = 5;
@@ -40,6 +37,8 @@ const SWITCHED_NS: i64 = 2 * SECOND_NS;
 const REFUSED_NS: i64 = 300 * SECOND_NS;
 /// Multiples of it show what isn't a film.
 const USUAL: i64 = 60;
+/// Half of the fastest rate is no less than this: 59.94 is 60.
+const USUAL_MHZ: i32 = 59_000;
 /// What small or slow animations get at least, and those of few pictures.
 const CALM_MHZ: i32 = 29_500;
 const FEW_MHZ: i32 = 19_500;
@@ -52,7 +51,7 @@ const LARGE: i64 = 20;
 /// What the display rate is there for.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 enum Need {
-    /// Input, or fast motion.
+    /// Input, and a window that just opened.
     #[default]
     Full,
     Usual,
@@ -191,7 +190,7 @@ impl Speed {
                 if slow_for > SWITCHED_NS && self.given > 0 && !even(self.given, of) {
                     // Like 40 Hz for the 48 of a Galaxy S23: worse than none.
                     self.refused.push((self.now, now_ns));
-                    Some(if of < 48 { Need::Usual } else { self.need })
+                    Some(Need::Usual)
                 } else if i64::from(self.now) > of * 1500 {
                     // The film leaves refreshes empty: other motion shows.
                     (self.run >= NOT_A_FILM).then_some(Need::Usual)
@@ -253,7 +252,6 @@ impl Speed {
         match self.film(&times) {
             Some(film) => film,
             None if large <= STILL || all <= SLOW => Need::Calm,
-            None if all >= FAST && unused < FAST_NS => self.need,
             None => Need::Usual,
         }
     }
@@ -279,24 +277,36 @@ impl Speed {
         if percent < if of >= 30 { 95 } else { 90 } {
             return None;
         }
-        // From 48 on they lose too much at 60 Hz. 25 per second are there
-        // what every computer shows.
+        // 25 per second at 60 Hz are what every computer shows. From 48 on
+        // they lose more there, so those get a faster rate if it is allowed.
         let own = self.slowest(of);
-        Some(if of >= 48 || (own != 0 && (own < usual || usual == 0)) { Need::Film(of) } else { Need::Usual })
+        let better = of >= 48 || own < usual || usual == 0;
+        Some(if own != 0 && own <= self.most() && better { Need::Film(of) } else { Need::Usual })
+    }
+
+    /// The fastest rate without input: half of the display's, or the one
+    /// it has below that, but none below the usual 60 Hz. Without one, the
+    /// slowest above.
+    fn most(&self) -> i32 {
+        let fastest = self.rates.last().copied().unwrap_or(0);
+        let usual = || self.rates.iter().copied().filter(|mhz| *mhz >= USUAL_MHZ);
+        usual().filter(|mhz| mhz * 2 <= fastest + fastest / 100).max().or(usual().min()).unwrap_or(fastest)
     }
 
     /// In mHz, 0 for the fastest.
     fn rate_for(&self, need: Need) -> i32 {
         let at_least = |least: i32| self.rates.iter().copied().find(|mhz| *mhz >= least).unwrap_or(0);
+        let most = self.most();
         let rate = match need {
-            Need::Full => 0,
+            Need::Full => return 0,
             Need::Usual => self.slowest(USUAL),
             Need::Film(of) => self.slowest(of),
-            Need::Look(of) => Some(self.slowest(USUAL)).filter(|mhz| even(*mhz, of) && *mhz > self.slowest(of)).unwrap_or(0),
+            Need::Look(_) => most,
             Need::Calm => at_least(CALM_MHZ),
             Need::Few => at_least(FEW_MHZ),
             Need::Still => at_least(1),
         };
+        let rate = if rate == 0 { most } else { rate.min(most) };
         self.rates.last().filter(|fastest| rate < **fastest).map_or(0, |_| rate)
     }
 
@@ -421,16 +431,44 @@ mod tests {
     }
 
     #[test]
-    fn motion_gets_60_and_a_fast_one_the_full_rate_for_a_while() {
-        for rate in [28, 35, 45, 60] {
+    fn motion_gets_60() {
+        for rate in [28, 35, 45, 60, 90, 120] {
             let (mut s, mut now) = s23();
             assert_eq!(play(&mut s, &mut now, 2, &large(rate)), [], "{rate}");
             assert_eq!(play(&mut s, &mut now, 60, &large(rate)), [60_000], "{rate}");
         }
-        for rate in [90, 120] {
-            let (mut s, mut now) = s23();
-            assert_eq!(play(&mut s, &mut now, 9, &large(rate)), [], "{rate}");
-            assert_eq!(play(&mut s, &mut now, 60, &large(rate)), [60_000], "{rate}");
+    }
+
+    #[test]
+    fn half_is_the_most_without_input() {
+        for (rates, most) in [
+            (vec![120_000, 96_000, 60_000, 24_000], 60_000),
+            (vec![119_880, 59_940], 59_940),
+            (vec![120_000, 59_940], 59_940),
+            (vec![119_880, 60_000], 60_000),
+            (vec![144_000, 120_000, 90_000, 72_000, 60_000], 72_000),
+            (vec![165_000, 120_000, 60_000], 60_000),
+            // Nothing there or below: the slowest above.
+            (vec![90_000, 60_000, 30_000], 60_000),
+            (vec![120_000, 90_000], 90_000),
+            // As fast as it gets.
+            (vec![60_000, 30_000, 10_000], 60_000),
+            (vec![120_000], 120_000),
+            (vec![50_000, 25_000], 50_000),
+            (vec![], 0),
+        ] {
+            let (mut s, mut now) = with(rates.clone());
+            assert_eq!(s.most(), most, "{rates:?}");
+            let fastest = s.rates.last().copied().unwrap_or(0);
+            for draws in [0, 3, 9, 16, 24, 25, 30, 40, 48, 50, 60, 72, 120] {
+                s.input(now);
+                assert_eq!(play(&mut s, &mut now, 2, &large(draws)), [], "{draws} on {rates:?}");
+                for rate in play(&mut s, &mut now, 100, &large(draws)) {
+                    let had = if rate == 0 { fastest } else { rate };
+                    assert!(had <= most, "{had} for {draws} on {rates:?}");
+                }
+                assert!(most == fastest || s.now != 0, "{draws} on {rates:?}");
+            }
         }
     }
 
@@ -442,8 +480,11 @@ mod tests {
             assert_eq!(play(&mut s, &mut now, 2, &[Draws(rate, 300)]), [], "{rate}");
             assert_eq!(play(&mut s, &mut now, 30, &[Draws(rate, 300)]), [hz], "{rate}");
         }
-        let (mut s, mut now) = s23();
-        assert_eq!(play(&mut s, &mut now, 30, &large(50)), []);
+        // 100 Hz would do, but is more than half.
+        for (rates, hz) in [(vec![120_000, 100_000, 60_000], 60_000), (vec![200_000, 100_000, 60_000], 100_000)] {
+            let (mut s, mut now) = with(rates);
+            assert_eq!(play(&mut s, &mut now, 30, &large(50)), [hz]);
+        }
     }
 
     #[test]
@@ -505,10 +546,10 @@ mod tests {
         for (rates, film, pal, video, fifty) in [
             (vec![], 0, 0, 0, 0),
             (vec![60_000], 0, 0, 0, 0),
-            (vec![120_000, 60_000], 60_000, 60_000, 60_000, 0),
-            (vec![90_000, 59_940], 59_940, 59_940, 59_940, 0),
+            (vec![120_000, 60_000], 60_000, 60_000, 60_000, 60_000),
+            (vec![90_000, 59_940], 59_940, 59_940, 59_940, 59_940),
             (vec![144_000, 120_000, 90_000, 72_000, 60_000, 50_000], 60_000, 50_000, 60_000, 50_000),
-            (vec![120_000, 60_000, 30_000, 25_000], 60_000, 25_000, 30_000, 0),
+            (vec![120_000, 60_000, 30_000, 25_000], 60_000, 25_000, 30_000, 60_000),
         ] {
             for (rate, wanted) in [(24, film), (25, pal), (30, video), (50, fifty)] {
                 let (mut s, mut now) = with(rates.clone());
@@ -520,9 +561,9 @@ mod tests {
 
     #[test]
     fn a_video_at_its_own_rate_is_looked_at_now_and_then() {
-        for (rate, look) in [(24, 0), (30, 60_000)] {
+        for rate in [24, 30] {
             let (mut s, mut now) = s23();
-            let own = rate as i32 * 1000;
+            let (own, look) = (rate as i32 * 1000, 60_000);
             assert_eq!(play(&mut s, &mut now, 5, &large(rate)), [own]);
             assert_eq!(play(&mut s, &mut now, 31, &large(rate)), [look, own]);
             // Another one since then, that can't show more than that.
@@ -550,12 +591,10 @@ mod tests {
         let (mut s, mut now) = s23();
         assert_eq!(play(&mut s, &mut now, 5, &large(48)), [48_000]);
         s.given(40_000);
-        assert_eq!(play(&mut s, &mut now, 1, &large(48)), [96_000]);
-        // Even too: nothing is wrong with that.
-        s.given(96_000);
-        assert_eq!(play(&mut s, &mut now, 20, &large(48)), []);
-        s.given(120_000);
-        assert_eq!(play(&mut s, &mut now, 20, &large(48)), [0]);
+        assert_eq!(play(&mut s, &mut now, 1, &large(48)), [60_000]);
+        s.given(60_000);
+        // 96 is even too, but more than half.
+        assert_eq!(play(&mut s, &mut now, 200, &large(48)), []);
         // With Android's keyboard open there is no 24 on a Galaxy.
         let (mut s, mut now) = s23();
         s.given(60_000);
@@ -579,7 +618,7 @@ mod tests {
         s.input(now);
         assert_eq!(play(&mut s, &mut now, 2, &large(120)), []);
         assert_eq!(play(&mut s, &mut now, 1, &large(50)), []);
-        assert_eq!(play(&mut s, &mut now, 2, &[]), [10_000]);
+        assert_eq!(play(&mut s, &mut now, 2, &[]), [60_000, 10_000]);
     }
 
     #[test]

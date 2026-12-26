@@ -7,9 +7,9 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.ui.buildChildScreen
 
 /**
@@ -21,7 +21,7 @@ import me.phie.tawc.ui.buildChildScreen
  * variants), so rows go through a RecyclerView rather than one giant
  * TextView, which would stall the screen open.
  */
-class LicenseSectionActivity : AppCompatActivity() {
+class LicenseSectionActivity : TawcActivity() {
 
     /** One rendered row: a heading, a component list, or a text block. */
     private sealed interface Row {

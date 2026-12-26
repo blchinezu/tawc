@@ -16,7 +16,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.text.inSpans
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import me.phie.tawc.audio.AudioBridge
@@ -58,7 +57,7 @@ import me.phie.tawc.ui.verticalLp
  * are also pushed straight into the compositor via [NativeBridge] so
  * the live frame reflects the change immediately.
  */
-class SettingsActivity : AppCompatActivity() {
+class SettingsActivity : TawcActivity() {
 
     private val store by lazy { InstallationStore(this) }
 

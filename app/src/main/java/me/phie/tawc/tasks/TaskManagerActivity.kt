@@ -16,7 +16,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.graphics.drawable.toDrawable
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.ChrootMethod
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
@@ -52,7 +52,7 @@ import me.phie.tawc.ui.verticalLp
  * refresh replaces only the rows that look different ([TaskRow]), so a
  * button under a finger stays there.
  */
-class TaskManagerActivity : AppCompatActivity() {
+class TaskManagerActivity : TawcActivity() {
 
     private val store by lazy { InstallationStore(this) }
     private lateinit var listContainer: LinearLayout

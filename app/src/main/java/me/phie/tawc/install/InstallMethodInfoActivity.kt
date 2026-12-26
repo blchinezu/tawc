@@ -6,8 +6,8 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.verticalLp
 
@@ -19,7 +19,7 @@ import me.phie.tawc.ui.verticalLp
  * `notes/installation.md`) so it ships in the APK and is reachable
  * offline.
  */
-class InstallMethodInfoActivity : AppCompatActivity() {
+class InstallMethodInfoActivity : TawcActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

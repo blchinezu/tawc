@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.ui.Scaffold
 import me.phie.tawc.ui.buildChildScreen
 
@@ -62,7 +63,7 @@ import me.phie.tawc.ui.buildChildScreen
  * to filenames/versions/errors, but a future op could carry a command's
  * full output.
  */
-class LogScreenActivity : AppCompatActivity() {
+class LogScreenActivity : TawcActivity() {
 
     private lateinit var scaffold: Scaffold
     private lateinit var panel: OperationLogPanel

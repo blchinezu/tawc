@@ -12,8 +12,8 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.primaryButton
 import me.phie.tawc.ui.verticalLp
@@ -31,7 +31,7 @@ import java.io.File
  * tree, and DAC/SELinux opacity at browse time doesn't predict what
  * in-rootfs processes will be able to do with subpaths.
  */
-class DirectoryPickerActivity : AppCompatActivity() {
+class DirectoryPickerActivity : TawcActivity() {
 
     private lateinit var scaffold: me.phie.tawc.ui.Scaffold
     private lateinit var pathLabel: TextView

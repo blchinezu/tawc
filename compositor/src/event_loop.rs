@@ -1263,7 +1263,11 @@ pub fn run(
             ChannelEvent::Msg(e) => e,
             ChannelEvent::Closed => return,
         };
-        wake_displays(data);
+        // Those come from programs, or from the keyboard when a program
+        // moves the caret.
+        if !matches!(evt, TextInputEvent::Ibus(_) | TextInputEvent::FinishComposingText) {
+            wake_displays(data);
+        }
 
         match evt {
             TextInputEvent::KeyPress { keycode } => {

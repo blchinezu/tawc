@@ -25,7 +25,6 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.text.inSpans
 import androidx.core.widget.doAfterTextChanged
@@ -43,6 +42,7 @@ import me.phie.tawc.PointerEmulation
 import me.phie.tawc.R
 import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.Settings
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.battery.BatteryActivity
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
@@ -84,7 +84,7 @@ import java.io.File
  * RESULT_OK = rescan. Rotation is a handled config change (manifest),
  * so the form survives it.
  */
-class EntryEditorActivity : AppCompatActivity() {
+class EntryEditorActivity : TawcActivity() {
 
     /** What the form edits. */
     private sealed interface Target {

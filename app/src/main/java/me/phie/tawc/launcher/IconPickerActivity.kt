@@ -13,7 +13,6 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -23,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.ui.buildChildScreen
@@ -39,7 +39,7 @@ import org.json.JSONArray
  * through the same resolver and SVG cache as the launcher grid, so a
  * cell shows exactly what the launcher would draw for that name.
  */
-class IconPickerActivity : AppCompatActivity() {
+class IconPickerActivity : TawcActivity() {
 
     private class Icon(val name: String, val user: Boolean)
 

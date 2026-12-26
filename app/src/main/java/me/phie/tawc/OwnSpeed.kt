@@ -3,7 +3,8 @@ package me.phie.tawc
 /**
  * The slowest display rate that does for a window, from how often it draws:
  * compositor/src/display_speed.rs for TAWC's own windows, which show no
- * videos. [rates] are the display's, in mHz; times in ms.
+ * videos. Only input gets more than half of the fastest rate. [rates] are
+ * the display's, in mHz; times in ms.
  */
 internal class OwnSpeed(rates: List<Int>, startMs: Long) {
     /** For input; motion; a terminal at work; a status line; a caret. */
@@ -19,18 +20,23 @@ internal class OwnSpeed(rates: List<Int>, startMs: Long) {
     /** So many refreshes in a row drew. */
     private var run = 0
 
+    /** The most without input. */
+    private val most = RefreshRate.unusedMhz(rates)
+
     /** What to ask for, 0 for the fastest. */
     val mhz: Int
         get() = when (need) {
             Need.FULL -> 0
-            Need.USUAL -> usualMhz
-            Need.SOME -> atLeast(29_500)
-            Need.FEW -> atLeast(19_500)
-            Need.STILL -> atLeast(1)
+            Need.USUAL -> atMost(usualMhz)
+            Need.SOME -> atMost(atLeast(29_500))
+            Need.FEW -> atMost(atLeast(19_500))
+            Need.STILL -> atMost(atLeast(1))
         }
 
     /** The one near 60 Hz, 0 if there is none. */
     val usualMhz: Int get() = rates.firstOrNull { it in 59_000..61_000 && it < rates.last() } ?: 0
+
+    private fun atMost(mhz: Int): Int = (if (mhz == 0) most else minOf(mhz, most)).takeIf { it < (rates.lastOrNull() ?: 0) } ?: 0
 
     private fun atLeast(least: Int): Int = rates.firstOrNull { it >= least && it < rates.last() } ?: 0
 

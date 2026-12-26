@@ -30,7 +30,7 @@ Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster)
 - **Files and defaults:** image thumbnails, storage folders in Files and file dialogs, a default program per file type, `xdg-open`, and a Linux browser for Android's links.
 - **Home screen:** app icons, light and dark mode for TAWC and Linux programs, distros follow Android's time zone; per program, start fullscreen or keep the screen on.
 - **Battery:** Linux programs you don't see are paused after 10 seconds and closed after an hour, but not during calls, sound, screen sharing, downloads or installs. Terminals and Syncthing are never touched. A terminal in which nothing changes lets the screen turn off. Each distro and program can choose otherwise: keep running, slow down (also on screen), pause or close.
-- **Resolution, refresh rate and GUI scale:** per distro and per program; a lower resolution saves power while things move. On displays that can, the refresh rate goes down by itself for still pages, terminals and films, no lower than the minimum you choose (24 Hz unless you change it).
+- **Resolution, refresh rate and GUI scale:** per distro and per program; a lower resolution saves power while things move. On displays that can, the refresh rate is at its highest only while you touch or type. Otherwise it is at most half of that (60 of 120 Hz, but also 60 of 90), and less for still pages, terminals and films, no lower than the minimum you choose (24 Hz unless you change it).
 - **Distros:** Ubuntu 24.04 LTS is supported, and package mirrors can be picked by region.
 
 ## Install

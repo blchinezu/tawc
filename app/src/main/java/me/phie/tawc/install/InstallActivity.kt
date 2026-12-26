@@ -16,7 +16,6 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,6 +23,7 @@ import kotlinx.coroutines.withContext
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.distro.Distro
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.ops.LogScreenActivity
@@ -45,7 +45,7 @@ import me.phie.tawc.ui.verticalLp
  * This was the
  * `install-uninstall-trigger-via-activity-launch` issue's resolution.
  */
-class InstallActivity : AppCompatActivity() {
+class InstallActivity : TawcActivity() {
 
     private val store by lazy { InstallationStore(this) }
     private var selectedMethod: String? = null

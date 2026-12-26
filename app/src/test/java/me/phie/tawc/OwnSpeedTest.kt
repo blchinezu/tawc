@@ -65,6 +65,18 @@ class OwnSpeedTest {
     }
 
     @Test
+    fun `never the fastest without input`() {
+        for ((rates, most) in listOf(s23 to 60_000, listOf(120_000, 90_000) to 90_000, listOf(144_000, 120_000, 72_000) to 72_000)) {
+            for (draws in listOf(0, 9, 16, 30, 60, 120)) {
+                val speed = OwnSpeed(rates, now)
+                speed.play(4, draws, rates.first())
+                val asked = listOf(speed.mhz) + speed.play(30, draws, rates.first())
+                assertTrue("$draws on $rates: $asked", asked.all { it in 1..most })
+            }
+        }
+    }
+
+    @Test
     fun `not slower than the minimum`() {
         assertEquals(listOf(30_000), OwnSpeed(RefreshRate.from(30, s23), now).play(8, 0))
         assertEquals(listOf(60_000), OwnSpeed(RefreshRate.from(60, s23), now).play(8, 9))

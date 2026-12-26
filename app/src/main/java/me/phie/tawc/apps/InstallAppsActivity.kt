@@ -14,7 +14,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.MainActivity
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
@@ -37,7 +37,7 @@ import me.phie.tawc.ui.tonalButton
  * Apps the chosen ones need (fonts) are ticked and locked. After a new
  * install it opens once by itself ([EXTRA_FIRST_RUN]), with Skip.
  */
-class InstallAppsActivity : AppCompatActivity() {
+class InstallAppsActivity : TawcActivity() {
 
     private lateinit var installId: String
     private lateinit var family: String

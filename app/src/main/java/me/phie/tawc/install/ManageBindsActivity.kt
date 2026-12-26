@@ -19,10 +19,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.plainIconButton
 import me.phie.tawc.ui.primaryButton
@@ -48,7 +48,7 @@ import org.json.JSONArray
  * (or are typed — the picker can't reach what it can't read, e.g. a
  * path that needs the not-yet-granted all-files access).
  */
-class ManageBindsActivity : AppCompatActivity() {
+class ManageBindsActivity : TawcActivity() {
 
     private val store by lazy { InstallationStore(this) }
     private var installId: String? = null

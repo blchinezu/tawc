@@ -2,7 +2,7 @@ package me.phie.tawc.install
 
 import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import androidx.appcompat.app.AppCompatActivity
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.ui.Scaffold
 import me.phie.tawc.ui.buildChildScreen
@@ -13,7 +13,7 @@ import me.phie.tawc.ui.buildChildScreen
  * install. Editable per-install settings live in
  * [me.phie.tawc.SettingsActivity].
  */
-class DistroInfoActivity : AppCompatActivity() {
+class DistroInfoActivity : TawcActivity() {
 
     private val store by lazy { InstallationStore(this) }
     private var targetId: String = Installation.DISTRO_ARCH

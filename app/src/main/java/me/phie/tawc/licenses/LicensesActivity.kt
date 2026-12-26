@@ -8,8 +8,8 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import me.phie.tawc.R
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.tawcCard
 import me.phie.tawc.ui.verticalLp
@@ -22,7 +22,7 @@ import me.phie.tawc.ui.verticalLp
  * single page it is unnavigable, so the generator groups components by
  * license family and this screen shows only the ~14 group headings.
  */
-class LicensesActivity : AppCompatActivity() {
+class LicensesActivity : TawcActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

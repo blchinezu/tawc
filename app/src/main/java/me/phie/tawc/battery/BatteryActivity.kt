@@ -12,7 +12,6 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +21,7 @@ import kotlinx.coroutines.withContext
 import me.phie.tawc.R
 import me.phie.tawc.RefreshRate
 import me.phie.tawc.Settings
+import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
  * choice can also be left to the distro (notes/battery.md). Each pick is
  * saved at once and applies to running apps.
  */
-class BatteryActivity : AppCompatActivity() {
+class BatteryActivity : TawcActivity() {
     private val store by lazy { InstallationStore(this) }
     private var installId = ""
     /** Null: the distro's own choices. */
