@@ -228,12 +228,24 @@ class SessionService : Service() {
 
     /**
      * Follow [Capture]. Before Android 14 types asked for in the background
-     * are accepted but do nothing, so those are asked for again on screen.
+     * are accepted but do nothing, so those are asked for again on screen,
+     * and so is the whole service when Android has taken it down ([takenDown]).
      */
     private fun followCapture() {
         if (stopped) return
         val want = Capture.foregroundTypes()
-        if (want != captureTypes || (want != 0 && !captureOnScreen && Capture.onScreen)) goForeground()
+        if (want != captureTypes || (want != 0 && !captureOnScreen && Capture.onScreen)) {
+            goForeground()
+        } else if (Capture.onScreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            takenDown(Build.VERSION.SDK_INT, want, foregroundServiceType)
+        ) {
+            try {
+                goForeground()
+            } catch (e: IllegalStateException) {
+                // Left the screen again just now; the next time then.
+                Log.i(TAG, "session: not in the foreground: ${e.message}")
+            }
+        }
     }
 
     private fun notifyNow() {
@@ -371,7 +383,16 @@ class SessionService : Service() {
         /** Main thread. */
         private var current: SessionService? = null
 
-        /** [Capture.foregroundTypes] may have changed. Main thread. */
+        /**
+         * With Android's battery setting for TAWC on "Restricted" the service
+         * leaves the foreground whenever TAWC does, and stays out of it, also
+         * once the setting is changed. The only sign is the type it carries;
+         * before Android 14 that is 0 anyway unless something records.
+         */
+        internal fun takenDown(sdk: Int, captureTypes: Int, carried: Int): Boolean =
+            carried == 0 && (sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE || captureTypes != 0)
+
+        /** [Capture.foregroundTypes] may have changed, or a TAWC screen came up. Main thread. */
         fun captureChanged() {
             current?.followCapture()
         }

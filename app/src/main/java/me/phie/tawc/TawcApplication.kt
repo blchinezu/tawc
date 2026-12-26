@@ -51,6 +51,8 @@ class TawcApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Before anything starts a thread, and never again.
+        AppEnvironment.prepare(this)
         // Unlocked distros lock again once TAWC leaves the foreground.
         registerActivityLifecycleCallbacks(me.phie.tawc.lock.DistroLock.foregroundTracker)
         // Bind the SharedPreferences instance early so non-Activity

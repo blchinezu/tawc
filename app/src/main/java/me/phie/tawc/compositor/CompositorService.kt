@@ -334,8 +334,7 @@ class CompositorService : Service() {
         @Volatile private var activationStarted = false
 
         /**
-         * Extract the compositor's bundled assets, export the `TAWC_*`
-         * environment the native side reads its paths from, and start the
+         * Extract the compositor's bundled assets and start the
          * native socket holder (notes/architecture.md, "Compositor
          * lifecycle"). Idempotent; any thread. Must have run before
          * anything is spawned into a rootfs, so every spawn path calls it
@@ -345,7 +344,6 @@ class CompositorService : Service() {
         fun ensureActivation(context: Context) {
             if (activationStarted) return
             val app = context.applicationContext
-            val appPaths = AppPaths.from(app)
 
             // xkbcommon's keymap lookup happens during compositor startup and
             // dereferences a NULL keymap if XKB_CONFIG_ROOT is missing.
@@ -372,21 +370,8 @@ class CompositorService : Service() {
             // symlinks pointing at the real binaries in nativeLibraryDir.
             val xwaylandAvailable = ensureXwaylandExtracted(app)
 
-            // The Rust side adds nativeLibraryDir to LD_LIBRARY_PATH so
-            // Xwayland's bionic linker finds its DT_NEEDED libs (libX11.so,
-            // libxcb.so, …) alongside the binary in apk_data_file context.
-            Os.setenv("TAWC_XWAYLAND_ENABLED", if (xwaylandAvailable) "1" else "0", true)
-            Os.setenv("TAWC_NATIVE_LIB_DIR", app.applicationInfo.nativeLibraryDir, true)
-            Os.setenv("TAWC_APP_DATA_DIR", appPaths.dataDir.absolutePath, true)
-            Os.setenv("TAWC_APP_FILES_DIR", appPaths.filesDir.absolutePath, true)
-            Os.setenv("TAWC_APP_SHARE_DIR", appPaths.shareDir.absolutePath, true)
-            Os.setenv("TAWC_DISTROS_DIR", appPaths.distrosDir.absolutePath, true)
-            Os.setenv("TAWC_XWAYLAND_DIR", appPaths.xwaylandDir.absolutePath, true)
-            Os.setenv("TAWC_XWAYLAND_RUNTIME_DIR", appPaths.xwaylandRuntimeDir.absolutePath, true)
-            Os.setenv("TAWC_XKB_CONFIG_ROOT", appPaths.xkbDir.absolutePath, true)
-
             NativeBridge.attachContext(app)
-            NativeBridge.nativeStartActivation(me.phie.tawc.Settings.xwayland)
+            NativeBridge.nativeStartActivation(me.phie.tawc.Settings.xwayland, xwaylandAvailable)
             activationStarted = true
         }
 

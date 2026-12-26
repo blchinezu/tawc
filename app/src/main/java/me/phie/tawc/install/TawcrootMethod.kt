@@ -290,6 +290,8 @@ class TawcrootMethod(context: Context) : InstallationMethod {
             .onFailure { android.util.Log.w("tawc", "timezone: $rootfs failed", it) }
         runCatching { FirefoxDefaults.apply(File(rootfs)) }
             .onFailure { android.util.Log.w("tawc", "firefox defaults: $rootfs failed", it) }
+        runCatching { ShaderCaches.dropOld(File(rootfs)) }
+            .onFailure { android.util.Log.w("tawc", "shader caches: $rootfs failed", it) }
         ManDirs.apply(File(rootfs))
         File(rootfs, GUEST_TAWC_SHARE_DIR.removePrefix("/")).mkdirs()
         for (dir in LIBHYBRIS_BIND_DIRS) {

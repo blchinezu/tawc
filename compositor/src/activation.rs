@@ -156,7 +156,7 @@ fn sync_x11(holder: &Holder) -> (Option<OwnedFd>, bool) {
         return (None, false);
     }
     let mut retry = false;
-    if x11.is_none() && crate::xwayland::prepare_environment().is_some() {
+    if x11.is_none() && crate::xwayland::prepare_dirs().is_some() {
         match XWayland::prepare_lazy(Some(0), false) {
             Ok(activation) => *x11 = Some(activation),
             // Usually the previous Xwayland's lock, gone within a poll.

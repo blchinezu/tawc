@@ -49,11 +49,20 @@ internal object AppUpkeep {
     private val tried = ConcurrentHashMap.newKeySet<String>()
 
     /** Whether [rootfs] lacks something upkeep.sh would add. A few file checks. */
-    fun needed(rootfs: File, family: String): Boolean = thumbnailsNeeded(rootfs) || packagesNeeded(rootfs, family)
+    fun needed(rootfs: File, family: String): Boolean =
+        thumbnailsNeeded(rootfs) || audacityWrapperOld(rootfs) || packagesNeeded(rootfs, family)
 
     /** Files from before its thumbnail wrapper (`nautilus/thumbnails.sh`). */
     private fun thumbnailsNeeded(rootfs: File): Boolean =
         exists(File(rootfs, "usr/bin/nautilus")) && !exists(File(rootfs, "usr/local/bin/nautilus"))
+
+    /** The wrapper of 1.60.5 and older drew Audacity in software, without waveforms (`audacity/wrapper.sh`). */
+    private fun audacityWrapperOld(rootfs: File): Boolean {
+        val wrapper = File(rootfs, "usr/local/bin/audacity")
+        return exists(File(rootfs, "usr/bin/audacity")) &&
+            Files.isRegularFile(wrapper.toPath(), LinkOption.NOFOLLOW_LINKS) && wrapper.length() < 4096 &&
+            runCatching { "render Qt Quick in software" in wrapper.readText() }.getOrDefault(false)
+    }
 
     /** The part that needs the package manager and the network. */
     fun packagesNeeded(rootfs: File, family: String): Boolean {

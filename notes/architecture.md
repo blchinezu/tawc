@@ -266,6 +266,8 @@ xdg toplevel list in `TawcState`.
 | Vendor-specific GPU quirks | Open | Architecture is vendor-neutral. Each vendor needs testing. `wl_shm` fallback. |
 | Freeform windowing not universal | Accepted | Phones: fullscreen Activities. Freeform on DeX/ChromeOS/Android 15+. See [multi-activity.md](multi-activity.md). |
 
+- **The app's own environment is written once.** `AppEnvironment.prepare`, the first line of `TawcApplication.onCreate`, sets every variable the native side and its libraries read (`TAWC_*`, `PATH` with our Xwayland in front, `XKB_CONFIG_ROOT`, `XDG_RUNTIME_DIR`); nothing may write there afterwards, from Kotlin or Rust. Java's `ProcessBuilder.environment()`, which every spawn into a rootfs calls, counts the variables and then copies them without a lock, and aborts the app when the count was off (seen once on the S23 in 1.59.1, 2 s after the start: `length=66; index=66` in `ProcessEnvironment.environ()`). A new variable does that, and so does a new value for an old one: Android's `setenv` puts the new string in place before it is filled in, and one without a "=" isn't counted. Tried on the S23 with a program that did nothing else: with either kind of write it aborted within a second, without writes 1.4 million copies went well. What changes later goes to the native side as an argument (`nativeStartActivation`). `AppEnvironmentTest` looks for writes elsewhere.
+
 ## References
 
 - [blchinezu/tawc-libhybris](https://github.com/blchinezu/tawc-libhybris) -- our fork of libhybris (bionic compatibility layer), local checkout at `./deps/libhybris`

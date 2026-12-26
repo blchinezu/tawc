@@ -61,4 +61,20 @@ class AppUpkeepTest {
         assertFalse(AppUpkeep.packagesNeeded(old, "debian"))
         assertFalse(AppUpkeep.needed(rootfs("usr/bin/nautilus", "usr/local/bin/nautilus"), "debian"))
     }
+
+    @Test
+    fun audacityWithTheOldWrapperNeedsTheNewOne() {
+        val r = rootfs("usr/bin/audacity", "usr/local/bin/audacity")
+        val wrapper = File(r, "usr/local/bin/audacity")
+        wrapper.writeText("#!/bin/sh\n# Installed by TAWC: make Audacity 4+ render Qt Quick in software.\n")
+        assertTrue(AppUpkeep.needed(r, "debian"))
+        assertFalse(AppUpkeep.packagesNeeded(r, "debian"))
+        // Exactly what both scripts and upkeep.sh write today.
+        val today = File("src/main/assets/apps/audacity/wrapper.sh").readText()
+        wrapper.writeText(today.substringAfter("<<'WRAPPER'\n").substringBefore("\nWRAPPER"))
+        assertTrue("/usr/bin/audacity" in wrapper.readText())
+        assertFalse(AppUpkeep.needed(r, "debian"))
+        wrapper.delete()
+        assertFalse(AppUpkeep.needed(r, "debian"))
+    }
 }

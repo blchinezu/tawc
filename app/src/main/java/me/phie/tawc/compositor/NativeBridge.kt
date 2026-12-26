@@ -191,8 +191,9 @@ object NativeBridge {
 
     /** Bind the process-lifetime Wayland/X11 sockets and watch them for
      *  the first connection, which calls [onActivationRequested].
-     *  Idempotent. Needs the `TAWC_*` env. */
-    external fun nativeStartActivation(xwayland: Boolean)
+     *  Idempotent. Needs the `TAWC_*` env ([me.phie.tawc.AppEnvironment]).
+     *  [xwaylandAvailable]: this build and device ship an Xwayland. */
+    external fun nativeStartActivation(xwayland: Boolean, xwaylandAvailable: Boolean)
 
     /** Debug builds (`compositor-hold`): keep a clientless compositor up. */
     external fun nativeSetCompositorHold(hold: Boolean)

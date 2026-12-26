@@ -18,6 +18,11 @@ if [ -e /usr/bin/nautilus ] && [ ! -e /usr/local/bin/nautilus ]; then
     # shellcheck source=nautilus/thumbnails.sh
     . "$TAWC_APPS_DIR/nautilus/thumbnails.sh" || exit 1
 fi
+# The wrapper of 1.60.5 and older drew Audacity in software, without waveforms.
+if [ -e /usr/bin/audacity ] && grep -qs 'render Qt Quick in software' /usr/local/bin/audacity; then
+    # shellcheck source=audacity/wrapper.sh
+    . "$TAWC_APPS_DIR/audacity/wrapper.sh" || exit 1
+fi
 [ "${2:-packages}" = packages ] || exit 0
 tawc_apt_cache
 

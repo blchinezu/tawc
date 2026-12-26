@@ -168,6 +168,8 @@ zero-filled `pthread_internal_t` shadow and write its pointer to
 `tls_static_tls + BIONIC_THREAD_ID_PTR_OFFSET`. Reaped by a second
 `pthread_key_t` destructor on thread exit.
 
+**Threads made by glibc (Android 17, 2026-12-26):** that allocation only happens when a thread passes `_hybris_hook___get_tls_hooks`, which a browser's render thread never did. On the S23 with One UI 9, Qualcomm's gralloc opens `/dev/dma_heap/qcom,system` through `__open_2` there (not hooked then, and not allowed for an app), so Firefox and Zen ended with exit code 139 about 2 s after the start. Since 1.60.2 slots -1 and 1 point to a shared scratch area in the TLS image itself, so every thread has them from its first instruction, also one that ran before libhybris was loaded; `eglMakeCurrent` gives a thread its own; and `__open_2` goes through our `open`. Android 17's libc.so has the same slots in use as below, and nothing past offset 4008 of `pthread_internal_t`. Regression test: probe 4 of `tests/apps/libhybris-tls-repro`. gdb hangs on browsers under tawcroot: preload a `SIGSEGV` handler that writes registers, the frame chain and `/proc/self/maps`.
+
 **Audit of every `mrs tpidr_el0; ldr [..., #N]` pattern in stock apex
 libc.so** found three other in-use slots:
 - `#40` (slot 5, stack canary) — read-as-value, benign at zero.

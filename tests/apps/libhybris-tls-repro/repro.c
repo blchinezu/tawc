@@ -314,6 +314,35 @@ static int assert_libcrypto_loads(void) {
     return 0;
 }
 
+/* A failing bionic libc call stores errno through bionic TLS slot 1. A
+ * thread made by glibc comes here without having passed any hook that would
+ * have filled the slot: empty, it is a SIGSEGV at 0x308 (Firefox's render
+ * thread on Android 17). openat because libhybris has no hook for it. */
+static int (*bionic_openat)(int, const char*, int, ...);
+
+static void* failing_libc_call_thread(void* opaque) {
+    (void)opaque;
+    return (void*)(intptr_t)(bionic_openat(-100 /* AT_FDCWD */, "/nonexistent/file", 0) == -1);
+}
+
+static int assert_plain_thread_survives_errno(void) {
+    void* libc = hybris_dlopen("libc.so", 2 /* RTLD_NOW */);
+    bionic_openat = libc ? (int (*)(int, const char*, int, ...))hybris_dlsym(libc, "openat") : NULL;
+    if (bionic_openat == NULL) {
+        fprintf(stderr, "[probe4] FAIL: no bionic openat: %s\n", hybris_dlerror());
+        return 1;
+    }
+    pthread_t thread;
+    void* ok = NULL;
+    if (pthread_create(&thread, NULL, failing_libc_call_thread, NULL) != 0 ||
+        pthread_join(thread, &ok) != 0 || ok == NULL) {
+        fprintf(stderr, "[probe4] FAIL: openat of a missing file did not return -1\n");
+        return 1;
+    }
+    fprintf(stderr, "[probe4] OK: a plain thread survives a failing bionic call\n");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s <path-to-bionic-tls-lib.so>\n", argv[0]);
@@ -384,6 +413,7 @@ int main(int argc, char** argv) {
     if (assert_dlsym_tls_refused(h)) return 1;
     if (assert_weak_tlsdesc_refused("./weak_lib.so")) return 1;
     if (assert_libcrypto_loads()) return 1;
+    if (assert_plain_thread_survives_errno()) return 1;
     fprintf(stderr, "[repro] === guard checks OK ===\n");
 
     fprintf(stderr, "[repro] hybris_dlclose...\n");

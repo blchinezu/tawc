@@ -11,8 +11,8 @@
 //! exports the dir to us via `TAWC_NATIVE_LIB_DIR`, and extracts the XKB data,
 //! which our own keyboard uses too, into `<filesDir>/xkb`. We set Xwayland's cwd to
 //! `<appData>` so the relative XKB paths baked by `scripts/build-xwayland.sh`
-//! resolve correctly, and put `<install>/bin` on `PATH` for
-//! `Command::new("Xwayland")` and point `LD_LIBRARY_PATH` at
+//! resolve correctly. `AppEnvironment.kt` puts `<install>/bin` on `PATH` for
+//! `Command::new("Xwayland")`, and we point `LD_LIBRARY_PATH` at
 //! nativeLibraryDir so the linker finds the bionic-built `.so` deps.
 //!
 //! The X11 socket lives at `<appData>/share/xtmp/.X11-unix/X{N}` and
@@ -30,6 +30,7 @@
 //! `/tmp/.X11-unix/X<N>` for the `:N` form of `$DISPLAY`.
 
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::os::fd::AsRawFd;
 
@@ -243,13 +244,19 @@ pub fn service_pending(
     }
 }
 
-/// Point smithay and `PATH` at our Xwayland install. `None` when this
-/// build or device ships no Xwayland. Also used by the activation holder.
-pub(crate) fn prepare_environment() -> Option<(String, String)> {
-    if matches!(
-        std::env::var("TAWC_XWAYLAND_ENABLED").as_deref(),
-        Ok("0") | Ok("false") | Ok("FALSE")
-    ) {
+/// Whether this build and device ship an Xwayland. Kotlin says so before
+/// anything here runs.
+static AVAILABLE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_available(available: bool) {
+    AVAILABLE.store(available, Ordering::SeqCst);
+}
+
+/// Our Xwayland's runtime and install dirs, `None` when there is no
+/// Xwayland. Also used by the activation holder. smithay finds both through
+/// the environment (AppEnvironment.kt), which nothing may write here.
+pub(crate) fn prepare_dirs() -> Option<(String, String)> {
+    if !AVAILABLE.load(Ordering::SeqCst) {
         return None;
     }
 
@@ -259,15 +266,6 @@ pub(crate) fn prepare_environment() -> Option<(String, String)> {
     if let Err(e) = std::fs::create_dir_all(format!("{}/.X11-unix", xwl_runtime_dir)) {
         warn!("xwayland: mkdir {}: {}", xwl_runtime_dir, e);
     }
-    std::env::set_var("TAWC_XWL_RUNTIME_DIR", &xwl_runtime_dir);
-
-    let xwl_bin = format!("{}/bin", xwl_install_dir);
-    let path_with_xwl = match std::env::var("PATH") {
-        Ok(p) if p.split(':').any(|entry| entry == xwl_bin) => p,
-        Ok(p) => format!("{}:{}", xwl_bin, p),
-        Err(_) => xwl_bin,
-    };
-    std::env::set_var("PATH", &path_with_xwl);
 
     Some((xwl_runtime_dir, xwl_install_dir))
 }
@@ -279,7 +277,7 @@ fn start_activation_socket(
     if state.xwayland_activation.is_some() || state.xwayland_activation_source.is_some() {
         return;
     }
-    if prepare_environment().is_none() {
+    if prepare_dirs().is_none() {
         state.xwayland_start_pending = false;
         state.xwayland_start_after = None;
         return;
@@ -359,7 +357,7 @@ fn start_xwayland(
     state: &mut TawcState,
 ) -> StartResult {
     let paths = crate::app_paths::get();
-    let Some((xwl_runtime_dir, xwl_install_dir)) = prepare_environment() else {
+    let Some((xwl_runtime_dir, xwl_install_dir)) = prepare_dirs() else {
         return StartResult::Unavailable;
     };
     let Some(activation) = state.xwayland_activation.take() else {

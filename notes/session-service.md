@@ -93,6 +93,8 @@ Android's green dot follows the open microphone or camera, not the types: with n
 
 Measured on the Lenovo tablet (Android 14, 1.48.0, 2026-12-23), a 720p loopback call in Zen: Android's settings in front for 25 s 17 to 27 fps, screen off for 25 s 17 to 23 fps, both without a silent second or a lost packet (before: silence, and black frames at 10 fps). "Keep awake" pressed from the notification meanwhile changes nothing. Once the service has had the types, Android 14 gives them again in the background, so a recording that only starts there works too; newer versions weren't tried.
 
+Galaxy S23 (Android 17, 1.60.5, 2026-12-26), launcher in front, battery setting "Optimized": camera 26 to 30 fps, microphone without a hole, a shared window 30 fps. With "Restricted" there the background gets none of it ([battery.md](battery.md), "Measured").
+
 ## Keep awake
 
 The FGS keeps the process alive, not the CPU: screen off and unplugged,

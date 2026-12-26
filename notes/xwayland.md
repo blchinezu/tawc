@@ -818,7 +818,7 @@ binaries in `nativeLibraryDir`; the compositor's PATH lookup hits
 the symlink and `execve(2)` follows it to the apk_data_file target,
 where SELinux is happy. `LD_LIBRARY_PATH` is set to
 `nativeLibraryDir` directly via the `TAWC_NATIVE_LIB_DIR` env var
-that Kotlin exports before `nativeStartCompositor`. No `su`, no
+that `AppEnvironment.kt` sets at the app's start. No `su`, no
 `magiskpolicy --live`, works on rootless devices.
 
 ## Compositor-side wiring (done; on-disk in this branch)

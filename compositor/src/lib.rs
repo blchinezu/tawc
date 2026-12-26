@@ -396,10 +396,12 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeStartActi
     mut env: JNIEnv,
     _class: JClass,
     xwayland: jboolean,
+    xwayland_available: jboolean,
 ) {
     init_native_logging();
     cache_jni_globals(&mut env);
     app_paths::init_from_env();
+    xwayland::set_available(xwayland_available != 0);
     activation::start(xwayland != 0);
 }
 
