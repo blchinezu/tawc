@@ -30,6 +30,11 @@ internal object AptCommon {
         "/usr/share/man",
         "/usr/share/gir-1.0",
         "/var/cache/apt/archives",
+        // Debian's image ships an InRelease since 2026-12-18, and the
+        // extract gives it the install's time: apt then asks for a file
+        // newer than that, gets "not modified", keeps the image's copy,
+        // and stops once that one is a week old.
+        "/var/lib/apt/lists",
     )
 
     // No hostname provider needed here: Debian's `hostname` package is

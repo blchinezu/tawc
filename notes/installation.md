@@ -1680,6 +1680,10 @@ rootfs." Two installs with the same `schemaVersion` can differ in
 code is what an `if (installedAtAppVersionCode < N)` check should
 key on.
 
+## Debian sid: package lists in the image
+
+Since 2026-12-18 Debian's image ships `var/lib/apt/lists/deb.debian.org_debian_dists_sid_InRelease`, and the Kotlin extractor gives it the install's time. `apt-get update` then sends that time as `If-Modified-Since`, the mirror answers 304, and apt keeps the image's copy: old packages for a week, then "Release file ... is expired" and a failed install. So `configure` deletes `/var/lib/apt/lists` first (`AptCommon.POST_EXTRACT_PURGE_PATHS`). Arch's image has the same trap with its sync databases; there `pacman -Syyu` gets around it. Ubuntu's image ships no lists.
+
 ## Debian sid: keep full systemd out of the install set
 
 The apt-family base list seeds `systemd-standalone-sysusers` +
