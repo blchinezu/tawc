@@ -77,7 +77,7 @@ import me.phie.tawc.ui.verticalLp
  * - distro info ([DistroInfoView]) while it isn't READY,
  * - once it is, its [DistroHome]: a tab bar with the apps tab first,
  *   then terminal tabs, and a `+` FAB on the apps tab that unfolds
- *   Install apps, Upgrade packages, Add entry and Show hidden.
+ *   Install apps, Upgrade packages, Add entry, Add website and Show hidden.
  *
  * Each pane supplies its own top row (≡, title or tabs, then settings,
  * remote access and distro info icons); the drawer switches the open
@@ -539,6 +539,7 @@ class MainActivity : TawcActivity() {
             })
         }
         add(DialItem(R.drawable.ic_add_entry, getString(R.string.builtin_add_entry)) { home.apps.addEntry() })
+        add(DialItem(R.drawable.ic_add_website, getString(R.string.web_title_new)) { home.apps.addWebsite() })
         if (home.apps.showingHidden) {
             add(DialItem(R.drawable.ic_visibility_off, getString(R.string.launcher_menu_hide_hidden)) {
                 home.apps.showingHidden = false

@@ -172,7 +172,7 @@ internal object ScreenShares {
                 return
             }
             requests[id] = this
-            runCatching { app.startActivity(ShareWindowActivity.intent(app, id)) }.onFailure {
+            runCatching { me.phie.tawc.Screens.start(app, ShareWindowActivity.intent(app, id)) }.onFailure {
                 Log.w(TAG, "share: no picker", it)
                 if (requests.remove(id) != null) answer(Answer.Failed)
             }

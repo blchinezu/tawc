@@ -11,6 +11,7 @@ import android.view.PointerIcon
 import android.view.Surface
 import android.view.inputmethod.EditorInfo
 import androidx.core.net.toUri
+import me.phie.tawc.Screens
 import me.phie.tawc.launcher.LaunchEvent
 import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.terminal.TerminalPane
@@ -602,14 +603,7 @@ object NativeBridge {
                 Log.e(TAG, "spawnActivity($activityId): no appContext yet")
                 return@post
             }
-            val intent = Intent(ctx, CompositorActivity::class.java).apply {
-                action = Intent.ACTION_VIEW
-                data = "tawc://activity/$activityId".toUri()
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
-                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-            }
-            ctx.startActivity(intent)
+            Screens.start(ctx, CompositorActivity.windowIntent(ctx, activityId))
         }
     }
 
@@ -635,12 +629,23 @@ object NativeBridge {
         }
     }
 
-    /** Bring [activityId]'s task to the front. False if it has none. */
+    /** Bring [activityId]'s task to the front, on the display in use
+     *  ([Screens]). False if it has none. Any thread. */
     fun moveActivityToFront(context: Context, activityId: String): Boolean {
         val uri = "tawc://activity/$activityId".toUri()
         val task = context.getSystemService(ActivityManager::class.java)?.appTasks
             ?.firstOrNull { runCatching { it.taskInfo.baseIntent.data == uri }.getOrDefault(false) }
             ?: return false
+        if (!Screens.isHere(activityId)) {
+            // AppTask can't change displays; starting the document that is
+            // open does.
+            val intent = CompositorActivity.windowIntent(context, activityId).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            runCatching { Screens.start(context, intent) }
+                .onSuccess { return true }
+                .onFailure { Log.w(TAG, "moving $activityId to the display in use: $it") }
+        }
         return runCatching { task.moveToFront() }.isSuccess
     }
 

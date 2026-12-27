@@ -1,6 +1,6 @@
 # Syncthing
 
-Syncthing in a distro, started from a home screen tile. A tap starts it if needed and opens its web page in the browser, already logged in. It keeps syncing in the background, with a notification of its own, until stopped. Built in 1.45.0 (2026-12-21); user decisions of 2026-12-21 are marked "(decided)".
+Syncthing in a distro, started from a home screen tile. A tap starts it if needed and opens its web page in a window of its own, already logged in. It keeps syncing in the background, with a notification of its own, until stopped. Built in 1.45.0 (2026-12-21); user decisions of 2026-12-21 are marked "(decided)".
 
 Code: `app/src/main/java/me/phie/tawc/syncthing/`. Catalog app: `app/src/main/assets/apps/syncthing/`.
 
@@ -8,7 +8,7 @@ Code: `app/src/main/java/me/phie/tawc/syncthing/`. Catalog app: `app/src/main/as
 
 - Install apps offers Syncthing on Debian sid and Arch Linux ARM (both ship 2.2.0). Ubuntu 24.04's is 1.x, too old for the login token, so `skip: ["ubuntu"]`.
 - A Syncthing tile appears wherever `/usr/bin/syncthing` exists on a tawcroot distro, however it was installed. It pins to Android's home screen like any tile.
-- Tap: "Starting Syncthing in <distro>" while it starts, then the page in the browser, logged in. A tap while it runs only opens the page.
+- Tap: "Starting Syncthing in <distro>" while it starts, then the page in its own window, logged in. A tap while it runs only opens the page, or brings its window forward.
 - Only a tap on the tile starts it: never TAWC opening, a boot or an update (decided).
 - Several distros can run it at once, each on its own ports (decided).
 - Its own notification, never mixed into TAWC's session one (decided).
@@ -45,12 +45,14 @@ How (`Syncthing.stop`): `POST /rest/system/shutdown` with the API key, up to 10 
 
 ## Opening the page
 
-- **Browser** (decided): TAWC's Linux browser, the one set for Android's links (`DefaultBrowser`), whatever distro it is in; that distro's lock applies as for any link. With none set or it can't be found, Android's default browser, never TAWC's own link handler.
+- **A window of its own**, only the page (user, 2026-12-27; since 1.63.0): like a website as an app with kiosk on ([launcher.md](launcher.md) "Websites as apps"). `SyncthingPage` makes up that entry (id `tawc:syncthing`, no store entry, no Edit) and launches it like any other.
+- **Browser**: as for any website of that distro: the default browser (`DefaultBrowser`) if it is in it, else Firefox or Zen, else the first one there. A distro without a browser uses the default browser in another distro (its lock applies too; the window is `tawc:syncthing:<distro>` there, so two distros' pages don't share one). With neither, Android's default browser, never TAWC's own link handler. Until 1.62 it was always the default browser, whatever distro it was in, in a tab.
+- **A second tap** brings the window forward as it is, so nothing typed there is lost. It gets a new login link only when it may need one: Syncthing was started by this tap, or the last tap is longer ago than a login lasts unused (`loginMayBeOver`; 10 minutes in a locked distro, else a week). Otherwise the page could be left at a login form whose password nobody knows. Chromium opens another window then.
 - **Logged in**: Syncthing 2.2.0's `POST /rest/auth/logintoken` (API key) returns a single-use token valid for 10 s; `/?token=<t>` sets the session cookie and redirects to `/` (checked in Docker, reuse refused). With no GUI user the endpoint is a 404, and the plain address opens.
 - **The one-time link** (`LoginTrampoline`): 10 s is too short for a browser that has to start. The browser gets `http://127.0.0.1:<random port>/<24 random bytes>` instead, open for 120 s; only when the browser asks for it is a token fetched, answered with a 302 to the GUI with it. Asked again, it redirects to the plain page; other paths get 404. Other apps share loopback but not the path, which reaches only the browser's command line or Android's VIEW intent.
 - **Why a password**: Android shares 127.0.0.1 between all apps. Without one, any app could use the page to share any folder of the distro with a device of its choosing.
 - **HTTP from the app**: raw sockets (`LoopbackHttp`, HTTP/1.0). The app's network security config forbids cleartext on purpose (notes/installation.md), and a loopback carve-out isn't worth weakening it for three requests.
-- `SyncthingActivity` is transparent and lives only while it starts Syncthing and hands over the link, so the browser always starts from a visible TAWC screen (background activity starts are blocked).
+- `SyncthingActivity` is transparent and lives only while it starts Syncthing and hands over the link, so the browser always starts from a visible TAWC screen (background activity starts are blocked). `EntryLauncher.launch` returns the lookup still under way for that, as for pinned websites.
 
 ## Lock
 
@@ -88,7 +90,7 @@ Nothing to migrate: the catalog entry, tile and service come with the APK; setup
 
 ## Tests
 
-- Unit: `SyncthingConfigTest` (against the config 2.2.0 generated, `app/src/test/resources/syncthing/config.xml`), `LoginTrampolineTest` (also `LoopbackHttp`), `LauncherEntryTest` (tile offer, launcher filter).
+- Unit: `SyncthingPageTest`, `SyncthingConfigTest` (against the config 2.2.0 generated, `app/src/test/resources/syncthing/config.xml`), `LoginTrampolineTest` (also `LoopbackHttp`), `LauncherEntryTest` (tile offer, launcher filter).
 - Docker, Debian sid, 2.2.0 (`tmp/syncthing-probe/`, not kept): CLI flags, generated config, ping with good and bad key, token login and reuse, token endpoint 404 without a user, REST shutdown and SIGTERM leave nothing running, second-distro ports, session renewal.
 - Device, Lenovo tablet, 1.46.0, 2026-12-22: install (Debian, Arch), first and later starts, two distros at once with a 340 MB sync between them, Keep awake, taking over one started in a terminal, every way to stop but the page's Shutdown, swiping TAWC away, uninstall. Found and fixed in 1.46.2: the notification's tap did nothing, and Syncthing was killed once its starting thread retired ("Running it", Start). Not tested: distro lock, screen off, Android's default browser (no Linux browser set). A crash of TAWC's process takes Syncthing with it (Android kills the whole group).
 - Catalog size: 40 MB on both families (harness, x86_64, fresh bases 2026-12-21).

@@ -520,6 +520,15 @@ test(hosted_unix_addrlen_high_bits_ignored)
 	th_teardown(&v);
 }
 
+/* Name the view like an app install, so that its net policy is read. */
+static void view_is_distro(void)
+{
+	size_t n = tawcroot_rootfs_host_path_len;
+	snprintf(tawcroot_rootfs_host_path + n,
+		 sizeof tawcroot_rootfs_host_path - n, "/distros/t/rootfs");
+	tawcroot_rootfs_host_path_len = strlen(tawcroot_rootfs_host_path);
+}
+
 static int g_sends;
 
 /* No packet leaves the test: a send that gets this far is counted. */
@@ -545,10 +554,7 @@ test(hosted_net_policy_covers_every_send)
 	test_true(rh_mkdir_p(p, 0755));
 	snprintf(p, sizeof p, "%s/distros/t/netpolicy", v.root);
 	test_true(rh_write_text(p, "tun 0 0\ndeny 192.0.2.0/24\n"));
-	size_t n = tawcroot_rootfs_host_path_len;
-	snprintf(tawcroot_rootfs_host_path + n,
-		 sizeof tawcroot_rootfs_host_path - n, "/distros/t/rootfs");
-	tawcroot_rootfs_host_path_len = strlen(tawcroot_rootfs_host_path);
+	view_is_distro();
 
 	struct sockaddr_in no = { .sin_family = AF_INET, .sin_port = 9 };
 	struct sockaddr_in yes = no;
@@ -617,5 +623,89 @@ test(hosted_net_policy_covers_every_send)
 	tawcroot_test_raw_hook = NULL;
 	close(fd);
 	close(waits);
+	th_teardown(&v);
+}
+
+static int  g_bind_opt;    /* the option this kernel knows */
+static long g_bind_err;
+
+/* A kernel that doesn't let an app bind a socket to an interface. */
+static bool no_bind_hook(long nr, const long args[6], long *ret)
+{
+	int dev = args[1] == SOL_SOCKET && (args[2] == SO_BINDTODEVICE ||
+					    args[2] == 62 /* BINDTOIFINDEX */);
+	if (nr == TAWC_SYS_getsockopt && dev && args[2] == 62 &&
+	    g_bind_opt != 62) {
+		*ret = -ENOPROTOOPT;
+		return true;
+	}
+	if (nr == TAWC_SYS_setsockopt && dev) {
+		*ret = args[2] == g_bind_opt ? g_bind_err : -ENOPROTOOPT;
+		return true;
+	}
+	return swallow_sends_hook(nr, args, ret);
+}
+
+/* There a route-all distro's sockets are kept to routes without a gateway
+ * and to the interface; with the interface gone, or for any other
+ * refusal, nothing is sent. */
+test(hosted_net_policy_kernel_wont_bind)
+{
+	th_view v;
+	th_setup(&v, "sock-nobind");
+	char dir[4400], p[4500];
+	snprintf(dir, sizeof dir, "%s/distros/t", v.root);
+	test_true(rh_mkdir_p(dir, 0755));
+	snprintf(p, sizeof p, "%s/netpolicy", dir);
+	view_is_distro();
+
+	struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = 9 };
+	to.sin_addr.s_addr = __builtin_bswap32(0xc0000207);    /* 192.0.2.7 */
+	struct sockaddr_in6 to6 = { .sin6_family = AF_INET6, .sin6_port = 9 };
+	to6.sin6_addr.s6_addr[10] = to6.sin6_addr.s6_addr[11] = 0xff;
+	memcpy(to6.sin6_addr.s6_addr + 12, &to.sin_addr, 4);
+
+	const struct { int opt; long err; int tun; int ok; } T[] = {
+		{ 62, -EPERM, 1, 1 },                /* 1: loopback, always there */
+		{ 62, -EACCES, 1, 1 },
+		{ SO_BINDTODEVICE, -EPERM, 1, 1 },
+		{ 62, -EPERM, 0x7ffffff0, 0 },
+		{ 62, -ENODEV, 1, 0 },
+		{ SO_BINDTODEVICE, -ENODEV, 1, 0 },
+	};
+	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++)
+	for (int k = 0; k < 4; k++) {
+		int v6 = k & 1, type = k & 2 ? SOCK_STREAM : SOCK_DGRAM;
+		char text[80];
+		snprintf(text, sizeof text, "tun %d 1\nroute 127.0.0.1\nhide\n",
+			 T[i].tun);
+		test_true(rh_write_text(p, text));
+		g_bind_opt = T[i].opt;
+		g_bind_err = T[i].err;
+		g_sends = 0;
+		int fd = socket(v6 ? AF_INET6 : AF_INET, type | SOCK_NONBLOCK, 0);
+		test_true(fd >= 0);
+		tawcroot_test_raw_hook = no_bind_hook;
+		for (int again = 0; again < 2; again++)
+			test_int_eq(th_sys(TAWC_SYS_connect, fd,
+					   v6 ? (void *)&to6 : (void *)&to,
+					   v6 ? sizeof to6 : sizeof to, 0, 0, 0),
+				    (T[i].ok ? 1 : -ENETUNREACH));
+		tawcroot_test_raw_hook = NULL;
+		test_int_eq(g_sends, (T[i].ok ? 2 : 0));
+		int on = 0, idx = 0;
+		socklen_t len = sizeof on;
+		test_int_eq(getsockopt(fd, SOL_SOCKET, SO_DONTROUTE, &on, &len), 0);
+		len = sizeof idx;
+		test_int_eq(getsockopt(fd, IPPROTO_IP, 50 /* IP_UNICAST_IF */,
+				       &idx, &len), 0);
+		if (T[i].ok) {
+			test_true(on != 0);
+			test_int_eq((int)__builtin_bswap32((uint32_t)idx), 1);
+		} else {
+			test_int_eq(idx, 0);
+		}
+		close(fd);
+	}
 	th_teardown(&v);
 }

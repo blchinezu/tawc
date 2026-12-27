@@ -7,8 +7,6 @@ import android.content.Context
 import android.content.res.Configuration
 import android.content.Intent
 import android.content.ServiceConnection
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.hardware.display.DisplayManager
 import android.net.Uri
@@ -38,6 +36,7 @@ import android.window.OnBackInvokedDispatcher
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
 import androidx.core.graphics.Insets
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -53,20 +52,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.RecentsBlur
 import me.phie.tawc.RefreshRate
+import me.phie.tawc.Screen
+import me.phie.tawc.Screens
 import me.phie.tawc.Settings
 import me.phie.tawc.preferDisplayRate
 import me.phie.tawc.ratesMhz
+import me.phie.tawc.shownOn
 import me.phie.tawc.battery.WindowScale
 import me.phie.tawc.gamepad.Gamepads
 import me.phie.tawc.keepsScreenOn
 import me.phie.tawc.launcher.EntryLauncher
+import me.phie.tawc.launcher.IconLoader
 import me.phie.tawc.launcher.Launch
 import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.LaunchState
 import me.phie.tawc.launcher.KeyboardButtonMode
 import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.launcher.StartFullscreen
-import java.io.File
+import me.phie.tawc.launcher.WebApps
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -79,14 +82,18 @@ import kotlin.math.roundToInt
  * thread + Wayland socket) and forwards its `SurfaceView` lifecycle and
  * input events to native, tagged with its `activityId`. The id comes
  * from `intent.data?.lastPathSegment` of a `tawc://activity/<id>` URI.
- * Two paths launch it: the `spawnActivity` reverse-JNI call from the
- * compositor's policy, and [launchIntent] for a launcher tap, which shows
- * a [LaunchSplash] until the program's window maps into this host.
+ * Two paths launch it, both with [windowIntent]: the `spawnActivity`
+ * reverse-JNI call from the compositor's policy, and a launcher tap, which
+ * shows a [LaunchSplash] until the program's window maps into this host.
  */
 class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var rootView: FrameLayout
     private lateinit var surfaceView: SurfaceView
     private var scale = WindowScale.DEFAULT
+    /** The display it is on, which decides what [scale] comes to. */
+    private lateinit var screen: Screen
+    /** What the compositor was last told of the two. */
+    private var shownScale = 0f to 1f
 
     /** Last mouse button mask seen from a mouse-source MotionEvent. Android
      *  reports a bitmask rather than per-button actions, so press/release
@@ -125,7 +132,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     }
     /** Set in onCreate from intent.data (a `tawc://activity/<id>` URI). */
     private lateinit var activityId: String
-    /** Set when this task was opened by a launcher tap ([launchIntent]). */
+    /** Set when this task was opened by a launcher tap ([windowIntent]). */
     private var launchId: String? = null
     private var launchSplash: LaunchSplash? = null
     /** False until onCreate finished its full setup — guards onDestroy
@@ -136,13 +143,21 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      *  whatever the compositor's fullscreen state. */
     private var hideBars = false
     private val metadataScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val taskIconCache = HashMap<String, Bitmap?>()
     private var taskMetadataVersion = 0
+    /** Name and icon file Android's recent apps have for this window. */
+    private var taskLook: Pair<String, String>? = null
+    /** The same from [windowApp]'s entry, once it was edited ([followLook]). */
+    private var editedLook: Pair<String, String>? = null
     /** The app in this window (install id, entry id), for its "Keep screen
      *  on" option; null while no window of it is up, or it is unknown. */
     private val windowApp = MutableStateFlow<Pair<String, String>?>(null)
     /** Its distro, also when the app is unknown; else empty. */
     private val windowDistro = MutableStateFlow("")
+    /** [windowApp], while the window says by itself that it is the entry's:
+     *  the browser knows it as this website's, and finds it again. */
+    private val windowSite = MutableStateFlow<Pair<String, String>?>(null)
+    /** [started], to follow. */
+    private val onScreen = MutableStateFlow(false)
 
     /** The splash and its log are in the Activity's own window. */
     private val recentsBlur = RecentsBlur(this, { rootView }, { surfaceView.takeIf { launchSplash?.active != true } })
@@ -175,7 +190,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Both legitimate launch paths (spawnActivity, launchIntent) set a
+        // Both legitimate launch paths (spawnActivity, a launcher tap) set a
         // `tawc://activity/<id>` data URI. Anything else (system relaunches an old Intent without data,
         // a stray `am start` from the user) is an orphaned task; finish
         // immediately so the recents card disappears.
@@ -206,10 +221,15 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         CompositorService.ensureRunning(this)
         bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
 
-        launch?.let {
-            scale = it.scale
-            recentsBlur.enabled = it.scale.blurRecents
+        screen = Screens.of(this)
+        Screens.windowOn(activityId, this)
+        // Android's display size may have changed, which recreates windows.
+        NativeBridge.nativeSetOutputScale(Settings.outputScale)
+        (scales[activityId] ?: launch?.scale)?.let {
+            scale = it
+            recentsBlur.enabled = it.blurRecents
         }
+        shownScale = wantedScale()
         surfaceView = TawcSurfaceView(this)
         rootView = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -261,6 +281,40 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         followKeyboardButton()
         followScale()
         followRecentsBlur()
+        followLook()
+        followSite()
+    }
+
+    /** Name and icon in Android's recent apps follow edits of the entry, and
+     *  a website's icon that arrives later. */
+    private fun followLook() {
+        val launch = launchId?.let { LaunchRegistry.get(it) }
+        metadataScope.launch {
+            combine(windowApp, LauncherStore.writes) { app, writes -> app to writes }.collectLatest { (app, writes) ->
+                if (app == null || writes == (launch?.storeWrites ?: 0)) return@collectLatest
+                val entry = withContext(Dispatchers.IO) {
+                    (EntryLauncher.find(applicationContext, app.first, app.second) as? EntryLauncher.Found.Entry)?.entry
+                }
+                // TAWC's own (Syncthing's page) have nothing to edit.
+                if (entry == null || entry.builtin != null) return@collectLatest
+                editedLook = entry.name to entry.iconPath
+                applyTaskDescription(entry.name, entry.iconPath)
+            }
+        }
+    }
+
+    /** A website goes to its other address when a VPN came or went, or its
+     *  entry was edited: while its window is on screen, or as soon as it is
+     *  again. */
+    private fun followSite() {
+        metadataScope.launch {
+            combine(windowSite, onScreen) { site, shown -> site.takeIf { shown } }.collectLatest { site ->
+                if (site == null) return@collectLatest
+                WebApps.follow(applicationContext, site.first, site.second) {
+                    EntryLauncher.moveSite(applicationContext, site.first, site.second)
+                }
+            }
+        }
     }
 
     /** The resolution, GUI scale and slowest display rate follow the window's program and edits
@@ -268,20 +322,42 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private fun followScale() {
         metadataScope.launch {
             combine(windowApp, LauncherStore.writes, WindowScale.changes) { app, _, _ -> app }.collectLatest { app ->
-                if (app == null) return@collectLatest
-                val new = withContext(Dispatchers.IO) { WindowScale.load(applicationContext, app.first, app.second) }
-                val old = scale
-                scale = new
-                if (new.minRate != old.minRate) frameRateChanged()
-                if (new.copy(minRate = old.minRate, blurRecents = old.blurRecents) == old) return@collectLatest
-                sizeSurface(surfaceView.width, surfaceView.height)
-                // A new resolution ends up in surfaceChanged.
-                if (!surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) {
-                    val frame = surfaceView.holder.surfaceFrame
-                    surfaceChanged(frame.width(), frame.height())
+                if (app != null) {
+                    val new = withContext(Dispatchers.IO) { WindowScale.load(applicationContext, app.first, app.second) }
+                    val old = scale
+                    scale = new
+                    scales[activityId] = new
+                    if (new.minRate != old.minRate) frameRateChanged()
                 }
+                // Without a known app still the app-wide one of its display.
+                applyScale()
             }
         }
+    }
+
+    private fun wantedScale() = scale.ownGuiOn(screen) to scale.resolutionOn(screen)
+
+    private fun applyScale() {
+        val wanted = wantedScale()
+        if (wanted == shownScale) return
+        shownScale = wanted
+        sizeSurface(surfaceView.width, surfaceView.height)
+        // A new resolution ends up in surfaceChanged.
+        if (!surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) {
+            val frame = surfaceView.holder.surfaceFrame
+            surfaceChanged(frame.width(), frame.height())
+        }
+    }
+
+    /** Another display, or this one at another density. Mostly Android
+     *  recreates the Activity for it, but not for one just like the last. */
+    private fun checkScreen() {
+        Screens.windowOn(activityId, this)
+        val now = Screens.of(this)
+        if (now == screen) return
+        screen = now
+        applyScale()
+        frameRateChanged()
     }
 
     /** Unlike the rest of [scale], the distro's choice counts for a program
@@ -299,21 +375,23 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     /** Give the Surface [scale]'s share of the view's pixels. */
     private fun sizeSurface(width: Int, height: Int) {
-        if (scale.resolution >= 1f || width <= 0 || height <= 0) {
+        if (resolution >= 1f || width <= 0 || height <= 0) {
             surfaceView.holder.setSizeFromLayout()
         } else {
             surfaceView.holder.setFixedSize(surfacePixels(width), surfacePixels(height))
         }
     }
 
-    private fun surfacePixels(screen: Int): Int = (screen * scale.resolution).roundToInt().coerceAtLeast(1)
+    private val resolution get() = scale.resolutionOn(screen)
+
+    private fun surfacePixels(screen: Int): Int = (screen * resolution).roundToInt().coerceAtLeast(1)
 
     /** What the Surface really has per screen pixel: around a change it is
      *  still, or already, at another resolution. Without the rounding error,
      *  or resizing the window would change the scale all the time. */
     private fun surfaceResolution(width: Int): Float {
         val screen = surfaceView.width
-        if (screen <= 0 || width == surfacePixels(screen)) return scale.resolution
+        if (screen <= 0 || width == surfacePixels(screen)) return resolution
         return (width.toFloat() / screen).coerceAtMost(1f)
     }
 
@@ -325,7 +403,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     private fun surfaceChanged(width: Int, height: Int) =
         NativeBridge.nativeOnActivitySurfaceChanged(
-            activityId, width, height, surfaceKeyboard(width), scale.gui, surfaceResolution(width),
+            activityId, width, height, surfaceKeyboard(width), scale.ownGuiOn(screen), surfaceResolution(width),
         )
 
     /** The keyboard button's program, place and setting follow the window
@@ -392,6 +470,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (::keyboardButton.isInitialized) keyboardButton.physicalKeyboard = physicalKeyboardConnected()
+        if (initialized) checkScreen()
     }
 
     /** Keep the screen on while this window is visible, if the app's entry
@@ -436,6 +515,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     fun finishFromCompositor() {
         // An error log must not hold the screen.
         windowApp.value = null
+        windowSite.value = null
         NativeBridge.setKeepScreenOn(activityId, false)
         val id = launchId
         if (launchSplash != null && id != null) {
@@ -469,6 +549,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             // the host, the IME state and the task metadata for the new
             // instance; its surfaceCreated rebinds the host.
             if (!isChangingConfigurations) {
+                scales.remove(activityId)
+                Screens.windowGone(activityId)
                 NativeBridge.setHalfFrameRate(activityId, false)
                 NativeBridge.clearActivityImeState(activityId)
                 // Drops only the reservation; the program keeps running.
@@ -506,12 +588,14 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     override fun onStart() {
         super.onStart()
         started = true
+        onScreen.value = true
         if (initialized) compositorService?.setWindowVisible(activityId, true)
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (initialized) checkScreen()
         if (initialized && !surfaceAwaitsCompositor && surfaceView.holder.surface.isValid) {
             displaySpeedsUp()
             reportRefreshRate()
@@ -520,7 +604,13 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity) Screens.used(this)
         recentsBlur.topResumed(isTopResumedActivity)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        Screens.used(this)
     }
 
     override fun onPause() {
@@ -530,6 +620,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onStop() {
         started = false
+        onScreen.value = false
         if (initialized) compositorService?.setWindowVisible(activityId, false)
         super.onStop()
     }
@@ -554,7 +645,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         val frame = holder.surfaceFrame
         NativeBridge.nativeRegisterActivitySurface(
             activityId, holder.surface, frame.width(), frame.height(), surfaceKeyboard(frame.width()),
-            scale.gui, surfaceResolution(frame.width()),
+            scale.ownGuiOn(screen), surfaceResolution(frame.width()),
         )
         // A new surface starts at the full rate, in the compositor too.
         displayRateMhz = 0
@@ -658,13 +749,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         NativeBridge.nativeSetOutputRefreshRate(mhz, forNow)
     }
 
-    private fun currentDisplay(): Display? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            display
-        } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay
-        }
+    private fun currentDisplay(): Display? = shownOn
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayChanged(displayId: Int) {
@@ -826,33 +911,40 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     fun setTaskMetadata(window: OpenWindow) {
         if (!initialized || window.activityId != activityId) return
-        val label = window.title.ifBlank {
-            window.desktopName.ifBlank {
-                window.appId.ifBlank { getString(me.phie.tawc.R.string.app_name) }
-            }
-        }
-        applyTaskDescription(label, window.iconPath)
         // Its program may have asked before the window knew its pid.
         keepScreenOnChanged()
         // The launched entry, which a shortcut's window can't be traced back
         // to; else what the window itself says.
         val launched = launchId?.let { LaunchRegistry.get(it) }
         windowDistro.value = launched?.installId ?: window.installId
-        windowApp.value = launched?.let { it.installId to it.desktopId }
+        val app = launched?.let { it.installId to it.desktopId }
             ?: (window.installId to window.desktopId).takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() }
+        if (app != windowApp.value) editedLook = null
+        windowApp.value = app
+        windowSite.value = app?.takeIf { window.appId.equals(it.second, ignoreCase = true) }
+        // The program's name, as on its tile, not the title: that is what
+        // Android shows for other apps, and it gives nothing away.
+        val (label, icon) = editedLook ?: Pair(
+            launched?.name ?: window.desktopName.ifBlank {
+                window.title.ifBlank { window.appId.ifBlank { getString(me.phie.tawc.R.string.app_name) } }
+            },
+            launched?.iconPath?.ifEmpty { null } ?: window.iconPath,
+        )
+        applyTaskDescription(label, icon)
     }
 
     /** Recents label and icon; the latest call wins over slower decodes. */
     private fun applyTaskDescription(label: String, iconPath: String) {
+        if (taskLook == label to iconPath) return
+        taskLook = label to iconPath
         val version = ++taskMetadataVersion
         metadataScope.launch {
-            val icon = if (iconPath.isBlank()) {
-                null
-            } else if (taskIconCache.containsKey(iconPath)) {
-                taskIconCache[iconPath]
-            } else {
-                withContext(Dispatchers.IO) { decodeTaskIcon(iconPath, taskIconSizePx()) }
-                    .also { taskIconCache[iconPath] = it }
+            // Without an icon the same mark as on the tile: Android would show
+            // TAWC's own.
+            val icon = withContext(Dispatchers.IO) {
+                val size = taskIconSizePx()
+                IconLoader.decode(iconPath, size)
+                    ?: getDrawable(me.phie.tawc.R.drawable.ic_app_fallback)?.toBitmap(size, size)
             }
             if (!initialized || version != taskMetadataVersion || isFinishing || isDestroyed) {
                 return@launch
@@ -1385,7 +1477,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         fun logicalPoint(): Pair<Float, Float> {
             val x = logicalX ?: return point(0.30f, 0.35f)
             val y = logicalY ?: return point(0.30f, 0.35f)
-            return (x * scale.screen) to (y * scale.screen)
+            return (x * scale.guiOn(screen)) to (y * scale.guiOn(screen))
         }
 
         fun send(
@@ -1492,7 +1584,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 if (logicalX == null || logicalY == null || logicalX2 == null || logicalY2 == null) {
                     return "drag-logical requires x, y, x2 and y2"
                 }
-                val scale = this@CompositorActivity.scale.screen
+                val scale = this@CompositorActivity.run { scale.guiOn(screen) }
                 val ids = intArrayOf(0)
                 fun at(i: Int) = (lerp(logicalX, logicalX2, i, 6) * scale) to (lerp(logicalY, logicalY2, i, 6) * scale)
                 send(MotionEvent.ACTION_DOWN, 0, ids, arrayOf(at(0)))
@@ -1564,8 +1656,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             return "surfaceView has no size yet (${surfaceView.width}x${surfaceView.height})"
         }
 
-        val x = logicalX?.let { it * scale.screen } ?: (0.30f * width)
-        val y = logicalY?.let { it * scale.screen } ?: (0.35f * height)
+        val x = logicalX?.let { it * scale.guiOn(screen) } ?: (0.30f * width)
+        val y = logicalY?.let { it * scale.guiOn(screen) } ?: (0.35f * height)
 
         val buttonBit = when (button ?: "primary") {
             "primary" -> MotionEvent.BUTTON_PRIMARY
@@ -1643,13 +1735,18 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         private const val TASK_ICON_SIZE_DP = 96
         private const val EXTRA_LAUNCH_ID = "launchId"
 
-        /** A new task for a launcher tap: the splash, then the program's
-         *  first window in the same task ([LaunchRegistry]). */
-        fun launchIntent(context: Context, launchId: String): Intent =
+        /** [scale] by activityId, for the next instance of a recreated one.
+         *  Main thread only. */
+        private val scales = HashMap<String, WindowScale>()
+
+        /** A new task for the window [activityId]. For a launcher tap that is
+         *  the launch's id: first the splash, then the program's first window
+         *  in the same task ([LaunchRegistry]). */
+        fun windowIntent(context: Context, activityId: String): Intent =
             Intent(context, CompositorActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
-                data = Uri.parse("tawc://activity/$launchId")
-                putExtra(EXTRA_LAUNCH_ID, launchId)
+                data = Uri.parse("tawc://activity/$activityId")
+                if (LaunchRegistry.get(activityId) != null) putExtra(EXTRA_LAUNCH_ID, activityId)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
                     Intent.FLAG_ACTIVITY_MULTIPLE_TASK
@@ -1670,22 +1767,5 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
         /** Idle gap after which a touchpad scroll gesture is considered over. */
         private const val SCROLL_STOP_DELAY_MS = 120L
-
-        private fun decodeTaskIcon(path: String, targetPx: Int): Bitmap? {
-            val f = File(path)
-            if (!f.isFile) return null
-            return runCatching {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(path, bounds)
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-                var sample = 1
-                val shorter = minOf(bounds.outWidth, bounds.outHeight)
-                while (shorter / (sample * 2) >= targetPx) sample *= 2
-                BitmapFactory.decodeFile(
-                    path,
-                    BitmapFactory.Options().apply { inSampleSize = sample },
-                )
-            }.getOrNull()
-        }
     }
 }

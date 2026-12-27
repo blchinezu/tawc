@@ -5,11 +5,26 @@ Kotlin, resolves matching `.desktop` PNG icons from installed rootfses, Kotlin
 applies them through `Activity.setTaskDescription`, and `CompositorService`
 maintains an observable open-window metadata mirror.
 
+## What the recent apps show
+
+Since 1.64.0 every window gives Android the **name and icon of its tile** (`CompositorActivity.setTaskMetadata`): the launched entry's, else those of the entry the window's app id matches, else the window's title. Before, the name was the window's title. Edits of the entry, and a website's icon that arrives later, follow in open windows (`followLook`). An app without an icon gets the tile's neutral window mark, not TAWC's logo (1.64.1).
+
+What the launcher does with it differs, and an app can't change that:
+
+| Launcher | Icon | Name on the card |
+|---|---|---|
+| Lenovo ZUI, Android 14 (the tablet) | the window's | always the app's label, "TAWC": `TaskViewCustom` asks `TaskUtils.getTitle`, which reads `ApplicationInfo.loadLabel` (decompiled 2026-12-27) |
+| AOSP Launcher3, Android 14 | the window's | none, only in the content description |
+| AOSP Launcher3, Android 16 | the window's | the Activity's label from the manifest (`TaskIconCache.getCacheEntry`), "TAWC" |
+| Samsung One UI | not checked yet | not checked yet |
+
+Labels in a manifest are fixed when the APK is built, so a name per window would need a separate package per app, as Chrome does for web apps (WebAPK).
+
 ## Goal
 
 Make each Linux toplevel feel like a native Android task:
 
-- the recents card label follows the Wayland title/app metadata;
+- the recents card label is the app's name;
 - the recents card icon uses the app icon from inside the rootfs when possible;
 - Kotlin receives Android-facing metadata updates for each Activity.
 

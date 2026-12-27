@@ -152,6 +152,7 @@ internal object LinuxMedia {
         val p = s.player
         val style = Notification.MediaStyle().setMediaSession(s.session.sessionToken)
         val b = Notification.Builder(app, CHANNEL)
+            .setGroup("media")
             .setSmallIcon(R.drawable.ic_linux_logo)
             .setContentTitle(title)
             .setContentText(p.artist)

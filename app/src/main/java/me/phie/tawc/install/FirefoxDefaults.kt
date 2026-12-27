@@ -21,6 +21,8 @@ import java.nio.file.attribute.PosixFilePermissions
  * - Zen: no borders around the page, no top bar in fullscreen, no
  *   developer toolbar over local pages, and windows with their own tabs
  *   ([ZEN_FILES]).
+ * - Both: websites as apps, each in its own window ([SITES],
+ *   [FIREFOX_FILES]).
  */
 internal object FirefoxDefaults {
     /** Debian's config dirs under `/etc`, each holding `<name>.js`. */
@@ -145,6 +147,237 @@ internal object FirefoxDefaults {
             "{ background-image: url(\"moz-icon://.gif?size=32\") !important; }"
 
     /**
+     * A website's own window ([SITES]): only the page in kiosk mode, any
+     * size, and the room of the toolbar's gaps for the address. Firefox
+     * wants such windows at least 804 wide. The button of its own web apps
+     * would make a second tile for the site.
+     */
+    private const val SITE_CSS =
+        ":root[tawc-kiosk]:not([customizing]) :is(#navigator-toolbox, #zen-appcontent-navbar-wrapper) " +
+            "{ display: none !important; } " +
+            // Firefox's line between its bars and the page.
+            ":root[tawc-kiosk] .browserContainer { border: 0 !important; outline: 0 !important; } " +
+            ":root[tawc-web] { min-width: 0 !important; min-height: 120px !important; } " +
+            ":root[tawc-web] #nav-bar toolbarspring, #taskbar-tabs-button { display: none !important; }"
+
+    /** Websites as apps (notes/launcher.md), for every browser with a `tawc.cfg`. */
+    private val SITES = """
+        // Websites as apps ("Add website" in TAWC):
+        // --tawc-web ID --tawc-bars yes|no [--tawc-raise no] [--tawc-page keep] --new-window URL
+        // opens the site in a window of its own, named ID, with this profile's logins. The window is
+        // the kind Firefox has for its own web apps. Asked again, that window goes to URL; with
+        // --tawc-page keep, URL is another address of the same site, and the page stays the same.
+        try {
+          const { classes: C, interfaces: I, manager, ID } = Components;
+          const web = {
+            QueryInterface: ChromeUtils.generateQI(["nsICommandLineHandler", "nsIFactory"]),
+            createInstance: iid => web.QueryInterface(iid),
+            helpInfo: "",
+            handle(cmd) {
+              const id = cmd.handleFlagWithParam("tawc-web", false);
+              if (!id) return;
+              const bars = cmd.handleFlagWithParam("tawc-bars", false) != "no";
+              const raise = cmd.handleFlagWithParam("tawc-raise", false) != "no";
+              const keep = cmd.handleFlagWithParam("tawc-page", false) == "keep";
+              const url = cmd.handleFlagWithParam("new-window", false);
+              cmd.preventDefault = true;
+              open(id, bars, raise, keep, url);
+            },
+          };
+          // The page AT of the site at FROM, at the site's other address TO: what the two addresses end
+          // in alike belongs to the site. Null for a page of another site, like a login.
+          const moved = (URL, at, from, to) => {
+            const [page, a, b] = [new URL(at), new URL(from), new URL(to)];
+            const [p, q] = [a, b].map(u => u.pathname.split("/"));
+            while (p.length > 1 && q.length > 1 && p.at(-1) == q.at(-1)) p.pop(), q.pop();
+            const [base, other] = [p.join("/"), q.join("/")];
+            if (page.origin != a.origin || !(page.pathname + "/").startsWith(base + "/")) return null;
+            return b.origin + (other + page.pathname.slice(base.length) || "/") + page.search + page.hash;
+          };
+          // Sends BROWSER to PAGE, or to START when there is no such page.
+          const follow = (browser, page, start, options, observers) => {
+            const seen = {
+              observe(channel, topic) {
+                channel.QueryInterface(I.nsIHttpChannel);
+                const id = channel.loadInfo.browsingContextID;
+                if (browser.isConnected && (id != browser.browsingContext?.id || !channel.isDocument)) return;
+                const mine = browser.isConnected && channel.originalURI.equalsExceptRef(page);
+                if (mine && channel.responseStatus >= 300 && channel.responseStatus < 400) return;
+                observers.removeObserver(seen, topic);
+                if (mine && [404, 410].includes(channel.responseStatus)) browser.loadURI(start, options);
+              },
+            };
+            observers.addObserver(seen, "http-on-examine-response");
+            browser.loadURI(page, options);
+          };
+          const open = (id, bars, raise, keep, url) => {
+            const { BrowserWindowTracker: windows } = ChromeUtils.importESModule(
+              "resource:///modules/BrowserWindowTracker.sys.mjs"
+            );
+            const { Services, URL } = Components.utils.getGlobalForObject(windows);
+            const system = Services.scriptSecurityManager.getSystemPrincipal();
+            const root = w => w.document.documentElement;
+            for (const w of Services.wm.getEnumerator("navigator:browser")) {
+              if (w.closed || root(w).getAttribute("windowclass") != id) continue;
+              root(w).toggleAttribute("tawc-kiosk", !bars);
+              const last = root(w).getAttribute("tawc-web");
+              const browser = w.gBrowser.selectedBrowser;
+              const start = Services.io.newURI(url);
+              let page = null;
+              try {
+                if (keep) page = moved(URL, browser.currentURI.spec, last, url);
+              } catch (e) {
+                Components.utils.reportError(e);
+              }
+              if (last != url && page) {
+                // Back would lead to the address that was just left.
+                const loadFlags = I.nsIWebNavigation.LOAD_FLAGS_REPLACE_HISTORY;
+                follow(browser, Services.io.newURI(page), start, { triggeringPrincipal: system, loadFlags }, Services.obs);
+              } else if (last != url) {
+                browser.loadURI(start, { triggeringPrincipal: system });
+              }
+              root(w).setAttribute("tawc-web", url);
+              if (raise) w.focus();
+              return;
+            }
+            const make = (contract, type, data) => {
+              const o = C[contract].createInstance(type);
+              if (data !== undefined) o.data = data;
+              return o;
+            };
+            const options = make("@mozilla.org/hash-property-bag;1", I.nsIWritablePropertyBag2);
+            options.setPropertyAsAString("taskbartab", "tawc-web");
+            options.setPropertyAsAString("taskbartabclass", id);
+            const args = make("@mozilla.org/array;1", I.nsIMutableArray);
+            for (const a of [
+              make("@mozilla.org/supports-string;1", I.nsISupportsString, url),
+              options, null, null, undefined, undefined, null, null, system,
+            ]) args.appendElement(a);
+            const win = windows.openWindow({ args, features: "titlebar,toolbar,resizable", all: false });
+            // Before the first layout. Marked as a popup, Zen puts the bar on top and leaves its sidebar out.
+            win.addEventListener("MozBeforeInitialXULLayout", () => {
+              root(win).setAttribute("windowclass", id);
+              root(win).setAttribute("popup-window", "true");
+              root(win).setAttribute("tawc-web", url);
+              root(win).toggleAttribute("tawc-kiosk", !bars);
+            }, { once: true, capture: true });
+          };
+          manager.QueryInterface(I.nsIComponentRegistrar).registerFactory(
+            ID("{5e0b7c52-6d0c-4f0e-9d53-7a1c2f7e4b11}"), "TAWC web apps", "@tawc/web;1", web);
+          // Before the browser's own handler, which would take --new-window.
+          C["@mozilla.org/categorymanager;1"].getService(I.nsICategoryManager)
+            .addCategoryEntry("command-line-handler", "a-tawc-web", "@tawc/web;1", false, true);
+        } catch (e) {
+          Components.utils.reportError(e);
+        }
+    """.trimIndent() + "\n"
+
+    /** Firefox's `tawc.cfg` beyond [SITES]. */
+    private val FIREFOX_CONFIG = """
+        // The look of those windows.
+        try {
+          const { classes: C, interfaces: I } = Components;
+          const observers = C["@mozilla.org/observer-service;1"].getService(I.nsIObserverService);
+          const css = '@-moz-document url("chrome://browser/content/browser.xhtml") { $SITE_CSS }';
+          const add = {
+            observe(subject, topic) {
+              observers.removeObserver(add, topic);
+              const sheets = C["@mozilla.org/content/style-sheet-service;1"].getService(I.nsIStyleSheetService);
+              const io = C["@mozilla.org/network/io-service;1"].getService(I.nsIIOService);
+              sheets.loadAndRegisterSheet(io.newURI("data:text/css," + encodeURIComponent(css)), sheets.USER_SHEET);
+            },
+          };
+          observers.addObserver(add, "final-ui-startup");
+        } catch (e) {
+          Components.utils.reportError(e);
+        }
+        // Firefox counts a site's window as another open one: its last normal window would not come back
+        // when opened again, and pinned tabs would be gone when a site was opened first. Zen keeps both.
+        try {
+          const { classes: C, interfaces: I } = Components;
+          const observers = C["@mozilla.org/observer-service;1"].getService(I.nsIObserverService);
+          const wm = C["@mozilla.org/appshell/window-mediator;1"].getService(I.nsIWindowMediator);
+          const has = (w, name) => w.document.documentElement.hasAttribute(name);
+          const isNormal = w =>
+            !w.closed && w.toolbar.visible && !has(w, "tawc-web") && !has(w, "privatebrowsingmode");
+          const windows = w => Array.from(wm.getEnumerator("navigator:browser")).filter(o => o != w && !o.closed);
+          const load = name => {
+            const file = "sessionstore/" + name + ".sys.mjs";
+            try {
+              return ChromeUtils.importESModule("moz-src:///browser/components/" + file)[name];
+            } catch (e) {
+              return ChromeUtils.importESModule("resource:///modules/" + file)[name];
+            }
+          };
+          const pinned = list =>
+            list.map(o => ({ tabs: (o.tabs || []).filter(t => t.pinned) })).filter(o => o.tabs.length);
+          let first = true;
+          let waiting = []; // the pinned tabs of a session that started with a site
+          let closed = false; // the last normal window was closed, sites stayed
+          const bringBack = w => {
+            const store = load("SessionStore");
+            let list = waiting;
+            if (closed) {
+              const index = store.getClosedWindowData().findIndex(o => !o.isPopup);
+              if (index >= 0) {
+                list = [JSON.parse(JSON.stringify(store.getClosedWindowData()[index]))];
+                if (load("SessionStartup").isAutomaticRestoreEnabled()) store.forgetClosedWindow(index);
+                else list = pinned(list);
+              }
+            }
+            waiting = [];
+            closed = false;
+            if (!list.length) return;
+            const start = C["@mozilla.org/browser/clh;1"].getService(I.nsIBrowserHandler).defaultArgs;
+            const plain = !w.arguments || !w.arguments[0] || w.arguments[0] == start;
+            store.setWindowState(w, { windows: list }, plain && list.some(o => o.tabs.some(t => !t.pinned)));
+          };
+          const keep = {
+            observe(w, topic) {
+              try {
+                if (topic == "browser-window-before-show") {
+                  if (first && has(w, "tawc-web")) {
+                    const startup = load("SessionStartup");
+                    startup.onceInitialized.then(() => {
+                      if (startup.sessionType == startup.DEFER_SESSION && startup.state)
+                        waiting = pinned(JSON.parse(JSON.stringify(startup.state.windows || [])));
+                    });
+                  }
+                  first = false;
+                } else if (isNormal(w)) {
+                  if (!windows(w).some(isNormal)) bringBack(w);
+                  w.addEventListener("unload", e => {
+                    const left = windows(w);
+                    if (e.target == w.document && left.length && !left.some(isNormal)) closed = true;
+                  });
+                }
+              } catch (e) {
+                Components.utils.reportError(e);
+              }
+            },
+          };
+          observers.addObserver(keep, "browser-window-before-show");
+          observers.addObserver(keep, "browser-delayed-startup-finished");
+        } catch (e) {
+          Components.utils.reportError(e);
+        }
+    """.trimIndent() + "\n"
+
+    private val CONFIG_PREFS = KEPT + """
+        pref("general.config.filename", "tawc.cfg");
+        pref("general.config.obscure_value", 0);
+        pref("general.config.sandbox_enabled", false);
+    """.trimIndent() + "\n"
+
+    private val FIREFOXES = listOf("usr/lib/firefox", "usr/lib/firefox-esr")
+
+    /** Firefox's extra files, like [ZEN_FILES]. */
+    val FIREFOX_FILES = listOf(
+        "tawc.cfg" to KEPT + SITES + FIREFOX_CONFIG,
+        "defaults/pref/tawc-config.js" to CONFIG_PREFS,
+    )
+
+    /**
      * Zen's extra files, in the order they are written: it doesn't start
      * when the pref names a config file that isn't there. The pref's file
      * is in `defaults/pref`, where files load in reverse name order, so a
@@ -164,6 +397,9 @@ internal object FirefoxDefaults {
             // Each window has its own tabs; only pinned ones, folders and spaces are the
             // same in all. Zen's settings have the switch; see also tawc.cfg.
             pref("zen.window-sync.sync-only-pinned-tabs", true);
+            // Websites opened as apps from TAWC (tawc.cfg): with this on, the last tabs come
+            // back when Zen's own window was closed before a site's.
+            pref("browser.taskbarTabs.enabled", true);
         """.trimIndent() + "\n",
         "tawc.cfg" to KEPT + """
             // Hides Zen's top bar in fullscreen and lets its welcome page fill the
@@ -171,7 +407,7 @@ internal object FirefoxDefaults {
             try {
               const { classes: C, interfaces: I } = Components;
               const observers = C["@mozilla.org/observer-service;1"].getService(I.nsIObserverService);
-              const css = '@-moz-document url("chrome://browser/content/browser.xhtml") { $ZEN_CSS }';
+              const css = '@-moz-document url("chrome://browser/content/browser.xhtml") { $ZEN_CSS $SITE_CSS }';
               const add = {
                 observe(subject, topic) {
                   observers.removeObserver(add, topic);
@@ -339,12 +575,8 @@ internal object FirefoxDefaults {
             } catch (e) {
               Components.utils.reportError(e);
             }
-        """.trimIndent() + "\n",
-        "defaults/pref/tawc-config.js" to KEPT + """
-            pref("general.config.filename", "tawc.cfg");
-            pref("general.config.obscure_value", 0);
-            pref("general.config.sandbox_enabled", false);
-        """.trimIndent() + "\n",
+        """.trimIndent() + "\n" + SITES,
+        "defaults/pref/tawc-config.js" to CONFIG_PREFS,
     )
 
     private val isMali by lazy {
@@ -358,13 +590,22 @@ internal object FirefoxDefaults {
         val plugin = PACKAGES.count { applyTo(File(rootfs, "etc/$it"), "$it.js") }
         val program = PROGRAMS.count { put(File(rootfs, it), PROGRAM_FILE, PROGRAM_CONTENT, replace = false) }
         val browser = PROGRAMS.count { put(File(rootfs, it), BROWSER_FILE, content, replace = true) }
-        val zen = applyToZen(File(rootfs, ZEN))
-        return zen || plugin + program + browser > 0
+        val zen = putAll(File(rootfs, ZEN), ZEN_FILES)
+        val firefox = FIREFOXES.map { File(rootfs, it) }.count { !hasOwnConfig(it) && putAll(it, FIREFOX_FILES) }
+        return zen || plugin + program + browser + firefox > 0
     }
 
-    private fun applyToZen(dir: File): Boolean {
+    /** The user (or a company) set up a config file for this Firefox, and there can be only one. */
+    private fun hasOwnConfig(dir: File): Boolean =
+        File(dir, "defaults/pref").listFiles().orEmpty().any {
+            it.name.endsWith(".js") && it.name != "tawc-config.js" &&
+                Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) && "general.config.filename" in it.readText()
+        }
+
+    /** Whether any of [files] was written. */
+    private fun putAll(dir: File, files: List<Pair<String, String>>): Boolean {
         var wrote = false
-        for ((path, content) in ZEN_FILES) {
+        for ((path, content) in files) {
             if (put(dir, path, content, replace = true)) wrote = true
             // Each needs the ones before it.
             else if (!isOurs(File(dir, path), content)) break

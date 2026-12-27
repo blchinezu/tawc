@@ -59,6 +59,7 @@ class TawcApplication : Application() {
         // code (RootfsEnv on the broker thread, etc.) can read settings
         // without a Context handle. Cheap (memory-mapped pref file).
         Settings.init(this)
+        Screens.init(this)
         me.phie.tawc.ui.ThemeMode.apply()
         // Start the per-op notification center before any service can
         // register an Operation. The center is the single owner of the

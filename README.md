@@ -8,7 +8,7 @@ This is a fork of [wmww/tawc](https://github.com/wmww/tawc) (Tess's Android Wayl
 
 - Installs a normal Linux distro inside the app: Debian sid, Arch Linux ARM or Ubuntu 24.04 LTS.
 - Runs terminal and graphical programs (Wayland and X11), hardware accelerated through Android's graphics drivers.
-- Gives every Linux program its own Android window: in recent apps, in split screen, and on the home screen if you want.
+- Gives every Linux program its own Android window: in recent apps with its own icon, in split screen, on a monitor (Samsung DeX), and on the home screen if you want.
 - Uses the Android keyboard, a mouse, a hardware keyboard and touch.
 - Includes a terminal (Termux's terminal widget; the Termux app isn't needed), a task manager, Android storage folders inside Linux, and ssh access to the distro.
 
@@ -17,26 +17,28 @@ Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster)
 ## What this fork adds
 
 - **App catalog:** one-tap install and uninstall of Firefox, Chromium, Zen Browser, LibreOffice, Files, VLC, Audacity, Easy Effects, KeePassXC, Remmina, Sublime Text and more, set up to work out of the box.
+- **Websites as apps:** add a website and it gets a tile with its own icon and a window of its own that shows only the website (the address bar is optional). It can have a second address that is used while the distro is on a VPN; in Firefox and Zen an open window switches by itself and keeps the page.
 - **Sound and camera:** Linux programs play and record sound through Android, and the phone's cameras show up as webcams. Android asks for the microphone and camera when a program first uses them, and a call keeps both while you use another app. Easy Effects can clean up the microphone (noise reduction, compressor, equalizer).
 - **Notifications:** Linux notifications appear as Android notifications; tapping one opens the right window.
 - **Media:** what a Linux program plays shows up in Android's media player, with cover and buttons, and the screen stays on while a video plays.
 - **Screen sharing:** share a Linux window or the Android screen from Firefox or Chromium.
-- **ZeroTier:** built-in ZeroTier networks, per distro. Each network can stay off on Wi-Fi networks you name (checked while TAWC is open; needs the location permission). Built to stay connected when the phone moves between Wi-Fi and mobile data.
+- **ZeroTier:** built-in ZeroTier networks, per distro. A network can carry all of a distro's traffic through an exit node; without the tunnel that distro then has no internet, instead of going around it. Each network can stay off on Wi-Fi networks you name (checked while TAWC is open; needs precise location allowed and Android's Location on). If TAWC can't see the Wi-Fi's name, it asks before connecting. Built to stay connected when the phone moves between Wi-Fi and mobile data.
 - **Distro lock:** a distro can ask for your fingerprint or screen lock before it opens or one of its apps starts.
 - **Blur in recent apps:** per distro and per program, off by default. The cards in Android's recent apps show a blurred window instead of what is in it. If Android is faster than the blur, the card stays empty (Android 13 or newer; before that it can occasionally stay readable).
-- **Syncthing:** install it from the catalog and its tile starts it and opens its page in your browser, already logged in. It keeps syncing in the background with its own notification until you stop it.
+- **Syncthing:** install it from the catalog and its tile starts it and opens its page in a window of its own, already logged in. It keeps syncing in the background with its own notification until you stop it.
 - **Keyboard everywhere:** the on-screen keyboard also works in X11, Qt, Chromium and Electron programs, plus a floating keyboard button for programs that never ask for it; per program, it can open at start when the program starts with a text field selected.
 - **Pen and touch:** a stylus works as a mouse (hover, tooltips, side button for right click); finger taps and double taps work reliably in GTK; drag and drop with a mouse or a finger; gamepads and pointer lock.
 - **Graphics:** a per-program choice (libhybris, Vulkan, Zink, CPU); Chromium-based programs run on the GPU through Vulkan; WebGL in Firefox and Zen stays on the GPU; programs and TAWC redraw only what changed; smoother frame pacing; in split screen, the window without focus keeps drawing.
 - **Files and defaults:** image thumbnails, storage folders in Files and file dialogs, a default program per file type, `xdg-open`, and a Linux browser for Android's links.
 - **Home screen:** app icons, light and dark mode for TAWC and Linux programs, distros follow Android's time zone; per program, start fullscreen or keep the screen on.
 - **Battery:** Linux programs you don't see are paused after 10 seconds and closed after an hour, but not during calls, sound, screen sharing, downloads or installs. Terminals and Syncthing are never touched. A terminal in which nothing changes lets the screen turn off. Each distro and program can choose otherwise: keep running, slow down (also on screen), pause or close.
-- **Resolution, refresh rate and GUI scale:** per distro and per program; a lower resolution saves power while things move. On displays that can, the refresh rate is at its highest only while you touch or type. Otherwise it is at most half of that (60 of 120 Hz, but also 60 of 90), and less for still pages, terminals and films, no lower than the minimum you choose (24 Hz unless you change it).
+- **GUI scale:** automatic (about as large as in Android's own apps), or your own value for everything, a distro or a program. A monitor has a scale of its own, and a program that is open on the phone moves to the monitor when you open it there.
+- **Resolution and refresh rate:** per distro and per program; a lower resolution saves power while things move. On displays that can, the refresh rate is at its highest only while you touch or type. Otherwise it is at most half of that (60 of 120 Hz, but also 60 of 90), and less for still pages, terminals and films, no lower than the minimum you choose (24 Hz unless you change it).
 - **Distros:** Ubuntu 24.04 LTS is supported, and package mirrors can be picked by region.
 
 ## Install
 
-Download the APK from [Releases](https://github.com/blchinezu/tawc/releases). It needs Android 10 or newer on an arm64 device.
+Download the APK from [Releases](https://github.com/blchinezu/tawc/releases). It needs Android 10 or newer on an arm64 device. Tested on a Galaxy S23 Ultra (Android 17) and a Lenovo tablet (Android 14).
 
 It's signed with a different key than upstream's builds, so it can't update them: uninstall those first (this deletes their distros).
 
@@ -57,6 +59,7 @@ Details in [notes/building.md](notes/building.md).
 - No sandbox beyond Android's own: a Linux program can escape tawcroot.
 - The phone's drivers offer OpenGL ES and Vulkan; desktop OpenGL only through Zink, which is unstable. Games are mostly untested.
 - Fast, but not native speed.
+- Some devices, among them the two above, don't let apps tie connections to a VPN. All of a distro's traffic still goes through the ZeroTier tunnel there, with one gap: while another VPN app takes over, a connection to a device in the phone's own Wi-Fi, or to anywhere on some mobile networks, can go around it for a moment.
 - Android 12 and newer may kill processes past about 32 (the phantom process killer). On Android 14 and newer, turn on Developer options > "Disable child process restrictions".
 
 ## License

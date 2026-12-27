@@ -190,6 +190,8 @@ pub struct Entry {
     /// (Kotlin's `FileDefaults`); empty for shortcuts.
     pub categories: Vec<String>,
     pub mime_types: Vec<String>,
+    /// A shortcut to a website: Kotlin's `WebApp`, passed through.
+    pub web: Option<Value>,
 }
 
 impl Entry {
@@ -220,6 +222,7 @@ impl Entry {
             browser: false,
             categories: Vec::new(),
             mime_types: Vec::new(),
+            web: f.get("web").filter(|w| w.is_object()).cloned(),
         };
         e.apply(f, false);
         if e.name.trim().is_empty() {
@@ -456,6 +459,7 @@ fn scan_entries(rootfs: &Path, launchable_only: bool) -> Vec<Entry> {
             browser: is_browser(&de),
             categories: list_field(de.categories()),
             mime_types: list_field(de.mime_type()),
+            web: None,
         });
     }
 
@@ -552,7 +556,7 @@ fn normalize_desktop_id(value: &str) -> String {
 /// JSON-encode the scan result for the JNI boundary. Each element is an
 /// object: `{id, name, comment, exec, terminal, icon, iconFile, iconPath,
 /// path, shadows, source, overridden, packaged, hidden, env, graphics,
-/// pointer, fullscreen, keepScreenOn, keyboardAtStart, zinkGpu, keyboardButton, browser, categories, mimeTypes}` (merged; see [merge_store]).
+/// pointer, fullscreen, keepScreenOn, keyboardAtStart, zinkGpu, keyboardButton, browser, categories, mimeTypes, web}` (merged; see [merge_store]).
 /// Always returns a valid JSON array (empty `[]` if the rootfs has no apps).
 ///
 /// This is where icons get resolved for the launcher list — Kotlin calls
@@ -593,6 +597,7 @@ pub fn scan_json(rootfs: &Path) -> String {
                 "browser": e.browser,
                 "categories": e.categories,
                 "mimeTypes": e.mime_types,
+                "web": e.web,
             })
         })
         .collect();

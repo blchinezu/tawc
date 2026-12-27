@@ -19,6 +19,7 @@ import android.util.Log
 import android.view.Display
 import me.phie.tawc.AppPaths
 import me.phie.tawc.BuildConfig
+import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.ZinkGpu
 import me.phie.tawc.session.Hold
 import me.phie.tawc.session.Reason
@@ -198,13 +199,16 @@ class CompositorService : Service() {
         pid: Int,
         x11: Boolean,
     ) {
+        // A window no entry is known for (Chromium's site windows, Syncthing's
+        // page) is what was launched in its place.
+        val launched = if (desktopId.isEmpty()) LaunchRegistry.get(activityId) else null
         val window = windowRegistry.updateMetadata(
             activityId = activityId,
             title = title,
             appId = appId,
-            desktopId = desktopId,
-            desktopName = desktopName,
-            iconPath = iconPath,
+            desktopId = launched?.desktopId ?: desktopId,
+            desktopName = launched?.name ?: desktopName,
+            iconPath = launched?.iconPath ?: iconPath,
             installId = installId,
             pid = pid,
             x11 = x11,

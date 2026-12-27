@@ -76,9 +76,21 @@ internal object IconImport {
         val bytes = if (isSvg(resolver.getType(uri), displayName)) {
             rasterizeSvg(readSvg(context, uri), scratch)
         } else {
-            encodePng(decodeScaled(context, uri))
+            encodePng(decodeScaled(ImageDecoder.createSource(context.contentResolver, uri)))
         }
         return Result(bytes, slugFor(displayName))
+    }
+
+    /** Image [bytes] from elsewhere (a website) as a PNG, and the longer
+     *  edge they had; an SVG counts as [RASTER_PX]. Like [import]. */
+    fun fromBytes(bytes: ByteArray, svg: Boolean, scratch: File): Pair<ByteArray, Int> {
+        if (svg) {
+            if (bytes.size > MAX_SVG_BYTES) throw IOException("SVG over 1 MiB")
+            return rasterizeSvg(bytes, scratch) to RASTER_PX
+        }
+        var edge = 0
+        val bitmap = decodeScaled(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))) { w, h -> edge = maxOf(w, h) }
+        return encodePng(bitmap) to edge
     }
 
     private fun readSvg(context: Context, uri: Uri): ByteArray {
@@ -102,9 +114,9 @@ internal object IconImport {
         }
     }
 
-    private fun decodeScaled(context: Context, uri: Uri): Bitmap = try {
-        val source = ImageDecoder.createSource(context.contentResolver, uri)
+    private fun decodeScaled(source: ImageDecoder.Source, size: (w: Int, h: Int) -> Unit = { _, _ -> }): Bitmap = try {
         ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            size(info.size.width, info.size.height)
             val (w, h) = fitWithin(info.size.width, info.size.height, RASTER_PX)
             decoder.setTargetSize(w, h)
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE

@@ -123,6 +123,15 @@ internal class ZtWifi(private val app: Context, private val onChange: (now: ZtWi
         .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         .build()
 
+    /** Whether the phone is on a Wi-Fi, asked of Android now. */
+    fun onWifi(): Boolean = runCatching {
+        @Suppress("DEPRECATION")
+        cm.allNetworks.any { n ->
+            val caps = cm.getNetworkCapabilities(n) ?: return@any false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        }
+    }.getOrDefault(false)
+
     private fun canSeeNames() = blocker(app) == null
 
     private fun emit(moved: Boolean) {

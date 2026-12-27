@@ -33,6 +33,8 @@ internal data class EntryForm(
     val keyboardAtStart: Boolean = false,
     /** Null: automatic. */
     val keyboardButton: KeyboardButtonMode? = null,
+    /** A website instead of a command. */
+    val web: WebApp? = null,
 ) {
     val hasImage: Boolean get() = iconFile != null || pendingIcon != null
 
@@ -82,6 +84,7 @@ internal data class EntryForm(
             // The old GPU checkbox lives on in [graphics] ([GraphicsChoice.of]).
             zinkGpu = null,
             keyboardButton = keyboardButton?.key,
+            web = web,
         )
     }
 
@@ -134,6 +137,7 @@ internal data class EntryForm(
             keepScreenOn = fields.keepScreenOn == true,
             keyboardAtStart = fields.keyboardAtStart == true,
             keyboardButton = KeyboardButtonMode.fromKeyOrNull(fields.keyboardButton),
+            web = fields.web,
         )
 
         /** [value] as an override of [packaged]: null when blank or the same. */

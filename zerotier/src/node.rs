@@ -91,8 +91,8 @@ pub struct Snapshot {
     pub tun_index: u32,
     pub tun_name: String,
     pub networks: Vec<NetSnapshot>,
-    /// The last self-test packet: its source address and when (epoch
-    /// ms; 0 never).
+    /// The last self-test that came whole: its source address and when
+    /// (epoch ms; 0 never).
     pub selftest_src: String,
     pub selftest_at: i64,
     pub error: String,

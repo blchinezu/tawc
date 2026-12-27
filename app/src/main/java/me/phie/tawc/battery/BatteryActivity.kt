@@ -18,8 +18,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.phie.tawc.GuiScale
 import me.phie.tawc.R
 import me.phie.tawc.RefreshRate
+import me.phie.tawc.Screen
+import me.phie.tawc.Screens
 import me.phie.tawc.Settings
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.Installation
@@ -29,6 +32,7 @@ import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.ratesMhz
 import me.phie.tawc.ui.ChoiceDropdown
 import me.phie.tawc.ui.ChoiceDropdown.Item
+import me.phie.tawc.ui.GuiScaleSlider
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.verticalLp
 import java.util.concurrent.Executors
@@ -144,19 +148,30 @@ class BatteryActivity : TawcActivity() {
         ) { display.copy(resolution = it?.takeUnless { entryId == null && it == fullSize }) }
         text(getString(R.string.display_resolution_detail))
         minRate()
-        val steps = ((Settings.MAX_OUTPUT_SCALE - Settings.MIN_OUTPUT_SCALE) / Settings.OUTPUT_SCALE_STEP).roundToInt()
-        val scale = Settings.formatOutputScale(displayDefaults.screen)
-        slider(
-            R.string.settings_gui_scale, (0..steps).map { Settings.MIN_OUTPUT_SCALE + it * Settings.OUTPUT_SCALE_STEP },
-            display.guiScale, displayDefaults.screen, Settings::formatOutputScale,
-            getString(if (entryId == null) R.string.display_app_wide else R.string.battery_default, scale),
-        ) { display.copy(guiScale = it) }
+        guiScale(R.string.gui_scale_main, display.guiScale, { displayDefaults.gui ?: Settings.guiScale }, { Screens.main() }) {
+            display.copy(guiScale = it)
+        }
+        guiScale(
+            R.string.gui_scale_external, display.externalGuiScale,
+            { displayDefaults.externalGui ?: Settings.externalGuiScale }, { Screens.external() },
+        ) { display.copy(externalGuiScale = it) }
         text(getString(R.string.display_gui_scale_detail))
         dropdown(
             R.string.display_blur_recents, onOff(R.string.display_blur_recents_on_detail, R.string.display_blur_recents_off_detail),
             display.blurRecents, displayDefaults.blurRecents,
         ) { saveDisplay(display.copy(blurRecents = it)) }
         text(getString(if (entryId == null) R.string.display_blur_recents_detail_distro else R.string.display_blur_recents_detail))
+    }
+
+    /** [above]: what applies without a choice here. */
+    private fun guiScale(title: Int, chosen: Float?, above: () -> Float?, screen: () -> Screen?, change: (Float?) -> DisplaySettings) {
+        val follow = if (entryId == null) R.string.display_app_wide else R.string.battery_default
+        val automatic = { screen()?.automatic }
+        val slider = GuiScaleSlider(
+            this, title, chosen, GuiScaleSlider.Inherited(follow) { GuiScale.resolve(automatic(), above()) }, automatic,
+        ) { saveDisplay(change(it)) }
+        slider.label.textSize = 14f
+        form.addView(slider.view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
     /** The rates are the display's own. Without a choice of them, or where

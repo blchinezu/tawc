@@ -104,10 +104,12 @@ struct Pending {
     spa: Ipv4Addr,
 }
 
-/// UDP to this address and port is the self-test's marker: noted and
-/// dropped, never forwarded.
+/// UDP and then TCP to this address and port are the self-test's marker:
+/// noted and dropped, never forwarded.
 pub const SELFTEST_DST: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 pub const SELFTEST_PORT: u16 = 9;
+const TCP: u8 = 6;
+const UDP: u8 = 17;
 
 #[derive(Default)]
 pub struct Bridge {
@@ -118,7 +120,9 @@ pub struct Bridge {
     route_all: HashSet<u64>,
     /// Last frame from each MAC, per network.
     heard: HashMap<(u64, u64), i64>,
-    /// Last self-test packet: its source and when.
+    /// The source of the self-test's UDP packet, until its TCP one comes.
+    selftest_udp: Option<Ipv4Addr>,
+    /// Last self-test seen whole: its source and when.
     selftest: Option<(Ipv4Addr, i64)>,
     arp: HashMap<(u64, Ipv4Addr), (u64, i64)>,
     pending: HashMap<(u64, Ipv4Addr), Pending>,
@@ -165,7 +169,7 @@ impl Bridge {
         self.heard.get(&(nwid, *mac)).copied()
     }
 
-    /// The last self-test packet's source and time.
+    /// The last whole self-test's source and time.
     pub fn selftest(&self) -> Option<(Ipv4Addr, i64)> {
         self.selftest
     }
@@ -228,9 +232,20 @@ impl Bridge {
     /// for that goes to `out`.
     pub fn from_tunnel(&mut self, pkt: &[u8], now: i64, out: &mut Vec<OutFrame>) -> Option<Header> {
         let (src, dst) = ipv4_addrs(pkt)?;
-        if dst == SELFTEST_DST && udp_dst_port(pkt) == Some(SELFTEST_PORT) {
-            self.selftest = Some((src, now));
-            return None;
+        if dst == SELFTEST_DST {
+            match dst_port(pkt) {
+                Some((UDP, SELFTEST_PORT)) => {
+                    self.selftest_udp = Some(src);
+                    return None;
+                }
+                Some((TCP, SELFTEST_PORT)) => {
+                    if self.selftest_udp.take() == Some(src) {
+                        self.selftest = Some((src, now));
+                    }
+                    return None;
+                }
+                _ => {}
+            }
         }
         // Decide with the network borrowed, then touch the tables.
         let (nwid, mac, hop, spa) = {
@@ -358,12 +373,13 @@ fn best_route(net: &NetState, dst: Ipv4Addr, default_ok: bool) -> Option<Route4>
         .max_by_key(|r| r.target.bits)
 }
 
-fn udp_dst_port(pkt: &[u8]) -> Option<u16> {
+/// The protocol and destination port of a TCP or UDP packet.
+fn dst_port(pkt: &[u8]) -> Option<(u8, u16)> {
     let ihl = usize::from(pkt[0] & 0x0f) * 4;
-    if pkt.len() < ihl + 4 || pkt[9] != 17 {
+    if pkt.len() < ihl + 4 || !matches!(pkt[9], TCP | UDP) {
         return None;
     }
-    Some(u16::from_be_bytes([pkt[ihl + 2], pkt[ihl + 3]]))
+    Some((pkt[9], u16::from_be_bytes([pkt[ihl + 2], pkt[ihl + 3]])))
 }
 
 fn ipv4_addrs(pkt: &[u8]) -> Option<(Ipv4Addr, Ipv4Addr)> {
@@ -644,7 +660,13 @@ mod tests {
         pkt[9] = 17;
         pkt[22] = 0;
         pkt[23] = 9;
+        assert!(from_tunnel(&mut b, &pkt, 41).is_empty());
+        assert_eq!(b.selftest(), None, "UDP alone isn't enough");
+        pkt[9] = 6;
         assert!(from_tunnel(&mut b, &pkt, 42).is_empty());
+        assert_eq!(b.selftest(), Some((ip("10.147.17.5"), 42)));
+        // TCP's repeated tries don't count as another test.
+        assert!(from_tunnel(&mut b, &pkt, 43).is_empty());
         assert_eq!(b.selftest(), Some((ip("10.147.17.5"), 42)));
     }
 

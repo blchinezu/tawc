@@ -203,9 +203,9 @@ A tap on a GUI entry whose app has an open window brings that window's task to t
 
 - Certain: a live `LaunchRegistry` record of the same distro and entry id (Waiting, Handoff, TimedOut, Matched, Shown). Its id is the host, so a launch still on its splash comes forward too, and a quick second tap no longer starts a second copy.
 - Likely: a `WindowRegistry` window whose `desktopId` is the entry id (a second window, a program started from a terminal). It counts for its own distro only (`OpenWindow.installId`, below); with the distro unknown, unless its host belongs to another distro's launch.
-- Order: most recently focused window first (the registry's order).
+- Order: most recently focused window first (the registry's order), with more than one display those on the one in use before others. A window on another display moves over ([multi-activity.md](multi-activity.md) "More than one display").
 
-The long-press menu's **New window** calls `launch(..., newWindow = true)`, which skips this; so does Relaunch on a failed splash. Pinned shortcuts and notification taps take the default and bring the window forward. The debug broker's `launcher-launch` calls `launchGui` directly and always starts the program.
+The long-press menu's **New window** calls `launch(..., newWindow = true)`, which skips this; so does Relaunch on a failed splash. Pinned shortcuts and notification taps take the default and bring the window forward. A website's tile has no New window: its entry has one window. The debug broker's `launcher-launch` calls `launchGui` directly and always starts the program.
 
 **Which distro a window is from**: the compositor reads it from the window's process when the window is first named (`proc_distro.rs`: the `/proc/<pid>` links, else the mapped files, matched against `<distros>/<id>/rootfs`; Wayland credentials or X11 `_NET_WM_PID`). It is unknown for `chroot` guests. Titles and icons are looked up in that distro first.
 
@@ -220,6 +220,20 @@ One Linux browser opens links from Android, whichever distro it is in. **Set as 
 - **Gone**: if the entry or distro no longer exists, the link shows an error and the default is cleared. Uninstalling the distro clears it at once.
 
 Checked on the tablet 2026-12-17 (1.22.0) with Firefox, Chromium and Zen: not running, starting, running, two links at once, TAWC stopped, and a link tapped in F-Droid. Splash after about 0.2 s. Zen opened outside links in its own small "Little Zen" windows; since 1.56.0 TAWC makes them tabs ([firefox.md](firefox.md)).
+
+## Websites as apps
+
+Home `+` menu, **Add website** (since 1.62.0): a tile that opens a website in a browser window of its own. A second tap brings that window forward, like any app's.
+
+- **Store**: a shortcut (`tawc:app:<slug>`) with a `web` object: `{url, vpnUrl, browser, kiosk, siteIcon}` (`WebApp`, pure, `WebAppTest`). `launcher.rs` passes it through. `exec` holds a plain `<browser> --new-window <url>`: the scan needs one, and an older TAWC runs it.
+- **Browser**: the one picked (its entry id), else the default browser if it is in this distro, else Firefox or Zen, else the first one here. Its Exec line, variables and Graphics choice are used, since it may already run; pointer, fullscreen, screen, keyboard and battery choices are the website's own.
+- **Address**: `vpnUrl` while the distro is on a VPN, looked at after the ZeroTier gate (`WebApps.onVpn`): one of the distro's ZeroTier networks is in the tunnel and not off for this Wi-Fi, or another app's VPN takes in TAWC. TAWC's tunnel with only other distros' networks doesn't count. When that changed since the window was opened (or the entry was edited), a tap also sends the window to the other address; otherwise the page stays as it is.
+- **Following a VPN** (since 1.64.0): the same happens without a tap, while the window is on screen or as soon as it is again (`CompositorActivity.followSite`, `WebApps.follow`, `EntryLauncher.moveSite`). It listens to `ZeroTier.state` and to Android's default network, only while a website's window is on screen. A window that comes back is checked at once; a change while it is open has to last 2 s, since the new page loses what was typed. Without any network the page stays. The same page stays open (since 1.65.0): what the two addresses end with alike is taken off, the rest of the page's address goes behind the other one, with query and anchor, in place of the old entry in the history. If the other server answers 404 or 410, or if the window was on another site (a login page), the start page opens. The window isn't raised (`--tawc-raise no`), so split screen keeps its focus. Not where it would open a second window: Chromium, or another browser picked since; those wait for the tap. Syncthing's page has one address and isn't followed. Confirmed by the user on 2026-12-27 with a real VPN: when it disconnects, open sites go to their regular address and keep the page. Not reported yet: the way to the VPN address when it connects.
+- **Window**, Firefox and Zen: `--tawc-web <entry id> --tawc-bars yes|no [--tawc-raise no] [--tawc-page keep] --new-window <url>`, handled by TAWC's `tawc.cfg` ([firefox.md](firefox.md) "Websites in their own window"). The window's app id is the entry id, so matching, recents, icon, battery and display choices work as for any program. One window per entry; the profile and its logins are the browser's.
+- **Only the website** (`kiosk`), on for a new website (`WebApp.NEW`): no address bar, no tabs. Per window, unlike the browsers' own `--kiosk`. Android's Back still goes back a page. It doesn't hide Android's bars: that is Start fullscreen.
+- Chromium family: `--app=<url>` with kiosk (its site windows never have an address bar), else `--new-window <url>`. Their app id is Chromium's own, so name and icon come from the launch (`CompositorService.updateWindowMetadata`). Other browsers just get the address.
+- **Icon and name** (`WebIcon`, `WebIconTest`): from the page's `<link rel>` tags, its manifest, `/apple-touch-icon.png` and `/favicon.ico`, asked of the site only, never of an icon service. The best one becomes a PNG of at most 256 in `icons/`. If the page leads to another host (a login), the first host's usual places come first and the name is the host. Looked for when an address was typed, with **From the website**, after Save when the address changed, and after Save or a tap on the tile while there is none (at most once a minute). A pin on Android's home screen follows. A site saved before its name was known has the host's and gets its own together with the icon.
+- Plain `http` addresses go over a small client of TAWC's own: the network security config forbids cleartext to protect TAWC's downloads, and home servers often have nothing else. Certificates are checked, so a self-signed one means no icon.
 
 ## Default apps for files
 
@@ -277,7 +291,7 @@ clear of the FAB, which also hides while scrolling down. The search
 field never takes focus on its own (the pane's column soaks up the
 window's initial focus): only a tap or a printable hardware key with
 nothing focused puts it there. Enter launches the top match; ✕ (shown
-with a query), Back or a launch clears it and drops the IME. The home `+` menu (notes/android.md) has **"Show hidden (N)"** (N counts hidden ids that match actual entries; omitted when N is 0; "Stop showing hidden" while on) and **"Add entry"** (the editor, for a new shortcut), through `AppsPane.showingHidden` and `addEntry`. Show-hidden is transient per-pane state, not persisted.
+with a query), Back or a launch clears it and drops the IME. The home `+` menu (notes/android.md) has **"Show hidden (N)"** (N counts hidden ids that match actual entries; omitted when N is 0; "Stop showing hidden" while on) **"Add entry"** (the editor, for a new shortcut) and **"Add website"** ("Websites as apps"), through `AppsPane.showingHidden`, `addEntry` and `addWebsite`. Show-hidden is transient per-pane state, not persisted.
 With it on, hidden entries render dimmed (alpha 0.5) in their normal
 sort position and launch normally on tap. With it off, a search whose
 only app matches are hidden shows those (dimmed) instead of nothing.
@@ -305,7 +319,7 @@ like any entry. Edit is never offered.
 |---|---|---|---|---|
 | Terminal | `tawc:term` | new shell tab | tawcroot | yes |
 | Task manager | `tawc:tasks` | `TaskManagerActivity` on this distro (an "All distros" switch shows the rest and leftovers) | always | no |
-| Syncthing | `tawc:syncthing` | `SyncthingActivity`: start Syncthing, open its page logged in ([syncthing.md](syncthing.md)) | tawcroot, `/usr/bin/syncthing` exists | yes |
+| Syncthing | `tawc:syncthing` | `SyncthingActivity`: start Syncthing, open its page in a window of its own, logged in ([syncthing.md](syncthing.md)) | tawcroot, `/usr/bin/syncthing` exists | yes |
 | (Upgrade packages) | `tawc:update` | new command tab running `Distro.upgradeCommand` | not listed (`listed = false`) | old pins only |
 
 The tiles sort by name with everything else. Upgrade packages is in the home `+` menu now; the enum entry stays so pins made when it was the Update packages tile still run it. Add entry (`tawc:add-entry`) is gone from the grid (`+` menu). `EntryShortcuts.refreshBuiltinPins` relabels old pins at startup (TAWC Term became Terminal). Terminal draws `ic_terminal` white on a round black `builtin_icon_bg` tile, the same circle as `ic_terminal_fallback`, in grid and pins alike; Task manager is a bare themed `ic_task_manager`; Syncthing shows its logo as is (`fullColorIcon`), on the neutral pin background when pinned. `launcher-list` includes them with `builtin: true` (`launcher::test_builtin_entries_listed_and_hideable`).
@@ -433,6 +447,7 @@ change (manifest, like the other activities), so the form survives it.
   packaged value. Toolbar **Reset** ("…to default?") drops every
   override for the id but hide state. `comment`, `hidden` and unknown
   fields are kept across a save.
+- **Website**: a shortcut with `web`. Same activity (`EXTRA_WEB`); its form shows addresses, browser and kiosk mode instead of the command, variables, Terminal and Graphics.
 - **Shortcut**: the same form; Command required, Name blank = Command
   (left unset in the store). Toolbar **Delete** also disables the
   entry's home-screen pin (`EntryShortcuts.disablePin`, "The entry was
@@ -676,10 +691,9 @@ install stays well inside a second; parallelising the rasterize
 stops being true.
 
 Entries that still resolve to nothing render the fallback glyph
-(`ic_terminal_fallback` for `Terminal=true`, `ic_app_fallback` — a
-neutral window mark — otherwise), not the TAWC logo. Recents keeps
-`null` → the TAWC app icon: a TAWC-branded recents card is accurate,
-not misleading.
+(`ic_terminal_fallback` for `Terminal=true`, else `ic_app_fallback`, a
+neutral window mark), not the TAWC logo. Recents show the
+window mark too, since 1.64.1.
 
 ### Symbolic last resort
 

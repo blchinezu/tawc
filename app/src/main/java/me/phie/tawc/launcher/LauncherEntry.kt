@@ -72,6 +72,8 @@ data class LauncherEntry(
     /** The `.desktop` file's `Categories=` and `MimeType=` ([FileDefaults]). */
     val categories: List<String> = emptyList(),
     val mimeTypes: List<String> = emptyList(),
+    /** A website as an app ([WebApps]). */
+    val web: WebApp? = null,
     val builtin: Builtin? = null,
 ) {
     enum class Source { DESKTOP, SHORTCUT, BUILTIN }
@@ -281,6 +283,7 @@ data class LauncherEntry(
                                 browser = o.optBoolean("browser", false),
                                 categories = list(o.optJSONArray("categories")),
                                 mimeTypes = list(o.optJSONArray("mimeTypes")),
+                                web = WebApp.fromJson(o.optJSONObject("web")),
                             )
                         )
                     }

@@ -19,6 +19,8 @@ internal object SyncthingConfig {
         /** A GUI user is set, so the login token endpoint exists. */
         val auth: Boolean,
         val tls: Boolean,
+        /** How long a login lasts unused, in seconds. */
+        val sessionS: Long = DEFAULT_SESSION_S,
     ) {
         private val urlHost: String get() = if (host.contains(':')) "[$host]" else host
 
@@ -54,6 +56,7 @@ internal object SyncthingConfig {
             apiKey = element(body, "apikey")?.takeIf { API_KEY.matches(it) },
             auth = !element(body, "user").isNullOrEmpty(),
             tls = Regex("""\btls="true"""").containsMatchIn(attrs),
+            sessionS = sessionSeconds(xml)?.takeIf { it > 0 } ?: DEFAULT_SESSION_S,
         )
     }
 

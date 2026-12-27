@@ -1,13 +1,11 @@
 package me.phie.tawc.zerotier
 
-import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
-import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
 import android.text.InputType
@@ -65,15 +63,7 @@ class ZeroTierActivity : TawcActivity() {
         }
     }
 
-    /** Runs after the location dialog, whatever the answer. */
-    private var afterLocation: (() -> Unit)? = null
-
-    private val locationAsk = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        ZeroTier.checkWifi()
-        rerender()
-        afterLocation?.invoke()
-        afterLocation = null
-    }
+    private val location = ZtLocationAsk(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -332,9 +322,11 @@ class ZeroTierActivity : TawcActivity() {
 
     /** Asks for location first (once), so the field can offer the current Wi-Fi. */
     private fun addWifi(id: String) {
-        if (ZtWifi.blocker(this) == ZtWifiUnknown.NO_PERMISSION && !askedLocation()) return askLocation { showAddWifi(id) }
-        ZeroTier.checkWifi()
-        showAddWifi(id)
+        // With the permission the dialog can suggest the current name.
+        location.ask {
+            rerender()
+            showAddWifi(id)
+        }
     }
 
     private fun showAddWifi(id: String) {
@@ -353,7 +345,7 @@ class ZeroTierActivity : TawcActivity() {
         }
         MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.zt_wifi_add_title, net.label))
-            .setMessage(getString(R.string.zt_wifi_add_message, net.label))
+            .setMessage(listOfNotNull(getString(R.string.zt_wifi_add_message, net.label), blockedText()).joinToString("\n\n"))
             .setView(box)
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.zt_add) { _, _ ->
@@ -363,42 +355,29 @@ class ZeroTierActivity : TawcActivity() {
                     Toast.makeText(this, R.string.zt_wifi_add_invalid, Toast.LENGTH_LONG).show()
                 } else if (cur != null) {
                     ZeroTier.updateNetwork(cur.withWifi(name))
+                    if (blockedText() != null) location.fix { rerender() }
                 }
             }
             .show()
+    }
+
+    /** Why the Wi-Fi lists don't work now, or null. */
+    private fun blockedText(): String? = when (ZtWifi.blocker(this)) {
+        ZtWifiUnknown.NO_PERMISSION -> getString(R.string.zt_wifi_warn_permission)
+        ZtWifiUnknown.LOCATION_OFF -> getString(R.string.zt_wifi_warn_location)
+        else -> null
     }
 
     private fun wifiWarningCard(why: ZtWifiUnknown) = card {
         addView(title(getString(R.string.zt_wifi_warn_title)))
         val permission = why == ZtWifiUnknown.NO_PERMISSION
         addView(
-            text(getString(if (permission) R.string.zt_wifi_warn_permission else R.string.zt_wifi_warn_location)),
+            text(blockedText().orEmpty()),
             verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(4) },
         )
         addView(tonalButton(getString(if (permission) R.string.zt_wifi_allow else R.string.zt_wifi_location_on)) {
-            if (permission) {
-                askLocation(null)
-            } else {
-                runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
-            }
+            location.fix { rerender() }
         }, verticalLp(WRAP_CONTENT, WRAP_CONTENT).also { it.topMargin = dp(8) })
-    }
-
-    private fun prefs() = getSharedPreferences(PREFS, MODE_PRIVATE)
-
-    private fun askedLocation() = prefs().getBoolean(KEY_ASKED_LOCATION, false)
-
-    /** Android's dialog; once refused for good, the app's settings page instead. */
-    private fun askLocation(then: (() -> Unit)?) {
-        if (askedLocation() && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
-            runCatching {
-                startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-            }
-            return
-        }
-        prefs().edit().putBoolean(KEY_ASKED_LOCATION, true).apply()
-        afterLocation = then
-        locationAsk.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
     private fun historyCard() = card {
@@ -476,8 +455,6 @@ class ZeroTierActivity : TawcActivity() {
     companion object {
         private const val MAX_WIDTH_DP = 600
         private const val HISTORY_SHOWN = 50
-        private const val PREFS = "zerotier_ui"
-        private const val KEY_ASKED_LOCATION = "asked_location"
 
         fun intent(context: Context) = Intent(context, ZeroTierActivity::class.java)
     }

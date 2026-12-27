@@ -17,7 +17,8 @@ Settings, the distro's card, Battery and display; for one app: long-press it, Ed
 | Only while on battery | on, off | off |
 | Resolution | 50% to 100% | 100% |
 | Minimum refresh rate (since 1.58.0) | the display's rates | 24 Hz (since 1.58.2, before its slowest) |
-| GUI scale | 0.5 to 4.0 | the app-wide one in Settings |
+| GUI scale, main screen | automatic, 0.5 to 4.0 | the app-wide one in Settings |
+| GUI scale, external display (since 1.61.0) | automatic, 0.5 to 4.0 | the app-wide one in Settings |
 | Blur in recent apps (since 1.60.0) | on, off | off |
 
 A distro's choice that equals the default isn't saved, so it follows a new default. Before 1.54.4 it was: a distro's saved 30 minutes without the `picked` mark counts as the default (`Installation.fromJson`). An app's own 30 minutes stay, there "Default" is a separate item.
@@ -61,8 +62,31 @@ Events for a paused Wayland client pile up in its socket, and wayland-backend dr
 Each host has its own scale (`scale::WindowScale`). The Activity gives its Surface fewer pixels (`SurfaceHolder.setFixedSize`) and Android scales the picture up; the compositor draws with `gui * resolution`, so the logical size, and with it the size of everything, stays the same. Input arrives in screen pixels and uses the GUI scale alone, as does the pointer icon. A change applies to open windows.
 
 - The one `wl_output` carries the scale of the window in front. Programs that only know whole scales draw at the next higher one, so for them the resolution goes in steps.
+- On an external display (DeX, a monitor) the resolution is always 100%.
 - A running X11 app has its picture scaled after a change: right size, but its own drawing changes only when it is started again.
-- Xwayland has one scale for all its windows, and most X11 programs read it once, when they start. It is therefore set from the app being launched, and stays while X11 windows are open. Another X11 app beside them has the right size but is drawn at the first one's resolution. One started from a terminal gets the app-wide GUI scale.
+- Xwayland has one scale for all its windows, and most X11 programs read it once, when they start. It is therefore set from the app being launched, and stays while X11 windows are open. Another X11 app beside them has the right size but is drawn at the first one's resolution. One started from a terminal gets the app-wide GUI scale of the main screen.
+
+### Which GUI scale
+
+There is one for the main screen and one for every other display together (`Screen.external`), each with its own slider in Settings, in a distro's and in an app's Battery and display. For each kind of display on its own the first choice counts: the app's, its distro's, the one in Settings, then automatic. A choice is a number or automatic (`GuiScale.AUTOMATIC`, saved as `"auto"`; in the app-wide settings the key is just missing), so an app can be automatic below a distro with a fixed scale. `GuiScaleSlider` shows it: a checkbox for Automatic and, for a distro or app, one for the level above, each with the scale it stands for.
+
+**Automatic** (since 1.61.0, `GuiScale.automatic`): Android's density / 160 in steps of 0.25, which makes things as large as in Android's own apps and follows Android's display size setting. It is held back so that the display's short side keeps 540 logical pixels (Zen needs 450), and an external display never goes below 1. Until 1.60.6 the default was a fixed 2.0: far too large on a monitor, and on a tablet too.
+
+| Display | Density | Automatic |
+|---|---|---|
+| S23, 1080x2316 | 360 (set; 450 from the factory) | 2.0 (held back) |
+| Tablet, 1536x2560 | 272 (set; 320 from the factory) | 1.75 |
+| Monitor, 24" 1920x1080 | 125 | 1.0 |
+| Monitor, 27" 3840x2160 | 223 | 1.5 |
+
+The monitors' densities are what Android 16 computes from the size they report; Samsung's DeX may use a fixed 160. On the S23 in DeX the size on the monitor is right (the user, 2026-12-27); which density DeX gives was not read.
+
+- `Screens` reads the density of the display itself, not of the window: One UI gives small windows another one (321 instead of 360 on the S23).
+- `WindowScale` keeps the choices; `CompositorActivity` works out the scale for the display it is on, and again when that changes. The compositor gets a finished number, or 0 for the app-wide one of the main screen, which it knows (`nativeSetOutputScale`). That one is sent again whenever a window or a launch starts, as it may have changed with Android's display size.
+- An app-wide scale saved before 1.61.0 stays, but 2.0 becomes automatic (`Settings.chosenBefore`). Those of distros and apps stay and count for the main screen.
+- In test mode the app-wide scale is a fixed 2.0.
+
+Checked on the Lenovo tablet on 2026-12-27 (1.61.0): a saved 1.75 stayed after the update; sliders and checkboxes at all three levels, each change seen by an open GTK 4 window; Android's display size from 272 to 320 and back changed Settings, a Wayland window (1.75, 2.0, 1.75) and Xwayland's dpi (168, 192) at once.
 
 ## Blur in recent apps
 
@@ -73,7 +97,7 @@ Each host has its own scale (`scale::WindowScale`). The Activity gives its Surfa
 - **The copy:** `PixelCopy` at a quarter of the size, from the SurfaceView or, for TAWC's own screen and the launch splash, from the Activity's window. Halved until a pixel is wider than 16 dp, then doubled again. The main thread waits for it, at most 100 ms; without a copy the cover is plain grey, never the content.
 - **Also counts for** windows of programs TAWC has no entry for (the distro's choice), and for TAWC's own screen while the distro is open: terminal and app list. A screen of TAWC opened above it (Settings) is what the card shows then, so nothing is covered. A locked distro keeps no picture of TAWC's own screen at all ([distro-lock.md](distro-lock.md)).
 - **Side effects:** a window also blurs behind another app's dialog, like Android's permission question. A shared window stays sharp for the others in the call: the compositor draws that picture itself.
-- **Not covered:** the card's title, which some launchers show, is the window's own.
+- The card's title gives nothing away either: since 1.64.0 it is the program's name, not the window's title.
 
 ## Measured
 

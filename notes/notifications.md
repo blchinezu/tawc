@@ -29,6 +29,10 @@ The app connects to the bus socket from the host side (`<rootfs>/tmp/bus`) with 
 - Up to 3 buttons from the app's non-`default` actions. `suppress-sound` or low urgency posts silently; a replacement (`replaces_id`) updates in place without alerting again. `expire_timeout` is ignored: Android keeps notifications until dismissed.
 - Tag `linux:<distro>:<bus run>`, id = the D-Bus id. Swiping one away sends `NotificationClosed` (reason 2).
 
+### Groups
+
+Every notification of TAWC names a group: one per distro and channel for programs, one each for the permanent one, Syncthing, media, operations and ZeroTier. Without a group Android bundles them by itself (the tablet on Android 14 with two of them), and a tap on that bundle is TAWC's launch intent: home opened instead of the page's window, and the page heard nothing (seen 2026-12-27, fixed in 1.62.0). No group has a summary, so Android 14 shows each on its own. Android 16 and newer may bundle them all the same; not checked yet.
+
 ## Taps
 
 Every tap and button goes to `NotificationTapActivity`, an invisible trampoline (Android 12+ forbids starting activities from a notification's broadcast). It stays visible while `handleTap` works, because Android lets only an app with a visible window move tasks to the front.

@@ -7,6 +7,10 @@
 //! out right behind the focus events ([`FocusReply`]), and since programs
 //! handle events in order, an enable that comes before the pong is SDL's
 //! own and one after it is the program's.
+//!
+//! An X11 window has nobody to ping, and needs none: its text inputs are
+//! TAWC's own GTK module (x11_text_input.rs), which only speaks up for a
+//! field, but describes a plain one just as little (Chromium).
 
 /// `zwp_text_input_v3` content hint: the field has several lines.
 const MULTILINE: u32 = 0x200;
@@ -18,6 +22,16 @@ pub fn says_nothing(hint: u32, purpose: u32) -> bool {
     hint & !MULTILINE == 0 && purpose == 0
 }
 
+/// Whether the program that got focus was asked for a sign.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ping {
+    Sent,
+    /// Not yet: it still owes a pong.
+    Owed,
+    /// It has no Wayland window to ask.
+    Nobody,
+}
+
 /// Whether the focused program has handled that it got focus.
 #[derive(Default)]
 pub struct FocusReply {
@@ -27,10 +41,9 @@ pub struct FocusReply {
 }
 
 impl FocusReply {
-    /// Focus moved. `sent`: the program got a ping behind it; not if it
-    /// still owes a pong.
-    pub fn focus_moved(&mut self, sent: bool) {
-        *self = Self { done: false, stale: !sent };
+    /// Focus moved, and the program behind it got a ping or not.
+    pub fn focus_moved(&mut self, ping: Ping) {
+        *self = Self { done: ping == Ping::Nobody, stale: ping == Ping::Owed };
     }
 
     /// The focused program's pong came. True when it needs another ping.
@@ -82,12 +95,12 @@ mod tests {
         let (mut focus, mut wish) = (FocusReply::default(), TextWish::default());
         // SDL 2 at its start, then with focus.
         assert!(!wish.enable(focus.done()));
-        focus.focus_moved(true);
+        focus.focus_moved(Ping::Sent);
         assert!(!wish.enable(focus.done()));
         assert!(!focus.pong());
         assert!(wish.enable(focus.done()));
         // Back from another window: still wanted.
-        focus.focus_moved(true);
+        focus.focus_moved(Ping::Sent);
         assert!(wish.enable(focus.done()));
         wish.disable();
         assert!(!wish.enable(focus.done()));
@@ -96,10 +109,22 @@ mod tests {
     #[test]
     fn a_pong_for_an_older_focus_does_not_count() {
         let mut focus = FocusReply::default();
-        focus.focus_moved(true);
+        focus.focus_moved(Ping::Sent);
         // A busy program: focus left and came back before it answered.
-        focus.focus_moved(false);
+        focus.focus_moved(Ping::Owed);
         assert!(focus.pong() && !focus.done());
         assert!(!focus.pong() && focus.done());
+    }
+
+    #[test]
+    fn an_x11_program_is_taken_at_its_word() {
+        let (mut focus, mut wish) = (FocusReply::default(), TextWish::default());
+        focus.focus_moved(Ping::Nobody);
+        assert!(wish.enable(focus.done()));
+        wish.disable();
+        assert!(wish.enable(focus.done()));
+        // From there to an SDL game.
+        focus.focus_moved(Ping::Sent);
+        assert!(!TextWish::default().enable(focus.done()));
     }
 }

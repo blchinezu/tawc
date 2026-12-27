@@ -17,7 +17,6 @@ import me.phie.tawc.R
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
-import me.phie.tawc.launcher.DefaultBrowser
 import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.launcher.LaunchErrorActivity
 import me.phie.tawc.launcher.LauncherEntry
@@ -86,6 +85,7 @@ class SyncthingActivity : AppCompatActivity() {
                     .setOnCancelListener { finish() }
                     .show()
             }
+            val started = !Syncthing.isRunning(id)
             val result = withContext(Dispatchers.IO) { runCatching { Syncthing.ensureRunning(inst) } }
             progress?.dismiss()
             // Cancelled: Syncthing goes on starting, the page stays shut.
@@ -95,8 +95,10 @@ class SyncthingActivity : AppCompatActivity() {
                 fail(e)
                 return@launch
             }
-            val url = withContext(Dispatchers.IO) { pageUrl(gui) }
-            if (!openInBrowser(url)) {
+            val page = withContext(Dispatchers.IO) { SyncthingPage.target(applicationContext, inst, gui, started) { pageUrl(gui) } }
+            if (page != null) {
+                EntryLauncher.launch(applicationContext, page.inst, page.entry, login = page.login)?.join()
+            } else if (!openInAndroid(withContext(Dispatchers.IO) { pageUrl(gui) })) {
                 LaunchErrorActivity.start(this@SyncthingActivity, getString(R.string.syncthing_failed_title), getString(R.string.syncthing_no_browser))
             }
             finish()
@@ -121,20 +123,12 @@ class SyncthingActivity : AppCompatActivity() {
     }
 
     /**
-     * TAWC's Linux browser (the one set for Android's links), else
-     * Android's default browser. Never TAWC's own link handler: that is
-     * on only while a Linux browser is set, and one that can't be reached
-     * now must not swallow the link.
+     * Android's default browser, where no distro has one for the page
+     * ([SyncthingPage]). Never TAWC's own link handler: that is on only
+     * while a Linux browser is set, and one that can't be reached now must
+     * not swallow the link.
      */
-    private suspend fun openInBrowser(url: String): Boolean {
-        val app = applicationContext
-        DefaultBrowser.current?.let { ref ->
-            val found = withContext(Dispatchers.IO) { EntryLauncher.find(app, ref.installId, ref.desktopId) }
-            if (found is EntryLauncher.Found.Entry) {
-                EntryLauncher.launch(app, found.inst, found.entry, link = url)
-                return true
-            }
-        }
+    private fun openInAndroid(url: String): Boolean {
         val view = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             .addCategory(Intent.CATEGORY_BROWSABLE)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

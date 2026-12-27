@@ -18,8 +18,14 @@ abstract class TawcActivity : AppCompatActivity() {
         displayRate.inFront(window.decorView.hasWindowFocus())
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity) Screens.used(this)
+    }
+
     override fun onUserInteraction() {
         super.onUserInteraction()
+        Screens.used(this)
         displayRate.input()
     }
 

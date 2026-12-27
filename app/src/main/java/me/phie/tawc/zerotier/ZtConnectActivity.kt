@@ -19,8 +19,9 @@ import me.phie.tawc.R
 /**
  * The start gate's screen ([ZtGate.runWhenConnected]): a dialog over the
  * launching screen (or a home screen shortcut) that connects a distro's
- * ZeroTier networks, asking for Android's VPN permission when needed,
- * then runs the waiting start. On failure it says why and the start is
+ * ZeroTier networks, asking for Android's VPN permission when needed and
+ * what to do when a network has a Wi-Fi list but the Wi-Fi's name can't be
+ * seen, then runs the waiting start. On failure it says why and the start is
  * dropped.
  */
 class ZtConnectActivity : AppCompatActivity() {
@@ -32,22 +33,52 @@ class ZtConnectActivity : AppCompatActivity() {
     private var done = false
 
     private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) connect() else fail(getString(R.string.zt_err_permission))
+        if (result.resultCode == Activity.RESULT_OK) checkWifi() else fail(getString(R.string.zt_err_permission))
     }
+
+    private val location = ZtLocationAsk(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         distroId = intent.getStringExtra(EXTRA_DISTRO) ?: run { finish(); return }
         token = intent.getIntExtra(EXTRA_TOKEN, 0)
-        val names = ZeroTier.networksFor(distroId).joinToString { it.label }
+        showConnecting()
+        val prepare = VpnService.prepare(this)
+        if (prepare != null) consent.launch(prepare) else checkWifi()
+    }
+
+    /** Connects, unless a Wi-Fi list may say otherwise and only the user can tell. */
+    private fun checkWifi() {
+        if (ZeroTier.networksFor(distroId).none { it.offOnWifi.isNotEmpty() }) return connect()
+        job = lifecycleScope.launch {
+            ZeroTier.settleWifi()
+            val unsure = ZeroTier.state.value.unsureFor(distroId)
+            if (unsure.isEmpty()) connect() else askWifi(unsure)
+        }
+    }
+
+    private fun askWifi(unsure: List<ZtNetwork>) {
+        val permission = ZeroTier.state.value.wifi.unknown == ZtWifiUnknown.NO_PERMISSION
+        val names = unsure.joinToString { it.label }
+        dialog?.setOnCancelListener(null)
+        dialog?.dismiss()
         dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.zt_connecting_title)
-            .setMessage(getString(R.string.zt_connecting_message, names))
-            .setNegativeButton(R.string.action_cancel) { _, _ -> cancel() }
+            .setTitle(R.string.zt_wifi_ask_title)
+            .setMessage(getString(if (permission) R.string.zt_wifi_ask_permission else R.string.zt_wifi_ask_location, names))
+            .setNeutralButton(R.string.action_cancel) { _, _ -> cancel() }
+            .setNegativeButton(R.string.zt_connect_anyway) { _, _ ->
+                showConnecting()
+                connect()
+            }
+            .setPositiveButton(if (permission) R.string.zt_wifi_allow else R.string.zt_wifi_location_on) { _, _ ->
+                // Looks again after: connects, stays off, or asks again.
+                location.fix {
+                    showConnecting()
+                    checkWifi()
+                }
+            }
             .setOnCancelListener { cancel() }
             .show()
-        val prepare = VpnService.prepare(this)
-        if (prepare != null) consent.launch(prepare) else connect()
     }
 
     /** Connects, after asking when other networks are in the way. */
@@ -117,7 +148,9 @@ class ZtConnectActivity : AppCompatActivity() {
             ?: return fail(getString(R.string.zt_err_timeout))
         ZeroTier.writePolicies()
         dialog?.setMessage(getString(R.string.zt_checking_message, net.label))
-        if (!ZtSelfTest.run(this, distroId, src)) return fail(getString(R.string.zt_err_selftest, net.label))
+        ZtSelfTest.run(this, distroId, src)?.let { why ->
+            return fail(getString(R.string.zt_err_selftest, net.label, why))
+        }
         dialog?.setMessage(getString(R.string.zt_exit_wait_message, net.label))
         val exit = withTimeoutOrNull(EXIT_WAIT_MS) { exitAnswers(net) } ?: run {
             offerStartAnyway(net)

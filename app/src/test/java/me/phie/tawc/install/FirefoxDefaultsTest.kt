@@ -181,19 +181,47 @@ class FirefoxDefaultsTest {
         // The name it is asked for under, next to libxul.so.
         assertTrue(zenFile(r, 2).readText().contains("pref(\"general.config.filename\", \"${zenFile(r, 1).name}\");"))
         assertEquals(File(r, "opt/zen"), zenFile(r, 1).parentFile)
-        assertEquals(setOf("libxul.so", "browser"), File(r, "usr/lib/firefox").list()!!.toSet())
+        assertFalse("ZenSessionStore" in File(r, "usr/lib/firefox/tawc.cfg").readText())
         assertFalse(FirefoxDefaults.apply(r))
+    }
+
+    @Test
+    fun bothOpenWebsitesAsApps() {
+        val r = rootfs()
+        for (d in listOf("opt/zen", "usr/lib/firefox", "usr/lib/firefox-esr")) program(r, d)
+        FirefoxDefaults.apply(r)
+        for (d in listOf("opt/zen", "usr/lib/firefox", "usr/lib/firefox-esr")) {
+            val cfg = File(r, "$d/tawc.cfg").readText()
+            assertTrue(cfg.contains("cmd.handleFlagWithParam(\"tawc-web\", false)"))
+            assertTrue(cfg.contains("cmd.handleFlagWithParam(\"tawc-raise\", false)"))
+            assertTrue(cfg.contains("cmd.handleFlagWithParam(\"tawc-page\", false)"))
+            assertTrue(cfg.contains(":root[tawc-kiosk]"))
+            assertTrue(File(r, "$d/defaults/pref/tawc-config.js").readText().contains("\"tawc.cfg\""))
+        }
+        assertFalse(FirefoxDefaults.apply(r))
+    }
+
+    @Test
+    fun aFirefoxWithAConfigOfItsOwnKeepsIt() {
+        val r = rootfs()
+        program(r, "usr/lib/firefox")
+        File(r, "usr/lib/firefox/defaults/pref/z.js").apply { parentFile!!.mkdirs() }
+            .writeText("pref(\"general.config.filename\", \"mine.cfg\");")
+        FirefoxDefaults.apply(r)
+        assertFalse(File(r, "usr/lib/firefox/tawc.cfg").exists())
+        assertEquals(listOf("z.js"), File(r, "usr/lib/firefox/defaults/pref").list()!!.toList())
     }
 
     /** The CSS sits in a single-quoted string on one line, and the first line must be a comment. */
     @Test
-    fun zensConfigFileIsWellFormed() {
-        val cfg = FirefoxDefaults.ZEN_FILES[1].second
-        assertTrue(cfg.startsWith("//"))
-        val css = cfg.lines().single { "const css = " in it }
-        assertEquals(2, css.count { it == '\'' })
-        assertTrue(css.endsWith("';"))
-        assertEquals(cfg.count { it == '{' }, cfg.count { it == '}' })
+    fun theConfigFilesAreWellFormed() {
+        for (cfg in listOf(FirefoxDefaults.ZEN_FILES[1].second, FirefoxDefaults.FIREFOX_FILES[0].second)) {
+            assertTrue(cfg.startsWith("//"))
+            val css = cfg.lines().single { "const css = " in it }
+            assertEquals(2, css.count { it == '\'' })
+            assertTrue(css.endsWith("';"))
+            assertEquals(cfg.count { it == '{' }, cfg.count { it == '}' })
+        }
     }
 
     @Test

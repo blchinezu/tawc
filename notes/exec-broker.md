@@ -384,7 +384,7 @@ at its definition.
 | `back` | InputActions | Dispatch Android Back through the focused activity's back-press path (the entry the system OnBackInvoked callback routes into). Activity-level rather than system input dispatch — compositor Back handling lives below that boundary either way. |
 | `set-graphics-backend` (`value`) | SettingsActions | Write `Settings.graphicsBackend` to the given `GraphicsBackend.key` (`libhybris` / `gfxstream` / `cpu`). In test mode this only mutates the in-memory store. Tests normally pass `--graphics` on each RUNINSIDE spawn instead. |
 | `get-graphics-backend` | SettingsActions | Print the current backend key on stdout. |
-| `set-output-scale` (`value`) | SettingsActions | Snap to the 0.25x grid, save `Settings.outputScale`, and push the live compositor output scale. In test mode this only mutates the in-memory store. |
+| `set-output-scale` (`value`) | SettingsActions | Snap to the 0.25x grid, save `Settings.guiScale` (main screen), and push the live compositor output scale. In test mode this only mutates the in-memory store. |
 | `get-output-scale` | SettingsActions | Print the current output scale. |
 | `set-session-bus` (`enabled`) | SettingsActions | Test mode only (fails before `test-init`): whether programs started from now on get a session bus with TAWC's services (IBus, notifications, portal). `false` also stops it; so does the next `test-init`. |
 | `set-pointer-emulation` (`value` = none/hover/full) | SettingsActions | Save and push the global pointer emulation. In test mode this only mutates the in-memory store. |

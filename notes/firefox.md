@@ -44,6 +44,20 @@ Firefox renders via the libhybris Wayland EGL platform against Android's GPU dri
 
 **Ubuntu 24.04:** its own `firefox` package is a snap stub (and `snapd` is pinned out, notes/distro-options.md "Ubuntu"), so Install apps installs Mozilla's build from `packages.mozilla.org` there (notes/app-installer.md "Ubuntu"). Lyornzen's fork ran Mozilla's tarball on a Galaxy Tab S9 (2026-10-01) with WebRender and libhybris EGL working, same as elsewhere.
 
+## Websites in their own window
+
+For "Websites as apps" ([launcher.md](launcher.md)), since 1.62.0. `tawc.cfg` (`FirefoxDefaults.SITES`) registers a command line handler before the browser's own: `--tawc-web ID --tawc-bars yes|no [--tawc-raise no] [--tawc-page keep] --new-window URL`. It opens the kind of window Firefox has for its own web apps ("Taskbar Tabs", options `taskbartab` and `taskbartabclass`), whose `windowclass` attribute is the Wayland app id or X11 class. Same ID again: that window goes to URL, unless it was sent there last, and comes forward, unless `--tawc-raise no`. `--tawc-page keep` says that URL is the same site at another address: the window opens the page it shows there. Without the handler both browsers ignore the unknown flags with their values.
+
+- `popup-window` is set before the first layout: Zen then puts its bar on top and leaves the sidebar out.
+- `tawc-kiosk` on the root element hides the bars (`SITE_CSS`), per window. `--kiosk` would do it to every window of the process.
+- Such a window has one tab. A link that wants a new one opens it in the browser's normal window, which opens for it if needed.
+- Firefox gets a `tawc.cfg` and `defaults/pref/tawc-config.js` of its own for this (`FIREFOX_FILES`), unless a file in `defaults/pref` already names a config file.
+
+**The browser's own tabs.** SessionStore leaves these windows out of the saved session. Checked on 2026-12-27 with Zen 1.28b and Firefox 162 on a PC, startup with and without the last tabs, pinned tabs too: site first and the browser later, the browser's window closed before or after the site's, quit, kill, a link from another app. Two things were needed:
+
+- Zen: `browser.taskbarTabs.enabled` true **as a default** (`tawc-zen.js`). Set in the profile it changes nothing. Without it a window closed while a site stayed open came back without its unpinned tabs. The button this adds to the address bar is hidden.
+- Firefox: that pref doesn't help. `FIREFOX_CONFIG` brings the last normal window back itself (only pinned tabs unless "Open previous windows and tabs" is on), and the pinned tabs of a session that started with a site.
+
 ## Launching
 
 ```bash

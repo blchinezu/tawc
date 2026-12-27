@@ -32,7 +32,7 @@ object ZtGate {
         pending[token] = action
         val intent = ZtConnectActivity.intent(context, distroId, token)
         if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        me.phie.tawc.Screens.start(context, intent)
     }
 
     /** The action waiting on [token], once. */

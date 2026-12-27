@@ -85,6 +85,7 @@ use crate::protocol::android_wlegl::server::android_wlegl::AndroidWlegl;
 use crate::protocol::tawc_gfxstream::server::tawc_gfxstream::TawcGfxstream;
 use crate::scale::OutputScale;
 use crate::text_input::TextInputState;
+use crate::text_wish::Ping;
 use crate::wlegl;
 use crate::protocol::text_input::server::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 
@@ -739,8 +740,8 @@ impl TawcState {
         self.text_input_state
             .update_focus(target, text_target.as_ref(), target_activity_id.as_ref());
         if focus_moved {
-            let sent = self.ping_focused();
-            self.text_input_state.focus_reply.focus_moved(sent);
+            let ping = self.ping_focused();
+            self.text_input_state.focus_reply.focus_moved(ping);
         }
     }
 
@@ -752,10 +753,13 @@ impl TawcState {
     }
 
     /// Asks the focused program for a sign that it handled its events so
-    /// far (text_wish.rs). False if it still owes one, or has no window.
-    fn ping_focused(&self) -> bool {
-        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-        self.focused_shell_client().is_some_and(|c| c.send_ping(serial).is_ok())
+    /// far (text_wish.rs).
+    fn ping_focused(&self) -> Ping {
+        let Some(client) = self.focused_shell_client() else { return Ping::Nobody };
+        match client.send_ping(smithay::utils::SERIAL_COUNTER.next_serial()) {
+            Ok(()) => Ping::Sent,
+            Err(_) => Ping::Owed,
+        }
     }
 
     /// Advertise the current scale to one surface through both scale paths:

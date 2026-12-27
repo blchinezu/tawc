@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -13,6 +14,7 @@ import me.phie.tawc.Settings
 import me.phie.tawc.MainActivity
 import me.phie.tawc.PointerEmulation
 import me.phie.tawc.R
+import me.phie.tawc.Screens
 import me.phie.tawc.compositor.CompositorActivity
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.compositor.NativeBridge
@@ -26,6 +28,8 @@ import me.phie.tawc.install.Sh
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.install.UserRootfsSession
 import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.syncthing.SyncthingActivity
+import me.phie.tawc.syncthing.SyncthingPage
 import java.io.File
 
 /**
@@ -109,14 +113,19 @@ object EntryLauncher {
      * [newWindow] (the tile's long-press "New window"). [link] is an
      * argument for a browser ([DefaultBrowser.webLink]); a running one gets
      * it too, and opens it the way its own settings say (a new tab).
+     * [login] goes with a website ([WebApps.Login]). Returns what still has
+     * to look something up before it opens a window: a caller without a
+     * screen of its own stays until that is done, since Android lets only
+     * a visible app open one.
      */
-    fun launch(
+    internal fun launch(
         appContext: Context,
         inst: Installation,
         entry: LauncherEntry,
         newWindow: Boolean = false,
         link: String? = null,
-    ) {
+        login: WebApps.Login? = null,
+    ): Job? {
         val method = InstallationMethod.forKey(appContext, inst.method)
         if (method == null) {
             // E.g. a proot install opened by a release build (which
@@ -128,51 +137,58 @@ object EntryLauncher {
                 appContext.getString(R.string.launcher_launch_failed_title, entry.name.ifEmpty { entry.id }),
                 appContext.getString(R.string.launcher_method_unavailable, inst.method),
             )
-            return
+            return null
         }
         // A locked distro asks first, unless something of it runs (notes/distro-lock.md).
         if (!me.phie.tawc.lock.DistroLock.allows(appContext, inst)) {
             me.phie.tawc.lock.DistroLock.runWhenUnlocked(appContext, inst) {
-                launch(appContext, inst, entry, newWindow, link)
+                launch(appContext, inst, entry, newWindow, link, login)
             }
-            return
+            return null
         }
         // The task manager starts nothing in the distro.
         if (entry.builtin == LauncherEntry.Builtin.TASKS) {
             launchBuiltin(appContext, inst, entry, LauncherEntry.Builtin.TASKS, method)
-            return
+            return null
         }
         val opensTab = entry.builtin != null || (entry.terminal && method is TawcrootMethod)
         val running = !newWindow && !opensTab && bringForward(appContext, inst.id, entry.id)
-        if (running && link == null) return
+        if (running && link == null && login?.reload != true && !WebApps.hasMoved(appContext, inst.id, entry.id, entry.web)) {
+            WebApps.fetchMissingIcon(appContext, inst, entry)
+            return null
+        }
         // ZeroTier networks first (notes/zerotier.md); runs again once connected.
         if (!me.phie.tawc.zerotier.ZeroTier.isReady(inst.id)) {
             me.phie.tawc.zerotier.ZtGate.runWhenConnected(appContext, inst.id) {
-                launch(appContext, inst, entry, newWindow, link)
+                launch(appContext, inst, entry, newWindow, link, login)
             }
-            return
+            return null
         }
         val builtin = entry.builtin
         if (builtin != null) {
             launchBuiltin(appContext, inst, entry, builtin, method)
-            return
+            return null
+        }
+        if (entry.web != null) {
+            return launchWeb(appContext, inst, entry, method, running, login)
         }
         val graphics = graphicsFor(entry)
         if (entry.terminal) {
             if (method is TawcrootMethod) {
                 val command = envPrefix(entry.env) + entry.exec + linkArg(link)
-                appContext.startActivity(
+                Screens.start(
+                    appContext,
                     MainActivity.commandIntent(appContext, inst.id, command, entry.name.ifEmpty { entry.id }, graphics)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
-                return
+                return null
             }
             Log.w(TAG, "terminal entry ${entry.id}: native terminal is tawcroot-only, running headless")
         }
         val rootfs = InstallationStore(appContext).rootfsDir(inst.id).absolutePath
         if (running && link != null) {
             passLink(appContext, method, rootfs, entry, link)
-            return
+            return null
         }
         launchGui(
             appContext,
@@ -184,24 +200,88 @@ object EntryLauncher {
             fullscreen = startFullscreenFor(entry),
             link = link,
         )
+        return null
+    }
+
+    /**
+     * A website as an app ([WebApps]): its browser is looked up first, off
+     * the main thread. With its window [open] on the address that isn't
+     * right any more, the browser gets the other one, for the same window.
+     */
+    private fun launchWeb(
+        appContext: Context,
+        inst: Installation,
+        entry: LauncherEntry,
+        method: InstallationMethod,
+        open: Boolean,
+        login: WebApps.Login?,
+    ): Job =
+        LAUNCH_SCOPE.launch {
+            val plan = runCatching { WebApps.plan(appContext, inst, entry, login) }
+                .onFailure { Log.w(TAG, "launch ${entry.id}: $it") }
+                .getOrNull()
+            if (plan == null) {
+                LaunchErrorActivity.start(
+                    appContext,
+                    appContext.getString(R.string.launcher_launch_failed_title, entry.name),
+                    appContext.getString(R.string.web_no_browser),
+                )
+                return@launch
+            }
+            val rootfs = InstallationStore(appContext).rootfsDir(inst.id).absolutePath
+            WebApps.opened(inst.id, entry, plan)
+            if (open && plan.sameWindow) {
+                passLink(appContext, method, rootfs, plan.entry, null)
+            } else {
+                withContext(Dispatchers.Main) {
+                    launchGui(
+                        appContext, inst.id, method, rootfs, plan.entry,
+                        pointerEmulation = pointerEmulationFor(entry),
+                        fullscreen = startFullscreenFor(entry),
+                    )
+                }
+            }
+            WebApps.fetchMissingIcon(appContext, inst, entry)
+        }
+
+    /**
+     * Send the open window of the website [id] to the address that is right
+     * now, if that is another one ([WebApps.follow]). The window isn't
+     * raised: it is on screen, maybe beside the one in use. Nothing happens
+     * where that would open a second window (Chromium, or another browser
+     * picked since): the next tap on the tile does that.
+     */
+    internal suspend fun moveSite(appContext: Context, installId: String, id: String) = withContext(Dispatchers.IO) {
+        val web = LauncherStore(appContext).load(installId)?.shortcuts?.get(id)?.web
+        if (!WebApps.hasMoved(appContext, installId, id, web)) return@withContext
+        val found = find(appContext, installId, id) as? Found.Entry ?: return@withContext
+        val method = InstallationMethod.forKey(appContext, found.inst.method) ?: return@withContext
+        val plan = runCatching { WebApps.plan(appContext, found.inst, found.entry, raise = false) }.getOrNull()
+        if (plan == null || !plan.sameWindow || plan.browser != WebApps.browserOf(installId, id)) return@withContext
+        WebApps.opened(installId, found.entry, plan)
+        val rootfs = InstallationStore(appContext).rootfsDir(installId).absolutePath
+        passLink(appContext, method, rootfs, plan.entry, null, raise = false)
     }
 
     /**
      * Open [link] in the running browser [entry], whose window is already
      * coming forward: running its command again hands the link to the
      * running instance, so there is no splash. The token lets it raise the
-     * window it opened the link in, should that be another one.
+     * window it opened the link in, should that be another one. Without a
+     * [link] the command itself names the page ([launchWeb]). Without
+     * [raise] nobody asked for it, so an error is only logged.
      */
     private fun passLink(
         appContext: Context,
         method: InstallationMethod,
         rootfs: String,
         entry: LauncherEntry,
-        link: String,
+        link: String?,
+        raise: Boolean = true,
     ) {
         LAUNCH_SCOPE.launch {
             try {
-                val token = NativeBridge.nativeNotificationToken(0)
+                val token = if (raise) NativeBridge.nativeNotificationToken(0) else null
                 val gpu = gpuRouteFor(appContext, entry, rootfs)
                 val proc = UserRootfsSession.startInside(
                     appContext, method, rootfs, guiCommand(entry.exec, token, entry.env, link, gpu),
@@ -211,6 +291,7 @@ object EntryLauncher {
                 MethodRunHelper.collectProcess(proc, onLine = null, keepOutput = false)
             } catch (e: Exception) {
                 Log.w(TAG, "link for ${entry.id}: $e")
+                if (!raise) return@launch
                 LaunchErrorActivity.start(
                     appContext,
                     appContext.getString(R.string.open_link_failed_title),
@@ -222,10 +303,12 @@ object EntryLauncher {
 
     /**
      * Bring the most recently used window of a running [desktopId] to the
-     * front. False if it has none (or its task is gone): launch it.
+     * front, one on the display in use before others. False if it has none
+     * (or its task is gone): launch it.
      */
     private fun bringForward(appContext: Context, installId: String, desktopId: String): Boolean =
-        hosts(installId, desktopId).any { NativeBridge.moveActivityToFront(appContext, it) }
+        hosts(installId, desktopId).sortedByDescending(Screens::isHere)
+            .any { NativeBridge.moveActivityToFront(appContext, it) }
 
     /** Whether [desktopId] has an open window, or is about to. */
     fun isRunning(installId: String, desktopId: String): Boolean = hosts(installId, desktopId).isNotEmpty()
@@ -244,6 +327,11 @@ object EntryLauncher {
      * stale pin.
      */
     fun relaunch(appContext: Context, launch: Launch, graphics: GraphicsChoice?) {
+        // Syncthing's page needs a new login link, and has no choices of its own.
+        SyncthingPage.installOf(launch.installId, launch.desktopId)?.let { id ->
+            Screens.start(appContext, SyncthingActivity.intent(appContext, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
         LAUNCH_SCOPE.launch {
             val error = runCatching {
                 val inst = InstallationStore(appContext).load(launch.installId)
@@ -293,15 +381,16 @@ object EntryLauncher {
         val chromium = lazy { !entry.terminal && ChromiumVulkan.isChromiumFamily(File(rootfs), entry.exec) }
         val scale = lazy { me.phie.tawc.battery.WindowScale.load(appContext, installId, entry.id) }
         LAUNCH_SCOPE.launch { runCatching { scale.value; chromium.value } }
+        val screen = Screens.inUse()
         val launch = LaunchRegistry.create(
             installId, entry.id, name, entry.iconPath, entry.terminal,
             lazy { choiceFor(entry, chromium.value) }, chromium,
-            timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart, scale,
+            timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart, scale, screen,
         )
         // The splash starts fullscreen too; the compositor hears it from
         // the reservation, before the window can map.
         if (fullscreen == StartFullscreen.APP) NativeBridge.presetActivityFullscreen(launch.id)
-        val splash = runCatching { appContext.startActivity(CompositorActivity.launchIntent(appContext, launch.id)) }
+        val splash = runCatching { Screens.start(appContext, CompositorActivity.windowIntent(appContext, launch.id)) }
             .onFailure { Log.w(TAG, "launch ${entry.id}: no splash: $it") }
             .isSuccess
         if (splash) CompositorService.startEarly(appContext) else LaunchRegistry.release(launch.id)
@@ -313,7 +402,7 @@ object EntryLauncher {
             if (gpu == GpuRoute.ZINK) NativeBridge.nativeSetWaitFrameFence(true)
             val proc = try {
                 // The user's own variables win.
-                val env = RootfsEnv.javaScale(scale.value.screen) + entry.env
+                val env = RootfsEnv.javaScale(scale.value.guiOn(screen)) + entry.env
                 UserRootfsSession.startInside(
                     appContext, method, rootfs, guiCommand(entry.exec, token, env, link, gpu),
                     backendFor(gpu, entry),
@@ -554,7 +643,8 @@ object EntryLauncher {
             LauncherEntry.Builtin.TERM -> null
             LauncherEntry.Builtin.UPDATE -> DistroRegistry.forInstallation(inst)?.upgradeCommand
             LauncherEntry.Builtin.TASKS -> {
-                appContext.startActivity(
+                Screens.start(
+                    appContext,
                     me.phie.tawc.tasks.TaskManagerActivity.intent(appContext, inst.id)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
@@ -562,7 +652,8 @@ object EntryLauncher {
             }
             // Past the lock and ZeroTier gates: start it and open its page.
             LauncherEntry.Builtin.SYNCTHING -> {
-                appContext.startActivity(
+                Screens.start(
+                    appContext,
                     // MULTIPLE_TASK: from the notification, the activity that
                     // asked is still on top and would swallow this start.
                     me.phie.tawc.syncthing.SyncthingActivity.gatedIntent(appContext, inst.id)
@@ -580,7 +671,8 @@ object EntryLauncher {
             return
         }
         val label = if (builtin == LauncherEntry.Builtin.TERM) null else entry.name
-        appContext.startActivity(
+        Screens.start(
+            appContext,
             MainActivity.commandIntent(appContext, inst.id, exec, label).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }

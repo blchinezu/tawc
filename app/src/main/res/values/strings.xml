@@ -125,7 +125,12 @@
     <string name="settings_pen_as_mouse">Use the pen as a mouse</string>
     <string name="settings_pen_as_mouse_detail">Hovering moves the pointer and shows tooltips, the tip clicks, the side button with the tip right-clicks. Off: the pen works like a finger.</string>
     <string name="settings_terminal_scale">Terminal scale: %1$s</string>
-    <string name="settings_gui_scale">GUI scale: %1$s</string>
+    <string name="gui_scale_main">GUI scale, main screen: %1$s</string>
+    <string name="gui_scale_external">GUI scale, external display: %1$s</string>
+    <string name="gui_scale_automatic">Automatic</string>
+    <string name="gui_scale_automatic_is">Automatic (%1$s)</string>
+    <string name="gui_scale_automatic_no_display">Automatic (no display connected)</string>
+    <string name="settings_gui_scale_detail">How large Linux apps are drawn. Automatic follows the display size set in Android. The external display is a monitor or TV, for example with DeX: one value for all of them.</string>
     <string name="settings_about">About</string>
     <string name="settings_about_detail">%1$s v%2$s</string>
     <string name="settings_about_licenses">Licenses</string>
@@ -339,12 +344,12 @@
     <string name="battery_left_alone">Apps are left alone during a call, while sound plays, while the screen is shared, and while they download or install something. Terminals and Syncthing are never touched.</string>
     <string name="display_resolution">Resolution: %1$s</string>
     <string name="display_percent">%1$d%%</string>
-    <string name="display_resolution_detail">Fewer pixels to draw: saves battery, looks softer, keeps the size of everything. X11 apps get it when they start; those open together share the resolution of the first one.</string>
+    <string name="display_resolution_detail">Fewer pixels to draw: saves battery, looks softer, keeps the size of everything. Always 100% on an external display. X11 apps get it when they start; those open together share the resolution of the first one.</string>
     <string name="display_min_rate">Minimum refresh rate: %1$s</string>
     <string name="display_hz">%1$d Hz</string>
     <string name="display_min_rate_detail">How slow the display may get while little or nothing moves. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
     <string name="display_min_rate_detail_distro">How slow the display may get while little or nothing moves, also in the terminal and the app list. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
-    <string name="display_gui_scale_detail">How large everything in the app is. Some apps only pick up a change after a restart.</string>
+    <string name="display_gui_scale_detail">How large everything in the app is. Some apps only pick up a change after a restart. The external display is a monitor or TV, for example with DeX: one value for all of them.</string>
     <string name="display_blur_recents">Blur in recent apps</string>
     <string name="display_blur_recents_on_detail">The cards only show a blurred picture</string>
     <string name="display_blur_recents_off_detail">The cards show the window as you left it</string>
@@ -381,6 +386,24 @@
     <string name="editor_icon_clear">Remove icon</string>
     <string name="editor_field_reset">Reset to the packaged value</string>
     <string name="editor_icon_import_failed">Couldn\'t import image: %1$s</string>
+    <string name="web_title_new">Add website</string>
+    <string name="web_title_edit">Edit website</string>
+    <string name="web_address">Address</string>
+    <string name="web_address_hint">example.com</string>
+    <string name="web_address_invalid">Not a web address</string>
+    <string name="web_vpn_address">Address on a VPN</string>
+    <string name="web_vpn_hint">Same address</string>
+    <string name="web_vpn_detail">Opened instead while this distro is on a VPN: one of its ZeroTier networks or another app\'s</string>
+    <string name="web_browser">Browser</string>
+    <string name="web_browser_auto">Automatic (%1$s)</string>
+    <string name="web_browser_auto_detail">The default browser if it is in this distro, else Firefox or Zen, else the first one here</string>
+    <string name="web_no_browser">This distro has no browser. Install one first, for example Firefox.</string>
+    <string name="web_kiosk">Only the website</string>
+    <string name="web_kiosk_detail">No address bar, no tabs</string>
+    <string name="web_icon_get">From the website</string>
+    <string name="web_icon_searching">Looking for the website\'s icon&#8230;</string>
+    <string name="web_icon_none">The website has no icon TAWC can use</string>
+    <string name="web_icon_unreachable">Couldn\'t reach the website. TAWC looks again when you open it.</string>
     <string name="icon_picker_title">Select icon</string>
     <string name="icon_picker_search_hint">Search icons</string>
     <string name="icon_picker_loading">Loading icons&#8230;</string>
@@ -684,7 +707,9 @@
     <string name="zt_alert_exit_down">%1$s: the exit node isn\'t answering since %2$s. Nothing leaks; traffic waits for it.</string>
     <string name="zt_checking_message">Checking that %1$s carries everything.</string>
     <string name="zt_exit_wait_message">Waiting for the exit node of %1$s.</string>
-    <string name="zt_err_selftest">The test connection didn\'t go through %1$s, so nothing was started. Android may refuse to tie connections to the tunnel on this phone.</string>
+    <string name="zt_err_selftest">The test connection didn\'t go through %1$s, so nothing was started (%2$s).</string>
+    <string name="zt_selftest_lost">sent, but it never arrived in the tunnel</string>
+    <string name="zt_selftest_source">it came from the address %1$s</string>
     <string name="zt_exit_title">Exit node not answering</string>
     <string name="zt_exit_message">%1$s is connected, but its exit node doesn\'t answer. Started now, the distro has no internet until it does; nothing leaks.</string>
     <string name="zt_start_anyway">Start anyway</string>
@@ -732,6 +757,12 @@
     <string name="zt_wifi_warn_location">Location is off, so TAWC can\'t see the Wi-Fi name and the Wi-Fi lists below don\'t apply.</string>
     <string name="zt_wifi_allow">Allow location</string>
     <string name="zt_wifi_location_on">Turn on Location</string>
+    <string name="zt_wifi_app_page">Android doesn\'t ask again. On TAWC\'s app page, choose Permissions, Location, then \"While using the app\" with precise location on.</string>
+    <string name="zt_wifi_app_page_open">Open app page</string>
+    <!-- At a start, when the Wi-Fi\'s name isn\'t known -->
+    <string name="zt_wifi_ask_title">Which Wi-Fi is this?</string>
+    <string name="zt_wifi_ask_permission">%1$s stays off on some Wi-Fi networks, but TAWC can\'t see the name of this one without precise location.</string>
+    <string name="zt_wifi_ask_location">%1$s stays off on some Wi-Fi networks, but TAWC can\'t see the name of this one while Location is off.</string>
     <!-- Appearance (notes/appearance.md) -->
     <string name="settings_appearance">Appearance</string>
     <string name="appearance_follow">Follow Android</string>

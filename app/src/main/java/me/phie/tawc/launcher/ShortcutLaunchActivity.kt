@@ -36,7 +36,7 @@ class ShortcutLaunchActivity : AppCompatActivity() {
             }
             when (found) {
                 is EntryLauncher.Found.Entry -> {
-                    EntryLauncher.launch(applicationContext, found.inst, found.entry)
+                    EntryLauncher.launch(applicationContext, found.inst, found.entry)?.join()
                     finish()
                 }
                 is EntryLauncher.Found.NotReady -> fail(label, found.message)

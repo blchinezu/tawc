@@ -4,9 +4,10 @@
  * Route-all distros: every inet socket is bound to the tunnel interface
  * (SO_BINDTOIFINDEX), so once the tunnel goes down or away the kernel
  * refuses to send it anywhere else, whatever Android's routing rules do
- * meanwhile. Connect and addressed sends refuse when the socket isn't
- * bound to the current tunnel, and bind the source address of the right
- * network. Other distros: addresses of TAWC networks they aren't linked
+ * meanwhile. Where the kernel doesn't let an app bind: direct_only().
+ * Connect and addressed sends refuse when the socket isn't bound to the
+ * current tunnel, and bind the source address of the right network.
+ * Other distros: addresses of TAWC networks they aren't linked
  * to are refused, and while the tunnel carries a default route their
  * other connections are protected from the VPN through netd's fwmarkd,
  * as VpnService.protect does (distro processes share the VPN owner's
@@ -34,9 +35,12 @@
 #define AF_INET6_F  10
 #define SOCK_STREAM_F 1
 #define SOL_SOCKET_F 1
+#define SOL_IP_F 0
+#define SO_DONTROUTE_F 5
 #define SO_BINDTODEVICE_F 25
 #define SO_MARK_F   36
 #define SO_BINDTOIFINDEX_F 62
+#define IP_UNICAST_IF_F 50
 #define SCM_RIGHTS_F 1
 #define SIOCGIFNAME_F 0x8910
 #define ENOPROTOOPT_NEG (-92)
@@ -297,25 +301,59 @@ struct sa_in6 {
 	uint32_t scope;
 };
 
-static long getopt_int(int fd, int opt, int *out)
+static long getopt_int(int fd, int level, int opt, int *out)
 {
 	uint32_t len = sizeof *out;
-	return TAWC_RAW(TAWC_SYS_getsockopt, fd, SOL_SOCKET_F, opt, (long)out,
+	return TAWC_RAW(TAWC_SYS_getsockopt, fd, level, opt, (long)out,
 			(long)&len, 0);
 }
 
+static long setopt_int(int fd, int level, int opt, int v)
+{
+	return TAWC_RAW(TAWC_SYS_setsockopt, fd, level, opt, (long)&v,
+			sizeof v, 0);
+}
+
+static int may_not_bind(long e) { return e == TAWC_EPERM || e == TAWC_EACCES; }
+
+/* For devices that don't let an app bind a socket to an interface: Linux
+ * before 5.7 without the backport, and the S23 since Android 17.
+ * SO_DONTROUTE keeps the socket
+ * to routes without a gateway: the tunnel's default route has none,
+ * Wi-Fi's has one. So the VPN's routing rule carries it, and when that is
+ * gone no other default route does. IP_UNICAST_IF ties what isn't TCP to
+ * the interface, and fails when that no longer exists. Weaker than a
+ * bound socket in one case, notes/zerotier.md. */
+static int is_direct_only(int fd, int32_t tun)
+{
+	int idx = 0, on = 0;
+	return getopt_int(fd, SOL_IP_F, IP_UNICAST_IF_F, &idx) == 0 &&
+	       (uint32_t)idx == __builtin_bswap32((uint32_t)tun) &&
+	       getopt_int(fd, SOL_SOCKET_F, SO_DONTROUTE_F, &on) == 0 && on;
+}
+
+static long direct_only(int fd, int32_t tun)
+{
+	if (is_direct_only(fd, tun)) return 0;
+	if (setopt_int(fd, SOL_SOCKET_F, SO_DONTROUTE_F, 1) != 0 ||
+	    setopt_int(fd, SOL_IP_F, IP_UNICAST_IF_F,
+		       (int)__builtin_bswap32((uint32_t)tun)) != 0)
+		return TAWC_ENETUNREACH;
+	return 0;
+}
+
 /* Bound to the tunnel: 0 yes, else a negative errno. Binds a socket
- * that isn't bound to any device yet. */
-static long ensure_device(int fd, int32_t tun)
+ * that isn't bound to any device yet. EPERM or EACCES: the kernel
+ * doesn't let us. */
+static long bind_device(int fd, int32_t tun)
 {
 	int cur = 0;
-	long e = getopt_int(fd, SO_BINDTOIFINDEX_F, &cur);
+	long e = getopt_int(fd, SOL_SOCKET_F, SO_BINDTOIFINDEX_F, &cur);
 	if (e == 0) {
 		if (cur == tun) return 0;
 		if (cur != 0) return TAWC_ENETUNREACH;
-		e = TAWC_RAW(TAWC_SYS_setsockopt, fd, SOL_SOCKET_F,
-			     SO_BINDTOIFINDEX_F, (long)&tun, sizeof tun, 0);
-		return e == 0 ? 0 : TAWC_ENETUNREACH;
+		e = setopt_int(fd, SOL_SOCKET_F, SO_BINDTOIFINDEX_F, tun);
+		return e == 0 || may_not_bind(e) ? e : TAWC_ENETUNREACH;
 	}
 	if (e != ENOPROTOOPT_NEG) return TAWC_ENETUNREACH;
 	/* Pre-5.0 kernels: by name. */
@@ -336,7 +374,15 @@ static long ensure_device(int fd, int32_t tun)
 	while (nl < sizeof ifr.name && ifr.name[nl]) nl++;
 	e = TAWC_RAW(TAWC_SYS_setsockopt, fd, SOL_SOCKET_F, SO_BINDTODEVICE_F,
 		     (long)ifr.name, (long)nl + 1, 0);
-	return e == 0 ? 0 : TAWC_ENETUNREACH;
+	return e == 0 || may_not_bind(e) ? e : TAWC_ENETUNREACH;
+}
+
+/* A route-all distro's socket: in the tunnel or nowhere. 0, else a
+ * negative errno. */
+static long ensure_tunnel(int fd, int32_t tun)
+{
+	long e = bind_device(fd, tun);
+	return may_not_bind(e) ? direct_only(fd, tun) : e;
 }
 
 /* Bind an unbound socket's source to `src` (port 0). A socket the
@@ -430,7 +476,7 @@ static long fwmark_send(int fd, uint32_t cmd_len)
 static void ensure_protected(int fd)
 {
 	int mark = 0;
-	if (getopt_int(fd, SO_MARK_F, &mark) == 0 &&
+	if (getopt_int(fd, SOL_SOCKET_F, SO_MARK_F, &mark) == 0 &&
 	    ((uint32_t)mark & FWMARK_PROTECTED))
 		return;
 	/* FwmarkCommand is 16 bytes on current Android, 12 before
@@ -542,7 +588,7 @@ long tawcroot_netpol_dest(int fd, const void *addr, long len)
 	case TAWC_NP_TUNNEL:
 		if (info.route) {
 			if (info.tun <= 0) return TAWC_ENETUNREACH;
-			long e = ensure_device(fd, info.tun);
+			long e = ensure_tunnel(fd, info.tun);
 			if (e < 0) return e;
 		} else if (info.tun > 0) {
 			/* A linked network's range. While the tunnel covers every
@@ -550,7 +596,7 @@ long tawcroot_netpol_dest(int fd, const void *addr, long len)
 			 * interface, the kernel takes the destination as on-link
 			 * and sends it through anyway. Best effort: otherwise the
 			 * VPN's own routes carry it. */
-			(void)ensure_device(fd, info.tun);
+			(void)bind_device(fd, info.tun);
 		}
 		ensure_source(fd, family, src);
 		return 0;

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import me.phie.tawc.Screens
 
 /**
  * Transparent host for the launch-failure dialog. Launches are
@@ -41,7 +42,8 @@ class LaunchErrorActivity : AppCompatActivity() {
          * failure independently.
          */
         fun start(context: Context, title: String, message: String) {
-            context.startActivity(
+            Screens.start(
+                context,
                 Intent(context, LaunchErrorActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .putExtra(EXTRA_TITLE, title)

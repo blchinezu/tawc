@@ -268,6 +268,8 @@ class SessionService : Service() {
             .setSmallIcon(R.drawable.ic_terminal)
             .setContentIntent(homePendingIntent())
             .setOngoing(true)
+            // On its own, not in a bundle with the programs' (notes/notifications.md "Groups").
+            .setGroup("session")
             // Android 14+ lets the user swipe ongoing notifications away:
             // any start puts it back (goForeground in onStartCommand).
             .setDeleteIntent(servicePendingIntent(3, ACTION_REPOST))

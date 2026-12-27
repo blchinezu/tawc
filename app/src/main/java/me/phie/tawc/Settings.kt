@@ -22,7 +22,10 @@ object Settings {
     private const val PREFS_NAME = "tawc-settings"
     private const val KEY_GRAPHICS_BACKEND = "graphics_backend"
     private const val KEY_TINT_BUFFERS_BY_TYPE = "tint_buffers_by_type"
-    private const val KEY_OUTPUT_SCALE = "output_scale"
+    /** Until 1.60.6, with a fixed default of [DEFAULT_OUTPUT_SCALE]. */
+    private const val KEY_OLD_OUTPUT_SCALE = "output_scale"
+    private const val KEY_GUI_SCALE = "gui_scale"
+    private const val KEY_EXTERNAL_GUI_SCALE = "gui_scale_external"
     private const val KEY_OUTPUT_REFRESH_MHZ = "output_refresh_mhz"
     private const val KEY_TERMINAL_SCALE = "terminal_scale"
     private const val KEY_KEYBOARD_BUTTON_OPACITY = "keyboard_button_opacity"
@@ -54,6 +57,7 @@ object Settings {
     const val MIN_OUTPUT_SCALE = 0.5f
     const val MAX_OUTPUT_SCALE = 4.0f
     const val OUTPUT_SCALE_STEP = 0.25f
+    /** Where the display's own ([GuiScale.automatic]) isn't known, and in test mode. */
     const val DEFAULT_OUTPUT_SCALE = 2.0f
     const val MIN_TERMINAL_SCALE = 0.5f
     const val MAX_TERMINAL_SCALE = 2.0f
@@ -70,7 +74,8 @@ object Settings {
     private interface Store {
         var graphicsBackend: GraphicsBackend
         var tintBuffersByType: Boolean
-        var outputScale: Float
+        var guiScale: Float?
+        var externalGuiScale: Float?
         var outputRefreshMhz: Int
         var terminalScale: Float
         var keyboardButtonOpacity: Int
@@ -115,11 +120,28 @@ object Settings {
                 prefs.edit { putBoolean(KEY_TINT_BUFFERS_BY_TYPE, value) }
             }
 
-        override var outputScale: Float
-            get() = snapOutputScale(prefs.getFloat(KEY_OUTPUT_SCALE, DEFAULT_OUTPUT_SCALE))
-            set(value) {
-                prefs.edit { putFloat(KEY_OUTPUT_SCALE, snapOutputScale(value)) }
+        init {
+            if (prefs.contains(KEY_OLD_OUTPUT_SCALE)) {
+                val old = snapOutputScale(prefs.getFloat(KEY_OLD_OUTPUT_SCALE, DEFAULT_OUTPUT_SCALE))
+                prefs.edit {
+                    remove(KEY_OLD_OUTPUT_SCALE)
+                    chosenBefore(old)?.let { putFloat(KEY_GUI_SCALE, it) }
+                }
             }
+        }
+
+        private fun scale(key: String): Float? =
+            if (prefs.contains(key)) snapOutputScale(prefs.getFloat(key, DEFAULT_OUTPUT_SCALE)) else null
+
+        private fun setScale(key: String, value: Float?) =
+            prefs.edit { if (value == null) remove(key) else putFloat(key, value) }
+
+        override var guiScale: Float?
+            get() = scale(KEY_GUI_SCALE)
+            set(value) = setScale(KEY_GUI_SCALE, value)
+        override var externalGuiScale: Float?
+            get() = scale(KEY_EXTERNAL_GUI_SCALE)
+            set(value) = setScale(KEY_EXTERNAL_GUI_SCALE, value)
         override var outputRefreshMhz: Int
             get() = prefs.getInt(KEY_OUTPUT_REFRESH_MHZ, 0)
             set(value) {
@@ -270,8 +292,9 @@ object Settings {
     private class TestStore : Store {
         @Volatile override var graphicsBackend: GraphicsBackend = GraphicsBackend.DEFAULT
         @Volatile override var tintBuffersByType: Boolean = DEFAULT_TINT_BUFFERS_BY_TYPE
-        @Volatile override var outputScale: Float = DEFAULT_OUTPUT_SCALE
-            set(value) { field = snapOutputScale(value) }
+        // Fixed: tests expect the same sizes on every device.
+        @Volatile override var guiScale: Float? = DEFAULT_OUTPUT_SCALE
+        @Volatile override var externalGuiScale: Float? = null
         @Volatile override var outputRefreshMhz: Int = 0
         @Volatile override var terminalScale: Float = DEFAULT_TERMINAL_SCALE
             set(value) { field = snapTerminalScale(value) }
@@ -357,12 +380,25 @@ object Settings {
         set(value) { requireStore().tintBuffersByType = value }
 
     /**
-     * Physical pixels per Wayland logical pixel. Stored as a snapped float so
+     * Physical pixels per Wayland logical pixel on the main screen, unless
+     * a distro or app has its own; null: automatic ([GuiScale]). Snapped, so
      * the UI, broker, and compositor all speak the same 0.25x grid.
      */
-    var outputScale: Float
-        get() = requireStore().outputScale
-        set(value) { requireStore().outputScale = snapOutputScale(value) }
+    var guiScale: Float?
+        get() = requireStore().guiScale
+        set(value) { requireStore().guiScale = value?.let(::snapOutputScale) }
+
+    /** [guiScale] for windows on a monitor or TV. */
+    var externalGuiScale: Float?
+        get() = requireStore().externalGuiScale
+        set(value) { requireStore().externalGuiScale = value?.let(::snapOutputScale) }
+
+    fun guiScaleFor(screen: Screen): Float? = if (screen.external) externalGuiScale else guiScale
+
+    /** The app-wide GUI scale of the main screen, which the compositor knows
+     *  for every window without one of its own. */
+    val outputScale: Float
+        get() = guiScale ?: Screens.main().automatic
 
     /**
      * Display refresh rate (mHz) a `CompositorActivity` last resolved; 0
@@ -526,6 +562,10 @@ object Settings {
             fun fromKey(key: String?): Appearance = entries.firstOrNull { it.key == key } ?: FOLLOW
         }
     }
+
+    /** [guiScale] for a scale saved until 1.60.6: 2.0 was the default, so
+     *  automatic takes its place. Any other was the user's. */
+    internal fun chosenBefore(scale: Float): Float? = scale.takeIf { it != DEFAULT_OUTPUT_SCALE }
 
     fun snapOutputScale(value: Float): Float {
         if (!value.isFinite()) return DEFAULT_OUTPUT_SCALE

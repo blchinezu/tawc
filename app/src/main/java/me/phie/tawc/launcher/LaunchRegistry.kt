@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import me.phie.tawc.battery.WindowScale
 import me.phie.tawc.PointerEmulation
+import me.phie.tawc.Screen
+import me.phie.tawc.Screens
+import me.phie.tawc.Settings
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.compositor.NativeBridge
 import java.io.File
@@ -127,6 +130,8 @@ class Launch internal constructor(
     /** The entry's "Show the keyboard at start" ([LauncherEntry.keyboardAtStart]). */
     val keyboardAtStart: Boolean = false,
     scale: Lazy<WindowScale> = lazyOf(WindowScale.DEFAULT),
+    /** The display its splash was started on. */
+    val screen: Screen = Screens.main(),
 ) {
     // Read from files, so [EntryLauncher] has them read off the main
     // thread; whoever needs one before that is done waits for it.
@@ -135,6 +140,8 @@ class Launch internal constructor(
     /** Whether the launcher took the program for Chromium-family. */
     val chromium: Boolean by chromium
     val scale: WindowScale by scale
+    /** The store writes its [name] and [iconPath] are as new as ([LauncherStore.writes]). */
+    val storeWrites: Int = LauncherStore.writes.value
 
     private val _state = MutableStateFlow<LaunchState>(LaunchState.Waiting)
     val state: StateFlow<LaunchState> = _state
@@ -239,11 +246,12 @@ object LaunchRegistry {
         link: String? = null,
         keyboardAtStart: Boolean = false,
         scale: Lazy<WindowScale> = lazyOf(WindowScale.DEFAULT),
+        screen: Screen = Screens.main(),
     ): Launch {
         val id = "launch-%016x".format(Random.nextLong())
         val launch = Launch(
             id, installId, desktopId, name, iconPath, terminal, graphics, chromium, timeoutMs, pointerEmulation,
-            fullscreen, link, keyboardAtStart, scale,
+            fullscreen, link, keyboardAtStart, scale, screen,
         )
         launches[id] = launch
         scope.launch { schedule(launch, LaunchState.Waiting) }
@@ -313,13 +321,15 @@ object LaunchRegistry {
             while (!NativeBridge.nativeIsCompositorRunning() && SystemClock.uptimeMillis() < deadline) {
                 Thread.sleep(2)
             }
+            // The automatic one may have changed since the compositor started.
+            NativeBridge.nativeSetOutputScale(Settings.outputScale)
             val token = NativeBridge.nativeReserveLaunchHost(
                 launch.id,
                 launch.desktopId,
                 launch.pointerEmulation?.ordinal ?: -1,
                 launch.fullscreen == StartFullscreen.APP,
-                launch.scale.gui,
-                launch.scale.resolution,
+                launch.scale.ownGuiOn(launch.screen),
+                launch.scale.resolutionOn(launch.screen),
             )
             if (token != null) {
                 val releasedMeanwhile = synchronized(launch) {

@@ -35,6 +35,7 @@ object ZtAlerts {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = Notification.Builder(context, CHANNEL_ID)
+            .setGroup("zerotier")
             .setContentTitle(context.getString(R.string.zt_alerts_title))
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))

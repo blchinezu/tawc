@@ -186,6 +186,7 @@ object OperationsNotificationCenter {
         withActions: Boolean,
     ): Notification {
         val builder = Notification.Builder(ctx, CHANNEL_ID)
+            .setGroup("operations")
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(message)

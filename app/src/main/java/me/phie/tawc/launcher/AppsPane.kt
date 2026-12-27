@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
@@ -214,6 +215,7 @@ internal class AppsPane(
         view.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
         rescan()
+        uiScope.launch { WebApps.iconsFound.drop(1).collect { rescan() } }
     }
 
     fun onResume() {
@@ -274,6 +276,9 @@ internal class AppsPane(
 
     /** The entry editor for a new shortcut (the home `+` menu's Add entry). */
     fun addEntry() = openEditor(null)
+
+    /** The editor for a new website as an app (Add website). */
+    fun addWebsite() = openEditor(null, web = true)
 
     private var rescanJob: Job? = null
 
@@ -349,9 +354,10 @@ internal class AppsPane(
     }
 
     /** The editor for [entry], or a new shortcut when null. */
-    private fun openEditor(entry: LauncherEntry?) {
+    private fun openEditor(entry: LauncherEntry?, web: Boolean = entry?.web != null) {
         val i = Intent(activity, EntryEditorActivity::class.java)
             .putExtra(EntryEditorActivity.EXTRA_ID, installation.id)
+            .putExtra(EntryEditorActivity.EXTRA_WEB, web)
         if (entry != null) i.putExtra(EntryEditorActivity.EXTRA_ENTRY, entry.id)
         host.openEditor(i)
     }
@@ -371,7 +377,7 @@ internal class AppsPane(
         return listOfNotNull(
             // A tap brings a running app's window forward; this starts it again.
             EntryAction(activity.getString(R.string.launcher_action_new_window)) { launchEntry(entry, newWindow = true) }
-                .takeIf { builtin == null && !entry.terminal && EntryLauncher.isRunning(installation.id, entry.id) },
+                .takeIf { builtin == null && !entry.terminal && entry.web == null && EntryLauncher.isRunning(installation.id, entry.id) },
             EntryAction(activity.getString(R.string.launcher_action_add_home)) { pinEntry(entry) }
                 .takeIf { builtin == null || builtin.pinnable },
             EntryAction(activity.getString(R.string.syncthing_action_stop)) { stopSyncthing() }

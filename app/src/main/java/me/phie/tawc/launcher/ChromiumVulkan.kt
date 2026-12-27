@@ -42,12 +42,17 @@ internal object ChromiumVulkan {
      * (distro wrapper scripts such as Debian's `/usr/bin/chromium`).
      */
     fun isChromiumFamily(rootfs: File, exec: String): Boolean {
-        val argv0 = EntryLauncher.execArgv0(DesktopEntryFile.splitExec(exec).command) ?: return false
-        val candidates = if (argv0.contains('/')) listOf(argv0) else PATH.map { "$it/$argv0" }
-        val real = candidates.firstNotNullOfOrNull { path ->
-            RootShell.resolveInRootfs(rootfs, path)?.takeIf { it.isFile }
-        } ?: return false
+        val real = programFile(rootfs, exec) ?: return false
         return File(real.parentFile, PAK).isFile || File(rootfs, "usr/lib/${real.name}/$PAK").isFile
+    }
+
+    /** The file [exec]'s program really is, links followed, or null. */
+    internal fun programFile(rootfs: File, exec: String): File? {
+        val argv0 = EntryLauncher.execArgv0(DesktopEntryFile.splitExec(exec).command) ?: return null
+        val candidates = if (argv0.contains('/')) listOf(argv0) else PATH.map { "$it/$argv0" }
+        return candidates.firstNotNullOfOrNull { path ->
+            RootShell.resolveInRootfs(rootfs, path)?.takeIf { it.isFile }
+        }
     }
 
     /** The library in the shared dir is this APK's: looked at once per process. */

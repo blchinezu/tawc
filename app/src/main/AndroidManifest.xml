@@ -103,7 +103,7 @@
              treat each activityId as its own "document," giving each
              window a separate card in recents. Launch paths are the
              reverse-JNI spawnActivity callback in NativeBridge.kt and a
-             launcher tap's splash (CompositorActivity.launchIntent), both
+             launcher tap's splash (CompositorActivity.windowIntent), both
              explicit Intents with the URI as data — no intent-filter or
              exported needed. configChanges covers rotation and the
              multi-window resizes (split screen, pop-up view), which

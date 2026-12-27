@@ -529,11 +529,7 @@ Add to `tests/integration/`:
 - **`xdg_toplevel.close` handshake.** v1: send close on Activity destroy
   and don't wait. If we observe ugly UX (toplevels hanging visibly
   after the card is gone), revisit with a "close pending" timeout.
-- **Recents card content.** `ActivityManager.TaskDescription` gets a label
-  (toplevel `xdg_toplevel.set_title`) and ideally an icon
-  (`xdg_toplevel.set_app_id` → look up Android icon from `.desktop` /
-  pacman?). Icon lookup is its own subproject; v1 ships with an app
-  generic icon and the title.
+- **Recents card content.** Done: [task-icons-window-index.md](task-icons-window-index.md).
 
 ## Original implementation phases
 
@@ -672,6 +668,14 @@ Split screen from the Lenovo tablet's own menu (the "..." handle at the top cent
 Split screen and pop-up view resize a `CompositorActivity` while another window usually has focus (the recents screen, the other half). `Register` and `SurfaceChanged` therefore render the host whose surface changed right away, without waiting for a tick (`render_changed_host`), so a resized SurfaceView never stays black.
 
 `configChanges` includes `smallestScreenSize|screenLayout` so multi-window resizes don't recreate the Activity. Other configuration changes still do (dark mode, density, locale, hardware keyboard). `onDestroy` with `isChangingConfigurations` skips `nativeOnActivityDestroyed`, IME state clearing and `removeWindow`: reporting the Activity as destroyed would send `xdg_toplevel.close` and drop the host. The new instance gets the same `activityId` from the same Intent and rebinds the retained host from `surfaceCreated` (`Register` on an existing host).
+
+### More than one display
+
+Since 1.61.0 (DeX, a monitor). `Screens` keeps the display the user is at: that of the TAWC screen or window last touched or brought to the front, or of the see-through screen a home screen icon, link or notification comes in through. What they open comes up there: new windows, splashes, terminals and dialogs started without an Activity go through `Screens.start`, which adds `ActivityOptions.setLaunchDisplayId`. With one display it adds nothing.
+
+A window that is open elsewhere moves over (`NativeBridge.moveActivityToFront`). `AppTask.moveToFront` can't do that: it leaves the task on its display. So the same `tawc://activity/<id>` intent is started again without `MULTIPLE_TASK`: Android finds the open document and moves its task to the display asked for (`ActivityStarter.setTargetRootTaskIfNeeded`, read in Android 16's source). With several windows of the app, one already on that display comes first. The move usually recreates the Activity (another density); the host stays, and the window gets the GUI scale of its new display ([battery.md](battery.md) "Which GUI scale").
+
+With one display (tablet, 2026-12-27) tiles, links and notification taps bring windows forward as before. On the S23 in DeX with a monitor (Android 17, One UI 9, 2026-12-27, the user's own test): Zen, open in the background on the phone, moved to the monitor when opened there and got the monitor's scale, and programs went on running after DeX was disconnected. Not tested: windows in use on both displays at once. There is still a single `wl_output`, that of the window in front.
 
 ### Activity cleanup on last toplevel
 

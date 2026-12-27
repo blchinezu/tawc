@@ -52,6 +52,8 @@ data class EntryFields(
     val battery: BatterySettings? = null,
     /** What differs from its distro's display choices. */
     val display: DisplaySettings? = null,
+    /** A shortcut to a website; [exec] is then only what an older app runs. */
+    val web: WebApp? = null,
     val hidden: Boolean? = null,
     val extra: Map<String, String> = emptyMap(),
 ) {
@@ -84,6 +86,7 @@ data class EntryFields(
             "keyboardButton" -> copy(keyboardButton = str())
             "battery" -> copy(battery = value?.let { it as? BatterySettings ?: bad(field, it) })
             "display" -> copy(display = value?.let { it as? DisplaySettings ?: bad(field, it) })
+            "web" -> copy(web = value?.let { it as? WebApp ?: bad(field, it) })
             "hidden" -> copy(hidden = bool())
             else -> throw IllegalArgumentException("unknown entry field '$field'")
         }
@@ -107,13 +110,14 @@ data class EntryFields(
         keyboardButton?.let { put("keyboardButton", it) }
         battery?.let { put("battery", it.toJson()) }
         display?.let { put("display", it.toJson()) }
+        web?.let { put("web", it.toJson()) }
         hidden?.let { put("hidden", it) }
     }
 
     companion object {
         val FIELDS = listOf(
             "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "fullscreen",
-            "keepScreenOn", "keyboardAtStart", "zinkGpu", "keyboardButton", "battery", "display", "hidden",
+            "keepScreenOn", "keyboardAtStart", "zinkGpu", "keyboardButton", "battery", "display", "web", "hidden",
         )
 
         private fun bad(field: String, value: Any?): Nothing =
@@ -142,6 +146,7 @@ data class EntryFields(
                 keyboardButton = str("keyboardButton"),
                 battery = BatterySettings.fromJson(o.optJSONObject("battery")),
                 display = DisplaySettings.fromJson(o.optJSONObject("display")),
+                web = WebApp.fromJson(o.optJSONObject("web")),
                 hidden = bool("hidden"),
                 extra = buildMap { for (k in o.keys()) if (k !in FIELDS) put(k, jsonText(o.get(k))) },
             )

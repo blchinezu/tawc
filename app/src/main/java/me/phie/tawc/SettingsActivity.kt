@@ -18,9 +18,11 @@ import androidx.core.text.inSpans
 import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.flow.update
 import me.phie.tawc.audio.AudioBridge
 import me.phie.tawc.audio.AudioDevices
 import me.phie.tawc.audio.AudioStack
+import me.phie.tawc.battery.WindowScale
 import me.phie.tawc.camera.CameraServer
 import me.phie.tawc.compositor.MouseWatcher
 import me.phie.tawc.compositor.NativeBridge
@@ -34,6 +36,7 @@ import me.phie.tawc.install.buildMirrorRegionRow
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.licenses.LicensesActivity
 import me.phie.tawc.session.Capture
+import me.phie.tawc.ui.GuiScaleSlider
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.choiceGroup
 import me.phie.tawc.ui.graphicsBackendGroup
@@ -705,20 +708,31 @@ class SettingsActivity : TawcActivity() {
             setPadding(cardPad, cardPad, cardPad, cardPad)
             clipToPadding = false
             addView(buildTerminalScaleSlider(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(buildOutputScaleSlider(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(guiScaleSlider(R.string.gui_scale_main, Settings.guiScale, { Screens.main().automatic }) {
+                Settings.guiScale = it
+                NativeBridge.nativeSetOutputScale(Settings.outputScale)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(guiScaleSlider(R.string.gui_scale_external, Settings.externalGuiScale, { Screens.external()?.automatic }) {
+                Settings.externalGuiScale = it
+                WindowScale.changes.update { n -> n + 1 }
+            }, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = cardPad / 2))
+            addView(TextView(this@SettingsActivity).apply {
+                textSize = 14f
+                text = getString(R.string.settings_gui_scale_detail)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         card.addView(column)
         return card
     }
 
-    private fun buildOutputScaleSlider(): android.view.View = buildScaleSlider(
-        R.string.settings_gui_scale,
-        Settings.MIN_OUTPUT_SCALE, Settings.MAX_OUTPUT_SCALE, Settings.OUTPUT_SCALE_STEP,
-        Settings.outputScale, Settings::snapOutputScale, Settings::formatOutputScale,
-    ) { scale ->
-        Settings.outputScale = scale
-        NativeBridge.nativeSetOutputScale(scale)
-    }
+    /** [onPick] gets null for automatic, as [Settings] has it. */
+    private fun guiScaleSlider(title: Int, chosen: Float?, automatic: () -> Float?, onPick: (Float?) -> Unit): android.view.View =
+        GuiScaleSlider(this, title, chosen ?: GuiScale.AUTOMATIC, null, automatic) { choice ->
+            onPick(choice.takeUnless { it == GuiScale.AUTOMATIC })
+        }.apply {
+            label.textSize = 16f
+            label.setTypeface(label.typeface, Typeface.BOLD)
+        }.view
 
     /** Applied by the terminal pane on resume. */
     private fun buildTerminalScaleSlider(): android.view.View = buildScaleSlider(

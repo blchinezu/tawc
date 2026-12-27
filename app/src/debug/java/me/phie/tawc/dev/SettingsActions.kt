@@ -117,7 +117,7 @@ internal object SettingsActions {
             val parsed = raw.toFloatOrNull()
                 ?: return ctx.fail("set-output-scale: invalid value '$raw'")
             val scale = Settings.snapOutputScale(parsed)
-            Settings.outputScale = scale
+            Settings.guiScale = scale
             NativeBridge.nativeSetOutputScale(scale)
             ctx.out(String.format(java.util.Locale.US, "%.2f", scale))
             return 0

@@ -8,7 +8,7 @@ The user already replaced Android's browser and Syncthing with Linux versions an
 
 - **Backups:** `restic` (or `vorta`, a GUI for Borg) for photos, documents and the Linux home, encrypted and with history, to a PC over ZeroTier or to a cloud through `rclone`. Syncthing is no backup: deletions sync too. Other Android apps' private data is out of reach. Open: where the backups go.
 - **Script tiles on the home screen** (`+`, Add entry, Add to home screen): back up now; download the video whose link was copied (`yt-dlp`, `wl-clipboard`); make a scanned PDF searchable (`ocrmypdf`); remove location data from photos (`exiftool`); shrink a video (`ffmpeg`). To check: `wl-paste` only works from the focused terminal tab ([clipboard.md](../notes/clipboard.md)), so whether it can read right as the tile opens.
-- **The S23 as a PC:** DeX with a monitor, keyboard and mouse; Zen, LibreOffice, Files, Sublime Text, and Remmina for the real PC. No DeX test is recorded in the notes.
+- **The S23 as a PC:** DeX with a monitor, keyboard and mouse; Zen, LibreOffice, Files, Sublime Text, and Remmina for the real PC. TAWC works in DeX since 1.61.0 ([multi-activity.md](../notes/multi-activity.md), "More than one display").
 
 ## Replacing Android apps
 

@@ -43,6 +43,21 @@ class ZtModelTest {
     }
 
     @Test
+    fun aStartIsUnsureOnlyWithAListAndAHiddenName() {
+        val listed = ZtNetwork("8056c2e21c000001", distros = setOf("a"), offOnWifi = listOf("Home"))
+        val plain = ZtNetwork("8056c2e21c000002", distros = setOf("a"))
+        val st = ZeroTier.State(networks = listOf(listed, plain), wifi = ZtWifiNow(unknown = ZtWifiUnknown.NO_PERMISSION))
+        assertEquals(listOf(listed), st.unsureFor("a"))
+        assertEquals(listOf(listed), st.copy(wifi = ZtWifiNow(unknown = ZtWifiUnknown.LOCATION_OFF)).unsureFor("a"))
+        assertEquals(emptyList<ZtNetwork>(), st.unsureFor("b"))
+        // Connected already, a known name, no Wi-Fi, or nothing the user could change.
+        assertEquals(emptyList<ZtNetwork>(), st.copy(wanted = mapOf(listed.id to false)).unsureFor("a"))
+        assertEquals(emptyList<ZtNetwork>(), st.copy(wifi = ZtWifiNow(names = setOf("Cafe"))).unsureFor("a"))
+        assertEquals(emptyList<ZtNetwork>(), st.copy(wifi = ZtWifiNow()).unsureFor("a"))
+        assertEquals(emptyList<ZtNetwork>(), st.copy(wifi = ZtWifiNow(unknown = ZtWifiUnknown.NOT_CHECKED)).unsureFor("a"))
+    }
+
+    @Test
     fun wifiNamesAreCleaned() {
         assertEquals("Home", ZtNetwork.cleanWifiName("  Home "))
         assertNull(ZtNetwork.cleanWifiName("   "))

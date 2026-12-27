@@ -192,7 +192,7 @@ basic placement regressions in the Smithay element path.
    Smithay renderer surface state applies this size model for rendering and
    hit testing.
 
-Every host has its own scale (`OutputHost`): `scale` is Surface pixels per logical pixel, for everything drawn; `screen_scale` is screen pixels per logical pixel, for input and the pointer icon. They differ when the app's resolution is below 100% ([battery.md](battery.md) "Resolution and GUI scale"). `TawcState::output_scale` is only the app-wide GUI scale that a host without its own follows. All are `OutputScale`s, not integers. Do not hardcode a scale elsewhere.
+Every host has its own scale (`OutputHost`): `scale` is Surface pixels per logical pixel, for everything drawn; `screen_scale` is screen pixels per logical pixel, for input and the pointer icon. They differ when the app's resolution is below 100% ([battery.md](battery.md) "Resolution and GUI scale"). `TawcState::output_scale` is only the app-wide GUI scale of the main screen, for hosts there without their own. All are `OutputScale`s, not integers. Do not hardcode a scale elsewhere.
 
 ## Frame clock
 

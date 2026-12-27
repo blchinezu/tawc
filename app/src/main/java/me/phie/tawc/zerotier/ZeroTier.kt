@@ -10,6 +10,8 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import me.phie.tawc.AndoBrokers
 import me.phie.tawc.R
@@ -53,6 +55,8 @@ object ZeroTier {
     /** A fresh route-all connection gets this long before its exit counts as down. */
     private const val EXIT_GRACE_MS = 30_000L
     private const val SHUTDOWN_GRACE_MS = 5_000L
+    /** Android may show a Wi-Fi's name only a moment after the screen comes up. */
+    private const val WIFI_NAME_MS = 2_500L
 
     data class State(
         val node: ZtNodeStatus = ZtNodeStatus(),
@@ -83,6 +87,15 @@ object ZeroTier {
 
         /** Networks off for the Wi-Fi the phone is on (not connected by hand there). */
         val wifiOff: Map<String, String> by lazy { wifiMatched - overrides }
+
+        /**
+         * Networks a start of [distroId] would connect without knowing
+         * whether their Wi-Fi list says otherwise: TAWC can't see the
+         * name of the Wi-Fi the phone is on.
+         */
+        fun unsureFor(distroId: String): List<ZtNetwork> =
+            if (wifi.unknown == null || wifi.unknown == ZtWifiUnknown.NOT_CHECKED) emptyList()
+            else networks.filter { distroId in it.distros && it.offOnWifi.isNotEmpty() && it.id !in wanted && it.id !in wifiMatched }
     }
 
     private lateinit var app: Context
@@ -152,6 +165,12 @@ object ZeroTier {
     fun isReady(distroId: String): Boolean {
         val st = _state.value
         return networksFor(distroId).all { it.id in st.inTunnel || (it.id in st.wanted && it.id in st.wifiOff) }
+    }
+
+    /** Whether one of [distroId]'s networks is connected right now and not off for this Wi-Fi. */
+    fun isConnected(distroId: String): Boolean {
+        val st = _state.value
+        return networksFor(distroId).any { it.id in st.inTunnel && it.id !in st.wifiOff }
     }
 
     /** TAWC's addresses in networks not linked to [distroId]. */
@@ -372,8 +391,8 @@ object ZeroTier {
     /**
      * Stops every process of [distroId]: ask (SIGTERM), then force
      * (SIGKILL) after [SHUTDOWN_GRACE_MS]. Its connections can't leak
-     * meanwhile: they're bound to a tunnel interface that is gone, and its
-     * policy refuses new ones.
+     * meanwhile: they're tied to a tunnel that is gone, and its policy
+     * refuses new ones.
      */
     private fun shutDownDistro(distroId: String, why: String) {
         val name = distroLabel(distroId)
@@ -598,6 +617,15 @@ object ZeroTier {
     /** Re-reads the Wi-Fi's name, before a start decides on it. Main thread. */
     fun checkWifi() {
         if (initialized) wifiWatch.check()
+    }
+
+    /** Waits a moment for the Wi-Fi's name, if the phone is on one. A TAWC screen is up. */
+    suspend fun settleWifi() {
+        checkWifi()
+        if (!wifiWatch.onWifi()) return
+        withTimeoutOrNull(WIFI_NAME_MS) {
+            state.first { it.wifi != ZtWifiNow() && it.wifi.unknown != ZtWifiUnknown.NOT_CHECKED }
+        }
     }
 
     private var resumed = 0

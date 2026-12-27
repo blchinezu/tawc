@@ -2,7 +2,9 @@ package me.phie.tawc.battery
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
+import me.phie.tawc.GuiScale
 import me.phie.tawc.RefreshRate
+import me.phie.tawc.Screen
 import me.phie.tawc.Settings
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.launcher.LauncherStore
@@ -12,12 +14,15 @@ import org.json.JSONObject
  * How the windows of one distro ([me.phie.tawc.install.Installation.display])
  * or one app ([me.phie.tawc.launcher.EntryFields.display]) are drawn; see
  * notes/battery.md. Null: the distro's choice for an app; for a distro full
- * resolution, the app-wide GUI scale, [DEFAULT_MIN_RATE] and no blur.
+ * resolution, the app-wide GUI scales, [DEFAULT_MIN_RATE] and no blur.
  */
 data class DisplaySettings(
     /** Percent of the screen's pixels per side. */
     val resolution: Int? = null,
+    /** On the main screen; a scale or [GuiScale.AUTOMATIC]. */
     val guiScale: Float? = null,
+    /** On any other display. */
+    val externalGuiScale: Float? = null,
     /** In Hz: the display doesn't get slower for a still window. */
     val minRate: Int? = null,
     /** In Android's recent apps ([me.phie.tawc.RecentsBlur]). */
@@ -27,7 +32,8 @@ data class DisplaySettings(
 
     fun toJson(): JSONObject = JSONObject().apply {
         resolution?.let { put("resolution", it) }
-        guiScale?.let { put("guiScale", it.toDouble()) }
+        guiScale?.let { put("guiScale", GuiScale.toJson(it)) }
+        externalGuiScale?.let { put("externalGuiScale", GuiScale.toJson(it)) }
         minRate?.let { put("minRate", it) }
         blurRecents?.let { put("blurRecents", it) }
     }
@@ -43,8 +49,8 @@ data class DisplaySettings(
             if (o == null) return null
             return DisplaySettings(
                 resolution = (o.opt("resolution") as? Number)?.toInt()?.takeIf { it in RESOLUTIONS.first()..RESOLUTIONS.last() },
-                guiScale = (o.opt("guiScale") as? Number)?.toFloat()
-                    ?.takeIf { it in Settings.MIN_OUTPUT_SCALE..Settings.MAX_OUTPUT_SCALE }?.let(Settings::snapOutputScale),
+                guiScale = GuiScale.fromJson(o.opt("guiScale")),
+                externalGuiScale = GuiScale.fromJson(o.opt("externalGuiScale")),
                 // Another device may have made it: any plausible one will do.
                 minRate = (o.opt("minRate") as? Number)?.toInt()?.takeIf { it in 1..RefreshRate.MAX_HZ },
                 blurRecents = o.opt("blurRecents") as? Boolean,
@@ -53,28 +59,42 @@ data class DisplaySettings(
     }
 }
 
-/** [DisplaySettings] of one window with every default filled in. */
+/** [DisplaySettings] of one window with every default filled in, but for the
+ *  GUI scales: those depend on the display it is on. */
 data class WindowScale(
-    /** 0 follows the app-wide [Settings.outputScale]. */
-    val gui: Float,
+    /** As in [DisplaySettings]; null is the app-wide one. */
+    val gui: Float? = null,
+    val externalGui: Float? = null,
     /** Pixels drawn per screen pixel; Android scales the picture up. */
-    val resolution: Float,
+    val resolution: Float = 1f,
     /** In Hz. */
     val minRate: Int = DisplaySettings.DEFAULT_MIN_RATE,
     val blurRecents: Boolean = false,
 ) {
-    /** Screen pixels per Wayland logical pixel. */
-    val screen: Float get() = if (gui > 0f) gui else Settings.outputScale
+    /** Screen pixels per Wayland logical pixel on [screen]. */
+    fun guiOn(screen: Screen, appWide: Float? = Settings.guiScaleFor(screen)): Float =
+        GuiScale.resolve(screen.automatic, choiceOn(screen), appWide) ?: screen.automatic
+
+    /** The same for the compositor: 0 is the app-wide one of the main
+     *  screen, which it has ([Settings.outputScale]). */
+    fun ownGuiOn(screen: Screen, appWide: Float? = Settings.guiScaleFor(screen)): Float =
+        if (!screen.external && gui == null) 0f else guiOn(screen, appWide)
+
+    private fun choiceOn(screen: Screen): Float? = if (screen.external) externalGui else gui
+
+    /** A lower one would look coarse on a monitor, and saves little there. */
+    fun resolutionOn(screen: Screen): Float = if (screen.external) 1f else resolution
 
     companion object {
-        val DEFAULT = WindowScale(0f, 1f)
+        val DEFAULT = WindowScale()
 
-        /** Counts changes to a distro's choices; an app's are in [LauncherStore.writes]. */
+        /** Counts changes to a distro's and the app-wide choices; an app's are in [LauncherStore.writes]. */
         val changes = MutableStateFlow(0)
 
         /** [layers] from the strongest to the weakest: the app's, the distro's. */
         fun of(vararg layers: DisplaySettings?): WindowScale = WindowScale(
-            gui = layers.firstNotNullOfOrNull { it?.guiScale } ?: DEFAULT.gui,
+            gui = layers.firstNotNullOfOrNull { it?.guiScale },
+            externalGui = layers.firstNotNullOfOrNull { it?.externalGuiScale },
             resolution = layers.firstNotNullOfOrNull { it?.resolution }?.let { it / 100f } ?: DEFAULT.resolution,
             minRate = layers.firstNotNullOfOrNull { it?.minRate } ?: DEFAULT.minRate,
             blurRecents = layers.firstNotNullOfOrNull { it?.blurRecents } ?: DEFAULT.blurRecents,

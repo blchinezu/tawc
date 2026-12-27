@@ -139,6 +139,7 @@ class SyncthingService : Service() {
             .setSmallIcon(R.drawable.ic_syncthing_notification)
             .setContentIntent(openPendingIntent())
             .setOngoing(true)
+            .setGroup("syncthing")
             // Android 14+ lets the user swipe it away: any start puts it back.
             .setDeleteIntent(servicePendingIntent(3, ACTION_REPOST))
             .setOnlyAlertOnce(true)

@@ -110,8 +110,12 @@ internal object LinuxNotifications {
     private fun post(ref: Ref, n: LinuxNotification) {
         val nm = app.getSystemService(NotificationManager::class.java) ?: return
         val appLabel = n.appName.ifEmpty { n.desktopEntry }.ifEmpty { app.getString(R.string.linux_notif_unknown_app) }
-        val b = NotificationCompat.Builder(app, channelFor(nm, n, appLabel))
+        val channel = channelFor(nm, n, appLabel)
+        val b = NotificationCompat.Builder(app, channel)
             .setSmallIcon(R.drawable.ic_linux_logo)
+            // Without a group Android bundles it with TAWC's others, and a tap
+            // on that bundle opens TAWC (notes/notifications.md "Groups").
+            .setGroup("$TAG_PREFIX${ref.distroId}:$channel")
             .setContentTitle(n.summary.ifEmpty { appLabel })
             .setSubText(subText(ref.distroId, appLabel))
             .setShowWhen(true)
@@ -276,7 +280,7 @@ internal object LinuxNotifications {
         }
         context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ?.let { context.startActivity(it) }
+            ?.let { me.phie.tawc.Screens.start(context, it) }
     }
 
     /** The user swiped it away. */
