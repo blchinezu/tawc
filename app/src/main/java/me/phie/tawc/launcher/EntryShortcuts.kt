@@ -12,7 +12,9 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import me.phie.tawc.R
+import me.phie.tawc.Settings
 import me.phie.tawc.install.Installation
+import me.phie.tawc.install.InstallationStore
 
 /**
  * Pinned home-screen shortcuts for launcher entries.
@@ -68,17 +70,7 @@ object EntryShortcuts {
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
             return PinResult.UNSUPPORTED
         }
-        // Shortcut intents require an action; the extras are the payload.
-        val intent = Intent(context, ShortcutLaunchActivity::class.java)
-            .setAction(Intent.ACTION_VIEW)
-            .putExtra(ShortcutLaunchActivity.EXTRA_INSTALL_ID, inst.id)
-            .putExtra(ShortcutLaunchActivity.EXTRA_DESKTOP_ID, entry.id)
-            .putExtra(ShortcutLaunchActivity.EXTRA_LABEL, label)
-        val info = ShortcutInfoCompat.Builder(context, shortcutId(inst.id, entry.id))
-            .setShortLabel(label)
-            .setIcon(pinIcon(context, entry))
-            .setIntent(intent)
-            .build()
+        val info = shortcut(context, inst.id, entry, label)
         val pinned = ShortcutManagerCompat
             .getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
             .any { it.id == info.id }
@@ -93,6 +85,42 @@ object EntryShortcuts {
             ShortcutManagerCompat.requestPinShortcut(context, info, null)
             PinResult.REQUESTED
         }
+    }
+
+    private fun shortcut(context: Context, installId: String, entry: LauncherEntry, label: String): ShortcutInfoCompat {
+        // Shortcut intents require an action; the extras are the payload.
+        val intent = Intent(context, ShortcutLaunchActivity::class.java)
+            .setAction(Intent.ACTION_VIEW)
+            .putExtra(ShortcutLaunchActivity.EXTRA_INSTALL_ID, installId)
+            .putExtra(ShortcutLaunchActivity.EXTRA_DESKTOP_ID, entry.id)
+            .putExtra(ShortcutLaunchActivity.EXTRA_LABEL, label)
+        return ShortcutInfoCompat.Builder(context, shortcutId(installId, entry.id))
+            .setShortLabel(label)
+            .setIcon(pinIcon(context, entry))
+            .setIntent(intent)
+            .build()
+    }
+
+    /**
+     * Once: draw the pins of scanned apps and websites from before 1.71.15
+     * again, for the rounded corners of square icons ([IconShape]). Scans
+     * their distros; call off the main thread.
+     */
+    fun roundPins(context: Context) {
+        if (Settings.pinsRounded) return
+        val pins = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+            .filter { it.isEnabled }
+            .mapNotNull { info -> splitShortcutId(info.id)?.let { (installId, desktopId) -> Triple(installId, desktopId, info.shortLabel.toString()) } }
+            .filter { (_, desktopId) -> LauncherEntry.Builtin.fromId(desktopId) == null }
+            .groupBy { it.first }
+        val installs = InstallationStore(context).list().filter { it.state == Installation.State.READY }
+        val infos = installs.filter { it.id in pins }.flatMap { inst ->
+            val entries = LauncherEntry.list(context, inst).associateBy { it.id }
+            pins.getValue(inst.id).mapNotNull { (_, desktopId, label) ->
+                entries[desktopId]?.let { shortcut(context, inst.id, it, label) }
+            }
+        }
+        if (infos.isEmpty() || ShortcutManagerCompat.updateShortcuts(context, infos)) Settings.pinsRounded = true
     }
 
     /**
@@ -181,7 +209,7 @@ object EntryShortcuts {
      */
     private fun pinBitmap(iconPath: String): Bitmap? {
         if (iconPath.isEmpty()) return null
-        val src = IconLoader.decode(iconPath, PIN_BITMAP_PX * 2 / 3) ?: return null
+        val src = IconLoader.appIcon(iconPath, PIN_BITMAP_PX * 2 / 3) ?: return null
         return pinCanvas(PIN_BACKGROUND, src.width, src.height) { canvas, fit ->
             canvas.drawBitmap(src, null, fit, Paint(Paint.FILTER_BITMAP_FLAG))
         }

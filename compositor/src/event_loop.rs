@@ -1578,6 +1578,7 @@ fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
     // after the first wl_surface commit.
     if crate::xwayland::associate_pending_x11_surfaces(data) {
         data.needs_render = true;
+        data.frame_callbacks_pending = true;
     }
 
     // Smithay owns xdg toplevel lifetime and calls our `toplevel_destroyed`
@@ -2041,9 +2042,12 @@ fn render_host(data: &mut TawcState, id: &ActivityId) -> Option<bool> {
 
 /// Draw `id` right after its surface was created or resized, without
 /// waiting for a tick: a resized SurfaceView stays black until something
-/// draws into it.
+/// draws into it. The tick still comes: a refresh may have passed while the
+/// host had no surface, and Xwayland draws no window again, not even at its
+/// new size, before its last frame callback.
 fn render_changed_host(data: &mut TawcState, id: &ActivityId) {
     data.needs_render = true;
+    data.frame_callbacks_pending = true;
     data.shares.mark_dirty();
     if let Some(host) = data.hosts.get_mut(id) {
         host.last_frame = None;
@@ -2253,6 +2257,7 @@ fn handle_surface_event(
                 let target = data.first_toplevel_for_host(&activity_id);
                 data.set_input_focus(target.as_ref());
                 data.needs_render = true;
+                data.frame_callbacks_pending = true;
             } else if data.desktop.foreground_host() == Some(&activity_id) {
                 data.hardware_keys_down
                     .retain(|(host, _)| host != &activity_id);

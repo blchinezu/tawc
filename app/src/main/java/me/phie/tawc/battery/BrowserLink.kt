@@ -19,7 +19,9 @@ import kotlin.concurrent.thread
  * browser, a line of JSON for each change ([BrowserReport]). TAWC says
  * `look` for a report right now, `close <window>` to close one without a
  * question (0: the normal window that was asked to close last), and
- * `reload <window>` to load its page again, without a question either.
+ * `reload <window>` to load its page again, without a question either. That
+ * ends the page there is, so it may stand still until the browser says
+ * `{"reloaded":<window>}`.
  */
 internal object BrowserLink {
     private const val TAG = "tawc"
@@ -117,6 +119,7 @@ internal object BrowserLink {
     }
 
     private fun heard(browser: Browser, line: String) {
+        BrowserReport.reloaded(line)?.let { return AppPower.pageReplaced(browser.pid, it) }
         if (line == """{"bye":true}""") {
             browser.ending = true
         } else {

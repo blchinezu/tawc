@@ -43,7 +43,7 @@ object Settings {
     private const val KEY_REMOTE_LOGIN = "remote_login"
     private const val KEY_REMOTE_KEY_USER = "remote_key_user"
     private const val KEY_REMOTE_PASTED_KEY = "remote_pasted_key"
-    private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
+    private const val KEY_PINS_ROUNDED = "pins_rounded"
     private const val KEY_AUDIO_ENABLED = "audio_enabled"
     private const val KEY_AUDIO_OUTPUT_DEVICE = "audio_output_device"
     private const val KEY_MIC_ENABLED = "mic_enabled"
@@ -91,7 +91,7 @@ object Settings {
         var remoteLogin: String
         var remoteKeyUser: String
         var remotePastedKey: String
-        var batteryPromptShown: Boolean
+        var pinsRounded: Boolean
         var audioEnabled: Boolean
         var audioOutputDevice: String
         var micEnabled: Boolean
@@ -227,10 +227,10 @@ object Settings {
                 prefs.edit { putString(KEY_REMOTE_PASTED_KEY, value) }
             }
 
-        override var batteryPromptShown: Boolean
-            get() = prefs.getBoolean(KEY_BATTERY_PROMPT_SHOWN, false)
+        override var pinsRounded: Boolean
+            get() = prefs.getBoolean(KEY_PINS_ROUNDED, false)
             set(value) {
-                prefs.edit { putBoolean(KEY_BATTERY_PROMPT_SHOWN, value) }
+                prefs.edit { putBoolean(KEY_PINS_ROUNDED, value) }
             }
 
         override var audioEnabled: Boolean
@@ -318,7 +318,7 @@ object Settings {
         @Volatile override var remoteLogin: String = REMOTE_LOGIN_SECRET
         @Volatile override var remoteKeyUser: String = ""
         @Volatile override var remotePastedKey: String = ""
-        @Volatile override var batteryPromptShown: Boolean = false
+        @Volatile override var pinsRounded: Boolean = false
         // Off in tests: the audio stack is extra guest processes that
         // process-count and cleanup tests would trip over.
         @Volatile override var audioEnabled: Boolean = false
@@ -492,10 +492,10 @@ object Settings {
         get() = requireStore().remotePastedKey
         set(value) { requireStore().remotePastedKey = value }
 
-    /** "Keep awake": the battery-optimization prompt was offered once. */
-    var batteryPromptShown: Boolean
-        get() = requireStore().batteryPromptShown
-        set(value) { requireStore().batteryPromptShown = value }
+    /** The home screen icons from before 1.71.15 were drawn again ([me.phie.tawc.launcher.EntryShortcuts.roundPins]). */
+    var pinsRounded: Boolean
+        get() = requireStore().pinsRounded
+        set(value) { requireStore().pinsRounded = value }
 
     /**
      * Run the audio stack (PipeWire bridged to Android, notes/audio.md)

@@ -31,7 +31,7 @@ The app connects to the bus socket from the host side (`<rootfs>/tmp/bus`) with 
 
 ### Groups
 
-Every notification of TAWC names a group: one per distro and channel for programs, one each for the permanent one, Syncthing, media, operations and ZeroTier. Without a group Android bundles them by itself (the tablet on Android 14 with two of them), and a tap on that bundle is TAWC's launch intent: home opened instead of the page's window, and the page heard nothing (seen 2026-12-27, fixed in 1.62.0). No group has a summary, so Android 14 shows each on its own. Android 16 and newer may bundle them all the same; not checked yet.
+Every notification of TAWC names a group: one per distro and channel for programs, one per distro for its permanent one, one each for Syncthing, media, operations and ZeroTier. Without a group Android bundles them by itself (the tablet on Android 14 with two of them), and a tap on that bundle is TAWC's launch intent: home opened instead of the page's window, and the page heard nothing (seen 2026-12-27, fixed in 1.62.0). No group has a summary, so Android 14 shows each on its own. Android 16 and newer may bundle them all the same; not checked yet.
 
 ## Taps
 

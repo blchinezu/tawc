@@ -103,11 +103,7 @@ An exec hands a READY store's four directory fds on (`tawcroot_linkstore_adopt`,
   `renameat2(NOREPLACE)` (linkat's EEXIST for free; the still-open fd
   keeps referencing the inode at its new home). No store → passthrough
   (scratch works; publish degrades to EXDEV).
-- Stray cleanup: `tawcroot_linkstore_tmp_sweep()` at TOP-LEVEL session
-  start only, age-gated at 7 days — the session model does not
-  guarantee guest teardown (init-reparented exec-broker descendants
-  survive; concurrent sessions exist; spike-verified), so eager
-  sweeping would unlink a live guest's temp under it.
+- **Cleanup** (`tawcroot_linkstore_tmp_sweep`): on Linux a nameless file ends with its last fd, here it has a name and would stay, invisible inside the distro but counted in its size. A read lease (`F_SETLEASE`, `F_RDLCK`) is granted only while nobody has the file open for writing, which every such file is from its creation, so a file that gets one is a leftover and goes. Swept at a top-level session start and before a new nameless file is created (per process at most every 10 s). Files of running programs stay, however old; one that only a mapping holds may go, which the mapping doesn't notice. Where a filesystem has no leases: older than 7 days. Until 1.71.15 that age was the only rule, and only at a session start.
 
 ## linkat source detection (ordering matters)
 

@@ -114,7 +114,7 @@ internal class LaunchSplash(
     fun bind(scope: CoroutineScope) {
         val targetPx = (ICON_DP * activity.resources.displayMetrics.density).toInt()
         if (launch.iconPath.isNotEmpty()) scope.launch {
-            withContext(Dispatchers.IO) { IconLoader.decode(launch.iconPath, targetPx) }
+            withContext(Dispatchers.IO) { IconLoader.appIcon(launch.iconPath, targetPx) }
                 ?.let { icon.setImageBitmap(it) }
         }
         scope.launch { launch.state.collect(::render) }

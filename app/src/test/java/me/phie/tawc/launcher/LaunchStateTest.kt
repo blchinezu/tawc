@@ -51,6 +51,19 @@ class LaunchStateTest {
         assertEquals(LaunchState.Closed, run(*shown, closed, LaunchEvent.ClosingOver))
     }
 
+    /** Exit ends the programs: none of them failed. */
+    @Test
+    fun endedOnPurposeIsNoFailure() {
+        val exited = LaunchEvent.Exited(143, sessionAlive = false)
+        assertEquals(LaunchState.Closed, run(LaunchEvent.Ended, exited))
+        assertEquals(LaunchState.Closed, run(LaunchEvent.Ended, LaunchEvent.Failed("busy")))
+        assertEquals(LaunchState.Closed, run(exited, LaunchEvent.Ended))
+        assertEquals(LaunchState.Closed, run(LaunchEvent.Matched, LaunchEvent.WindowClosed(true, null), LaunchEvent.Ended, exited))
+        // A window on screen closes by itself; its close isn't early then (LaunchRegistry.windowClosed).
+        val shown = arrayOf(LaunchEvent.Matched, LaunchEvent.Shown, LaunchEvent.Ended, exited)
+        assertEquals(LaunchState.Shown, run(*shown, LaunchEvent.WindowClosed(false, 143)))
+    }
+
     @Test
     fun earlyWindowCloseAfterExit() {
         assertEquals(LaunchState.Exited(230), run(LaunchEvent.Matched, LaunchEvent.WindowClosed(true, 230)))

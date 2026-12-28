@@ -57,7 +57,7 @@ internal object DistroExporter {
             if (inst.method != TawcrootMethod.KEY) {
                 throw IOException("only tawcroot distros can be exported (method: ${inst.method})")
             }
-            if (!DistroBusy.mark(id)) throw IOException("distro '$id' is already being exported")
+            if (!DistroBusy.mark(id, DistroBusy.EXPORT)) throw IOException("distro '$id' is busy; try again in a moment")
             try {
                 quiesce(context, store, id, log)
                 val installDir = store.installationDir(id)

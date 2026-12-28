@@ -35,6 +35,8 @@ class RootfsCleanerTripwireTest {
         // TAWC files inside a live rootfs, driven by the recorded
         // tawcInstalls list — not slot deletion.
         "install/TawcInstaller.kt" to "tawc-file uninstall inside rootfs",
+        // Counts files, deletes nothing.
+        "install/BindShadow.kt" to "size of what binds hide",
         // Age sweep inside a live rootfs's /tmp — never slot deletion.
         // Manual recursion (pre-order mtimes + post-order deletes), so
         // the pattern can't see it; listed for the inventory.

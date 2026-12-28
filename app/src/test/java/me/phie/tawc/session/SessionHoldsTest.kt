@@ -81,16 +81,47 @@ class SessionHoldsTest {
     }
 
     @Test
-    fun summaryAggregatesReasons() {
+    fun everyDistroHasItsOwnSummary() {
         val s = SessionSummary.of(
             listOf(
                 Reason.Terminal("arch"),
+                Reason.Terminal("arch"),
                 Reason.Terminal("debian"),
-                Reason.Compositor(3),
-                Reason.Command("htop"),
-                Reason.Stray(2),
+                Reason.Compositor(4, mapOf("arch" to 3, "sid" to 1)),
+                Reason.Command("htop", "arch"),
+                Reason.Remote("debian", 2),
             ),
+            strays = mapOf("arch" to 2, "old" to 1),
         )
-        assertEquals(SessionSummary(terminals = 2, windows = 3, commands = listOf("htop"), strays = 2), s)
+        assertEquals(
+            mapOf(
+                "arch" to SessionSummary(terminals = 2, windows = 3, commands = listOf("htop"), strays = 2),
+                "debian" to SessionSummary(terminals = 1, remote = true, remoteClients = 2),
+                "sid" to SessionSummary(windows = 1),
+                "old" to SessionSummary(strays = 1),
+            ),
+            s,
+        )
+    }
+
+    @Test
+    fun networksGoWithTheDistrosThatUseThem() {
+        fun net(line: String, vararg distros: String) = Reason.ZeroTier.Network(line, distros.toSet())
+        val nets = Reason.ZeroTier(listOf(net("both", "b", "a"), net("one", "c"), net("none")))
+        val s = SessionSummary.of(listOf(nets, Reason.Terminal("b")))
+        assertEquals(
+            mapOf(
+                "b" to SessionSummary(terminals = 1, zerotier = listOf("both")),
+                // Connected first, its distro starts next.
+                "c" to SessionSummary(zerotier = listOf("one")),
+                SessionSummary.OWN to SessionSummary(zerotier = listOf("none")),
+            ),
+            s,
+        )
+    }
+
+    @Test
+    fun aDisplayServerAloneIsNothingByName() {
+        assertEquals(emptyMap<String, SessionSummary>(), SessionSummary.of(listOf(Reason.Compositor(0), Reason.Compositor(2))))
     }
 }

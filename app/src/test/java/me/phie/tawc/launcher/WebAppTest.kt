@@ -62,6 +62,12 @@ class WebAppTest {
     }
 
     @Test
+    fun whatNeedsNoNetwork() {
+        for (url in listOf("", "http://localhost:3000/", "http://127.0.0.1:8384/", "http://[::1]/")) assertTrue(url, WebApp(url).isLocal)
+        for (url in listOf("http://192.168.0.10/", "http://nas/", "https://localhost.example/")) assertFalse(url, WebApp(url).isLocal)
+    }
+
+    @Test
     fun storesAndReadsBack() {
         val full = WebApp("https://a.example/", "http://10.0.0.2/", "zen", kiosk = true, siteIcon = true, reload = true)
         assertEquals(full, WebApp.fromJson(JSONObject(full.toJson().toString())))

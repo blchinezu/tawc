@@ -826,8 +826,8 @@ class MainActivity : TawcActivity() {
     // ---- intents ---------------------------------------------------------------
 
     /**
-     * Take a terminal launch ([commandIntent]) off [intent]: open that
-     * distro and queue the new tab for the next [refresh]. The extras
+     * Take a terminal launch ([commandIntent]; [openIntent] has none) off
+     * [intent]: open that distro and queue the new tab for the next [refresh]. The extras
      * are removed so a retained intent can't respawn it. Returns
      * whether there was one.
      */
@@ -836,6 +836,7 @@ class MainActivity : TawcActivity() {
         // Other apps can start this exported activity; only the
         // non-exported alias may carry a command.
         if (intent.component?.className != COMMAND_ALIAS) return false
+        val justOpen = intent.getBooleanExtra(EXTRA_JUST_OPEN, false)
         val exec = intent.getStringExtra(EXTRA_COMMAND)
         val label = intent.getStringExtra(EXTRA_LABEL)
         val graphics = GraphicsBackend.fromKeyOrNull(intent.getStringExtra(EXTRA_GRAPHICS))
@@ -847,6 +848,7 @@ class MainActivity : TawcActivity() {
         intent.removeExtra(EXTRA_DISTRO)
         if (!Installation.isValidId(id)) return false
         OpenDistro.set(id)
+        if (justOpen) return true
         // An Install apps run comes from the picker, so from the apps tab.
         queuedCommand = id to TerminalPane.CommandTab(exec, label, graphics, appsRun, backToApps = appsRun)
         return true
@@ -894,6 +896,14 @@ class MainActivity : TawcActivity() {
                 .putExtra(EXTRA_COMMAND, exec)
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_GRAPHICS, graphics?.key)
+
+        /** Open [installId]'s home on its last pane. */
+        fun openIntent(context: Context, installId: String): Intent =
+            Intent().setClassName(context, COMMAND_ALIAS)
+                .putExtra(EXTRA_DISTRO, installId)
+                .putExtra(EXTRA_JUST_OPEN, true)
+
+        private const val EXTRA_JUST_OPEN = "just_open"
 
         /** Install id of a terminal launch. */
         const val EXTRA_DISTRO = "distro"

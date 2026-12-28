@@ -113,7 +113,7 @@ class RemoteSessionTest {
 
     @Test
     fun summaryCountsClients() {
-        val s = me.phie.tawc.session.SessionSummary.of(listOf(Reason.Remote("arch", 3), Reason.Terminal("arch")))
+        val s = me.phie.tawc.session.SessionSummary.of(listOf(Reason.Remote("arch", 3), Reason.Terminal("arch"))).getValue("arch")
         assertTrue(s.remote)
         assertEquals(3, s.remoteClients)
         assertEquals(1, s.terminals)

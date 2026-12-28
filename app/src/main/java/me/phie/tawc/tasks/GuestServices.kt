@@ -76,6 +76,33 @@ object GuestServices {
     private val HELPERS = setOf("gvfsd", "dconf-service", "goa-daemon", "goa-identity-service", "xdg-permission-store")
     private val HELPER_PREFIXES = listOf("gvfsd-", "gvfs-")
 
+    /**
+     * Names for [processes] (without the services) that no window or
+     * terminal stands for: one per process tree that has none of [named] in
+     * it. A shell that only started a program goes by the program's name.
+     */
+    fun namesOf(processes: List<ProcessInfo>, named: Set<Int>): List<String> {
+        val children = processes.groupBy { it.parentPid }
+        val pids = processes.mapTo(HashSet()) { it.pid }
+        val names = LinkedHashSet<String>()
+        for (root in processes.filter { it.parentPid !in pids }.sortedBy { it.pid }) {
+            val tree = ArrayList<ProcessInfo>()
+            val seen = HashSet<Int>()
+            val todo = ArrayDeque(listOf(root))
+            while (todo.isNotEmpty()) {
+                val p = todo.removeFirst()
+                if (!seen.add(p.pid)) continue
+                tree += p
+                todo += children[p.pid].orEmpty()
+            }
+            if (tree.any { it.pid in named }) continue
+            names += (tree.firstOrNull { it.displayCommand !in STARTERS } ?: root).displayCommand
+        }
+        return names.toList()
+    }
+
+    private val STARTERS = setOf("sh", "bash", "dash", "zsh", "fish", "env")
+
     /** Unit tests only. */
     internal fun resetForTest() = leaders.clear()
 }

@@ -284,8 +284,7 @@ The package is split into three layers:
 
 The `MainActivity` home screen shows the open installation as a
 terminal or app list once READY, and `DistroInfoView` before that (see
-notes/android.md "Home screen"). Size lives on distro info because
-`du -sk` over a multi-GB rootfs costs seconds.
+notes/android.md "Home screen"). Size lives on distro info because `du -sk` over a multi-GB rootfs costs seconds. It is the disk space of `distros/<id>/`: the rootfs, the link store, icon cache and launcher store. Folders shared by a bind are not in it (tawcroot rewrites paths, nothing is mounted, and `du` runs outside the distro and follows no links), and a file with several names counts once. Files that were in a folder before a bind covered it do count, though the distro no longer shows them. The "Hidden by binds" row says how much that is ([external-binds.md](external-binds.md) "Files below a bind"). The link store itself doesn't grow: after four reinstalls of six packages and some git clones every object in it still had a name (lab, 2026-12-28). Nameless temporary files did stay in its `tmp/` for at least a week, also after their program had ended (until 1.71.15, [tawcroot/link-emulation.md](tawcroot/link-emulation.md) "O_TMPFILE"). To see what takes the space, compare `du -xh --max-depth=3 /` inside the distro with `ando du -kd4 /data/data/<app-id>/distros/<id>`, which sees everything (ando has to be on).
 
 The non-compositor activities (`MainActivity`, `InstallActivity`,
 `DistroInfoActivity`, [LogScreenActivity]) extend `AppCompatActivity`

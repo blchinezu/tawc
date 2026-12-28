@@ -3,6 +3,8 @@ package me.phie.tawc.battery
 import me.phie.tawc.battery.PowerPolicy.Decision
 import me.phie.tawc.battery.PowerPolicy.State
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PowerPolicyTest {
@@ -23,6 +25,34 @@ class PowerPolicyTest {
         assertEquals(Decision(Level.PAUSED, 1000 + 60 * min), decide(hidden, 11_000))
         assertEquals(Decision(Level.PAUSED, 1000 + 60 * min), decide(hidden, 999 + 60 * min))
         assertEquals(Decision(Level.CLOSED), decide(hidden, 1000 + 60 * min))
+    }
+
+    @Test
+    fun `back after ten seconds it was due to be paused, whether or not a timer ran`() {
+        fun due(
+            now: Long,
+            settings: BatterySettings? = null,
+            lastUse: Long = 0,
+            inUse: Boolean = false,
+            charging: Boolean = false,
+            unpluggedAt: Long = 0,
+            soundDevice: Boolean = false,
+        ) = PowerPolicy.wasDue(BatteryRules.of(settings), charging, 1000, lastUse, unpluggedAt, inUse, soundDevice, now)
+        assertFalse(due(10_999))
+        assertTrue(due(11_000))
+        // A night asleep: due to be closed, but still there.
+        assertTrue(due(600 * min))
+        // Sound until just now, and a minute after it ended.
+        assertFalse(due(5 * min, inUse = true))
+        assertFalse(due(5 * min, lastUse = 5 * min - 59_000))
+        assertTrue(due(5 * min, lastUse = 4 * min))
+        assertFalse(due(5 * min, soundDevice = true))
+        assertFalse(due(5 * min, BatterySettings(background = PowerMode.THROTTLED)))
+        assertFalse(due(5 * min, BatterySettings(background = PowerMode.NORMAL, after = PowerMode.NORMAL)))
+        val battery = BatterySettings(onlyOnBattery = true)
+        assertFalse(due(5 * min, battery, charging = true))
+        assertFalse(due(5 * min, battery, unpluggedAt = 5 * min - 5000))
+        assertTrue(due(5 * min, battery, unpluggedAt = 4 * min))
     }
 
     @Test

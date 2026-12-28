@@ -111,6 +111,19 @@ internal object AudioStack {
         executor.execute { stopNow() }
     }
 
+    /**
+     * Stop the stack if it runs in [rootfs], and don't start it again there.
+     * Whether it did. Blocks up to a few seconds.
+     */
+    fun stopFor(rootfs: String): Boolean {
+        if (!::app.isInitialized) return false
+        return runCatching {
+            executor.submit<Boolean> {
+                (running?.rootfs == rootfs).also { if (it) stopNow() }
+            }.get(10, TimeUnit.SECONDS)
+        }.onFailure { Log.w(TAG, "audio: stop failed", it) }.getOrDefault(false)
+    }
+
     private fun startIfNeeded(method: InstallationMethod, rootfs: String, fifo: Boolean = false) {
         if (!Settings.audioEnabled) return
         // Started after every hold went away: nothing would stop it.

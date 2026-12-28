@@ -964,7 +964,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             // TAWC's own.
             val icon = withContext(Dispatchers.IO) {
                 val size = taskIconSizePx()
-                IconLoader.decode(iconPath, size)
+                IconLoader.appIcon(iconPath, size)
                     ?: getDrawable(me.phie.tawc.R.drawable.ic_app_fallback)?.toBitmap(size, size)
             }
             if (!initialized || version != taskMetadataVersion || isFinishing || isDestroyed) {

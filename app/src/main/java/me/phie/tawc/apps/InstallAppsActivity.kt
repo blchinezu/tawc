@@ -25,6 +25,7 @@ import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.launcher.IconShape
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.primaryButton
 import me.phie.tawc.ui.tonalButton
@@ -154,7 +155,7 @@ class InstallAppsActivity : TawcActivity() {
         }
         val icon = ImageView(this).apply {
             runCatching {
-                assets.open("${AppCatalog.ASSET_DIR}/${app.id}/icon.png").use { setImageBitmap(BitmapFactory.decodeStream(it)) }
+                assets.open("${AppCatalog.ASSET_DIR}/${app.id}/icon.png").use { setImageBitmap(IconShape.round(BitmapFactory.decodeStream(it), dp(40))) }
             }.onFailure { setImageResource(R.drawable.ic_app_fallback) }
         }
         row.addView(icon, LinearLayout.LayoutParams(dp(40), dp(40)).also { it.marginEnd = dp(16) })

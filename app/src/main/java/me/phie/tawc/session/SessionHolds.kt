@@ -7,15 +7,17 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Why something in a rootfs is alive. Carries what the notification shows. */
 sealed interface Reason {
     data class Terminal(val distroId: String) : Reason
-    data class Command(val label: String) : Reason
-    data class Compositor(val windowCount: Int) : Reason
+    /** [distroId] null: unknown. */
+    data class Command(val label: String, val distroId: String? = null) : Reason
+    /** [byDistro]: windows whose distro is known. */
+    data class Compositor(val windowCount: Int, val byDistro: Map<String, Int> = emptyMap()) : Reason
     /** Remote access running for [distroId] with [clients] logged in. */
     data class Remote(val distroId: String, val clients: Int) : Reason
     /** ZeroTier networks connected; one notification line each. */
-    data class ZeroTier(val lines: List<String>) : Reason
-    /** Guest processes that outlived every explicit hold. Only
-     *  [SessionService] produces this; it is never acquired. */
-    data class Stray(val count: Int) : Reason
+    data class ZeroTier(val networks: List<Network>) : Reason {
+        /** [distros]: those linked to it. */
+        data class Network(val line: String, val distros: Set<String>)
+    }
 }
 
 /** One acquired [Reason]. [release] is idempotent and thread-safe. */
@@ -122,12 +124,13 @@ object SessionHolds {
     }
 }
 
-/** What the notification says, reduced from a list of reasons. */
+/** What one notification says ([of]). */
 data class SessionSummary(
-    val terminals: Int,
-    val windows: Int,
-    val commands: List<String>,
-    val strays: Int,
+    val terminals: Int = 0,
+    val windows: Int = 0,
+    val commands: List<String> = emptyList(),
+    /** Guest processes that outlived every hold. */
+    val strays: Int = 0,
     /** Remote access on (at most one agent), and its logged-in clients. */
     val remote: Boolean = false,
     val remoteClients: Int = 0,
@@ -135,28 +138,37 @@ data class SessionSummary(
     val zerotier: List<String> = emptyList(),
 ) {
     companion object {
-        fun of(reasons: List<Reason>): SessionSummary {
-            var terminals = 0
-            var windows = 0
-            val commands = ArrayList<String>()
-            var strays = 0
-            var remote = false
-            var remoteClients = 0
-            val zerotier = ArrayList<String>()
+        /** The key of what belongs to no distro. No distro id is empty. */
+        const val OWN = ""
+
+        /**
+         * What to show, by distro id, one notification each; [OWN] for a
+         * network no distro is linked to. [strays]: leftover processes, by
+         * distro too. A display server alone is nothing by name.
+         */
+        fun of(reasons: List<Reason>, strays: Map<String, Int> = emptyMap()): Map<String, SessionSummary> {
+            val all = LinkedHashMap<String, SessionSummary>()
+            fun add(key: String, change: (SessionSummary) -> SessionSummary) {
+                all[key] = change(all[key] ?: SessionSummary())
+            }
             for (r in reasons) {
                 when (r) {
-                    is Reason.Terminal -> terminals++
-                    is Reason.Command -> commands += r.label
-                    is Reason.Compositor -> windows += r.windowCount
-                    is Reason.Stray -> strays += r.count
-                    is Reason.Remote -> {
-                        remote = true
-                        remoteClients += r.clients
-                    }
-                    is Reason.ZeroTier -> zerotier += r.lines
+                    is Reason.Terminal -> add(r.distroId) { it.copy(terminals = it.terminals + 1) }
+                    is Reason.Command -> add(r.distroId ?: OWN) { it.copy(commands = it.commands + r.label) }
+                    is Reason.Compositor ->
+                        for ((id, n) in r.byDistro) if (n > 0) add(id) { it.copy(windows = it.windows + n) }
+                    is Reason.Remote ->
+                        add(r.distroId) { it.copy(remote = true, remoteClients = it.remoteClients + r.clients) }
+                    is Reason.ZeroTier -> {}
                 }
             }
-            return SessionSummary(terminals, windows, commands, strays, remote, remoteClients, zerotier)
+            for ((id, n) in strays) if (n > 0) add(id) { it.copy(strays = it.strays + n) }
+            // Networks go with the distros that use them, running ones first.
+            for (n in reasons.filterIsInstance<Reason.ZeroTier>().flatMap { it.networks }) {
+                val users = n.distros.filter { it in all }.ifEmpty { listOfNotNull(n.distros.minOrNull()) }
+                for (id in users.ifEmpty { listOf(OWN) }) add(id) { it.copy(zerotier = it.zerotier + n.line) }
+            }
+            return all
         }
     }
 }

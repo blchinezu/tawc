@@ -41,6 +41,7 @@ screen"), plus pinned shortcuts.
    evicts bitmaps whose file mtime/size changed (`dropStale`), so an
    icon replaced in place updates. An entry with
    no resolvable icon gets `ic_terminal_fallback` or `ic_app_fallback`.
+   Square icons get rounded corners (`IconShape`, since 1.71.14), decided by the picture alone: its solid part is nearly as wide as high and solid along the middle 70% of all four sides. Circles, letters and sheets with a folded corner stay as they are. In tiles, the editor, the icon picker, Install apps, the splash, recents and home screen icons (`IconLoader.appIcon`); the files stay untouched, and notifications and album art use the plain `decode`.
 6. Tap or Enter → `EntryLauncher.launch(appContext, inst, entry)`, the
    shared dispatch point for every launch surface. The entry's store
    `env` is exported (`export K='V' …;`) before Exec on both paths; a
@@ -229,7 +230,7 @@ Home `+` menu, **Add website** (since 1.62.0): a tile that opens a website in a 
 - **Following a VPN** (since 1.64.0): the same happens without a tap, while the window is on screen or as soon as it is again (`CompositorActivity.followSite`, `WebApps.follow`, `EntryLauncher.moveSite`). It listens to `ZeroTier.state` and to Android's default network, only while a website's window is on screen. A window that comes back is checked at once; a change while it is open has to last 2 s, since the new page loses what was typed. Without any network the page stays. The same page stays open (since 1.65.0): what the two addresses end with alike is taken off, the rest of the page's address goes behind the other one, with query and anchor, in place of the old entry in the history. If the other server answers 404 or 410, or if the window was on another site (a login page), the start page opens. The window isn't raised (`--tawc-raise no`), so split screen keeps its focus. Not where it would open a second window: Chromium, or another browser picked since; those wait for the tap. Syncthing's page has one address and isn't followed. Confirmed by the user on 2026-12-27 with a real VPN: when it disconnects, open sites go to their regular address and keep the page. Not reported yet: the way to the VPN address when it connects.
 - **Window**, Firefox and Zen: `--tawc-web <entry id> --tawc-bars yes|no [--tawc-raise no] [--tawc-page keep] --new-window <url>`, handled by TAWC's `tawc.cfg` ([firefox.md](firefox.md) "Websites in their own window"). The window's app id is the entry id, so matching, recents, icon, battery and display choices work as for any program. One window per entry; the profile and its logins are the browser's.
 - **Only the website** (`kiosk`), on for a new website (`WebApp.NEW`): no address bar, no tabs. Per window, unlike the browsers' own `--kiosk`. Android's Back still goes back a page. It doesn't hide Android's bars: that is Start fullscreen.
-- **Reload after a pause** (`reload`, off by default, since 1.70.0): a window that comes back on screen after TAWC had paused it loads the page it shows again, without a "Leave page?" question. Not after a mere slowdown, and not a page that is the answer to a sent form. Firefox and Zen only.
+- **Reload after a pause** (`reload`, off by default, since 1.70.0): a window that comes back on screen after a pause loads the page it shows again at once, without a "Leave page?" question. Sign-in, session storage, back and forward, the scroll position and text in form fields stay; what the page itself keeps in memory doesn't. Time asleep with the screen off counts ([battery.md](battery.md) "Single windows of a browser"). Not after a mere slowdown, and not during a call or while its page has sound. In place of a page that is the answer to a sent form it loads the site's first page (nothing until 1.71.11). Firefox and Zen only: the editor shows it only while the browser in effect, picked or automatic, is one of them (`WebApp.kindOf`, since 1.71.14), and keeps the choice.
 - **Open in browser** (long press, since 1.70.0): the address as a tab of the browser's normal window, the last used one, or a new one if there is none. The site's own window stays as it is. Never in a website's window: checked with both browsers with only those open.
 - TAWC's notification names the browser, not the site that started it, since it stays for the others (`WebApps.Plan.program`).
 - Chromium family: `--app=<url>` with kiosk (its site windows never have an address bar), else `--new-window <url>`. Their app id is Chromium's own, so name and icon come from the launch (`CompositorService.updateWindowMetadata`). Other browsers just get the address.
@@ -581,7 +582,8 @@ trampoline).
   list; an existing pin is explicit user intent. Terminal entries get
   no special casing: dispatch goes through `EntryLauncher`, same as
   the in-app list.
-- **Icon**: entry PNG decoded via `IconLoader.decode`, centered on a
+- Pins from before 1.71.15 are drawn again once at app start for the rounded corners of square icons (`EntryShortcuts.roundPins`, `Settings.pinsRounded`), keeping their names.
+- **Icon**: entry PNG decoded via `IconLoader.appIcon`, centered on a
   neutral square at 2/3 edge (adaptive-icon safe zone) and wrapped
   with `IconCompat.createWithAdaptiveBitmap` so it masks correctly on
   every launcher shape; no/undecodable icon falls back to the same
@@ -594,8 +596,8 @@ trampoline).
 ## Icon resolution
 
 `iconPath` is always a decodable PNG or empty — that contract is what
-keeps all three Kotlin decoders (`IconLoader.decode`,
-`EntryShortcuts.pinBitmap`, `CompositorActivity.decodeTaskIcon`)
+keeps all three Kotlin users (`IconLoader.appIcon`,
+`EntryShortcuts.pinBitmap`, `CompositorActivity.applyTaskDescription`)
 single-format. SVG sources are rasterized on the Rust side rather than
 handed to Kotlin.
 

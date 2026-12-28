@@ -24,6 +24,7 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.LauncherStore
+import me.phie.tawc.launcher.WebApp
 import me.phie.tawc.launcher.WebApps
 import me.phie.tawc.notify.SessionBus
 import me.phie.tawc.session.Capture
@@ -76,6 +77,11 @@ internal object AppPower {
     /** Pages that stand still run for [PowerPolicy.SLICE_RUN_MS] this often:
      *  what a server sends them piles up in memory until they read it. */
     private const val BREATH_MS = 60_000L
+    /** A page that is to load again waits this long for a network. */
+    private const val NETWORK_WAIT_MS = 30_000L
+    private const val NETWORK_CHECK_MS = 300L
+    /** The old page stands still until it is replaced, but no longer than this. */
+    private const val REPLACE_MS = 5_000L
 
     // app_control.rs
     private const val PAUSE = 0
@@ -92,8 +98,8 @@ internal object AppPower {
         val visible: Boolean,
     )
 
-    /** [own]: the app has choices of its own. [reload]: [me.phie.tawc.launcher.WebApp.reload]. */
-    private class Rules(val own: Boolean, val rules: BatteryRules, val reload: Boolean)
+    /** [own]: the app has choices of its own. [web]: the website it is. */
+    private class Rules(val own: Boolean, val rules: BatteryRules, val web: WebApp?)
 
     private enum class Closing(val waitMs: Long) {
         ASKED(CLOSE_WAIT_MS),
@@ -183,6 +189,10 @@ internal object AppPower {
         /** Lets [sliced] and [stopped] pages run for a moment. */
         var pageTimer: ScheduledFuture<*>? = null
         var breathing: Set<Int> = emptySet()
+        /** Page processes by window that don't run anymore, as the window
+         *  loads again, and until when (uptime) at the latest. */
+        val outgoing = HashMap<Int, Set<Int>>()
+        var outgoingUntil = 0L
 
         val installId get() = windows.first().installId
         val visible get() = windows.any { it.visible }
@@ -207,8 +217,12 @@ internal object AppPower {
      *  apps without one (Easy Effects), and what is left of a force close. */
     @Volatile private var windowless: List<App> = emptyList()
     private val hiddenAt = HashMap<String, Long>()
+    /** Windows that just came back on screen, and since when they were hidden. */
+    private val returned = HashMap<String, Long>()
     /** Windows that were paused since they were last on screen. */
     private val stoodStill = HashSet<String>()
+    /** Websites whose page is to load again, and how long they wait for a network. */
+    private val reloads = HashMap<String, Long>()
     private var inUse = false
     private var sharing = false
     /** [inUse] and [sharing], or they just ended. */
@@ -223,9 +237,9 @@ internal object AppPower {
     /** Windows asked to close, until when (uptime) they stay where they are. */
     private val askedToClose = ConcurrentHashMap<String, Long>()
 
-    private val mutablePausedWindows = MutableStateFlow(0)
-    /** For the notification: how many open windows are paused. */
-    val pausedWindows: StateFlow<Int> get() = mutablePausedWindows
+    private val mutablePausedWindows = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** For the notifications: how many open windows are paused, by distro. */
+    val pausedWindows: StateFlow<Map<String, Int>> get() = mutablePausedWindows
 
     /** `Application.onCreate`. */
     fun init(context: Context) {
@@ -336,11 +350,19 @@ internal object AppPower {
             val a = apps.firstOrNull { pid in it.roots } ?: return@execute
             try {
                 step(a)?.let(::recheckIn)
-                reloadReturned()
+                noteStill()
             } catch (t: Throwable) {
                 leaveAlone(t)
             }
             countPaused()
+        }
+    }
+
+    /** The browser [pid] has given [window] a new page, or didn't want to. Any thread. */
+    fun pageReplaced(pid: Int, window: Int) {
+        executor.execute {
+            val a = apps.firstOrNull { pid in it.roots } ?: return@execute
+            if (a.outgoing.remove(window) != null) holdPages(a)
         }
     }
 
@@ -356,10 +378,13 @@ internal object AppPower {
         next?.cancel(false)
         next = null
         try {
+            followVisible()
+            // First, so that the old page doesn't get to run.
+            reloadReturned()
             continueShown()
             follow()
             (apps + windowless).mapNotNull { step(it) }.minOrNull()?.let(::recheckIn)
-            reloadReturned()
+            noteStill()
         } catch (t: Throwable) {
             leaveAlone(t)
         }
@@ -378,32 +403,69 @@ internal object AppPower {
     private fun leaveAlone(t: Throwable) {
         Log.e(TAG, "battery: leaving all apps alone", t)
         for (a in apps + windowless) {
+            runCatching { endOutgoing(a) }
             runCatching { release(a) }
             runCatching { setLevel(a, Level.NORMAL) }
         }
     }
 
     private fun countPaused() {
-        mutablePausedWindows.value = apps.sumOf { a ->
-            if (a.level == Level.PAUSED) return@sumOf a.windows.size
-            val (sites, normal) = a.parts.values.filter { it.level == Level.PAUSED }.partition { it.site.isNotEmpty() }
-            sites.size + minOf(normal.size, a.windows.count { !it.visible && a.parts.values.none { p -> p.site == it.entryId } })
+        val paused = HashMap<String, Int>()
+        for (a in apps) {
+            val distro = a.windows.firstOrNull()?.installId ?: continue
+            val n = if (a.level == Level.PAUSED) a.windows.size else {
+                val (sites, normal) = a.parts.values.filter { it.level == Level.PAUSED }.partition { it.site.isNotEmpty() }
+                sites.size + minOf(normal.size, a.windows.count { !it.visible && a.parts.values.none { p -> p.site == it.entryId } })
+            }
+            if (n > 0) paused[distro] = (paused[distro] ?: 0) + n
+        }
+        mutablePausedWindows.value = paused
+    }
+
+    /** Which windows stand still, for when they are back on screen. */
+    private fun noteStill() {
+        for (a in apps) for (w in a.windows) {
+            if (!w.visible && (reloads.remove(w.id) != null || standsStill(a, w))) stoodStill += w.id
         }
     }
 
-    /** A website that was paused loads its page again when it is back on
-     *  screen, if its entry says so. */
+    /**
+     * A website that was paused loads its page again when it is back on
+     * screen, if its entry says so. Its old page doesn't go on: it would
+     * first work through all that came in meanwhile.
+     */
     private fun reloadReturned() {
-        stoodStill.retainAll(windows.mapTo(HashSet()) { it.id })
-        for (a in apps) for (w in a.windows) {
-            if (!w.visible) {
-                if (standsStill(a, w)) stoodStill += w.id
-            } else if (stoodStill.remove(w.id) && rulesOf(w.entryId, w.installId).reload) {
-                val browser = BrowserLink.of(w.pid) ?: continue
-                val window = browser.report?.windows?.firstOrNull { it.site == w.entryId } ?: continue
-                browser.reload(window.key)
+        val now = SystemClock.elapsedRealtime()
+        for (w in windows) if (w.visible) {
+            val a = apps.firstOrNull { a -> a.windows.any { it.id == w.id } } ?: continue
+            val since = returned.remove(w.id)
+            val paused = stoodStill.remove(w.id) || (since != null && wasDue(a, w, since, now))
+            val web = rulesOf(w.entryId, w.installId).web?.takeIf { it.reload } ?: continue
+            if (since != null) {
+                Log.i(TAG, "battery: ${w.entryId} back after ${(now - since) / 1000} s, ${if (paused) "loads again" else "goes on"}")
             }
+            if (paused) reloads[w.id] = now + NETWORK_WAIT_MS
+            val until = reloads[w.id] ?: continue
+            val browser = BrowserLink.of(w.pid)
+            val window = browser?.report?.windows?.firstOrNull { it.site == w.entryId }
+            if (browser == null || window == null) {
+                reloads.remove(w.id)
+                continue
+            }
+            if (paused) {
+                a.outgoing[window.key] = BrowserPages.only(browser.report!!, window.key)
+                a.outgoingUntil = SystemClock.uptimeMillis() + REPLACE_MS
+                holdPages(a)
+            }
+            // Without a network there would be an error instead of the page.
+            if (!web.isLocal && !WebApps.online(app)) {
+                if (now < until) recheckIn(NETWORK_CHECK_MS) else reloads.remove(w.id)
+                continue
+            }
+            reloads.remove(w.id)
+            browser.reload(window.key)
         }
+        returned.clear()
     }
 
     private fun standsStill(a: App, w: Window): Boolean {
@@ -413,6 +475,19 @@ internal object AppPower {
         val key = report.windows.firstOrNull { it.site == w.entryId }?.key ?: return false
         val pages = report.pages.filter { it.window == key }
         return pages.isNotEmpty() && pages.all { it.pid in a.stopped }
+    }
+
+    private fun wasDue(a: App, w: Window, since: Long, now: Long): Boolean {
+        if (a.tty || !supported(a.installId)) return false
+        val part = a.parts.values.firstOrNull { it.site == w.entryId }
+        return PowerPolicy.wasDue(
+            rulesOf(w.entryId, w.installId).rules, charging, since,
+            lastUse = maxOf(part?.usedAt ?: a.usedAt, a.busyAt),
+            unpluggedAt = unpluggedAt,
+            inUse = (part?.inUse ?: inUse) || sharing || now < a.busyUntil,
+            soundDevice = a.soundDevice && a.company,
+            now = now,
+        )
     }
 
     /** What is on screen again runs before anything else is looked at. */
@@ -425,13 +500,21 @@ internal object AppPower {
         }
     }
 
+    private fun followVisible() {
+        val now = SystemClock.elapsedRealtime()
+        for (w in windows) {
+            if (!w.visible) hiddenAt.putIfAbsent(w.id, now) else hiddenAt.remove(w.id)?.let { returned[w.id] = it }
+        }
+        val ids = windows.mapTo(HashSet()) { it.id }
+        hiddenAt.keys.retainAll(ids)
+        stoodStill.retainAll(ids)
+        reloads.keys.retainAll(ids)
+    }
+
     /** Bring [apps] up to date with [windows]. */
     private fun follow() {
         val now = SystemClock.elapsedRealtime()
         val open = windows
-        for (w in open) if (w.visible) hiddenAt.remove(w.id) else hiddenAt.putIfAbsent(w.id, now)
-        hiddenAt.keys.retainAll(open.mapTo(HashSet()) { it.id })
-
         val before = inUse to sharing
         sharing = ScreenShares.active
         inUse = sharing || Capture.recording || AudioBridge.playing
@@ -457,6 +540,7 @@ internal object AppPower {
                 a.windows = a.windows.map { it.copy(visible = false) }
                 a.leftoverCheckAt = now + LEFTOVER_CHECK_MS
                 a.wokenAt = now
+                endOutgoing(a)
                 release(a)
                 setLevel(a, Level.NORMAL)
             }
@@ -493,6 +577,8 @@ internal object AppPower {
         }
         val now = SystemClock.elapsedRealtime()
         val browser = a.roots.asList().firstNotNullOfOrNull(BrowserLink::of)
+        val outgoing = a.outgoingUntil - SystemClock.uptimeMillis()
+        if (outgoing <= 0 || !a.visible || browser?.ending != false) endOutgoing(a) else if (a.outgoing.isNotEmpty()) recheckIn(outgoing)
         if (browser?.ending == true) {
             // It waits for each of its pages.
             release(a)
@@ -770,7 +856,7 @@ internal object AppPower {
             } else if (part.hiddenAt == 0L) {
                 part.hiddenAt = web.filter { it.entryId == w.site }.mapNotNull { hiddenAt[it.id] }.maxOrNull() ?: now
             }
-            val used = report.pages.any { it.window == w.key && it.inUse }
+            val used = BrowserPages.inUse(report, w.key, visible)
             if (used || part.inUse) part.usedAt = now
             part.inUse = used
         }
@@ -904,12 +990,23 @@ internal object AppPower {
         if (stopped == a.stopped && sliced == a.sliced && (a.pageTimer != null || stopped.isEmpty() && sliced.isEmpty())) return
         stopPageTimer(a)
         if (stopped + sliced != a.stopped + a.sliced || a.level >= Level.SLICED) {
-            NativeBridge.nativePagesHold(a.roots, a.sids, (stopped + sliced).toIntArray())
+            holdPages(a, stopped + sliced)
         }
         a.stopped = stopped
         a.sliced = sliced
         if (a.breathAt == 0L) a.breathAt = SystemClock.uptimeMillis() + BREATH_MS
         planBreath(a)
+    }
+
+    private fun endOutgoing(a: App) {
+        if (a.outgoing.isEmpty()) return
+        a.outgoing.clear()
+        holdPages(a)
+    }
+
+    private fun holdPages(a: App, still: Set<Int> = a.stopped + a.sliced) {
+        val all = a.outgoing.values.fold(still) { pids, more -> pids + more }
+        NativeBridge.nativePagesHold(a.roots, a.sids, all.toIntArray())
     }
 
     private fun slowPages(a: App, levels: PageLevels, level: Level) {
@@ -966,7 +1063,7 @@ internal object AppPower {
         a.normal = emptySet()
         a.normalShown = emptySet()
         stopPageTimer(a)
-        if (a.stopped.isNotEmpty() || a.sliced.isNotEmpty()) NativeBridge.nativePagesHold(a.roots, a.sids, IntArray(0))
+        if (a.stopped.isNotEmpty() || a.sliced.isNotEmpty()) holdPages(a, emptySet())
         a.stopped = emptySet()
         a.sliced = emptySet()
         if (a.slowed.isNotEmpty() && !a.throttled) {
@@ -1008,6 +1105,6 @@ internal object AppPower {
         val store = LauncherStore(app).load(installId)
         val entry = LauncherStore(app).fields(installId, entryId)
         val browser = inst?.let { WebApps.followed(app, it, entryId) }?.let { store?.fields(it)?.battery }
-        Rules(entry?.battery != null, BatteryRules.of(entry?.battery, browser, inst?.battery), entry?.web?.reload == true)
+        Rules(entry?.battery != null, BatteryRules.of(entry?.battery, browser, inst?.battery), entry?.web)
     }
 }

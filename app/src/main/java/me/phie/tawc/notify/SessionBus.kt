@@ -220,10 +220,10 @@ internal object SessionBus {
         }.onFailure { Log.w(TAG, "dbus: stop failed", it) }
     }
 
-    /** [distroId] is being uninstalled. */
-    fun forget(distroId: String) {
-        if (!::app.isInitialized) return
-        executor.execute { buses[distroId]?.let { stop(it) } }
+    /** [distroId] is being closed or uninstalled. Async; the result says when it is done. */
+    fun forget(distroId: String): Future<*>? {
+        if (!::app.isInitialized) return null
+        return executor.submit { buses[distroId]?.let { stop(it) } }
     }
 
     private fun start(distroId: String, method: InstallationMethod, rootfs: String) {

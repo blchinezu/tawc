@@ -62,6 +62,27 @@ object PowerPolicy {
         return decision
     }
 
+    /**
+     * Whether an app that was hidden from [since] until [now] was due to be
+     * paused. It stood still then even if nobody paused it: while the device
+     * sleeps, or Android freezes TAWC with all its programs, no timer runs.
+     */
+    fun wasDue(
+        rules: BatteryRules,
+        charging: Boolean,
+        since: Long,
+        lastUse: Long,
+        unpluggedAt: Long,
+        inUse: Boolean,
+        soundDevice: Boolean,
+        now: Long,
+    ): Boolean {
+        val idleSince = maxOf(since, lastUse, if (rules.onlyOnBattery) unpluggedAt else 0L)
+        val settle = if (idleSince == lastUse) AFTER_USE_MS else SETTLE_MS
+        val state = State(visible = false, inUse, idleSince, settle, soundDevice)
+        return decide(rules, charging, state, now).level >= Level.PAUSED
+    }
+
     /** For a sound device that other apps used: it goes at [goesAt], soon after
      *  the last of them, and not earlier because it was hidden for long. */
     fun afterCompany(decision: Decision, state: State, goesAt: Long, now: Long): Decision = when {

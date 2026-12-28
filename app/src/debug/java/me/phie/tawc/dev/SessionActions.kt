@@ -58,9 +58,8 @@ internal object SessionActions {
                         is Reason.Terminal -> "terminal ${r.distroId}"
                         is Reason.Command -> "command ${r.label}"
                         is Reason.Compositor -> "compositor ${r.windowCount}"
-                        is Reason.Stray -> "stray ${r.count}"
                         is Reason.Remote -> "remote ${r.distroId} ${r.clients}"
-                        is Reason.ZeroTier -> "zerotier ${r.lines.size}"
+                        is Reason.ZeroTier -> "zerotier ${r.networks.size}"
                     },
                 )
             }
@@ -85,10 +84,10 @@ internal object SessionActions {
                 }
             }
             val task = FutureTask {
-                if (want != null) SessionWake.set(want)
+                if (want != null) for (key in SessionService.shownKeys()) SessionWake.set(key, want)
                 when {
                     !SessionWake.available.value -> "unavailable"
-                    SessionWake.held.value -> "held"
+                    SessionWake.held.value.isNotEmpty() -> "held"
                     else -> "released"
                 }
             }
@@ -98,7 +97,7 @@ internal object SessionActions {
         }
     }
 
-    /** `session-exit` — what the notification's Exit action does. */
+    /** `session-exit`: Exit of every distro at once. */
     private object ExitAction : BrokerAction {
         override fun run(args: Map<String, String>, ctx: ActionContext): Int {
             Handler(Looper.getMainLooper()).post { SessionExit.killEverything(ctx.appContext) }

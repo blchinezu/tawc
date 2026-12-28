@@ -554,6 +554,11 @@ object SyncEngine {
         if (on) installs.onExit()
     }
 
+    /** Exit of just [distroId]. */
+    fun onExit(distroId: String) {
+        if (on) installs.onExit(distroId)
+    }
+
     // --- Questions -------------------------------------------------------------
 
     private fun ask(inst: Installation, q: SyncQuestion?) {

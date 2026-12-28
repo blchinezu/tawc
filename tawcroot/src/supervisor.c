@@ -238,9 +238,8 @@ void tawcroot_rootfs_init(const char *rootfs,
 			tawcroot_ipc_set_key(rst.st_dev, rst.st_ino);
 	}
 
-	/* Age-gated stray-temp sweep — top-level entry only (--exec-child
-	 * runs per guest exec, and guests from OTHER sessions may still
-	 * hold live temps; see linkstore.h). */
+	/* Nameless files that programs left behind; not per guest exec
+	 * (linkstore.h). */
 	tawcroot_linkstore_tmp_sweep();
 
 	/* PR_SET_NO_NEW_PRIVS is sticky: set once, inherited by every

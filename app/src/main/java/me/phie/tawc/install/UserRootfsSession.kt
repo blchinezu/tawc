@@ -26,12 +26,13 @@ internal object UserRootfsSession {
     ): Process {
         // ZeroTier start gate backstop: UI paths connect first
         // (ZtGate.runWhenConnected); anything else must not start early.
-        me.phie.tawc.zerotier.ZtGate.distroOfRootfs(rootfs)?.let { me.phie.tawc.zerotier.ZtGate.requireReady(it) }
+        val distroId = me.phie.tawc.zerotier.ZtGate.distroOfRootfs(rootfs)
+        distroId?.let { me.phie.tawc.zerotier.ZtGate.requireReady(it) }
         // Nothing starts the compositor here: its sockets always accept,
         // and the first connection starts it.
         CompositorService.ensureActivation(context)
         // The hold follows the process, so no caller has to cooperate.
-        val hold = SessionHolds.acquire(Reason.Command(label ?: commandLabel(command)))
+        val hold = SessionHolds.acquire(Reason.Command(label ?: commandLabel(command), distroId))
         // After the hold: the audio stack only runs while one exists.
         AudioStack.ensure(method, rootfs)
         // Before the program: it looks for the notification service as it starts.

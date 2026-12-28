@@ -75,6 +75,8 @@ sealed interface LaunchEvent {
      *  of matching. [exitCode]: the program's, if it already exited. */
     data class WindowClosed(val early: Boolean, val exitCode: Int?) : LaunchEvent
     data object ClosingOver : LaunchEvent
+    /** Its distro is closed on purpose: however the program ends, it didn't fail. */
+    data object Ended : LaunchEvent
 }
 
 /** The launch state machine. Pure; [LaunchRegistry] runs its timers. */
@@ -105,6 +107,7 @@ internal fun reduce(state: LaunchState, event: LaunchEvent): LaunchState {
             else -> LaunchState.Closed
         }
         LaunchEvent.ClosingOver -> if (state == LaunchState.Closing) LaunchState.Closed else state
+        LaunchEvent.Ended -> if (waiting || showingLog || state == LaunchState.Closing) LaunchState.Closed else state
     }
 }
 
@@ -164,6 +167,8 @@ class Launch internal constructor(
     /** The user swiped the splash away. */
     @Volatile internal var swiped = false
     internal var timer: Job? = null
+    /** Main thread only. See [LaunchEvent.Ended]. */
+    internal var ended = false
     /** Main thread only. */
     internal var exitCode: Int? = null
     /** Uptime of the window match; 0 before. */
@@ -275,6 +280,20 @@ object LaunchRegistry {
     }
 
     /**
+     * [installId]'s programs (null: every distro's) are about to be ended,
+     * so none of them is reported as failed. Any thread.
+     */
+    fun ending(installId: String?) {
+        scope.launch {
+            for (launch in launches.values) {
+                if (installId != null && launch.installId != installId) continue
+                launch.ended = true
+                apply(launch, LaunchEvent.Ended)
+            }
+        }
+    }
+
+    /**
      * The splash host's window went away and the compositor wants the
      * task finished. True if the splash takes over closing it: soon after
      * the window showed, the exit code decides whether the log comes back
@@ -282,7 +301,7 @@ object LaunchRegistry {
      */
     fun windowClosed(id: String): Boolean {
         val launch = launches[id] ?: return false
-        val early = launch.matchedAt != 0L &&
+        val early = !launch.ended && launch.matchedAt != 0L &&
             SystemClock.uptimeMillis() - launch.matchedAt <= CRASH_WINDOW_MS
         return apply(launch, LaunchEvent.WindowClosed(early, launch.exitCode))
     }

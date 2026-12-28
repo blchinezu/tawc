@@ -6,22 +6,23 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * "Keep awake": whether [SessionService] holds its CPU/Wi-Fi locks,
- * by the user's toggle or for the length of some work ([hold]).
+ * by the user's toggle, one per distro, or for the length of some work
+ * ([hold]).
  * Manual, off by default, and never outlives the service — a new
  * service lifetime starts released. See notes/session-service.md.
  *
  * Main thread only.
  */
 object SessionWake {
-    private val state = MutableStateFlow(false)
+    private val state = MutableStateFlow<Set<String>>(emptySet())
     private val up = MutableStateFlow(false)
     private val lockState = MutableStateFlow(false)
     private var service: Any? = null
     /** Work that keeps the phone awake for its own duration (an app install). */
     private val holders = HashSet<Any>()
 
-    /** Keep-awake requested by the user (the toggle). */
-    val held: StateFlow<Boolean> = state.asStateFlow()
+    /** Whose notification the user turned it on in: distro ids, or [SessionSummary.OWN]. */
+    val held: StateFlow<Set<String>> = state.asStateFlow()
 
     /** The service should hold its locks: the toggle, or any [hold]. */
     val locked: StateFlow<Boolean> = lockState.asStateFlow()
@@ -29,8 +30,14 @@ object SessionWake {
     /** A service is up, so the toggle means something. */
     val available: StateFlow<Boolean> = up.asStateFlow()
 
-    fun set(on: Boolean) {
-        state.value = on && up.value
+    fun set(key: String, on: Boolean) {
+        state.value = if (on && up.value) state.value + key else state.value - key
+        update()
+    }
+
+    /** Only [keys] still run: the others' go with them. */
+    internal fun retain(keys: Set<String>) {
+        state.value = state.value intersect keys
         update()
     }
 
@@ -46,12 +53,12 @@ object SessionWake {
     }
 
     private fun update() {
-        lockState.value = up.value && (state.value || holders.isNotEmpty())
+        lockState.value = up.value && (state.value.isNotEmpty() || holders.isNotEmpty())
     }
 
     internal fun serviceStarted(token: Any) {
         service = token
-        state.value = false
+        state.value = emptySet()
         up.value = true
         update()
     }
@@ -61,7 +68,7 @@ object SessionWake {
         if (service !== token) return
         service = null
         up.value = false
-        state.value = false
+        state.value = emptySet()
         update()
     }
 }

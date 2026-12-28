@@ -21,10 +21,10 @@ reports. The registry itself never touches Android (JVM-unit-tested);
 | Reason | Acquired | Released |
 |---|---|---|
 | `Terminal(distroId)` | `TerminalSessions.add` (a tab opens) | `remove` / `removeAll` |
-| `Command(label)` | around the process in `UserRootfsSession.startInside` (launcher headless launch, `RunCommandOp`, broker `RUNINSIDE`) | a waiter thread on process exit |
-| `Compositor(windowCount)` | `CompositorService`, when `nativeStartCompositor` spawned a thread | `onCompositorStopped` |
+| `Command(label, distroId)` | around the process in `UserRootfsSession.startInside` (launcher headless launch, `RunCommandOp`, broker `RUNINSIDE`) | a waiter thread on process exit |
+| `Compositor(windowCount, byDistro)` | `CompositorService`, when `nativeStartCompositor` spawned a thread | `onCompositorStopped` |
 | `Remote(distroId, clients)` | `RemoteSession.start` (remote access, [remote-access.md](remote-access.md)); client count updated from the agent's status | the agent ending (Stop, TTL, failure, Exit, uninstall) |
-| `Stray(count)` | never acquired; service-internal | — |
+| `ZeroTier(networks)` | a network is wanted; each with its text and the distros linked to it | the last one disconnected |
 
 Terminal holds live in `TerminalSessions`, not the pane — sessions
 outlive it. The home screen's *pending* shell (auto-spawned, nothing
@@ -50,37 +50,31 @@ debug broker without `--foreground-app` is the exception: Android 12+
 throws `ForegroundServiceStartNotAllowedException`; it is logged once and
 the spawn carries on unprotected (the next acquire retries).
 
-**Syncthing** has a foreground service and notification of its own (notes/syncthing.md), so it takes no hold here and isn't a stray (it is a `GuestServices` entry). Exit still stops it: `killAllInRootfs` gives it a few seconds to shut down first.
+**Syncthing** has a foreground service and notification of its own (notes/syncthing.md), so it takes no hold here and isn't a stray (it is a `GuestServices` entry). Its distro's Exit still stops it, giving it a few seconds to shut down first. A distro where only Syncthing runs has just that notification.
 
 **Audio stack.** PipeWire and friends ([audio.md](audio.md)) start with the first user command or terminal and take no hold. When the last hold goes, the stray watch first calls `AudioStack.stopIfIdle()`, so the stack is gone before guests are counted and never shows up as background processes.
 
-**Stray tail.** A `nohup`/`setsid` job outlives its tab and holds nothing.
-When the last hold releases, the service runs `ProcessScanner.scan`
-off-thread; if guests remain it stays up as "N background processes" and
-re-scans every 15 s until none do (Exit triggers an immediate re-scan
-once its kill pass is done). Only this tail state polls.
+**Stray tail.** A `nohup`/`setsid` job outlives its tab and holds nothing. When a distro's last hold releases, the service runs `ProcessScanner.scan` off-thread, once more after 2 s, and shows what remains as "N background processes" in that distro's notification. It scans again every 15 s until none do, every 60 s while another distro is held anyway (an Exit triggers a scan at once). Only this tail state polls. The service stops when nothing is held and nothing is left in any distro.
 
-**Notification.** Channel `tawc_session` (the old `tawc_compositor`
-channel is deleted), low importance, ongoing. Title "TAWC running", text
-e.g. "2 terminals · 3 windows, 2 paused" ([battery.md](battery.md)),
-"Running: htop", "3 background processes". Tap opens `MainActivity` on its last pane. Swiping the
-home screen's recents card hangs up its shells (`onTaskRemoved`,
-[terminal.md](terminal.md) "Swipe = closing the windows"); what they
-leave behind shows as background processes.
+**Notifications: one per distro** (1.72.0) with something running, titled "<distro> running", text e.g. "2 terminals · 3 windows, 2 paused" ([battery.md](battery.md)), "Running: htop", "3 background processes". Tap opens that distro's home on its last pane (`MainActivity.openIntent`). Channel `tawc_session` (the old `tawc_compositor` channel is deleted), low importance, ongoing.
 
-Android 14+ lets the user swipe ongoing notifications away and offers apps no way to refuse. The notification's delete intent (`ACTION_REPOST`) starts the service again, whose `onStartCommand` posts it back at once, so it stays while anything runs (1.46.3). Not every device allows the swipe: the Lenovo tablet has `persist.sysui.notification.ongoing_dismissal=false`, so the repost can only be tested elsewhere (the S23).
+- `SessionSummary.of` sorts the holds by distro. ZeroTier networks show in the notifications of the running distros linked to them, or of a linked one that isn't running. A display server without windows is named by no distro and keeps the last notification up for its second.
+- "TAWC running" (`SessionSummary.OWN`) is left for what belongs to no distro: a network linked to none, a display server started by nothing known, processes of an uninstalled distro.
+- A service has one foreground notification. It is one distro's (`carrier`, id `0x5e000000` and 24 bits of the id's hash; `startForeground` takes no tag); the others are plain ones. When the carrier's distro goes, the service moves to another's. Plain ones outlive a killed process, so they are removed when the app starts.
+- Swiping the home screen's recents card hangs up its shells (`onTaskRemoved`, [terminal.md](terminal.md) "Swipe = closing the windows"); what they leave behind shows as background processes.
 
-**Exit** (`SessionExit.killEverything`) kills everything: finishes every
-terminal session (tabs close through the normal
-`onSessionFinished` path), stops the compositor, and
-`ProcessScanner.killAllInRootfs` for every install — except installs that
-are not `READY` or have a live `install:`/`uninstall:` operation, whose
-processes belong to the installer. One notification stands for every
-reason, so a partial exit would leave it up. Holds are not force-released;
-each follows its own process down. The kill pass rescans (8 × 250 ms) for
-processes forked while dying, but stops once anything new acquires a hold
-(`SessionHolds.acquisitions`), so a program started right after Exit
-survives.
+Android 14+ lets the user swipe ongoing notifications away and offers apps no way to refuse. The notification's delete intent (`ACTION_REPOST`) starts the service again, which posts it back at once, so it stays while anything runs (1.46.3). Not every device allows the swipe: the Lenovo tablet has `persist.sysui.notification.ongoing_dismissal=false`, so the repost can only be tested elsewhere (the S23).
+
+## Exit
+
+**Closing one distro** (`DistroClose.close`; the notification's Exit, a bind change, a route-all network going away): Remote access ends, terminals hang up, programs get SIGTERM (and SIGCONT, a paused one would not see it), Syncthing its own shutdown. After at most 5 s TAWC's helpers (audio stack, session bus) are stopped by their owners, which would restart them otherwise, and `killAllInRootfs` ends the rest. The distro is marked in `DistroBusy` meanwhile, so nothing starts in it, and its notification says "Closing…" without buttons. The other distros go on.
+
+- Launches of that distro are told first (`LaunchRegistry.ending`), so a program ended in its first seconds doesn't come back as "exited with code 143" in a window of its own.
+- The audio stack is one for all distros ([audio.md](audio.md)): when the closed one ran it, it starts again in another distro in use.
+
+**What distros share**: the display server, ZeroTier networks, tawcroot's helpers that keep SysV shared memory (nothing says whose they are), sync's waiting installs. `SessionExit.exit` leaves them while another distro has a notification or a Syncthing; only networks that no running distro uses are disconnected. The last distro's Exit goes on with `killEverything`, so there is no separate Exit for all.
+
+**`SessionExit.killEverything`** (the last distro's Exit, "TAWC running"'s when no distro runs, the broker's `session-exit`): finishes every terminal session (tabs close through the normal `onSessionFinished` path), stops the compositor, and `ProcessScanner.killAllInRootfs` for every install, except installs that are not `READY` or have a live `install:`/`uninstall:` operation, whose processes belong to the installer. Holds are not force-released; each follows its own process down. The kill pass rescans (8 × 250 ms) for processes forked while dying, but stops once anything new acquires a hold (`SessionHolds.acquisitions`), so a program started right after Exit survives.
 
 ## Microphone and camera
 
@@ -107,26 +101,15 @@ kernel wakeup sources), so measure unplugged: leave a ticker writing to a
 file in the rootfs and read it back after replugging. Compare
 `/sys/power/suspend_stats/success` (root) before and after.
 
-Manual, off by default, Termux-style. Holding the CPU for an idle shell
-costs battery, and only the user knows whether the job matters.
-`SessionWake` holds the state (main thread only). Work can also hold the lock for its own length (`SessionWake.hold`/`release`; an Install apps run, notes/app-installer.md); the service follows `SessionWake.locked` (toggle or any hold), the notification action follows the toggle alone. While on,
-`SessionService` holds a non-reference-counted `PARTIAL_WAKE_LOCK`
-`tawc:session`, which also keeps the network up. There is no Wi-Fi lock (until 1.53.1 there was): Android applies `FULL_LOW_LATENCY` only in the foreground with the screen on, where it just costs power, and `FULL_HIGH_PERF` is a no-op from API 34. The lock never outlives the
-service. It is dropped on toggle-off, on Exit, and when the service stops,
-and each new service lifetime starts released. Nothing is persisted.
+Manual, off by default, Termux-style. Holding the CPU for an idle shell costs battery, and only the user knows whether the job matters. `SessionWake` holds the state (main thread only), one toggle per notification: the lock is held while any distro has it on, and a distro's own goes with its notification. Work can also hold the lock for its own length (`SessionWake.hold`/`release`; an Install apps run, notes/app-installer.md); the service follows `SessionWake.locked` (any toggle or hold), a notification's action its own toggle alone. While on, `SessionService` holds a non-reference-counted `PARTIAL_WAKE_LOCK` `tawc:session`, which also keeps the network up. There is no Wi-Fi lock (until 1.53.1 there was): Android applies `FULL_LOW_LATENCY` only in the foreground with the screen on, where it just costs power, and `FULL_HIGH_PERF` is a no-op from API 34. The lock never outlives the service, and each new service lifetime starts released. Nothing is persisted.
 
-Toggle: a second notification action ("Keep awake" / "Release wakelock"; the text gains "· awake"). The terminal's ⋮ menu that also had it is gone (1.6.0). The first
-enable while TAWC is battery-optimized offers, once
-(`Settings.batteryPromptShown`), the system's battery-optimization list
-(`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`). The direct
-`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` dialog would need a
-Play-restricted permission.
+Toggle: a notification's second action ("Keep awake" / "Release wakelock"; the text gains "· awake"). The terminal's ⋮ menu that also had it is gone (1.6.0), and with it the offer to open the system's battery-optimization list.
 
 ## Debug surfaces
 
 Broker actions `session-state` (one line per held reason),
-`session-exit` (what the Exit button does) and `session-wake [--arg
-wake=on|off]` (prints `held`, `released` or `unavailable`). Covered by
+`session-exit` (Exit of every distro at once) and `session-wake [--arg
+wake=on|off]` (every notification's toggle; prints `held`, `released` or `unavailable`). Covered by
 `lazy_compositor::test_session_holds_*` and
 `test_session_wake_follows_toggle_and_exit`.
 

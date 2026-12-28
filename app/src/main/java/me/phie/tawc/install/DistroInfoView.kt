@@ -53,6 +53,8 @@ class DistroInfoView(private val activity: AppCompatActivity) {
     private val store = InstallationStore(activity)
     private var targetId: String = ""
     private lateinit var sizeValue: TextView
+    private lateinit var hiddenValue: TextView
+    private lateinit var hiddenRow: View
     private var sizeScope: CoroutineScope? = null
 
     /** The content column; fills its parent (Delete sits at the bottom). */
@@ -170,6 +172,13 @@ class DistroInfoView(private val activity: AppCompatActivity) {
             typeface = Typeface.MONOSPACE
         }
         content.addView(infoRowWithValue(getString(R.string.distro_info_row_size), sizeValue), rowLp(pad))
+        hiddenValue = TextView(activity).apply {
+            textSize = 14f
+            setTextColor(activity.getColor(R.color.tawc_warning))
+        }
+        hiddenRow = infoRowWithValue(getString(R.string.distro_info_row_hidden), hiddenValue)
+        hiddenRow.visibility = View.GONE
+        content.addView(hiddenRow, rowLp(pad))
 
         // Push the action buttons to the bottom with a flexible spacer
         // so they don't crowd the info rows.
@@ -273,6 +282,17 @@ class DistroInfoView(private val activity: AppCompatActivity) {
                 bytes < 0 -> getString(R.string.distro_info_unknown)
                 else -> Formatter.formatFileSize(activity, bytes)
             }
+            // Part of the size, though the distro doesn't show it.
+            val hidden = runInterruptible(Dispatchers.IO) {
+                BindShadow.all(store.rootfsDir(targetId), store.load(targetId)?.externalBinds.orEmpty()).values
+            }
+            if (hidden.isEmpty()) return@launch
+            val files = hidden.sumOf { it.files }
+            hiddenValue.text = activity.resources.getQuantityString(
+                R.plurals.distro_info_hidden, files.toInt(), files.toInt(),
+                Formatter.formatFileSize(activity, hidden.sumOf { it.bytes }),
+            )
+            hiddenRow.visibility = View.VISIBLE
         }
     }
 

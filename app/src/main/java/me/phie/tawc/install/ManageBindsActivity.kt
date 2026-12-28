@@ -18,11 +18,22 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.text.format.Formatter
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import me.phie.tawc.R
 import me.phie.tawc.TawcActivity
+import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.session.DistroClose
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.plainIconButton
 import me.phie.tawc.ui.primaryButton
@@ -44,6 +55,9 @@ import org.json.JSONArray
  *     `setResult(RESULT_OK, [EXTRA_BINDS] = json)` so backing out at
  *     any point hands the caller the latest list.
  *
+ * A program goes on with the binds it was started with, so an installed
+ * distro's can only be changed while nothing runs in it ([whenClosed]).
+ *
  * Guest paths are typed; host paths come from [DirectoryPickerActivity]
  * (or are typed — the picker can't reach what it can't read, e.g. a
  * path that needs the not-yet-granted all-files access).
@@ -53,6 +67,13 @@ class ManageBindsActivity : TawcActivity() {
     private val store by lazy { InstallationStore(this) }
     private var installId: String? = null
     private val binds = mutableListOf<ExternalBind>()
+
+    /** Binds with files of the distro below them. */
+    private var hidden = emptyMap<ExternalBind, BindShadow.Hidden>()
+    private var hiddenJob: Job? = null
+
+    /** A change being checked or made; one at a time. */
+    private var changeJob: Job? = null
 
     private lateinit var scaffold: me.phie.tawc.ui.Scaffold
     private lateinit var listColumn: LinearLayout
@@ -109,7 +130,7 @@ class ManageBindsActivity : TawcActivity() {
         scaffold.content.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
         scaffold.content.addView(
-            primaryButton(getString(R.string.manage_binds_add)) { showEditDialog(null) },
+            primaryButton(getString(R.string.manage_binds_add)) { whenClosed { showEditDialog(null) } },
             verticalLp(MATCH_PARENT, WRAP_CONTENT),
         )
 
@@ -121,7 +142,143 @@ class ManageBindsActivity : TawcActivity() {
         super.onResume()
         // Grant state may have flipped during a settings round-trip.
         updateGrantBanner()
+        findHidden()
     }
+
+    /**
+     * Run [change] with nothing running in the distro, and nothing starting
+     * meanwhile. Asks before it closes something of the user's; TAWC's own
+     * helpers, which hold the old binds too, just go.
+     */
+    private fun whenClosed(change: () -> Unit) {
+        val id = installId ?: return change()
+        if (changeJob?.isActive == true) return
+        changeJob = lifecycleScope.launch {
+            exclusively(id) { inst ->
+                val running = withContext(Dispatchers.IO) { DistroClose.running(applicationContext, inst) }
+                if (running.isEmpty()) {
+                    if (withContext(Dispatchers.IO) { DistroClose.isClosed(applicationContext, inst) } || close(inst)) change()
+                } else {
+                    askToClose(inst, running, change)
+                }
+            }
+        }
+    }
+
+    private fun askToClose(inst: Installation, running: List<String>, change: () -> Unit) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.close_distro_title, DistroRegistry.displayLabel(inst)))
+            .setMessage(getString(R.string.close_distro_binds, running.joinToString("\n")))
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.close_distro_go) { _, _ ->
+                changeJob = lifecycleScope.launch { exclusively(inst.id) { if (close(it)) change() } }
+            }
+            .show()
+    }
+
+    /** [block] while the distro can't start anything. A close goes on to its end when this screen goes. */
+    private suspend fun exclusively(id: String, block: suspend (Installation) -> Unit) {
+        val inst = withContext(Dispatchers.IO) { store.load(id) }
+        // As in [commit]: an installer's processes aren't ours to end.
+        if (inst == null || !changeable(inst)) return finish()
+        if (!DistroBusy.mark(id, DistroBusy.BINDS)) {
+            toast(getString(R.string.close_distro_busy, DistroRegistry.displayLabel(inst)))
+            return
+        }
+        try {
+            block(inst)
+        } finally {
+            DistroBusy.clear(id)
+        }
+    }
+
+    /** False, and says so, if something stayed. */
+    private suspend fun close(inst: Installation): Boolean {
+        val name = DistroRegistry.displayLabel(inst)
+        val progress = lifecycleScope.launch {
+            delay(PROGRESS_AFTER_MS)
+            val dialog = MaterialAlertDialogBuilder(this@ManageBindsActivity)
+                .setMessage(getString(R.string.close_distro_closing, name))
+                .setCancelable(false)
+                .show()
+            try {
+                awaitCancellation()
+            } finally {
+                dialog.dismiss()
+            }
+        }
+        try {
+            val closed = withContext(Dispatchers.IO) { DistroClose.close(applicationContext, inst) }
+            if (!closed) toast(getString(R.string.close_distro_failed, name))
+            return closed
+        } finally {
+            progress.cancel()
+        }
+    }
+
+    /** Add [new] or remove [old], the other being null. */
+    private fun replace(old: ExternalBind?, new: ExternalBind?) = whenClosed {
+        warnThen(old, new) {
+            // Something may have started while the warning was up.
+            whenClosed {
+                if (old != null) binds.remove(old)
+                if (new != null) binds.add(new)
+                commit()
+            }
+        }
+    }
+
+    /**
+     * [go] after a warning, if [new] in place of [old] hides files of the
+     * distro, or brings back a folder Syncthing would then sync.
+     */
+    private fun warnThen(old: ExternalBind?, new: ExternalBind?, go: () -> Unit) {
+        val id = installId
+        if (id == null || old?.guestPath == new?.guestPath) return go()
+        lifecycleScope.launch {
+            val rootfs = store.rootfsDir(id)
+            val (hides, shows) = withContext(Dispatchers.IO) {
+                Pair(
+                    new?.let { BindShadow.below(rootfs, it.guestPath, binds.toList()) }?.takeIf { it.files > 0 },
+                    old?.let { BindShadow.below(rootfs, it.guestPath, binds.toList()) }?.takeIf { it.synced },
+                )
+            }
+            val warnings = ArrayList<String>()
+            if (hides != null) {
+                warnings += resources.getQuantityString(
+                    R.plurals.manage_binds_will_hide, hides.files.toInt(),
+                    new?.guestPath.orEmpty(), hides.files.toInt(), Formatter.formatFileSize(this@ManageBindsActivity, hides.bytes),
+                )
+                if (hides.synced) warnings += getString(R.string.manage_binds_will_hide_synced)
+            }
+            if (shows != null) warnings += getString(R.string.manage_binds_remove_synced, old?.guestPath.orEmpty())
+            if (warnings.isEmpty()) return@launch go()
+            MaterialAlertDialogBuilder(this@ManageBindsActivity)
+                .setTitle(if (hides != null) R.string.manage_binds_hide_title else R.string.manage_binds_remove_title)
+                .setMessage(warnings.joinToString("\n\n"))
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(if (new != null) R.string.manage_binds_hide_go else R.string.action_remove) { _, _ -> go() }
+                .show()
+        }
+    }
+
+    /** Look below the binds, and show what is there on their cards. */
+    private fun findHidden() {
+        val id = installId ?: return
+        hiddenJob?.cancel()
+        hiddenJob = lifecycleScope.launch {
+            val now = binds.toList()
+            val found = runInterruptible(Dispatchers.IO) { BindShadow.all(store.rootfsDir(id), now) }
+            if (found == hidden) return@launch
+            hidden = found
+            renderList()
+        }
+    }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    private fun changeable(inst: Installation) =
+        inst.state == Installation.State.READY || inst.state == Installation.State.FAILED
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -151,13 +308,7 @@ class ManageBindsActivity : TawcActivity() {
             // edit under a per-id lock, so the gate and the write are
             // atomic against other in-process writers.
             val saved = store.update(id) { current ->
-                if (current.state == Installation.State.READY ||
-                    current.state == Installation.State.FAILED
-                ) {
-                    current.copy(externalBinds = binds.toList())
-                } else {
-                    null
-                }
+                if (changeable(current)) current.copy(externalBinds = binds.toList()) else null
             }
             if (saved == null) {
                 // Uninstalled or mid-mutation underneath us — bail
@@ -170,6 +321,7 @@ class ManageBindsActivity : TawcActivity() {
         }
         renderList()
         updateGrantBanner()
+        findHidden()
     }
 
     /** Result mode: hand the caller the current list. */
@@ -323,19 +475,28 @@ class ManageBindsActivity : TawcActivity() {
         if (bind.readOnly) {
             paths.addView(readOnlyLabel())
         }
+        hidden[bind]?.let {
+            paths.addView(TextView(this).apply {
+                text = resources.getQuantityString(
+                    R.plurals.manage_binds_hidden, it.files.toInt(), it.files.toInt(),
+                    Formatter.formatFileSize(context, it.bytes),
+                )
+                textSize = 13f
+                setTextColor(getColor(R.color.tawc_warning))
+            }, verticalLp(MATCH_PARENT, WRAP_CONTENT).also { lp -> lp.topMargin = pad / 4 })
+        }
         row.addView(paths, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         val btnSize = tawcButtonSizePx()
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         buttons.addView(
             plainIconButton(R.drawable.ic_settings_gear, getString(R.string.action_edit)) {
-                showEditDialog(index)
+                whenClosed { showEditDialog(index) }
             },
             LinearLayout.LayoutParams(btnSize, btnSize).apply { marginEnd = pad / 4 },
         )
         buttons.addView(
             plainIconButton(R.drawable.ic_delete, getString(R.string.action_remove)) {
-                binds.removeAt(index)
-                commit()
+                replace(bind, null)
             },
             LinearLayout.LayoutParams(btnSize, btnSize),
         )
@@ -381,11 +542,10 @@ class ManageBindsActivity : TawcActivity() {
             ) {
                 val problem = validate(bind, null)
                 if (problem != null) {
-                    Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+                    toast(problem)
                     return@plainIconButton
                 }
-                binds.add(bind)
-                commit()
+                replace(null, bind)
             },
             LinearLayout.LayoutParams(btnSize, btnSize).apply { marginStart = pad / 2 },
         )
@@ -466,12 +626,17 @@ class ManageBindsActivity : TawcActivity() {
             )
             val problem = validate(candidate, editIndex)
             if (problem != null) {
-                Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+                toast(problem)
                 return@setOnClickListener
             }
-            if (editIndex == null) binds.add(candidate) else binds[editIndex] = candidate
-            commit()
-            dialog.dismiss()
+            warnThen(existing, candidate) {
+                // Something may have started while the dialog was open.
+                whenClosed {
+                    if (editIndex == null) binds.add(candidate) else binds[editIndex] = candidate
+                    commit()
+                    dialog.dismiss()
+                }
+            }
         }
     }
 
@@ -509,6 +674,7 @@ class ManageBindsActivity : TawcActivity() {
         /** Edit a JSON bind list in memory; result carries the same key. */
         const val EXTRA_BINDS = "binds"
 
+        private const val PROGRESS_AFTER_MS = 300L
         private const val KEY_BINDS = "tawc.managebinds.binds"
 
         fun intentForInstall(context: Context, installId: String): Intent =

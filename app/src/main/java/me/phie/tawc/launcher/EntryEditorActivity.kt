@@ -27,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.text.inSpans
+import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
@@ -424,7 +425,7 @@ class EntryEditorActivity : TawcActivity() {
      * Address on a VPN      [             ]
      * Browser               [ Automatic (Zen Browser) v ]
      * [x] Only the website
-     * [ ] Reload after a pause
+     * [ ] Reload after a pause                  only with Firefox or Zen
      * ```
      */
     private fun addSiteFields(form: LinearLayout, web: WebApp?, pad: Int) {
@@ -468,7 +469,7 @@ class EntryEditorActivity : TawcActivity() {
                 for (b in browsers) add(ChoiceDropdown.Item(b.id, b.name))
                 browserChoice?.let { id -> if (browsers.none { it.id == id }) add(ChoiceDropdown.Item(id, id)) }
             }
-            val dropdown = ChoiceDropdown(this, items, browserChoice) { browserChoice = it; revalidate() }
+            val dropdown = ChoiceDropdown(this, items, browserChoice) { browserChoice = it; showReload(); revalidate() }
             form.addView(dropdown.view, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
         }
 
@@ -483,6 +484,13 @@ class EntryEditorActivity : TawcActivity() {
         }
         kiosk = check(R.string.web_kiosk, R.string.web_kiosk_detail, web?.kiosk == true)
         reload = check(R.string.web_reload, R.string.web_reload_detail, web?.reload == true)
+        showReload()
+    }
+
+    /** Only Firefox and Zen can load a page again by themselves. The choice is kept for them. */
+    private fun showReload() {
+        val browser = WebApps.browserFor(rootfs, browsers, installId, browserChoice)
+        reload.isVisible = browser != null && WebApp.kindOf(rootfs, browser.exec) == WebApp.Kind.GECKO
     }
 
     private fun detail(text: String) = TextView(this).apply {
@@ -689,7 +697,9 @@ class EntryEditorActivity : TawcActivity() {
         previewJob = lifecycleScope.launch {
             if (debounce) delay(PREVIEW_DEBOUNCE_MS)
             if (pending != null) {
-                val bmp = withContext(Dispatchers.IO) { BitmapFactory.decodeByteArray(pending.bytes, 0, pending.bytes.size) }
+                val bmp = withContext(Dispatchers.IO) {
+                    BitmapFactory.decodeByteArray(pending.bytes, 0, pending.bytes.size)?.let { IconShape.round(it, iconPreview.width) }
+                }
                 // A null tag makes an in-flight loader completion stale.
                 iconPreview.tag = null
                 if (bmp != null) iconPreview.setImageBitmap(bmp) else iconPreview.setImageResource(fallback)

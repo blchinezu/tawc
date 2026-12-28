@@ -33,6 +33,10 @@ data class BrowserReport(val windows: List<Window>, val pages: List<Page>, val i
                 o.optBoolean("inUse", false),
             )
         }.getOrNull()
+
+        /** The window whose reload the browser has dealt with, or null. */
+        fun reloaded(line: String): Int? =
+            Regex("""\{"reloaded":(\d{1,9})\}""").matchEntire(line)?.groupValues?.get(1)?.toInt()
     }
 }
 
@@ -62,6 +66,24 @@ object BrowserPages {
             }
         }
         return shown.mapTo(HashSet()) { it.key }
+    }
+
+    /**
+     * Whether a page of [window] is in use, or a window of [visible] is linked
+     * to it: the one that opened a sign-in window waits for its answer.
+     */
+    fun inUse(report: BrowserReport, window: Int, visible: Set<Int>): Boolean {
+        val pages = report.pages.filter { it.window == window }
+        if (pages.any { it.inUse }) return true
+        if (window in visible) return false
+        return report.pages.any { it.window in visible && pages.any { p -> p.group == it.group } }
+    }
+
+    /** The processes with pages of [window] and of no other one; none if one of its pages is in use. */
+    fun only(report: BrowserReport, window: Int): Set<Int> {
+        val (own, others) = report.pages.partition { it.window == window }
+        if (own.any { it.inUse }) return emptySet()
+        return own.mapTo(HashSet()) { it.pid } - others.mapTo(HashSet()) { it.pid }
     }
 
     /**

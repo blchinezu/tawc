@@ -145,6 +145,9 @@ internal object WebApps {
         awaitClose { if (registered) cm.unregisterNetworkCallback(callback) }
     }.conflate()
 
+    /** Whether there is any network for TAWC and its programs. */
+    fun online(context: Context): Boolean = context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
+
     private fun defaultIsVpn(cm: ConnectivityManager?): Boolean? =
         cm?.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
 

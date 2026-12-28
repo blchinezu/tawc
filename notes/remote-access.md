@@ -19,7 +19,7 @@ is `root` (any name works).
 TAWC ships its own Rust client (`remote/`, crate `tawc_remote`); the
 relay only splices bytes. Nothing runs until Start; everything stops on
 Stop, the idle close ("Close after 5 minutes with no connection", on by
-default), the notification's Exit, or the distro's uninstall.
+default), Exit in its distro's notification, or the distro's uninstall.
 
 ## Trust model
 

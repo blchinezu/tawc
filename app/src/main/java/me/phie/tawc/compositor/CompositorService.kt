@@ -54,8 +54,14 @@ class CompositorService : Service() {
 
     private val binder = LocalBinder()
     private val activities = mutableMapOf<String, WeakReference<CompositorActivity>>()
-    private val windowRegistry = WindowRegistry(me.phie.tawc.battery.AppPower::windowsChanged)
-    private var hold: Hold? = null
+    private val windowRegistry = WindowRegistry {
+        me.phie.tawc.battery.AppPower.windowsChanged(it)
+        windowsChanged(it)
+    }
+    @Volatile private var hold: Hold? = null
+    /** For the notifications ([Reason.Compositor]). */
+    @Volatile private var toplevels = 0
+    @Volatile private var windowsByDistro = emptyMap<String, Int>()
     /** Seeds and follows the compositor's "a mouse is attached" reason for
      *  the `wl_pointer` seat capability. Lives here rather than on an
      *  Activity: it is one process-wide fact, and the compositor outlives
@@ -162,6 +168,7 @@ class CompositorService : Service() {
         mouseWatcher?.stop()
         mouseWatcher = null
         windowRegistry.clear()
+        toplevels = 0
         finishCompositorActivities()
         hold?.release()
         hold = null
@@ -229,7 +236,15 @@ class CompositorService : Service() {
     }
 
     fun updateToplevelCount(count: Int) {
-        hold?.update(Reason.Compositor(count.coerceAtLeast(0)))
+        toplevels = count.coerceAtLeast(0)
+        hold?.update(Reason.Compositor(toplevels, windowsByDistro))
+    }
+
+    private fun windowsChanged(open: List<OpenWindow>) {
+        windowsByDistro = open.mapNotNull { w ->
+            w.installId.ifEmpty { LaunchRegistry.get(w.activityId)?.installId.orEmpty() }.ifEmpty { null }
+        }.groupingBy { it }.eachCount()
+        hold?.update(Reason.Compositor(toplevels, windowsByDistro))
     }
 
     /** Look up an alive Activity by id. Returns null if it was GC'd. */

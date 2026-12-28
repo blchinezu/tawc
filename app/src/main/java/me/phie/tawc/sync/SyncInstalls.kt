@@ -186,6 +186,8 @@ internal class SyncInstalls(
     /** After Exit nothing is installed in a distro until it is opened again. */
     @Volatile
     private var exited = false
+    /** The same for one distro's Exit. */
+    private val exitedIn = ConcurrentHashMap.newKeySet<String>()
     private val openedSince = ConcurrentHashMap.newKeySet<String>()
 
     private fun mark(j: AppSync.Job) = "${j.key}@${j.item.time}/${j.item.by}"
@@ -202,6 +204,13 @@ internal class SyncInstalls(
         openedSince.clear()
         exited = true
         running?.stop()
+    }
+
+    /** [id]'s own Exit. */
+    fun onExit(id: String) {
+        openedSince -= id
+        exitedIn += id
+        running?.takeIf { it.work.id == id }?.stop()
     }
 
     /** Sync was turned off in [id], or it is gone. */
@@ -232,7 +241,7 @@ internal class SyncInstalls(
         running?.let { r ->
             return all(if (r.work.id == work.id) SyncHold.NOW else SyncHold.BUSY)
         }
-        if (exited && work.id !in openedSince) return all(SyncHold.EXITED)
+        if ((exited || work.id in exitedIn) && work.id !in openedSince) return all(SyncHold.EXITED)
         if (busy(work.id)) {
             again(BUSY_RETRY_MS)
             return all(SyncHold.BUSY)
@@ -482,7 +491,7 @@ internal class SyncInstalls(
 
         fun go() {
             OperationsRegistry.register(op)
-            val hold = SessionHolds.acquire(Reason.Command(app.getString(R.string.sync_run_label)))
+            val hold = SessionHolds.acquire(Reason.Command(app.getString(R.string.sync_run_label), work.id))
             onMain { SessionWake.hold(op) }
             var ok = false
             try {

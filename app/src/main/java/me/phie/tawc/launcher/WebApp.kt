@@ -23,6 +23,10 @@ data class WebApp(
 ) {
     fun address(onVpn: Boolean): String = vpnUrl?.takeIf { onVpn } ?: url
 
+    /** On this device, so there without a network. */
+    val isLocal: Boolean
+        get() = url.isEmpty() || hostOf(url).let { it == "localhost" || it == "[::1]" || it?.startsWith("127.") == true }
+
     fun toJson(): JSONObject = JSONObject().apply {
         if (url.isNotEmpty()) put("url", url)
         vpnUrl?.let { put("vpnUrl", it) }

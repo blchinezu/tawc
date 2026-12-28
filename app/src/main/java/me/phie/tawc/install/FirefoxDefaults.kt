@@ -215,6 +215,7 @@ internal object FirefoxDefaults {
             const { BrowserWindowTracker: windows } = ChromeUtils.importESModule(
               "resource:///modules/BrowserWindowTracker.sys.mjs"
             );
+            const processes = C["@mozilla.org/processtools-service;1"].getService(I.nsIProcessToolsService);
             const { Services, URL } = Components.utils.getGlobalForObject(windows);
             const system = Services.scriptSecurityManager.getSystemPrincipal();
             const root = w => w.document.documentElement;
@@ -293,6 +294,7 @@ internal object FirefoxDefaults {
               "resource:///modules/BrowserWindowTracker.sys.mjs"
             );
             const { Services } = Components.utils.getGlobalForObject(BrowserWindowTracker);
+            const processes = C["@mozilla.org/processtools-service;1"].getService(I.nsIProcessToolsService);
             const pages = new Set(); // of every document in a process of its own
             const ids = new WeakMap(); // windows
             const origins = new Map();
@@ -305,6 +307,7 @@ internal object FirefoxDefaults {
               const w = context.topChromeWindow;
               return w?.gBrowser && !w.closed ? w : null;
             };
+            const isHidden = w => w.isFullyOccluded || w.windowState == w.STATE_MINIMIZED;
             const inUse = (page, w) => {
               const tab = w.gBrowser.getTabForBrowser(page.browsingContext.top.embedderElement);
               return ["soundplaying", "pictureinpicture", "sharing"].some(a => tab?.hasAttribute(a)) ||
@@ -317,7 +320,7 @@ internal object FirefoxDefaults {
                   if (!ids.has(w)) ids.set(w, nextWindow++);
                   const root = w.document.documentElement;
                   return [ids.get(w), isWeb(w) ? root.getAttribute("windowclass") : "",
-                    w.isFullyOccluded || w.windowState == w.STATE_MINIMIZED];
+                    isHidden(w)];
                 }),
                 inUse: false,
                 pages: [],
@@ -334,8 +337,8 @@ internal object FirefoxDefaults {
                 if (!w && !page.isCurrentGlobal) continue;
                 const used = !!w && inUse(page, w);
                 report.inUse ||= used;
-                // With one window there is nothing to tell apart.
-                if (windows.length < 2) continue;
+                // With one normal window there is nothing to tell apart.
+                if (windows.length < 2 && !windows.some(isWeb)) continue;
                 const origin = number(origins, page.documentPrincipal.origin, origins.size + 1);
                 const line = [w ? ids.get(w) : 0, page.osPid, page.browsingContext.group.id, origin, used];
                 if (!seen.has("" + line)) report.pages.push(line);
@@ -343,13 +346,16 @@ internal object FirefoxDefaults {
               }
               return report;
             };
+            const write = text => {
+              const bytes = text + "\n";
+              if (out.write(bytes, bytes.length) != bytes.length) throw new Error("TAWC doesn't read");
+            };
             const send = again => {
               if (!out) return;
               try {
                 const text = JSON.stringify(describe());
                 if (text == last && !again) return;
-                const bytes = text + "\n";
-                if (out.write(bytes, bytes.length) != bytes.length) throw new Error("TAWC doesn't read");
+                write(text);
                 last = text;
               } catch (e) {
                 close();
@@ -383,9 +389,13 @@ internal object FirefoxDefaults {
                   const lines = text.read(stream.available()).split("\n");
                   for (const line of lines) {
                     const [what, id] = line.split(" ");
-                    if (what == "look") send(true);
-                    if (what == "close") shut(Number(id));
-                    if (what == "reload") reload(Number(id));
+                    attempt(() => {
+                      if (what == "look") send(true);
+                      if (what == "close") shut(Number(id));
+                      if (what == "reload") reload(Number(id));
+                    });
+                    // Done or not: TAWC keeps the old page still until now.
+                    if (what == "reload") write(JSON.stringify({ reloaded: Number(id) }));
                   }
                   stream.asyncWait(read, 0, 0, Services.tm.mainThread);
                 } catch (e) {
@@ -404,21 +414,84 @@ internal object FirefoxDefaults {
               w.skipNextCanClose = true;
               w.close();
             };
-            // A site that was paused starts again, on the page it is on.
+            const attempt = f => { try { f(); } catch (e) { Components.utils.reportError(e); } };
+            const prefs = Services.prefs.getDefaultBranch("");
+            const NO_REUSE = "dom.ipc.disableContentProcessReuse";
+            // An empty page in another process, as when a link leads to another site. Returns its pid, -1 if it
+            // is still starting. Not in one that other tabs keep busy.
+            const move = (browser, remoteType) => {
+              const reuse = !prefs.getBoolPref(NO_REUSE, false);
+              prefs.setBoolPref(NO_REUSE, true);
+              try {
+                browser.beforeChangeRemoteness();
+                browser.changeRemoteness({ remoteType, switchingInProgressLoad: true });
+                browser.finishChangeRemoteness(0);
+              } finally {
+                if (reuse) prefs.setBoolPref(NO_REUSE, false);
+              }
+              return browser.frameLoader.remoteTab.osPid;
+            };
+            const isForm = history => history?.count && history.index >= 0 && history.getEntryAtIndex(history.index).postData;
+            // Gives the page a new process and ends the old one, which would first work through all that came
+            // in meanwhile. The history and the session's storage stay, and it can't ask whether to leave.
+            const renew = (w, browser) => {
+              const context = browser.browsingContext;
+              const history = context.sessionHistory;
+              const [mine, others] = [[], []];
+              for (const p of pages) {
+                if (!p.isClosed) (p.browsingContext.top.embedderElement == browser ? mine : others).push(p);
+              }
+              // One with pages of other tabs goes on, and so does one that may run a shared worker for them.
+              const needed = new Set(others.flatMap(p => [p.osPid, p.documentPrincipal.origin]));
+              const old = new Set(mine.map(p => p.osPid).filter(pid => pid > 0));
+              for (const p of mine) if (needed.has(p.osPid) || needed.has(p.documentPrincipal.origin)) old.delete(p.osPid);
+              // Pages kept for "back" may be in it.
+              history?.evictAllDocumentViewers();
+              // What was typed, and how far the page was scrolled. This also starts a load, which ends with the
+              // old process: not in one that goes on.
+              if (old.has(context.currentWindowGlobal?.osPid) && !isForm(history)) attempt(() => {
+                const { formdata, scroll } = JSON.parse(w.SessionStore.getTabState(w.gBrowser.selectedTab));
+                if (!formdata && !scroll) return;
+                const { SessionStoreHelper } = ChromeUtils.importESModule(
+                  "resource://gre/modules/sessionstore/SessionStoreHelper.sys.mjs"
+                );
+                w.SessionStoreUtils.initializeRestore(context, SessionStoreHelper.buildRestoreData(formdata, scroll));
+              });
+              let pid = move(browser, browser.remoteType);
+              // Firefox stays with the old one while a shared worker runs there, but not for another kind of page.
+              if (old.has(pid)) pid = move(browser, "web");
+              if (old.has(pid)) return;
+              for (const pid of old) processes.kill(pid);
+            };
+            // A site that was paused loads again, on the page it is on.
             const reload = id => {
-              const browser = all().find(w => ids.get(w) == id)?.gBrowser.selectedBrowser;
-              if (!browser) return;
-              // What a form was sent to would ask whether to send it again.
-              const history = browser.browsingContext.sessionHistory;
-              if (history?.count && history.getEntryAtIndex(history.index).postData) return;
-              // Nor does the page ask whether to leave it.
-              const prefs = Services.prefs.getDefaultBranch("");
-              const pref = "dom.disable_beforeunload";
-              const before = prefs.getBoolPref(pref, false);
-              prefs.setBoolPref(pref, true);
-              browser.reload();
+              const w = all().find(w => ids.get(w) == id);
+              if (!w) return;
+              const browser = w.gBrowser.selectedBrowser;
+              // A call is over with its page.
+              if (Array.from(pages).some(p => !p.isClosed && windowOf(p.browsingContext) == w && inUse(p, w))) return;
+              // After a sleep they may be dead without a word from the other side.
+              observers.notifyObservers(null, "net:prune-all-connections");
+              if (browser.isRemoteBrowser) attempt(() => renew(w, browser));
+              // The answer to a form would ask whether to send that again: the site's first page instead.
+              const start = w.document.documentElement.getAttribute("tawc-web");
+              if (start && isForm(browser.browsingContext.sessionHistory)) {
+                const triggeringPrincipal = Services.scriptSecurityManager.getSystemPrincipal();
+                browser.loadURI(Services.io.newURI(start), { triggeringPrincipal });
+              } else {
+                browser.reload();
+              }
+              // The network may not be back yet after the device slept.
+              let seconds = 0;
               const timer = C["@mozilla.org/timer;1"].createInstance(I.nsITimer);
-              timer.initWithCallback(() => { keep.delete(timer); prefs.setBoolPref(pref, before); }, 2000, I.nsITimer.TYPE_ONE_SHOT);
+              timer.initWithCallback(() => {
+                if (++seconds == 20) {
+                  timer.cancel();
+                  keep.delete(timer);
+                } else if (browser.isConnected && browser.documentURI?.spec.startsWith("about:neterror")) {
+                  browser.reload();
+                }
+              }, 1000, I.nsITimer.TYPE_REPEATING_SLACK);
               keep.add(timer);
             };
             const keep = new Set(); // a timer that nothing holds may be collected
@@ -433,8 +506,13 @@ internal object FirefoxDefaults {
               input.asyncWait(read, 0, 0, Services.tm.mainThread);
             };
             const watch = w => {
-              w.addEventListener("occlusionstatechange", soon);
-              w.addEventListener("sizemodechange", soon);
+              const seenOrHidden = () => {
+                soon();
+                // The page still runs: what was typed there is kept for [reload].
+                if (isWeb(w) && isHidden(w)) w.gBrowser.selectedBrowser.frameLoader?.requestTabStateFlush();
+              };
+              w.addEventListener("occlusionstatechange", seenOrHidden);
+              w.addEventListener("sizemodechange", seenOrHidden);
               w.addEventListener("TabAttrModified", e => {
                 if (e.detail.changed.some(a => ["soundplaying", "pictureinpicture", "sharing"].includes(a))) soon();
               });
@@ -457,7 +535,7 @@ internal object FirefoxDefaults {
                     watch(subject);
                   } else if (out) {
                     // The browser ends, and waits for every page.
-                    out.write('{"bye":true}\n', 13);
+                    write('{"bye":true}');
                   }
                 } catch (e) {
                   Components.utils.reportError(e);

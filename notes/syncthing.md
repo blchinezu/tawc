@@ -39,7 +39,7 @@ Code: `app/src/main/java/me/phie/tawc/syncthing/`. Catalog app: `app/src/main/as
 - The tile's long-press: Stop Syncthing, for that distro.
 - The page: Actions > Shutdown.
 - Closing the page's own window, swiped away or closed by TAWC after its time in the background (user, 2026-12-28; since 1.70.0): `SyncthingPage.windowClosed`, 2 s later unless one is open again. A page opened with Open in browser has no window of its own: Syncthing then runs until it is stopped.
-- Exit in TAWC's notification: closes and stops everything, Syncthing included (decided).
+- Exit in a distro's notification closes and stops everything in it, Syncthing included (decided).
 - Teardowns: `ProcessScanner.killAllInRootfs` (Exit, uninstall, export, Task manager's stop-all) first calls `Syncthing.stopForTeardown`, unless the caller's `keepGoing` says something new started. A Syncthing start counts as new (`SessionHolds.noteStart`), so one started right after Exit survives Exit's later passes like any program.
 - Not stopping it: the page in a normal browser tab, swiping TAWC from recents, the screen going off, the distro lock engaging.
 

@@ -2,8 +2,10 @@
  * notes/tawcroot/link-emulation.md. Handler context: raw syscalls,
  * fixed buffers, no allocation. */
 
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #include <sys/stat.h>
 
@@ -30,6 +32,7 @@ static int g_state    = TAWCROOT_STORE_OFF;
 static int g_store_fd = -1;   /* store root dir (tawcroot/) */
 static int g_work_fd  = -1;   /* work/ */
 static int g_tmp_fd   = -1;   /* tmp/ (linkable O_TMPFILE objects) */
+static long g_tmp_swept;      /* monotonic seconds of the last sweep */
 static int g_lock_fd  = -1;   /* lock file, O_CLOEXEC, opened lazily */
 static int g_keep[TAWCROOT_STORE_FDS];  /* what an exec hands on (fdtab.h):
                                          * the first four, in this order */
@@ -848,6 +851,7 @@ void tawcroot_linkstore_configure(const char *store_host_path)
 	tawcroot_store_link_fd = -1;
 	g_work_fd = -1;
 	g_tmp_fd = -1;
+	g_tmp_swept = 0;
 	g_lock_fd = -1;
 	tawcroot_store_host_path[0] = 0;
 	tawcroot_store_host_path_len = 0;
@@ -1101,6 +1105,16 @@ long tawcroot_link_clobber(int ofd, const char *osuf,
 /* ------------------------------------------------------------------ */
 /* Linkable O_TMPFILE objects (tmp/)                                   */
 
+#define TMP_SWEEP_S 10
+
+static long clock_sec(int clock)
+{
+	long now[2];
+	if (TAWC_RAW(TAWC_SYS_clock_gettime, clock, (long)now, 0, 0, 0, 0) != 0)
+		return 0;
+	return now[0];
+}
+
 long tawcroot_link_tmpfile_open(int dfd, const char *dsuf, int flags,
 				int mode)
 {
@@ -1117,6 +1131,13 @@ long tawcroot_link_tmpfile_open(int dfd, const char *dsuf, int flags,
 	if (!S_ISDIR(dst.st_mode)) return TAWC_ENOTDIR;
 
 	if (store_ensure() < 0 || g_tmp_fd < 0) return TAWC_EAGAIN;
+
+	/* What others left behind; a long session would collect it. */
+	long now = clock_sec(CLOCK_MONOTONIC);
+	if (now - __atomic_load_n(&g_tmp_swept, __ATOMIC_RELAXED) >= TMP_SWEEP_S) {
+		__atomic_store_n(&g_tmp_swept, now, __ATOMIC_RELAXED);
+		tawcroot_linkstore_tmp_sweep();
+	}
 
 	/* Create under a letter-prefixed unique name (never confusable
 	 * with published names), then rename to the inode decimal. No
@@ -1160,23 +1181,32 @@ long tawcroot_link_publish_tmp(const char *name, int dfd, const char *dsuf)
 	return xrename(g_tmp_fd, name, dfd, dsuf, RENAME_NOREPLACE);
 }
 
+/* Whether nobody has tmp/<nm> open for writing any more, which every
+ * nameless file is from its creation: only then the kernel grants a read
+ * lease. Should someone open it for writing in just that moment, the
+ * signal about it is one that is ignored by default. -errno: can't tell. */
+static long tmp_abandoned(int dfd, const char *nm)
+{
+	long fd = tawc_openat(dfd, nm, O_RDONLY | O_NOFOLLOW | O_NONBLOCK |
+			      O_CLOEXEC, 0);
+	if (fd < 0) return fd;
+	(void)tawc_fcntl((int)fd, F_SETSIG, SIGURG);
+	long rv = tawc_fcntl((int)fd, F_SETLEASE, F_RDLCK);
+	if (rv == 0) (void)tawc_fcntl((int)fd, F_SETLEASE, F_UNLCK);
+	tawc_close((int)fd);
+	return rv == 0 ? 1 : rv == TAWC_EAGAIN ? 0 : rv;
+}
+
 void tawcroot_linkstore_tmp_sweep(void)
 {
 	if (g_state != TAWCROOT_STORE_READY || g_tmp_fd < 0) return;
 	long dfd = tawc_openat(g_tmp_fd, ".",
 			       O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
 	if (dfd < 0) return;
-	long now[2];
-	if (TAWC_RAW(TAWC_SYS_clock_gettime, 0 /*CLOCK_REALTIME*/,
-		     (long)now, 0, 0, 0, 0) != 0) {
-		tawc_close((int)dfd);
-		return;
-	}
-	long cutoff = now[0] - 7L * 24 * 3600;
+	long cutoff = clock_sec(CLOCK_REALTIME) - 7L * 24 * 3600;
 
-	/* No lock: unlink is atomic and the only raceable loser is a
-	 * 7-day-old temp whose owner publishes right now — its rename
-	 * ENOENTs, the same degradation the age gate already accepts. */
+	/* No lock: unlink is atomic, and nobody can publish a file without
+	 * having it open. The age is for a filesystem without leases. */
 	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
 	char *buf = scratch->buf[0];
 	for (;;) {
@@ -1197,7 +1227,9 @@ void tawcroot_linkstore_tmp_sweep(void)
 				     (long)&st, AT_SYMLINK_NOFOLLOW,
 				     0, 0) != 0)
 				continue;
-			if (S_ISREG(st.st_mode) && st.st_mtime < cutoff)
+			if (!S_ISREG(st.st_mode)) continue;
+			long gone = tmp_abandoned((int)dfd, nm);
+			if (gone > 0 || (gone < 0 && st.st_mtime < cutoff))
 				(void)xunlinkat((int)dfd, nm);
 		}
 	}

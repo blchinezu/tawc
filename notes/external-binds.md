@@ -96,14 +96,26 @@ mid-install.
 
 ## Export / import
 
-Binds travel with an exported distro (in its `metadata.json`), but
-their **contents never do**: the exporter walks the host install dir
-without following anything, and a bind is only a per-spawn path
-rewrite, so only the empty guest mountpoint dir is archived. On import
-into a build without all-files access declared, shared-storage binds
-are dropped (that build could never launch them and has no binds UI);
-otherwise they're kept even when they would currently fail closed, and
-the import form warns. See notes/installation.md "Export / import".
+Binds travel with an exported distro (in its `metadata.json`), but their **contents never do**: the exporter walks the host install dir without following anything, and a bind is only a per-spawn path rewrite. What it archives of a bound folder is the distro's own folder below: normally empty, otherwise the files in it ("Files below a bind"). On import into a build without all-files access declared, shared-storage binds are dropped (that build could never launch them and has no binds UI); otherwise they're kept even when they would currently fail closed, and the import form warns. See notes/installation.md "Export / import".
+
+## Changing binds: the distro is closed first
+
+A bind counts from the next spawn: what already runs keeps the binds it started with, TAWC's own helpers (session bus, audio stack, gvfsd) included. A program that runs on writes into the distro's own folder of that name, which is out of sight as soon as it is restarted. So `ManageBindsActivity` changes nothing while something runs in the distro (1.72.0): Add, Edit, Remove, a suggestion's Add and the dialog's Save all go through `whenClosed`.
+
+- Something of the user's runs: "Close <distro>?" lists it by name (`DistroClose.running`: windows, terminals, Syncthing, Remote access, other programs) and offers "Close all" ([session-service.md](session-service.md) "Exit"). Cancel changes nothing.
+- Only TAWC's helpers run: they are closed without a question.
+- The distro is marked in `DistroBusy` from there to the metadata write, so nothing starts in between with the old binds.
+- The install form's list (no distro yet) asks nothing.
+
+## Files below a bind
+
+The distro's own folder still exists below a bind. Files in it can't be seen or deleted from inside the distro, and take space. `BindShadow` counts them (follows no links, leaves out folders other binds cover and Syncthing's `.stfolder`):
+
+- Each bind's card says how many files and how much lie below it, and distro info has a "Hidden by binds" row, only when there are any.
+- Adding or moving a bind over a folder with files asks first, with their number and size. Nothing is moved or deleted by TAWC: removing the bind shows them again.
+- Syncthing (a `.stfolder` in the folder) gets a warning of its own, both when a bind would cover its folder and when one it syncs through is removed. After a restart it finds another folder in place of its own (lab, 2.2.0, 2026-12-28): without a `.stfolder` there it stops with "folder marker missing" and nothing is lost; with one, for example from a Syncthing app on Android, every file missing there counts as deleted and is deleted on the other devices too.
+
+Seen on the S23 (2026-12-21 to 28): Syncthing's first sync had written 37.7 GB into four folders of the distro whose binds only counted later. The size in distro info was the only sign.
 
 ## File managers
 

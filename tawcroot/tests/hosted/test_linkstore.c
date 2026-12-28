@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -1724,43 +1725,107 @@ ls_test(linkstore_tmpfile_open_error_shape)
 	test_true(store_tmp_entries() <= 0);
 }
 
-ls_test(linkstore_tmpfile_sweep_age_gated)
+/* As on a filesystem without leases. */
+static bool no_lease_hook(long nr, const long args[6], long *ret)
 {
-	/* A stray from a "previous session": entry aged out. */
-	long stray = th_sys(TAWC_SYS_openat, AT_FDCWD, "/run",
-			    O_TMPFILE | O_RDWR, 0600, 0, 0);
-	test_true(stray >= 0);
-	test_int_eq(close((int)stray), 0);
-	{
-		char tp[4400];
-		snprintf(tp, sizeof tp, "%s/tmp", g_store);
-		DIR *d = opendir(tp);
-		test_nonnull(d);
-		struct dirent *e;
-		while ((e = readdir(d))) {
-			if (e->d_name[0] == '.') continue;
-			char ep[4500];
-			snprintf(ep, sizeof ep, "%s/%s", tp, e->d_name);
-			struct timespec old[2] = { { 1000, 0 }, { 1000, 0 } };
-			test_int_eq(utimensat(AT_FDCWD, ep, old, 0), 0);
-		}
-		closedir(d);
-	}
+	if (nr != SYS_fcntl || args[1] != F_SETLEASE) return false;
+	*ret = TAWC_EINVAL;
+	return true;
+}
 
-	/* A live temp (fresh mtime) must survive the sweep. */
-	long live = th_sys(TAWC_SYS_openat, AT_FDCWD, "/run",
-			   O_TMPFILE | O_RDWR, 0600, 0, 0);
-	test_true(live >= 0);
+static long tmpfile_open(TestCtx *test_ctx, int flags)
+{
+	long fd = th_sys(TAWC_SYS_openat, AT_FDCWD, "/run", O_TMPFILE | flags,
+			 0600, 0, 0);
+	test_true(fd >= 0);
+	return fd;
+}
+
+/* Gives every tmp/ entry a time long ago. */
+static void age_store_tmp(TestCtx *test_ctx)
+{
+	char tp[4400];
+	snprintf(tp, sizeof tp, "%s/tmp", g_store);
+	DIR *d = opendir(tp);
+	test_nonnull(d);
+	struct dirent *e;
+	while ((e = readdir(d))) {
+		if (e->d_name[0] == '.') continue;
+		char ep[4500];
+		snprintf(ep, sizeof ep, "%s/%s", tp, e->d_name);
+		struct timespec old[2] = { { 1000, 0 }, { 1000, 0 } };
+		test_int_eq(utimensat(AT_FDCWD, ep, old, 0), 0);
+	}
+	closedir(d);
+}
+
+ls_test(linkstore_tmpfile_sweep_spares_open_files)
+{
+	long gone = tmpfile_open(test_ctx, O_RDWR);
+	long live = tmpfile_open(test_ctx, O_WRONLY);
+	test_int_eq(ftruncate((int)gone, 4096), 0);
+	char *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED,
+		       (int)gone, 0);
+	test_true(m != MAP_FAILED);
+	age_store_tmp(test_ctx);
+
+	/* Old or not, what somebody can still write to stays. */
+	tawcroot_linkstore_tmp_sweep();
 	test_int_eq(store_tmp_entries(), 2);
 
+	/* Whether a mapping counts as open is up to the filesystem (not on
+	 * overlayfs); it goes on working either way. */
+	test_int_eq(close((int)gone), 0);
+	tawcroot_linkstore_tmp_sweep();
+	m[0] = 'x';
+	test_int_eq(m[0], 'x');
+	test_int_eq(munmap(m, 4096), 0);
 	tawcroot_linkstore_tmp_sweep();
 	test_int_eq(store_tmp_entries(), 1);
 
-	/* The survivor is the live one: its publish still works. */
+	/* The survivor is the open one: its publish still works. */
 	test_int_eq(th_sys(TAWC_SYS_linkat, live, "",
 			   AT_FDCWD, "/run/kept", AT_EMPTY_PATH, 0), 0);
 	test_int_eq(close((int)live), 0);
+	tawcroot_linkstore_tmp_sweep();
+	struct stat st;
+	test_int_eq(lstat_guest("/run/kept", &st), 0);
 }
+
+/* A session can last for weeks: the next program's file clears the last
+ * one's. */
+ls_test(linkstore_tmpfile_open_sweeps)
+{
+	test_int_eq(close((int)tmpfile_open(test_ctx, O_RDWR)), 0);
+	test_int_eq(store_tmp_entries(), 1);
+	/* As after an exec. */
+	int sfd[TAWCROOT_STORE_FDS];
+	tawcroot_linkstore_handover(sfd);
+	for (int i = 0; i < TAWCROOT_STORE_FDS; i++)
+		tawcroot_fd_forget_reserved(sfd[i]);
+	tawcroot_linkstore_configure(NULL);
+	test_int_eq(tawcroot_linkstore_adopt(g_store, sfd), 1);
+	long fd = tmpfile_open(test_ctx, O_RDWR);
+	test_int_eq(store_tmp_entries(), 1);
+	test_int_eq(close((int)fd), 0);
+}
+
+ls_test(linkstore_tmpfile_sweep_without_leases)
+{
+	long live = tmpfile_open(test_ctx, O_RDWR);
+	test_int_eq(close((int)tmpfile_open(test_ctx, O_RDWR)), 0);
+	tawcroot_test_raw_hook = no_lease_hook;
+	tawcroot_linkstore_tmp_sweep();
+	tawcroot_test_raw_hook = NULL;
+	test_int_eq(store_tmp_entries(), 2);
+	age_store_tmp(test_ctx);
+	tawcroot_test_raw_hook = no_lease_hook;
+	tawcroot_linkstore_tmp_sweep();
+	tawcroot_test_raw_hook = NULL;
+	test_int_eq(store_tmp_entries(), 0);
+	test_int_eq(close((int)live), 0);
+}
+
 /* ------------------------------------------------------------------ */
 /* Probe cost                                                          */
 

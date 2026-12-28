@@ -67,7 +67,7 @@ class IconLoader(
         scope.launch {
             // Stamp before decoding: a change mid-decode is caught by
             // the next [dropStale].
-            val (stamp, bmp) = withContext(Dispatchers.IO) { stamp(path) to decode(path, sizePx) }
+            val (stamp, bmp) = withContext(Dispatchers.IO) { stamp(path) to appIcon(path, sizePx) }
             if (target.tag != path) return@launch
             if (bmp == null) {
                 applyFallback(target, fallbackRes)
@@ -117,12 +117,15 @@ class IconLoader(
             return maxOf(heapBytes / 8, floor).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         }
 
+        /** [decode] for an app's icon: a square one with rounded corners. */
+        internal fun appIcon(path: String, targetPx: Int): Bitmap? =
+            decode(path, targetPx)?.let { IconShape.round(it, targetPx) }
+
         /**
          * Decode [path] into a [Bitmap] no smaller than [targetPx] in its
          * shorter dimension. Returns null on any error (bad PNG, missing
          * file, decoder doesn't recognise the format, e.g. SVG handed
-         * through by mistake). Internal: [EntryShortcuts] reuses the
-         * bounded decode for pin icons.
+         * through by mistake).
          */
         internal fun decode(path: String, targetPx: Int): Bitmap? {
             val f = File(path)

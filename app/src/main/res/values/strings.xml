@@ -168,6 +168,34 @@
     <string name="manage_binds_host_missing">Host directory \'%1$s\' does not exist</string>
     <string name="manage_binds_duplicate_guest">A bind for guest path \'%1$s\' already exists</string>
     <string name="manage_binds_too_many">At most %1$d external binds are supported</string>
+    <!-- Number of files, their size. -->
+    <plurals name="manage_binds_hidden">
+        <item quantity="one">Hides %1$d file (%2$s) in the distro\'s own folder. It still takes up space. To see it, remove the bind.</item>
+        <item quantity="other">Hides %1$d files (%2$s) in the distro\'s own folder. They still take up space. To see them, remove the bind.</item>
+    </plurals>
+    <string name="manage_binds_hide_title">Hide files?</string>
+    <!-- Path, number of files, their size. -->
+    <plurals name="manage_binds_will_hide">
+        <item quantity="one">%1$s already has %2$d file (%3$s) in this distro. With the bind, programs see the Android folder instead. The file stays hidden and still takes up space.</item>
+        <item quantity="other">%1$s already has %2$d files (%3$s) in this distro. With the bind, programs see the Android folder instead. The files stay hidden and still take up space.</item>
+    </plurals>
+    <string name="manage_binds_will_hide_synced">Syncthing syncs this folder. It may take files that are missing in the Android folder as deleted, and delete them on your other devices too. Copy them there first.</string>
+    <string name="manage_binds_hide_go">Save anyway</string>
+    <string name="manage_binds_remove_title">Remove bind?</string>
+    <!-- Path. -->
+    <string name="manage_binds_remove_synced">Syncthing kept %1$s in the distro\'s own folder before. Without the bind it syncs that folder again, as it is there now, and may change or delete files on your other devices. Pause the folder in Syncthing first.</string>
+    <!-- Distro. -->
+    <string name="close_distro_title">Close %1$s?</string>
+    <!-- List of programs. -->
+    <string name="close_distro_binds">Its binds can only be changed while nothing runs in it. Running now:\n\n%1$s\n\nSave your work first, everything in it is closed.</string>
+    <string name="close_distro_go">Close all</string>
+    <string name="close_distro_closing">Closing %1$s&#8230;</string>
+    <string name="close_distro_failed">Not everything in %1$s could be closed. The binds are unchanged.</string>
+    <string name="close_distro_busy">%1$s is busy right now. Try again in a moment.</string>
+    <plurals name="close_distro_terminals">
+        <item quantity="one">Terminal</item>
+        <item quantity="other">%1$d terminals</item>
+    </plurals>
     <string name="action_save">Save</string>
     <string name="action_add">Add</string>
     <string name="action_edit">Edit</string>
@@ -201,6 +229,12 @@
     <string name="distro_info_row_rootfs_path">Rootfs path:</string>
     <string name="distro_info_row_size">Size:</string>
     <string name="distro_info_row_external_binds">Storage binds:</string>
+    <string name="distro_info_row_hidden">Hidden by binds:</string>
+    <!-- Number of files, their size. -->
+    <plurals name="distro_info_hidden">
+        <item quantity="one">%1$d file (%2$s), see Manage binds</item>
+        <item quantity="other">%1$d files (%2$s), see Manage binds</item>
+    </plurals>
     <string name="distro_info_manage_binds">Manage binds</string>
     <string name="settings_distro_unavailable">Not available while the distro is installing, uninstalling or broken.</string>
     <string name="settings_mirror_region">Package mirror: %1$s</string>
@@ -406,7 +440,7 @@
     <string name="web_kiosk">Only the website</string>
     <string name="web_kiosk_detail">No address bar, no tabs</string>
     <string name="web_reload">Reload after a pause</string>
-    <string name="web_reload_detail">When you come back and the website was paused, its page loads again. What was typed there is lost. Firefox and Zen only.</string>
+    <string name="web_reload_detail">When you come back and the website was paused (10 seconds in the background or with the screen off), its page loads again. What was typed there may be lost.</string>
     <string name="web_open_in_browser">Open in browser</string>
     <string name="web_icon_get">From the website</string>
     <string name="web_icon_searching">Looking for the website\'s icon&#8230;</string>
@@ -560,8 +594,11 @@
     <string name="task_manager_unknown_rootfs">unknown rootfs</string>
     <string name="task_manager_uninstalled_rootfs">uninstalled rootfs %1$s</string>
     <string name="session_channel_name">Linux session</string>
-    <string name="session_channel_description">Shown while terminals, programs or windows are running in a Linux install.</string>
+    <string name="session_channel_description">Shown while terminals, programs or windows are running in a Linux install, one for each.</string>
     <string name="session_notification_title">TAWC running</string>
+    <!-- Distro. -->
+    <string name="session_notification_distro">%1$s running</string>
+    <string name="session_closing">Closing&#8230;</string>
     <string name="session_notification_exit">Exit</string>
     <string name="session_running_command">Running: %1$s</string>
     <string name="session_display_server">Display server running</string>
@@ -591,9 +628,6 @@
     <string name="session_awake">awake</string>
     <string name="session_notification_keep_awake">Keep awake</string>
     <string name="session_notification_release_wake">Release wakelock</string>
-    <string name="battery_prompt_title">Battery optimization</string>
-    <string name="battery_prompt_message">Keep awake stops the phone sleeping. Some devices still stop background apps unless TAWC is set to \"Not optimized\" (or \"Unrestricted\") in battery settings.</string>
-    <string name="battery_prompt_open">Open settings</string>
     <string name="title_remote_access">Remote access</string>
     <string name="action_remote_access">Remote access</string>
     <string name="remote_intro">SSH into this device&#8230;</string>

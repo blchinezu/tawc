@@ -4,8 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
-import android.system.Os
-import android.system.OsConstants
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +16,7 @@ import me.phie.tawc.R
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
-import me.phie.tawc.remote.RemoteSession
+import me.phie.tawc.session.DistroClose
 import me.phie.tawc.session.Hold
 import me.phie.tawc.session.Reason
 import me.phie.tawc.session.SessionHolds
@@ -54,7 +52,6 @@ object ZeroTier {
     private const val IDLE_GRACE_MS = 30_000L
     /** A fresh route-all connection gets this long before its exit counts as down. */
     private const val EXIT_GRACE_MS = 30_000L
-    private const val SHUTDOWN_GRACE_MS = 5_000L
     private const val PROBE_MS = 30_000L
     /** Android may show a Wi-Fi's name only a moment after the screen comes up. */
     private const val WIFI_NAME_MS = 2_500L
@@ -437,40 +434,42 @@ object ZeroTier {
         updateNode()
     }
 
-    /** From any thread: the notification's Exit (which kills everything itself). */
+    /** From any thread: [distroId] was closed. Its networks go too, unless one of [running] uses them. */
+    fun disconnectFor(distroId: String, running: Set<String>, why: String) = disconnectWhere(why) {
+        distroId in it && it.none { d -> d in running }
+    }
+
+    /** From any thread: the networks no distro is linked to. */
+    fun disconnectUnlinked(why: String) = disconnectWhere(why) { it.isEmpty() }
+
+    private fun disconnectWhere(why: String, which: (distros: Collection<String>) -> Boolean) {
+        if (!initialized) return
+        main.post {
+            val st = _state.value
+            val ids = st.wanted.keys.filter { id -> which(st.networks.find { it.id == id }?.distros.orEmpty()) }
+            disconnectMany(ids, why, shutDown = false)
+        }
+    }
+
+    /** From any thread: Exit of the last distro (which kills everything itself). */
     fun disconnectAll(why: String) {
         if (!initialized) return
         main.post { disconnectMany(_state.value.wanted.keys.toList(), why, shutDown = false) }
     }
 
     /**
-     * Stops every process of [distroId]: ask (SIGTERM), then force
-     * (SIGKILL) after [SHUTDOWN_GRACE_MS]. Its connections can't leak
-     * meanwhile: they're tied to a tunnel that is gone, and its policy
-     * refuses new ones.
+     * Stops every process of [distroId]: ask, then force ([DistroClose]).
+     * Its connections can't leak meanwhile: they're tied to a tunnel that
+     * is gone, and its policy refuses new ones.
      */
     private fun shutDownDistro(distroId: String, why: String) {
         val name = distroLabel(distroId)
         val time = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())
         history.add(app.getString(R.string.zt_history_shutdown, name, why))
         ZtAlerts.show(app, ZtAlerts.shutdownId(distroId), app.getString(R.string.zt_alert_shutdown, name, time, why))
-        RemoteSession.stopFor(distroId)
         thread(name = "tawc-zt-shutdown", isDaemon = true) {
             try {
-                val installs = InstallationStore(app)
-                val inst = installs.load(distroId) ?: return@thread
-                fun own() = ProcessScanner.scan(app, listOf(inst)).processes.filter { it.ownerInstallId == distroId }
-                for (p in own()) runCatching { Os.kill(p.pid, OsConstants.SIGTERM) }
-                val deadline = System.currentTimeMillis() + SHUTDOWN_GRACE_MS
-                while (System.currentTimeMillis() < deadline && own().isNotEmpty()) {
-                    Thread.sleep(250)
-                }
-                ProcessScanner.killAllInRootfs(
-                    rootfsPath = installs.rootfsDir(distroId).absolutePath,
-                    installId = distroId,
-                    includeChroot = false,
-                    log = {},
-                )
+                DistroClose.close(app, InstallationStore(app).load(distroId) ?: return@thread)
             } catch (t: Throwable) {
                 Log.w(TAG, "zerotier: shutting down $distroId failed", t)
             }
@@ -777,8 +776,12 @@ object ZeroTier {
             hold = null
             return
         }
-        val lines = st.wanted.keys.map { id -> withWifiNote(st, id, line(st, id)) }
-        val reason = Reason.ZeroTier(lines)
+        val networks = st.wanted.keys.map { id ->
+            Reason.ZeroTier.Network(
+                withWifiNote(st, id, line(st, id)), st.networks.find { it.id == id }?.distros.orEmpty().toSet(),
+            )
+        }
+        val reason = Reason.ZeroTier(networks)
         val h = hold
         if (h == null) hold = SessionHolds.acquire(reason) else h.update(reason)
         if (st.inTunnel.isNotEmpty()) ZtAlerts.clear(app, ZtAlerts.ID_REVOKED)

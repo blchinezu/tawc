@@ -123,9 +123,9 @@ long tawcroot_link_tmpfile_open(int dfd, const char *dsuf, int flags,
  * EEXIST); the open fd keeps the inode. No lock: tmp/ is uncounted. */
 long tawcroot_link_publish_tmp(const char *name, int dfd, const char *dsuf);
 
-/* Drop tmp/ entries older than 7 days, once per top-level session start.
- * Not eagerly: guests can outlive sessions; the worst mistake turns a
- * temp's eventual publish into EXDEV. */
+/* Drop the tmp/ entries nobody has open for writing any more: a nameless
+ * file ends with its last fd, these have a name. At a top-level session
+ * start and, every few seconds at most, before a new one is created. */
 void tawcroot_linkstore_tmp_sweep(void);
 
 /* Mutations; 0 or a kernel-shaped -errno for the guest.
