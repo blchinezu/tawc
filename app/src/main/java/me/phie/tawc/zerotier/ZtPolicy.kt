@@ -9,7 +9,9 @@ import java.io.File
  * The per-distro network policy tawcroot enforces
  * (`<appData>/distros/<id>/netpolicy`; format in
  * tawcroot/include/net_policy.h). Written whenever what the tunnel carries
- * changes; absent when a distro needs nothing.
+ * changes; absent when a distro needs nothing. `netpolicy-direct` next to it
+ * is what the distro would have without networks of its own, for the
+ * installs of sync that don't wait for them (notes/sync.md).
  */
 object ZtPolicy {
 
@@ -85,13 +87,18 @@ object ZtPolicy {
     ) {
         val store = InstallationStore(context)
         for (inst in store.list()) {
-            val text = build(inst.id, networks, carried, routeAll, tunIndex, shared)
-            if (written.containsKey(inst.id) && written[inst.id] == text) continue
-            val file = File(store.installationDir(inst.id), "netpolicy")
-            runCatching {
-                if (text == null) file.delete() else atomicWriteText(file, text)
-                written[inst.id] = text
-            }
+            write(store, inst.id, "netpolicy", build(inst.id, networks, carried, routeAll, tunIndex, shared))
+            val unlinked = networks.map { it.copy(distros = it.distros - inst.id) }
+            write(store, inst.id, "netpolicy-direct", build(inst.id, unlinked, carried, routeAll, tunIndex, shared))
+        }
+    }
+
+    private fun write(store: InstallationStore, id: String, name: String, text: String?) {
+        val file = File(store.installationDir(id), name)
+        if (written.containsKey(file.path) && written[file.path] == text) return
+        runCatching {
+            if (text == null) file.delete() else atomicWriteText(file, text)
+            written[file.path] = text
         }
     }
 }

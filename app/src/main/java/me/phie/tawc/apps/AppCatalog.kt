@@ -2,6 +2,7 @@ package me.phie.tawc.apps
 
 import android.content.Context
 import android.util.Log
+import me.phie.tawc.AssetLists
 import me.phie.tawc.AppPaths
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,7 +32,16 @@ data class CatalogApp(
     val desktop: List<String> = emptyList(),
     /** Distro keys (`Distro.key`) the family script can't serve, e.g. no such package in Ubuntu. */
     val skip: Set<String> = emptySet(),
+    /** family -> the packages its script names (`packages=(...)`). */
+    val packages: Map<String, List<String>> = emptyMap(),
 ) {
+    /** The package that is this app in [family]; null for one from outside the package manager ([removable]). */
+    fun mainPackage(family: String): String? = when {
+        removable || family !in scripts -> null
+        packages[family].isNullOrEmpty() || id in packages.getValue(family) -> id
+        else -> packages.getValue(family).first()
+    }
+
     /** Offered for [family]; with [distroKey], not when that distro is in [skip]. */
     fun supports(family: String, distroKey: String? = null): Boolean =
         family in scripts && !installed[family].isNullOrEmpty() && distroKey !in skip
@@ -62,13 +72,13 @@ object AppCatalog {
     /** Every app in the APK, sorted by category then name. */
     fun load(context: Context): List<CatalogApp> {
         val assets = context.assets
-        val ids = assets.list(ASSET_DIR).orEmpty().filter { !it.startsWith("_") && !it.contains('.') }
+        val ids = AssetLists.of(context, ASSET_DIR).filter { !it.startsWith("_") && !it.contains('.') }
         val apps = ids.mapNotNull { id ->
             try {
-                val files = assets.list("$ASSET_DIR/$id").orEmpty().toSet()
+                val files = AssetLists.of(context, "$ASSET_DIR/$id").toSet()
                 if ("app.json" !in files) return@mapNotNull null
-                val json = assets.open("$ASSET_DIR/$id/app.json").use { it.readBytes().decodeToString() }
-                parse(id, json, files)
+                fun text(name: String) = assets.open("$ASSET_DIR/$id/$name").use { it.readBytes().decodeToString() }
+                parse(id, text("app.json"), files, FAMILIES.filter { "$it.sh" in files }.associateWith { text("$it.sh") })
             } catch (t: Throwable) {
                 Log.w(TAG, "apps: bad entry $id", t)
                 null
@@ -83,8 +93,16 @@ object AppCatalog {
                 .thenBy { it.name.lowercase() },
         )
 
-    /** One `app.json`; [files] are the entry's file names (scripts). Null if malformed. */
-    fun parse(id: String, json: String, files: Set<String>): CatalogApp? {
+    /** The families with install scripts of their own. */
+    val FAMILIES = listOf("debian", "arch")
+
+    private val PACKAGES = Regex("(?m)^packages(?:_[a-z]+)?=\\(([^)]*)\\)")
+
+    /**
+     * One `app.json`; [files] are the entry's file names (scripts), [scripts]
+     * the text of its install scripts by family. Null if malformed.
+     */
+    fun parse(id: String, json: String, files: Set<String>, scripts: Map<String, String> = emptyMap()): CatalogApp? {
         val o = JSONObject(json)
         val name = o.optString("name").takeIf { it.isNotBlank() } ?: return null
         return CatalogApp(
@@ -103,6 +121,9 @@ object AppCatalog {
             scripts = files.filter { it.endsWith(".sh") }.map { it.removeSuffix(".sh") }.toSet(),
             desktop = o.optJSONArray("desktop")?.strings().orEmpty(),
             skip = o.optJSONArray("skip")?.strings().orEmpty().toSet(),
+            packages = scripts.mapValues { (_, text) ->
+                PACKAGES.find(text)?.groupValues?.get(1)?.split(' ')?.filter { it.isNotBlank() }.orEmpty()
+            },
         )
     }
 
@@ -152,7 +173,7 @@ object AppCatalog {
         val dest = File(AppPaths.from(context).shareDir, ASSET_DIR)
         val wanted = HashSet<String>()
         fun copy(path: String) {
-            val children = context.assets.list(path).orEmpty()
+            val children = AssetLists.of(context, path)
             if (children.isEmpty()) {
                 if (path.endsWith(".png")) return
                 val rel = path.removePrefix("$ASSET_DIR/")

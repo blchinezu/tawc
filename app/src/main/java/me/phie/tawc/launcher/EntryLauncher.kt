@@ -429,6 +429,7 @@ object EntryLauncher {
             if (token != null && sid > 0) NativeBridge.nativeUpdateLaunch(launch.id, sid, false)
             runCatching { me.phie.tawc.apps.AppUpkeep.afterLaunch(appContext, installId, method, rootfs, proc) }
                 .onFailure { Log.w(TAG, "upkeep: $it") }
+            me.phie.tawc.sync.SyncEngine.opened(installId)
             val code = runCatching {
                 MethodRunHelper.collectProcess(proc, launch::appendLog, keepOutput = false).exitCode
             }.getOrElse { -1 }

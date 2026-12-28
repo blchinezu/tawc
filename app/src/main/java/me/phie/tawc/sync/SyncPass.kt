@@ -1,0 +1,162 @@
+package me.phie.tawc.sync
+
+import me.phie.tawc.launcher.LauncherStore
+import me.phie.tawc.zerotier.ZtNetwork
+import java.io.File
+
+/**
+ * One look of a distro at its share: brings its tiles, its settings and what
+ * TAWC remembers up to date, says what else is to be done (networks, apps), and
+ * writes this device's file. No Android in here. See notes/sync.md.
+ */
+class SyncPass(
+    private val id: String,
+    private val config: SyncConfig,
+    private val files: SyncFiles,
+    private val folder: SyncFolder,
+    private val launcher: LauncherStore,
+    /** What the user calls the device. */
+    private val deviceName: String,
+    /** `Distro.key`. */
+    private val distro: String,
+    private val now: Long,
+    /** Those linked to the distro; null: not now. */
+    private val networks: List<ZtNetwork>?,
+    private val settings: SettingsStore,
+    /** Null: the packages can't be looked at now. */
+    private val inventory: (known: Set<String>, logs: Map<String, String>) -> Inventory?,
+) {
+    fun interface SettingsStore {
+        /** Stores what [change] makes of the distro's settings, under their lock; [at] is when they were
+         *  last written. Doesn't call it when they can't be changed now. */
+        fun edit(change: (here: DistroSettings, at: Long) -> DistroSettings)
+    }
+
+    class Result(
+        val state: SyncState,
+        /** The first sync with this folder. */
+        val joining: Boolean,
+        val tiles: TileSync.Result?,
+        /** The networks the distro is to have instead of what it has. */
+        val networks: List<ZtNetwork>?,
+        val apps: AppSync.Result?,
+        val settings: SettingsSync.Result?,
+        /** Something went out from here, for the question before the first sync. */
+        val networksSent: Boolean,
+        /** Names of the other devices in the folder. */
+        val devices: List<String>,
+        /** A device has a TAWC whose file this one can't read. */
+        val tooNew: Boolean,
+        /** A tile's icon hasn't arrived yet. */
+        val iconsMissing: Boolean,
+    )
+
+    /** [dry]: only what would happen; nothing is written. */
+    fun run(dry: Boolean = false): Result {
+        val contents = folder.read()
+        val remote = DeviceFile.merge(contents.files)
+        val old = files.state(launcher.file(id))
+        val joining = old == null || old.place != config.place
+        var state = if (joining) SyncState(config.place) else old!!
+
+        var tiles: TileSync.Result? = null
+        launcher.edit(id) { store ->
+            // The store is gone: nobody deleted those tiles one by one.
+            val lost = store.editedAt == null && state.applied.any { (k, a) -> a.here && TileSync.handles(k) }
+            val r = TileSync(
+                config.device, now, store.editedAt ?: now, joining || lost,
+                iconHash = { name -> hashOf(store.icon(name)) },
+                takeIcon = { hash, slug -> if (dry) null else folder.icon(hash)?.let { store.addIcon(it, slug) } },
+            ).merge(store.entries, state.items, if (lost) emptyMap() else state.applied, remote)
+            tiles = r
+            state = state.copy(
+                items = state.items.filterKeys { !TileSync.handles(it) } + r.items,
+                applied = state.applied.filterKeys { !TileSync.handles(it) } + r.applied,
+            )
+            if (dry) return@edit
+            // The share may have lost one: every device puts back what it has.
+            val wanted = TileSync.icons(r.items)
+            for (name in r.store.referencedIcons()) {
+                val hash = hashOf(store.icon(name)) ?: continue
+                if (hash in wanted) folder.putIcon(hash) { store.icon(name).readBytes() }
+            }
+            if (r.store != store.entries) {
+                files.ahead(state, r.store.toJson())
+                store.write(r.store)
+            }
+        }
+
+        // Cut off after this, the next look finds the same here as there.
+        var changed: SettingsSync.Result? = null
+        settings.edit { here, at ->
+            val key = SyncKey.SETTINGS
+            val r = SettingsSync.merge(here, at, state.items[key], state.applied[key], remote[key], config.device, now)
+            changed = r
+            r.item?.let { state = state.copy(items = state.items + (key to it)) }
+            r.applied?.let { state = state.copy(applied = state.applied + (key to it)) }
+            if (dry) here else r.settings
+        }
+
+        var wantedNetworks: List<ZtNetwork>? = null
+        var networksSent = false
+        if (networks != null) {
+            val key = SyncKey.ZEROTIER
+            val r = ZtSync.merge(networks, state.items[key], state.applied[key], remote[key], config.device, now, joining)
+            r.item?.let { state = state.copy(items = state.items + (key to it)) }
+            r.applied?.let { state = state.copy(applied = state.applied + (key to it)) }
+            wantedNetworks = r.wanted
+            networksSent = r.sent
+        }
+
+        var apps: AppSync.Result? = null
+        val inv = inventory(state.items.keys + state.applied.keys + remote.keys, state.logs)
+        if (inv != null) {
+            val r = AppSync(config.device, now, joining, distro).merge(inv.here, inv::asked, state.items, state.applied, remote)
+            apps = r
+            state = state.copy(
+                items = state.items.filterKeys { !SyncKey.isInstallable(it, distro) } + r.items,
+                applied = state.applied.filterKeys { !SyncKey.isInstallable(it, distro) } + r.applied,
+                logs = inv.logs,
+                along = state.along.filterKeys { k -> r.jobs.any { it.key == k } },
+            )
+        }
+
+        // What this distro has no use for, and kinds of a newer TAWC: passed on.
+        val rest = remote.filter { (k, item) ->
+            !TileSync.handles(k) && k != SyncKey.ZEROTIER && k != SyncKey.SETTINGS && !SyncKey.isInstallable(k, distro) && item.newerThan(state.items[k])
+        }
+        if (rest.isNotEmpty()) state = state.copy(items = state.items + rest)
+
+        if (!dry) {
+            if (state != old) files.save(state)
+            folder.write(DeviceFile(config.device, deviceName, distro, state.items))
+            if (!contents.tooNew) folder.dropIcons(TileSync.icons(state.items) + contents.files.flatMap { TileSync.icons(it.items) }, now)
+        }
+        return Result(
+            state = state,
+            joining = joining,
+            tiles = tiles,
+            networks = wantedNetworks,
+            apps = apps,
+            settings = changed,
+            networksSent = networksSent,
+            devices = contents.files.filter { it.device != config.device }.distinctBy { it.device }.map { it.name }.sorted(),
+            tooNew = contents.tooNew,
+            iconsMissing = state.applied.values.any { it.waitsForIcon != null },
+        )
+    }
+
+    private class Hashed(val stamp: String, val hash: String)
+
+    private companion object {
+        val hashes = java.util.concurrent.ConcurrentHashMap<String, Hashed>()
+
+        fun hashOf(f: File): String? {
+            val stamp = "${f.lastModified()} ${f.length()}"
+            hashes[f.path]?.takeIf { it.stamp == stamp }?.let { return it.hash }
+            val hash = runCatching { Json.hash(f.readBytes()) }.getOrNull() ?: return null
+            hashes[f.path] = Hashed(stamp, hash)
+            return hash
+        }
+    }
+}

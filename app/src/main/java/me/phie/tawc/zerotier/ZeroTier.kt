@@ -55,6 +55,7 @@ object ZeroTier {
     /** A fresh route-all connection gets this long before its exit counts as down. */
     private const val EXIT_GRACE_MS = 30_000L
     private const val SHUTDOWN_GRACE_MS = 5_000L
+    private const val PROBE_MS = 30_000L
     /** Android may show a Wi-Fi's name only a moment after the screen comes up. */
     private const val WIFI_NAME_MS = 2_500L
 
@@ -95,7 +96,7 @@ object ZeroTier {
          */
         fun unsureFor(distroId: String): List<ZtNetwork> =
             if (wifi.unknown == null || wifi.unknown == ZtWifiUnknown.NOT_CHECKED) emptyList()
-            else networks.filter { distroId in it.distros && it.offOnWifi.isNotEmpty() && it.id !in wanted && it.id !in wifiMatched }
+            else networks.filter { distroId in it.distros && (it.routeAll || !it.waiting) && it.offOnWifi.isNotEmpty() && it.id !in wanted && it.id !in wifiMatched }
     }
 
     private lateinit var app: Context
@@ -145,6 +146,9 @@ object ZeroTier {
     fun networksFor(distroId: String): List<ZtNetwork> =
         if (!initialized) emptyList() else _state.value.networks.filter { distroId in it.distros }
 
+    /** Those of them a start waits for. */
+    fun neededFor(distroId: String): List<ZtNetwork> = networksFor(distroId).filter { it.routeAll || !it.waiting }
+
     /** The network that routes all of [distroId]'s traffic, by its settings. */
     fun routeAllNetworkFor(distroId: String): ZtNetwork? = networksFor(distroId).firstOrNull { it.routeAll }
 
@@ -159,12 +163,12 @@ object ZeroTier {
         networksFor(distroId).firstOrNull { it.routeAll && it.blockAndo }
 
     /**
-     * True when every network linked to [distroId] is in the tunnel, or
-     * connected but off for this Wi-Fi (or none is linked).
+     * True when every network [distroId] needs is in the tunnel, or
+     * connected but off for this Wi-Fi (or it needs none).
      */
     fun isReady(distroId: String): Boolean {
         val st = _state.value
-        return networksFor(distroId).all { it.id in st.inTunnel || (it.id in st.wanted && it.id in st.wifiOff) }
+        return neededFor(distroId).all { it.id in st.inTunnel || (it.id in st.wanted && it.id in st.wifiOff) }
     }
 
     /** Whether one of [distroId]'s networks is connected right now and not off for this Wi-Fi. */
@@ -217,6 +221,57 @@ object ZeroTier {
 
     fun updateNetwork(network: ZtNetwork) {
         saveNetworks(_state.value.networks.map { if (it.id == network.id) network else it })
+    }
+
+    /** The list as another device's change makes it ([me.phie.tawc.sync.ZtSync.plan]), in one step. */
+    fun applySynced(next: List<ZtNetwork>, removed: List<ZtNetwork>) {
+        val before = _state.value.networks
+        // The new list first: a distro whose network is replaced has the new one by then.
+        val kept = removed.filter { it.id in _state.value.wanted }
+        saveNetworks(next + kept.map { it.copy(distros = emptySet()) })
+        if (kept.isNotEmpty()) {
+            disconnectMany(kept.map { it.id }, app.getString(R.string.zt_why_synced))
+            saveNetworks(next)
+        }
+        for (n in removed) {
+            if (nodeRunning) NativeBridge.nativeZtLeave(n.id)
+            history.add(app.getString(R.string.zt_history_removed_synced, n.label))
+        }
+        for (n in next) if (before.none { it.id == n.id }) {
+            if (nodeRunning) NativeBridge.nativeZtJoin(n.id)
+            history.add(app.getString(R.string.zt_history_added_synced, n.label))
+        }
+        if (next.any { it.waiting }) probe()
+    }
+
+    /** The ZeroTier screen is up: what is on it may be half set. */
+    @Volatile
+    var screenOpen = false
+        private set
+
+    fun onScreen(open: Boolean) {
+        screenOpen = open
+        if (open) acquireUi() else releaseUi()
+        if (!open) me.phie.tawc.sync.SyncEngine.kick()
+    }
+
+    /** Whether [State.networks] is the user's list, rather than what a missing or broken file left ([ZtStore.known]). */
+    val listKnown: Boolean get() = initialized && store.known
+
+    private var probing = false
+
+    /**
+     * Runs the node for a moment, which asks each network whether this
+     * device was let in meanwhile ([ZtNetwork.waiting]).
+     */
+    fun probe() {
+        if (!initialized || probing || _state.value.networks.none { it.waiting }) return
+        probing = true
+        acquireUi()
+        main.postDelayed({
+            probing = false
+            releaseUi()
+        }, PROBE_MS)
     }
 
     /** Drops [distroId] from every network (the distro is gone). */
@@ -471,21 +526,32 @@ object ZeroTier {
     private fun refresh() {
         if (!nodeRunning) return
         val node = ZtNodeStatus.parse(NativeBridge.nativeZtStatus())
-        var renamed = false
         val nets = _state.value.networks.map { n ->
-            val name = node.networks[n.id]?.name.orEmpty()
-            if (name.isNotEmpty() && name != n.name) {
-                renamed = true
-                n.copy(name = name)
-            } else {
-                n
-            }
+            val status = node.networks[n.id] ?: return@map n
+            n.copy(name = status.name.ifEmpty { n.name }, waiting = n.waiting && status.status != "OK")
         }
-        if (renamed) store.save(nets)
+        if (nets != _state.value.networks) store.save(nets)
         _state.update { it.copy(node = node, networks = nets) }
+        askToLetIn(node, nets)
         watchExits()
         applyTunnel()
         publish()
+    }
+
+    /** Networks this device was already said to be waiting for. */
+    private val toldWaiting = HashSet<String>()
+
+    /** A network from another device has to let this one in, which only the user can do. */
+    private fun askToLetIn(node: ZtNodeStatus, nets: List<ZtNetwork>) {
+        for (n in nets) {
+            if (n.waiting && node.address.isNotEmpty() && node.networks[n.id]?.status == "ACCESS_DENIED") {
+                if (toldWaiting.add(n.id)) me.phie.tawc.sync.SyncAlerts.allowNode(app, n.id, n.label, node.address)
+            }
+        }
+        for (id in toldWaiting.filter { id -> nets.none { it.id == id && it.waiting } }) {
+            toldWaiting -= id
+            me.phie.tawc.sync.SyncAlerts.clearNode(app, id)
+        }
     }
 
     /** Re-derives what the tunnel carries; (re)establishes, updates or stops it. */

@@ -247,6 +247,31 @@
             android:label="@string/title_settings" />
 
         <!-- Battery choices of a distro or one of its apps. -->
+        <!-- Sync between devices (notes/sync.md). -->
+        <activity
+            android:name=".sync.SyncActivity"
+            android:exported="false"
+            android:label="@string/sync_title" />
+
+        <activity
+            android:name=".sync.GuestFolderActivity"
+            android:exported="false"
+            android:label="@string/sync_folder_title" />
+
+        <activity
+            android:name=".sync.SyncAskActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true" />
+
+        <activity
+            android:name=".sync.CopyTextActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:taskAffinity=""
+            android:excludeFromRecents="true" />
+
         <activity
             android:name=".battery.BatteryActivity"
             android:exported="false"

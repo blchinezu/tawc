@@ -248,7 +248,7 @@ internal object AudioStack {
             copyAsset("audio/wireplumber.conf", File(dir, "$config/wireplumber/wireplumber.conf.d/50-tawc.conf"))
         }
         val abi = Build.SUPPORTED_ABIS.first()
-        if (app.assets.list("audio/$abi")?.contains(HELPER) != true) return false
+        if (HELPER !in me.phie.tawc.AssetLists.of(app, "audio/$abi")) return false
         copyAsset("audio/$abi/$HELPER", File(dir, "module/$HELPER.so"), executable = true)
         return true
     }

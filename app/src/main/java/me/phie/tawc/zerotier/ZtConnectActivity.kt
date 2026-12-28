@@ -49,7 +49,7 @@ class ZtConnectActivity : AppCompatActivity() {
 
     /** Connects, unless a Wi-Fi list may say otherwise and only the user can tell. */
     private fun checkWifi() {
-        if (ZeroTier.networksFor(distroId).none { it.offOnWifi.isNotEmpty() }) return connect()
+        if (ZeroTier.neededFor(distroId).none { it.offOnWifi.isNotEmpty() }) return connect()
         job = lifecycleScope.launch {
             ZeroTier.settleWifi()
             val unsure = ZeroTier.state.value.unsureFor(distroId)
@@ -83,12 +83,12 @@ class ZtConnectActivity : AppCompatActivity() {
 
     /** Connects, after asking when other networks are in the way. */
     private fun connect() {
-        val ids = ZeroTier.networksFor(distroId).map { it.id }
+        val ids = ZeroTier.neededFor(distroId).map { it.id }
         ZeroTier.clashAmong(ids)?.let { (a, b) ->
             return fail(getString(R.string.zt_err_clash_own, a.label, b.label))
         }
         val c = ZeroTier.conflictsFor(ids) ?: return connect(ids, resolve = false)
-        val needs = ZeroTier.networksFor(distroId).filter { it.id !in ZeroTier.state.value.wanted }.joinToString { it.label }
+        val needs = ZeroTier.neededFor(distroId).filter { it.id !in ZeroTier.state.value.wanted }.joinToString { it.label }
         val blocking = c.networks.joinToString { it.label }
         var message = getString(R.string.zt_conflict_start, distroLabel(), needs, blocking)
         if (c.distros.isNotEmpty()) message += " " + getString(R.string.zt_conflict_shutdown, c.distros.joinToString())
@@ -111,7 +111,7 @@ class ZtConnectActivity : AppCompatActivity() {
             ?.let { me.phie.tawc.install.distro.DistroRegistry.displayLabel(it) } ?: distroId
 
     private fun showConnecting() {
-        val names = ZeroTier.networksFor(distroId).joinToString { it.label }
+        val names = ZeroTier.neededFor(distroId).joinToString { it.label }
         dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.zt_connecting_title)
             .setMessage(getString(R.string.zt_connecting_message, names))
@@ -180,7 +180,7 @@ class ZtConnectActivity : AppCompatActivity() {
     /** Why the distro's networks can't connect, or null while they still might. */
     private fun problem(st: ZeroTier.State): String? {
         st.nodeError?.let { return getString(R.string.zt_err_node, it) }
-        for (n in ZeroTier.networksFor(distroId)) {
+        for (n in ZeroTier.neededFor(distroId)) {
             if (n.id !in st.wanted) return getString(R.string.zt_err_dropped, n.label)
             if (n.id in st.wifiOff) continue
             st.problems[n.id]?.let { return "${n.label}: $it" }

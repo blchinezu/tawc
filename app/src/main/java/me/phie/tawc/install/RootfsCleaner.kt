@@ -148,7 +148,8 @@ object RootfsCleaner {
         // Pass 2: explicit ordering — the tawcroot state dir (hardlink-
         // emulation store, sibling of rootfs, present iff the tawcroot
         // method ever ran; notes/tawcroot/link-emulation.md), the
-        // launcher store and icon cache (notes/launcher.md), the ando
+        // launcher store and icon cache (notes/launcher.md), sync's
+        // settings and state (notes/sync.md), the ando
         // broker dir (socket + dir, present iff ando was ever enabled;
         // notes/ando.md), any half-written `metadata.json.tmp`, then
         // `metadata.json`, then `rmdir`. `find -depth` leaves
@@ -158,18 +159,22 @@ object RootfsCleaner {
         // home screen). Explicit order makes metadata.json the
         // second-to-last visible artefact, with only the empty dir
         // remaining and `rmdir` finishing the job near-atomically.
-        log("rm: container at $installPath (tawcroot, launcher, icon-cache, ando, metadata.json, rmdir)")
+        log("rm: container at $installPath (tawcroot, launcher, icon-cache, sync, ando, metadata.json, rmdir)")
         deletePass(
             script = buildString {
                 // Packages-flavor bootstrap workspace (busybox, local
                 // mirror, debootstrap copy) — present iff a packages
                 // install failed before its own cleanup ran.
                 appendLine("[ ! -d ${Sh.quote("$installPath/bootstrap-work")} ] || find ${Sh.quote("$installPath/bootstrap-work")} -xdev -depth -delete >/dev/null")
-                for (dir in listOf("tawcroot", "launcher", "icon-cache")) {
+                for (dir in listOf("tawcroot", "launcher", "icon-cache", "sync")) {
                     appendLine("[ ! -d ${Sh.quote("$installPath/$dir")} ] || find ${Sh.quote("$installPath/$dir")} -xdev -depth -delete")
                 }
                 appendLine("rm -f ${Sh.quote("$installPath/ando/ando.sock")}")
                 appendLine("[ ! -d ${Sh.quote("$installPath/ando")} ] || rmdir ${Sh.quote("$installPath/ando")}")
+                // ZeroTier's policies: there while a tunnel is, or for a distro that sends all through one.
+                for (f in listOf("netpolicy", "netpolicy.tmp", "netpolicy-direct", "netpolicy-direct.tmp")) {
+                    appendLine("rm -f ${Sh.quote("$installPath/$f")}")
+                }
                 appendLine("rm -f ${Sh.quote("$installPath/metadata.json.tmp")}")
                 appendLine("rm -f ${Sh.quote("$installPath/metadata.json")}")
                 appendLine("rmdir ${Sh.quote(installPath)}")

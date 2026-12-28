@@ -51,6 +51,7 @@ object Settings {
     private const val KEY_CAMERA_ENABLED = "camera_enabled"
     private const val KEY_LINUX_NOTIFICATIONS = "linux_notifications"
     private const val KEY_KEEP_LINUX_NOTIFICATIONS = "keep_linux_notifications"
+    private const val KEY_SYNC_OVER_MOBILE = "sync_over_mobile"
     private const val KEY_APPEARANCE = "appearance"
     private const val KEY_APP_PICKER_PENDING = "app_picker_pending"
 
@@ -98,6 +99,7 @@ object Settings {
         var cameraEnabled: Boolean
         var linuxNotifications: Boolean
         var keepLinuxNotifications: Boolean
+        var syncOverMobile: Boolean
         var appearance: Appearance
         var appPickerPending: Set<String>
         val sessionBus: Boolean
@@ -267,6 +269,12 @@ object Settings {
                 prefs.edit { putBoolean(KEY_LINUX_NOTIFICATIONS, value) }
             }
 
+        override var syncOverMobile: Boolean
+            get() = prefs.getBoolean(KEY_SYNC_OVER_MOBILE, false)
+            set(value) {
+                prefs.edit { putBoolean(KEY_SYNC_OVER_MOBILE, value) }
+            }
+
         override var keepLinuxNotifications: Boolean
             get() = prefs.getBoolean(KEY_KEEP_LINUX_NOTIFICATIONS, false)
             set(value) {
@@ -321,6 +329,7 @@ object Settings {
         // Off in tests, like audio.
         @Volatile override var linuxNotifications: Boolean = false
         @Volatile override var keepLinuxNotifications: Boolean = false
+        @Volatile override var syncOverMobile: Boolean = false
         @Volatile override var appearance: Appearance = Appearance.FOLLOW
         // Never set in tests: the picker would open over test screens.
         override var appPickerPending: Set<String>
@@ -524,6 +533,11 @@ object Settings {
     var linuxNotifications: Boolean
         get() = requireStore().linuxNotifications
         set(value) { requireStore().linuxNotifications = value }
+
+    /** Apps from other devices install over mobile data without a question; roaming always asks (notes/sync.md). */
+    var syncOverMobile: Boolean
+        get() = requireStore().syncOverMobile
+        set(value) { requireStore().syncOverMobile = value }
 
     /** Keep Linux notifications after their distro stops; a tap restarts the app. */
     var keepLinuxNotifications: Boolean

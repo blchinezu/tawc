@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.phie.tawc.Settings
@@ -23,6 +24,7 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.LauncherStore
+import me.phie.tawc.launcher.WebApps
 import me.phie.tawc.notify.SessionBus
 import me.phie.tawc.session.Capture
 import me.phie.tawc.session.Reason
@@ -31,6 +33,7 @@ import me.phie.tawc.share.ScreenShares
 import me.phie.tawc.tasks.GuestServices
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -43,6 +46,10 @@ import java.util.concurrent.TimeUnit
  * Everything runs on one executor thread; the entry points only queue. Its
  * timers stand still while the device sleeps, which is fine: a sleeping
  * device runs no app either, and nothing here may wake it up.
+ *
+ * A browser that says which process shows which window ([BrowserLink]) is
+ * more than one thing: each window is a [Part] with a level of its own, and
+ * the app's level is that of the browser itself, which serves them all.
  */
 internal object AppPower {
     private const val TAG = "tawc"
@@ -61,6 +68,15 @@ internal object AppPower {
     /** How long PipeWire's "offers no device" is believed: asking starts a
      *  program in the distro, and a browser is paused many times a day. */
     private const val NO_DEVICE_MS = 10 * 60_000L
+    /** What a browser said this short ago still holds. */
+    private const val HEARD_MS = 2_000L
+    /** Without an answer it is asked again after this. */
+    private const val LOOK_AGAIN_MS = 3_000L
+    /** An older question to it says nothing about now. */
+    private const val GIVE_UP_MS = 10_000L
+    /** Pages that stand still run for [PowerPolicy.SLICE_RUN_MS] this often:
+     *  what a server sends them piles up in memory until they read it. */
+    private const val BREATH_MS = 60_000L
 
     // app_control.rs
     private const val PAUSE = 0
@@ -84,6 +100,23 @@ internal object AppPower {
         ASKED(CLOSE_WAIT_MS),
         TERMINATED(TERMINATE_WAIT_MS),
         KILLED(TERMINATE_WAIT_MS),
+    }
+
+    /** One window of a browser, by the browser's own number. [site]: the
+     *  website tile it belongs to, empty for a normal window. */
+    private class Part(val key: Int, val site: String) {
+        var visible = true
+        var hiddenAt = 0L
+        var inUse = false
+        var usedAt = 0L
+        var level = Level.NORMAL
+        /** Uptimes, as in [App]. */
+        var closeDueAt = 0L
+        var closingUntil = 0L
+        /** The browser was told to close it without a question. */
+        var forced = false
+        var refusedClose = false
+        val closing get() = closingUntil > 0L
     }
 
     /** One running app: processes that are paused and closed together. */
@@ -127,6 +160,31 @@ internal object AppPower {
         var slicer: ScheduledFuture<*>? = null
         var watches: List<Closeable> = emptyList()
 
+        /** A browser's windows by their number; empty if it is one thing. */
+        val parts = LinkedHashMap<Int, Part>()
+        /** Its normal windows, those on screen, and when one came there or was closed. */
+        var normal: Set<String> = emptySet()
+        var normalShown: Set<String> = emptySet()
+        var normalChangedAt = 0L
+        /** Until then the browser runs for a window that TAWC closed... */
+        var runUntil = 0L
+        /** ...and all pages for something that woke it. */
+        var pagesRunUntil = 0L
+        /** Page processes that stand still, those that run in slices, and
+         *  those on slow cores while the browser isn't. */
+        var stopped: Set<Int> = emptySet()
+        var sliced: Set<Int> = emptySet()
+        var slowed: Set<Int> = emptySet()
+        /** Pages with a running sound stream, and until when that is believed. */
+        val sounding = HashMap<Int, Long>()
+        var lookedAt = 0L
+        /** A page of it has sound, a call or the like, by its own word. */
+        var pagesInUse = false
+        var breathAt = 0L
+        /** Lets [sliced] and [stopped] pages run for a moment. */
+        var pageTimer: ScheduledFuture<*>? = null
+        var breathing: Set<Int> = emptySet()
+
         val installId get() = windows.first().installId
         val visible get() = windows.any { it.visible }
         fun overlaps(other: App) = roots.any { it in other.roots } || sids.any { it in other.sids }
@@ -157,11 +215,15 @@ internal object AppPower {
     private var sharedNow = false
     private var unpluggedAt = 0L
     private var next: ScheduledFuture<*>? = null
+    private var nextAt = 0L
     private val rules = HashMap<Pair<String, String>, Rules>()
     private val supported = HashMap<String, Boolean>()
 
+    /** Windows asked to close, until when (uptime) they stay where they are. */
+    private val askedToClose = ConcurrentHashMap<String, Long>()
+
     private val mutablePausedWindows = MutableStateFlow(0)
-    /** For the notification: how many open windows belong to paused apps. */
+    /** For the notification: how many open windows are paused. */
     val pausedWindows: StateFlow<Int> get() = mutablePausedWindows
 
     /** `Application.onCreate`. */
@@ -197,6 +259,10 @@ internal object AppPower {
                 shells = it
                 useChanged()
             }
+        }
+        // An app's choices, also those that come from another device.
+        CoroutineScope(Dispatchers.Default).launch {
+            LauncherStore.writes.drop(1).collect { if (windows.isNotEmpty()) settingsChanged() }
         }
     }
 
@@ -235,17 +301,45 @@ internal object AppPower {
         supported.clear()
     }
 
+    /** Whether the window [activityId] wants to come to the front only
+     *  because it was asked to close and has a question. Any thread. */
+    fun staysBehind(activityId: String): Boolean = SystemClock.uptimeMillis() < (askedToClose[activityId] ?: 0L)
+
+    private fun ask(w: Window) {
+        val now = SystemClock.uptimeMillis()
+        askedToClose.values.removeIf { it < now }
+        askedToClose[w.id] = now + CLOSE_WAIT_MS
+        NativeBridge.nativeCloseWindows(w.id)
+    }
+
     /** Something needs an answer from process [pid]: let its app run for a
      *  while if it is paused. Any thread. */
     fun wake(pid: Int) {
         if (pid <= 0 || (windows.isEmpty() && windowless.isEmpty())) return
-        executor.execute { (apps + windowless).firstOrNull { it.level >= Level.SLICED && pid in it.pids }?.let(::wake) }
+        askedToClose.clear()
+        executor.execute { (apps + windowless).firstOrNull { pid in it.pids || pid in it.roots }?.let(::wake) }
     }
 
     private fun wake(a: App) {
-        if (a.level < Level.SLICED) return
+        if (a.level < Level.SLICED && a.stopped.isEmpty() && a.sliced.isEmpty()) return
         a.wokenAt = SystemClock.elapsedRealtime()
+        a.pagesRunUntil = a.wokenAt + PowerPolicy.SETTLE_MS
         evaluate()
+    }
+
+    /** The browser with the main process [pid] opened, moved or closed a
+     *  page: often one that is needed now. Any thread. */
+    fun browserChanged(pid: Int) {
+        if (windows.isEmpty()) return
+        executor.execute {
+            val a = apps.firstOrNull { pid in it.roots } ?: return@execute
+            try {
+                step(a)?.let(::recheckIn)
+            } catch (t: Throwable) {
+                leaveAlone(t)
+            }
+            countPaused()
+        }
     }
 
     private fun queue(first: () -> Unit = {}) {
@@ -259,25 +353,49 @@ internal object AppPower {
     private fun evaluate() {
         next?.cancel(false)
         next = null
-        val recheckIn = try {
+        try {
             continueShown()
             follow()
-            (apps + windowless).mapNotNull { step(it) }.minOrNull()
+            (apps + windowless).mapNotNull { step(it) }.minOrNull()?.let(::recheckIn)
         } catch (t: Throwable) {
-            Log.e(TAG, "battery: leaving all apps alone", t)
-            for (a in apps + windowless) runCatching { setLevel(a, Level.NORMAL) }
-            null
+            leaveAlone(t)
         }
-        mutablePausedWindows.value = apps.filter { it.level == Level.PAUSED }.sumOf { it.windows.size }
-        if (recheckIn != null) {
-            next = executor.schedule(::evaluate, recheckIn.coerceAtLeast(100), TimeUnit.MILLISECONDS)
+        countPaused()
+    }
+
+    /** Evaluate again in [ms], or earlier if that was planned. */
+    private fun recheckIn(ms: Long) {
+        val at = SystemClock.uptimeMillis() + ms.coerceAtLeast(100)
+        if (next?.isDone == false && nextAt <= at) return
+        next?.cancel(false)
+        nextAt = at
+        next = executor.schedule(::evaluate, ms.coerceAtLeast(100), TimeUnit.MILLISECONDS)
+    }
+
+    private fun leaveAlone(t: Throwable) {
+        Log.e(TAG, "battery: leaving all apps alone", t)
+        for (a in apps + windowless) {
+            runCatching { release(a) }
+            runCatching { setLevel(a, Level.NORMAL) }
         }
     }
 
-    /** A paused app is on screen again: it runs before anything else is looked at. */
+    private fun countPaused() {
+        mutablePausedWindows.value = apps.sumOf { a ->
+            if (a.level == Level.PAUSED) return@sumOf a.windows.size
+            val (sites, normal) = a.parts.values.filter { it.level == Level.PAUSED }.partition { it.site.isNotEmpty() }
+            sites.size + minOf(normal.size, a.windows.count { !it.visible && a.parts.values.none { p -> p.site == it.entryId } })
+        }
+    }
+
+    /** What is on screen again runs before anything else is looked at. */
     private fun continueShown() {
         val shown = windows.filter { it.visible }.mapTo(HashSet()) { it.id }
-        for (a in apps) if (a.level >= Level.SLICED && a.windows.any { it.id in shown }) setLevel(a, Level.NORMAL)
+        for (a in apps) {
+            if (a.windows.none { !it.visible && it.id in shown }) continue
+            a.windows = a.windows.map { it.copy(visible = it.id in shown) }
+            if (a.level >= Level.SLICED || a.stopped.isNotEmpty() || a.sliced.isNotEmpty()) step(a)
+        }
     }
 
     /** Bring [apps] up to date with [windows]. */
@@ -297,8 +415,11 @@ internal object AppPower {
         apps = groups(open).map { fresh ->
             val known = old.firstOrNull { it.isSame(fresh) } ?: return@map fresh.also { it.wokenAt = now }
             old.remove(known)
-            // It may have questions about a window that was just closed.
-            if (known.windows.any { w -> fresh.windows.none { it.id == w.id } }) known.wokenAt = now
+            val gone = known.windows.filter { w -> fresh.windows.none { it.id == w.id } }
+            // It may have questions about a window that was just closed. After
+            // one that TAWC closed the others' time goes on.
+            if (gone.any { !askedToClose.containsKey(it.id) }) known.wokenAt = now
+            if (gone.isNotEmpty()) known.runUntil = now + PowerPolicy.SETTLE_MS
             known.windows = fresh.windows
             known.windowless = false
             known
@@ -309,6 +430,7 @@ internal object AppPower {
                 a.windows = a.windows.map { it.copy(visible = false) }
                 a.leftoverCheckAt = now + LEFTOVER_CHECK_MS
                 a.wokenAt = now
+                release(a)
                 setLevel(a, Level.NORMAL)
             }
             stillMatters(a, now).also { if (!it) setLevel(a, Level.NORMAL) }
@@ -342,11 +464,24 @@ internal object AppPower {
         // A terminal program, or one with a terminal in it: whatever runs
         // there is the user's to stop. Only tawcroot was tried.
         if (a.tty || !supported(a.installId)) {
-            limitFrameRate(a, false)
+            for (w in a.windows) limitFrameRate(w, false)
+            release(a)
             setLevel(a, Level.NORMAL)
             return null
         }
         val now = SystemClock.elapsedRealtime()
+        val browser = a.roots.asList().firstNotNullOfOrNull(BrowserLink::of)
+        if (browser?.ending == true) {
+            // It waits for each of its pages.
+            release(a)
+            setLevel(a, Level.NORMAL)
+            return null
+        }
+        val used = browser?.report?.inUse == true
+        if (used || a.pagesInUse) a.usedAt = now
+        a.pagesInUse = used
+        val report = browser?.report?.takeIf { it.windows.size > 1 && !a.windowless }
+        if (report == null) release(a) else followParts(a, browser.pid, report, now)
         if (a.visible) {
             a.refusedClose = false
             a.closing = null
@@ -354,7 +489,11 @@ internal object AppPower {
         a.closing?.let { return continueClosing(a, it) }
 
         val r = rulesOf(a)
-        limitFrameRate(a, r.foreground == PowerMode.THROTTLED && !(r.onlyOnBattery && charging))
+        for (w in a.windows) if (w.visible) {
+            val part = a.parts.values.firstOrNull { it.site == w.entryId || (it.site.isEmpty() && w.id in a.normal) }
+            val own = if (part == null) r else rulesOf(a, part)
+            limitFrameRate(w, own.foreground == PowerMode.THROTTLED && !(own.onlyOnBattery && charging))
+        }
         if (a.askDeviceAt in 1..now) describe(a, now)
         followSoundDevice(a, now)
         if (servesX11Paste(a)) {
@@ -371,7 +510,7 @@ internal object AppPower {
         val idleSince = maxOf(hidden, a.wokenAt, unplugged, lastUse)
         val state = PowerPolicy.State(
             visible = a.visible,
-            inUse = (if (paused) sharing else inUse) || now < a.busyUntil,
+            inUse = (if (paused) sharing else inUse) || used || now < a.busyUntil,
             idleSince = idleSince,
             settleMs = if (a.usedAt > 0 && idleSince == a.usedAt) PowerPolicy.AFTER_USE_MS else PowerPolicy.SETTLE_MS,
             soundDevice = a.soundDevice && a.company,
@@ -394,10 +533,47 @@ internal object AppPower {
             decision = PowerPolicy.afterCompany(decision, state, maxOf(a.aloneSince, idleSince) + DEVICE_ALONE_MS, now)
         }
 
+        if (decision.level >= Level.SLICED && now < a.runUntil) {
+            decision = PowerPolicy.Decision(Level.NORMAL, a.runUntil)
+        }
+        // A call starts and ends without a word from the browser. It is
+        // asked before it stops, and while one keeps it running.
+        var heardAgainAt: Long? = null
+        if (browser != null && a.level < Level.SLICED) {
+            if (decision.level >= Level.SLICED && now - browser.heardAt > HEARD_MS) {
+                val waited = now - a.lookedAt
+                if (waited > GIVE_UP_MS) look(a, browser, now)
+                if (waited > GIVE_UP_MS || waited < LOOK_AGAIN_MS) {
+                    decision = PowerPolicy.Decision(Level.NORMAL, a.lookedAt + LOOK_AGAIN_MS)
+                }
+            } else if (used && a.windows.any { !it.visible }) {
+                if (now - browser.heardAt >= BUSY_CHECK_MS) look(a, browser, now)
+                heardAgainAt = maxOf(browser.heardAt + BUSY_CHECK_MS, a.lookedAt + LOOK_AGAIN_MS)
+            }
+        }
+
+        var pagesAt: Long? = null
+        if (report != null && decision.level != Level.CLOSED) {
+            pagesAt = stepParts(a, browser, report, decision.level, now)
+            // Closing one takes the whole browser.
+            if (a.parts.values.any { it.closing }) decision = PowerPolicy.Decision(Level.NORMAL, decision.recheckAt)
+        }
         if (decision.level != Level.CLOSED) {
             a.closeDueAt = 0L
-            setLevel(a, decision.level)
+            if (report == null) {
+                setLevel(a, decision.level)
+            } else {
+                // Those that stand still are known before the others go on.
+                val levels = pageLevels(a, browser, report, now)
+                stopPages(a, levels, decision.level)
+                setLevel(a, decision.level)
+                slowPages(a, levels, decision.level)
+                for (p in a.parts.values) if (p.closing && p.closeDueAt != 0L) askToClose(a, p)
+                pagesAt = listOfNotNull(pagesAt, levels.recheckAt).minOrNull()
+            }
             return listOfNotNull(
+                pagesAt,
+                heardAgainAt,
                 decision.recheckAt,
                 a.busyUntil.takeIf { it > now },
                 a.sliceCheckAt.takeIf { decision.level == Level.SLICED },
@@ -411,9 +587,10 @@ internal object AppPower {
         if (left > 0) return left
         a.closeDueAt = 0L
         Log.i(TAG, "battery: closing $a")
+        release(a)
         setLevel(a, Level.NORMAL)
         if (a.windowless) return end(a, Closing.TERMINATED)
-        for (w in a.windows) NativeBridge.nativeCloseWindows(w.id)
+        a.windows.forEach(::ask)
         return startClosing(a, Closing.ASKED)
     }
 
@@ -535,8 +712,245 @@ internal object AppPower {
         a.windows.any { it.x11 } && apps.any { it !== a && it.windows.any { w -> w.x11 && w.visible } } &&
             NativeBridge.nativeX11ClipboardOwner() in a.pids
 
-    private fun limitFrameRate(a: App, on: Boolean) {
-        for (w in a.windows) if (w.visible) NativeBridge.setHalfFrameRate(w.id, on)
+    private fun limitFrameRate(w: Window, on: Boolean) {
+        if (w.visible) NativeBridge.setHalfFrameRate(w.id, on)
+    }
+
+    // --- The single windows of a browser ([BrowserPages]) ---
+
+    /** Bring [App.parts] up to date with what the browser and Android say. */
+    private fun followParts(a: App, pid: Int, report: BrowserReport, now: Long) {
+        val sites = report.windows.mapNotNullTo(HashSet()) { w -> w.site.takeIf { it.isNotEmpty() } }
+        val (web, normal) = a.windows.filter { it.pid == pid }.partition { it.entryId in sites }
+        val shown = normal.filter { it.visible }.mapTo(HashSet()) { it.id }
+        val ids = normal.mapTo(HashSet()) { it.id }
+        // Which one it is, the browser says a moment later. One that is
+        // closed may have a question first.
+        if (!a.normalShown.containsAll(shown) || !ids.containsAll(a.normal)) a.normalChangedAt = now
+        a.normal = ids
+        a.normalShown = shown
+        val onScreen = web.groupBy({ it.entryId }, { it.visible }).mapValues { true in it.value }
+        val visible = BrowserPages.visible(report, onScreen, normal.size, shown.size)
+        a.parts.keys.retainAll(report.windows.mapTo(HashSet()) { it.key })
+        for (w in report.windows) {
+            // A normal window can become a site's, and the other way round.
+            val part = a.parts[w.key]?.takeIf { it.site == w.site } ?: Part(w.key, w.site).also {
+                it.refusedClose = a.refusedClose
+                a.parts[w.key] = it
+            }
+            part.visible = w.key in visible
+            if (part.visible) {
+                part.hiddenAt = 0L
+                part.refusedClose = false
+                part.forced = false
+                part.closeDueAt = 0L
+                part.closingUntil = 0L
+            } else if (part.hiddenAt == 0L) {
+                part.hiddenAt = web.filter { it.entryId == w.site }.mapNotNull { hiddenAt[it.id] }.maxOrNull() ?: now
+            }
+            val used = report.pages.any { it.window == w.key && it.inUse }
+            if (used || part.inUse) part.usedAt = now
+            part.inUse = used
+        }
+    }
+
+    /** Decide each window's level. [level] is what the browser itself is
+     *  about to get. Returns when to look again. */
+    private fun stepParts(a: App, browser: BrowserLink.Browser, report: BrowserReport, level: Level, now: Long): Long? {
+        fun decide(p: Part): PowerPolicy.Decision {
+            val r = rulesOf(a, p)
+            val lastUse = maxOf(p.usedAt, a.busyAt)
+            val changed = if (p.site.isEmpty()) a.normalChangedAt else 0L
+            val unplugged = if (r.onlyOnBattery) unpluggedAt else 0L
+            val idleSince = maxOf(maxOf(p.hiddenAt, changed), unplugged, lastUse)
+            val state = PowerPolicy.State(
+                visible = p.visible,
+                // It could be the shared one. A download may come out of a page.
+                inUse = p.inUse || sharing || now < a.busyUntil,
+                idleSince = idleSince,
+                settleMs = if (p.usedAt > 0 && idleSince == p.usedAt) PowerPolicy.AFTER_USE_MS else PowerPolicy.SETTLE_MS,
+                refusedClose = p.refusedClose,
+            )
+            val decision = PowerPolicy.decide(r, charging, state, now)
+            // Each window's time in the background goes on meanwhile.
+            return if (decision.level >= Level.SLICED && now < a.pagesRunUntil) {
+                PowerPolicy.Decision(Level.NORMAL, a.pagesRunUntil)
+            } else {
+                decision
+            }
+        }
+        var all = a.parts.values.associateWith(::decide)
+        // The same question as for a whole app, before the first page stops.
+        val stops = all.any { (p, d) -> d.level >= Level.SLICED && p.level < Level.SLICED && !p.closing }
+        if (stops && level < Level.SLICED && busy(a)) {
+            a.busyAt = now
+            a.busyUntil = now + BUSY_CHECK_MS
+            all = a.parts.values.associateWith(::decide)
+        }
+        val uptime = SystemClock.uptimeMillis()
+        val waits = ArrayList<Long>()
+        for ((p, d) in all) {
+            d.recheckAt?.let { waits += it }
+            if (p.closing) {
+                continuePartClosing(a, browser, p, uptime)
+            } else if (d.level == Level.CLOSED && p.site.isNotEmpty() && a.windows.any { it.entryId == p.site }) {
+                if (p.closeDueAt == 0L) p.closeDueAt = uptime
+                p.level = Level.PAUSED
+                if (uptime >= p.closeDueAt + CLOSE_ARM_MS) {
+                    Log.i(TAG, "battery: closing ${p.site}")
+                    // [askToClose] follows once it runs again.
+                    p.level = Level.NORMAL
+                    p.closingUntil = uptime + CLOSE_WAIT_MS
+                } else {
+                    waits += now + p.closeDueAt + CLOSE_ARM_MS - uptime
+                }
+            } else {
+                // A normal window's tabs would be lost: it closes only with all others.
+                p.closeDueAt = 0L
+                p.level = minOf(d.level, Level.PAUSED)
+            }
+            if (p.closing) waits += now + (p.closingUntil - uptime).coerceAtLeast(0)
+        }
+        if (now < a.busyUntil) waits += a.busyUntil
+        return waits.minOrNull()
+    }
+
+    private fun askToClose(a: App, p: Part) {
+        p.closeDueAt = 0L
+        a.windows.filter { it.entryId == p.site }.forEach(::ask)
+    }
+
+    /** [p] was asked to close and is still there. */
+    private fun continuePartClosing(a: App, browser: BrowserLink.Browser, p: Part, uptime: Long) {
+        if (uptime < p.closingUntil) return
+        if (!p.forced && rulesOf(a, p).forceClose) {
+            p.forced = true
+            p.closingUntil = uptime + TERMINATE_WAIT_MS
+            browser.close(p.key)
+            return
+        }
+        Log.i(TAG, "battery: ${p.site} didn't close")
+        p.closingUntil = 0L
+        p.refusedClose = true
+        p.level = Level.PAUSED
+    }
+
+    /** By process; [recheckAt]: when to look again, if time matters. */
+    private class PageLevels(val of: Map<Int, Level>, val recheckAt: Long?) {
+        fun at(vararg levels: Level) = of.filterValues { it in levels }.keys
+    }
+
+    private fun look(a: App, browser: BrowserLink.Browser, now: Long) {
+        if (now - a.lookedAt < LOOK_AGAIN_MS) return
+        a.lookedAt = now
+        browser.look()
+    }
+
+    /** The level of each page process, as far as it may have it now. */
+    private fun pageLevels(a: App, browser: BrowserLink.Browser, report: BrowserReport, now: Long): PageLevels {
+        val levels = BrowserPages.processes(report, a.parts.mapValues { it.value.level }).toMutableMap()
+        a.sounding.keys.retainAll(levels.keys)
+        // Then nothing played for a while.
+        if (a.level >= Level.SLICED) a.sounding.clear()
+        val stands = a.stopped + a.sliced
+        val new = levels.filter { (pid, level) -> level >= Level.SLICED && pid !in stands && (a.sounding[pid] ?: 0L) <= now }.keys
+        var recheckAt: Long? = null
+        // A browser that stands still itself neither answers nor changes anything.
+        if (new.isNotEmpty() && a.level < Level.SLICED) {
+            if (now - browser.heardAt > HEARD_MS) {
+                look(a, browser, now)
+                for (pid in new) levels[pid] = Level.NORMAL
+                recheckAt = a.lookedAt + LOOK_AGAIN_MS
+            } else {
+                val playing = NativeBridge.nativePagesWithSound(new.toIntArray()) ?: IntArray(0)
+                for (pid in new) if (pid in playing) a.sounding[pid] = now + BUSY_CHECK_MS else a.sounding.remove(pid)
+            }
+        }
+        // Stopped, it would stop the sound of all other pages.
+        for (pid in a.sounding.keys) if (levels.getValue(pid) > Level.SLOW) levels[pid] = Level.SLOW
+        a.sounding.values.filter { it > now }.minOrNull()?.let { recheckAt = minOf(it, recheckAt ?: it) }
+        return PageLevels(levels, recheckAt)
+    }
+
+    /** [level]: the browser's, from now on. */
+    private fun stopPages(a: App, levels: PageLevels, level: Level) {
+        // All of it stands still, and is sorted out again when it goes on.
+        if (level == Level.PAUSED) return stopPageTimer(a)
+        val stopped = levels.at(Level.PAUSED)
+        // Those run in the browser's slices, if it has any.
+        val sliced = if (level < Level.SLICED) levels.at(Level.SLICED) else emptySet()
+        if (stopped == a.stopped && sliced == a.sliced && (a.pageTimer != null || stopped.isEmpty() && sliced.isEmpty())) return
+        stopPageTimer(a)
+        if (stopped + sliced != a.stopped + a.sliced || a.level >= Level.SLICED) {
+            NativeBridge.nativePagesHold(a.roots, a.sids, (stopped + sliced).toIntArray())
+        }
+        a.stopped = stopped
+        a.sliced = sliced
+        if (a.breathAt == 0L) a.breathAt = SystemClock.uptimeMillis() + BREATH_MS
+        planBreath(a)
+    }
+
+    private fun slowPages(a: App, levels: PageLevels, level: Level) {
+        val slowed = if (level == Level.NORMAL) levels.at(Level.SLOW, Level.SLICED) else emptySet()
+        if (slowed == a.slowed) return
+        val faster = if (level == Level.NORMAL) a.slowed - slowed else emptySet()
+        if (faster.isNotEmpty()) NativeBridge.nativePagesThrottle(a.roots, a.sids, faster.toIntArray(), false)
+        val slower = slowed - a.slowed
+        if (slower.isNotEmpty()) NativeBridge.nativePagesThrottle(a.roots, a.sids, slower.toIntArray(), true)
+        a.slowed = slowed
+    }
+
+    private fun planBreath(a: App) {
+        val ms = when {
+            a.sliced.isNotEmpty() -> PowerPolicy.SLICE_MS - PowerPolicy.SLICE_RUN_MS
+            a.stopped.isNotEmpty() -> (a.breathAt - SystemClock.uptimeMillis()).coerceAtLeast(0)
+            else -> return
+        }
+        a.pageTimer = executor.schedule({ breathe(a) }, ms, TimeUnit.MILLISECONDS)
+    }
+
+    private fun breathe(a: App) {
+        val all = SystemClock.uptimeMillis() >= a.breathAt
+        a.breathing = if (all) a.sliced + a.stopped else a.sliced
+        if (all) a.breathAt = SystemClock.uptimeMillis() + BREATH_MS
+        NativeBridge.nativePagesBreathe(a.breathing.toIntArray(), true)
+        a.pageTimer = executor.schedule({ endBreath(a) }, PowerPolicy.SLICE_RUN_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun endBreath(a: App) {
+        // Did one of them start a sound stream? It must not stop then.
+        val playing = if (AudioBridge.playing) NativeBridge.nativePagesWithSound(a.breathing.toIntArray()) else null
+        if (playing == null || playing.isEmpty()) {
+            stopPageTimer(a)
+            return planBreath(a)
+        }
+        val now = SystemClock.elapsedRealtime()
+        for (pid in playing) a.sounding[pid] = now + BUSY_CHECK_MS
+        step(a)?.let(::recheckIn)
+    }
+
+    private fun stopPageTimer(a: App) {
+        a.pageTimer?.cancel(false)
+        a.pageTimer = null
+        if (a.breathing.isNotEmpty()) NativeBridge.nativePagesBreathe(a.breathing.toIntArray(), false)
+        a.breathing = emptySet()
+    }
+
+    /** [a] is one thing again: its pages do what all of it does. */
+    private fun release(a: App) {
+        if (a.parts.isEmpty()) return
+        a.parts.clear()
+        a.sounding.clear()
+        a.normal = emptySet()
+        a.normalShown = emptySet()
+        stopPageTimer(a)
+        if (a.stopped.isNotEmpty() || a.sliced.isNotEmpty()) NativeBridge.nativePagesHold(a.roots, a.sids, IntArray(0))
+        a.stopped = emptySet()
+        a.sliced = emptySet()
+        if (a.slowed.isNotEmpty() && !a.throttled) {
+            NativeBridge.nativePagesThrottle(a.roots, a.sids, a.slowed.toIntArray(), false)
+        }
+        a.slowed = emptySet()
     }
 
     private fun supported(installId: String) = supported.getOrPut(installId) {
@@ -544,13 +958,34 @@ internal object AppPower {
     }
 
     private fun rulesOf(a: App): BatteryRules {
-        val all = a.windows.map { it.installId to it.entryId }.distinct().map { key -> rules.getOrPut(key) { load(key) } }
+        if (a.parts.isEmpty()) return rulesOf(a.installId, a.windows)
+        // Each window has its own rules, normal ones have them together; here
+        // is what the browser itself has to do for all.
+        fun lightest(windows: List<Window>): BatteryRules {
+            val (sites, normal) = windows.partition { w -> a.parts.values.any { it.site == w.entryId } }
+            val all = sites.map { rulesOf(it.entryId, a.installId).rules }
+            return BatteryRules.lightest(if (normal.isEmpty()) all else all + rulesOf(a.installId, normal))
+        }
+        val all = lightest(a.windows)
+        return if (a.visible) all.copy(foreground = lightest(a.windows.filter { it.visible }).foreground) else all
+    }
+
+    private fun rulesOf(a: App, p: Part): BatteryRules {
+        if (p.site.isNotEmpty()) return rulesOf(p.site, a.installId).rules
+        return rulesOf(a.installId, a.windows.filter { w -> a.parts.values.none { it.site == w.entryId } })
+    }
+
+    /** Of windows that are one thing: the lightest, of those with choices of their own if there are any. */
+    private fun rulesOf(installId: String, windows: List<Window>): BatteryRules {
+        val all = windows.map { it.entryId }.distinct().map { rulesOf(it, installId) }
         return BatteryRules.lightest(all.filter { it.own }.ifEmpty { all }.map { it.rules })
     }
 
-    private fun load(key: Pair<String, String>): Rules {
-        val (installId, entryId) = key
-        val entry = LauncherStore(app).load(installId)?.fields(entryId)?.battery
-        return Rules(entry != null, BatteryRules.of(entry, InstallationStore(app).load(installId)?.battery))
+    private fun rulesOf(entryId: String, installId: String): Rules = rules.getOrPut(installId to entryId) {
+        val inst = InstallationStore(app).load(installId)
+        val store = LauncherStore(app).load(installId)
+        val entry = store?.fields(entryId)?.battery
+        val browser = inst?.let { WebApps.followed(app, it, entryId) }?.let { store?.fields(it)?.battery }
+        Rules(entry != null, BatteryRules.of(entry, browser, inst?.battery))
     }
 }

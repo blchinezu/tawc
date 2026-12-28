@@ -29,6 +29,7 @@ internal object SessionExit {
     /** Main thread. */
     fun killEverything(context: Context) {
         Log.i(TAG, "Session exit requested")
+        me.phie.tawc.sync.SyncEngine.onExit()
         // Shells die through the normal path: the exit closes the tab
         // (or the detached client drops the entry) and releases the hold.
         for (session in TerminalSessions.all()) session.kill()

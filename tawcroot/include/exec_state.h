@@ -21,7 +21,7 @@ extern "C" {
 #endif
 
 #define TAWCROOT_EXEC_STATE_MAGIC   0x4358454Cu  /* 'LEXC' */
-#define TAWCROOT_EXEC_STATE_VERSION 13
+#define TAWCROOT_EXEC_STATE_VERSION 14
 /* Must hold the whole bind table (TAWCROOT_MAX_BINDS; asserted in
  * exec_handler.c). */
 #define TAWCROOT_EXEC_STATE_MAX_BINDS 32
@@ -66,6 +66,7 @@ typedef struct {
 	uint32_t bind_dst_off[TAWCROOT_EXEC_STATE_MAX_BINDS];
 	uint8_t  bind_ro[TAWCROOT_EXEC_STATE_MAX_BINDS];
 	uint32_t root_ro;          /* path.h tawcroot_root_ro */
+	uint32_t policy_direct;    /* net_policy.h tawcroot_policy_direct */
 	/* Virtual identity; absent keeps the root defaults. */
 	uint32_t      has_identity;
 	tawc_identity identity;
@@ -97,6 +98,7 @@ typedef struct {
 	const char  *bind_dst[TAWCROOT_EXEC_STATE_MAX_BINDS];
 	unsigned char bind_ro[TAWCROOT_EXEC_STATE_MAX_BINDS];
 	uint32_t     root_ro;
+	uint32_t     policy_direct;
 	int           has_identity;
 	tawc_identity identity;      /* valid iff has_identity */
 	uint64_t      sigmask;
@@ -115,6 +117,7 @@ typedef struct {
 	const char *const *bind_dst;        /* size n_binds */
 	const unsigned char *bind_ro;       /* size n_binds; NULL = all RW */
 	uint32_t           root_ro;
+	uint32_t           policy_direct;
 	const tawc_identity *identity;      /* may be NULL */
 	uint64_t           sigmask;
 	uint64_t           ipc_key_dev, ipc_key_ino;

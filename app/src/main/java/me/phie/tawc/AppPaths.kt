@@ -24,6 +24,8 @@ data class AppPaths(
     val kumquatSocket: File get() = File(shareDir, "kumquat-gpu-0")
     /** Camera server for tawcroot's /dev/video* (notes/camera.md). */
     val cameraSocket: File get() = File(shareDir, "camera.sock")
+    /** Where browsers tell which process shows which window (notes/battery.md). */
+    val browserSocket: File get() = File(shareDir, "browser.sock")
 
     /** Game controller markers, bound read-only at /dev/input
      *  (notes/gamepads.md). */

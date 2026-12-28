@@ -21,6 +21,7 @@ Status: built in 1.2.0 to 1.4.1 (2026-12-10), the Wi-Fi lists in 1.46.0. Used on
 | `ZtVpnService.kt` | The tunnel: `addAllowedApplication(own package)`, the networks' IPv4 addresses, subnets and managed routes (default routes left out for now), MTU from the networks (1280 to 2800). Protects the node's UDP sockets before establishing. |
 | `ZtGate.kt`, `ZtConnectActivity.kt` | The start gate and its dialog. |
 | `ZeroTierActivity.kt` | Settings → ZeroTier → Manage networks. |
+| `../sync/ZtSync.kt` | A distro's networks kept the same on other devices ([sync.md](sync.md), "ZeroTier"). |
 | `ZtUplink.kt` | The network the phone's own traffic takes, and when it changes. |
 | `ZtWifi.kt` | The Wi-Fi the phone is on and its name, for the Wi-Fi lists. |
 | `ZtLocationAsk.kt` | Gets what Wi-Fi names need: Android's location question, the app's page once Android no longer asks, or the Location switch. For the ZeroTier screen and the start gate. |

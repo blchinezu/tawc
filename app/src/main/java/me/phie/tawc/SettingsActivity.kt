@@ -264,6 +264,14 @@ class SettingsActivity : TawcActivity() {
                 },
                 LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = pad / 2 },
             )
+            if (inst.state == Installation.State.READY && inst.method == TawcrootMethod.KEY) {
+                body.addView(
+                    tonalButton(getString(R.string.sync_title)) {
+                        startActivity(me.phie.tawc.sync.SyncActivity.intent(this, inst.id))
+                    },
+                    LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = pad / 2 },
+                )
+            }
             buildMirrorRegionRow(this, store, inst, andoCommitExecutor)?.let {
                 body.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pad / 2 })
             }

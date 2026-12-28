@@ -110,7 +110,14 @@ class TawcrootMethod(context: Context) : InstallationMethod {
      * locale and package PATH additions still apply. A rootfs without
      * bash gets `/bin/sh` ([RootShell.command]).
      */
-    override fun startInside(rootfs: String, command: String?, graphics: GraphicsBackend?): Process {
+    override fun startInside(rootfs: String, command: String?, graphics: GraphicsBackend?): Process =
+        startInside(rootfs, command, graphics, direct = false)
+
+    /**
+     * [direct]: goes out as if the distro had no ZeroTier networks
+     * (tawcroot `-d`, notes/sync.md); its other programs stay as they are.
+     */
+    fun startInside(rootfs: String, command: String?, graphics: GraphicsBackend?, direct: Boolean): Process {
         val externalBinds = externalBindsFor(rootfs)
         val assetBinds = assetBinds()
         val andoHostDir = store.andoHostDir(rootfs)
@@ -118,7 +125,7 @@ class TawcrootMethod(context: Context) : InstallationMethod {
         val argv = buildList {
             addAll(rootfsArgv(
                 rootfs, graphics, assetBinds, externalBinds, andoHostDir,
-                RootShell.resolve(File(rootfs)), newSession = true,
+                RootShell.resolve(File(rootfs)), newSession = true, direct = direct,
             ))
             add(RootShell.command(File(rootfs)))
             if (command != null) {
@@ -342,9 +349,11 @@ class TawcrootMethod(context: Context) : InstallationMethod {
         andoHostDir: String?,
         shell: String,
         newSession: Boolean = false,
+        direct: Boolean = false,
     ): List<String> = buildList {
         add(tawcrootBin)
         if (newSession) add("-s")
+        if (direct) add("-d")
         addAll(listOf("-r", rootfs))
         for (spec in bindSpecs(assetBinds, externalBinds, andoHostDir)) {
             addAll(listOf("-b", spec.arg()))

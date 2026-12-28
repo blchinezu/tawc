@@ -2,11 +2,16 @@
 # TAWC app uninstaller, started from a home-screen tile's long-press menu:
 #   bash uninstall.sh <debian|arch> package PKG [PROTECTED...]
 #   bash uninstall.sh <debian|arch> app ID
+#   bash uninstall.sh <debian|arch> part ID
 # A package goes with the dependencies nothing else needs, after the list of
 # what goes and a y/N question (pacman's own on Arch); refused when that list
 # holds a PROTECTED package (the distro's base). An app is a catalog app
 # installed outside the package manager: its remove.sh runs after a y/N
-# question. Afterwards TAWC's additions for apps that are gone are dropped.
+# question. A part is a LibreOffice app whose package other parts still need:
+# only its icon goes. Afterwards TAWC's additions for apps that are gone are
+# dropped. With TAWC_REPORT set there is nobody to ask (common.sh): then a
+# removal that takes other wanted packages along isn't done, unless
+# TAWC_TAKE_ALONG=1; TAWC_GOING names packages that are to go as well.
 # See notes/app-installer.md.
 
 TAWC_APPS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -42,7 +47,7 @@ removal_plan() {
 }
 
 remove_package() {
-    local plan p q
+    local plan p q others
     case $TAWC_FAMILY in
     debian) tawc_wait_for apt apt-get dpkg aptitude synaptic unattended-upgr packagekitd ;;
     arch)
@@ -58,6 +63,19 @@ remove_package() {
             fi
         done
     done
+    if [ -n "$TAWC_REPORT" ] && [ -z "${TAWC_TAKE_ALONG:-}" ]; then
+        q=" $(case $TAWC_FAMILY in debian) apt-mark showmanual ;; arch) pacman -Qqe ;; esac | tr '\n' ' ')"
+        others=()
+        for p in $plan; do
+            case " $target ${TAWC_GOING:-} " in *" $p "*) continue ;; esac
+            case $q in *" $p "*) others+=("$p") ;; esac
+        done
+        if [ ${#others[@]} -gt 0 ]; then
+            tawc_report takes "${others[@]}"
+            tawc_err "Removing $target would also remove: ${others[*]}. Nothing was removed."
+            return 1
+        fi
+    fi
     case $TAWC_FAMILY in
     debian)
         # apt asks only when it removes more than it was given, so ask here.
@@ -68,6 +86,10 @@ remove_package() {
         apt "${TAWC_APT_OPTS[@]}" remove --autoremove -y "$target"
         ;;
     arch)
+        if [ -n "$TAWC_REPORT" ]; then
+            pacman -Rsc --noconfirm "$target"
+            return
+        fi
         tawc_note "Uninstalling $target. Check the list below before answering."
         echo
         pacman -Rsc "$target"
@@ -78,6 +100,7 @@ remove_package() {
 # tawc_confirm QUESTION: true on y/Y.
 tawc_confirm() {
     local answer
+    [ -z "$TAWC_REPORT" ] || return 0
     read -r -p "$1 [y/N] " answer
     case $answer in
     [yY]*) return 0 ;;
@@ -97,7 +120,13 @@ remove_app() {
         cd "$TAWC_APPS_DIR/$target"
         # shellcheck source=/dev/null
         . "$script"
-    )
+    ) || return
+    # No package manager's log has this one, so sync looks here.
+    echo "$(date +%s) uninstalled $target" >>/var/log/tawc-apps.log
+}
+
+remove_part() {
+    case $target in libreoffice-*) rm -f "/etc/tawc/libreoffice/${target#libreoffice-}" ;; *) return 1 ;; esac
 }
 
 # TAWC's additions for apps that are gone: root-check renames whose binary is
@@ -118,6 +147,7 @@ cleanup() {
 case $kind in
 package) remove_package "$@" ;;
 app) remove_app ;;
+part) remove_part ;;
 *) tawc_err "unknown target kind: $kind"; exit 2 ;;
 esac
 status=$?

@@ -28,6 +28,9 @@ struct Paused {
 }
 
 static PAUSED: Mutex<Option<Vec<Paused>>> = Mutex::new(None);
+/// Browser pages stopped by themselves with [`hold`]: they stay so while
+/// their app is paused and continued.
+static HELD: Mutex<Option<HashSet<i32>>> = Mutex::new(None);
 /// Slowed threads' own priorities, where they had one.
 static NICE: Mutex<Option<HashMap<i32, i32>>> = Mutex::new(None);
 
@@ -154,12 +157,50 @@ pub fn groups(windows: &[i32], services: &[i32]) -> String {
         .join("\n")
 }
 
+fn send(pid: i32, sig: i32) -> bool {
+    // SAFETY: no memory is passed.
+    unsafe { libc::kill(pid, sig) == 0 }
+}
+
+/// Of an app's processes, stop exactly those in `pids` on their own, and
+/// continue those stopped so before. A window's process is never one: it
+/// serves them all. Returns how many are stopped.
+pub fn hold(roots: &[i32], sids: &[i32], pids: &[i32]) -> usize {
+    let members: HashSet<i32> = members(roots, sids).iter().map(|p| p.pid).collect();
+    let mut guard = locked(&HELD);
+    let held = guard.as_mut().unwrap();
+    held.retain(|pid| Path::new(&format!("/proc/{pid}")).exists());
+    let wanted = to_hold(&members, roots, pids);
+    let all_paused = is_paused(roots.first().copied().unwrap_or(0));
+    for pid in members.iter().filter(|pid| !wanted.contains(pid)) {
+        // Continued with the rest of the app, should that be paused.
+        if held.remove(pid) && !all_paused {
+            send(*pid, libc::SIGCONT);
+        }
+    }
+    let count = wanted.len();
+    for pid in wanted {
+        if held.insert(pid) {
+            send(pid, libc::SIGSTOP);
+        }
+    }
+    count
+}
+
+fn to_hold(members: &HashSet<i32>, roots: &[i32], pids: &[i32]) -> HashSet<i32> {
+    pids.iter().copied().filter(|pid| members.contains(pid) && !roots.contains(pid)).collect()
+}
+
+/// Let those of `pids` that are stopped by [`hold`] run for a moment, or end it.
+pub fn breathe(pids: &[i32], run: bool) {
+    let held = locked(&HELD);
+    for pid in pids.iter().filter(|pid| held.as_ref().unwrap().contains(pid)) {
+        send(*pid, if run { libc::SIGCONT } else { libc::SIGSTOP });
+    }
+}
+
 /// Returns how many processes got the signal.
 pub fn signal(roots: &[i32], sids: &[i32], what: i32) -> usize {
-    let send = |pid: i32, sig: i32| {
-        // SAFETY: no memory is passed.
-        unsafe { libc::kill(pid, sig) == 0 }
-    };
     if what == PAUSE {
         let mut done = HashSet::new();
         // Until nothing new shows up: a process may fork before its turn.
@@ -190,16 +231,20 @@ pub fn signal(roots: &[i32], sids: &[i32], what: i32) -> usize {
         !same
     });
     let mut count = 0;
+    let mut held = locked(&HELD);
+    let held = held.as_mut().unwrap();
     if what == RESUME {
+        stopped.retain(|pid| !held.contains(pid));
         // To one that ended and whose pid is another of ours by now, it
         // means nothing.
         stopped.retain(|pid| send(*pid, libc::SIGCONT));
         count = stopped.len();
     }
     for p in members(roots, sids) {
-        if what == RESUME && stopped.contains(&p.pid) {
+        if what == RESUME && (stopped.contains(&p.pid) || held.contains(&p.pid)) {
             continue;
         }
+        held.remove(&p.pid);
         // A stopped process gets SIGTERM only once it continues.
         let ok = match what {
             RESUME => send(p.pid, libc::SIGCONT),
@@ -222,6 +267,15 @@ pub fn is_paused(pid: i32) -> bool {
 /// Slow cores and the lowest priority, or back to what each thread had.
 /// Returns how many threads it changed.
 pub fn throttle(roots: &[i32], sids: &[i32], on: bool) -> usize {
+    throttle_each(|| members(roots, sids).iter().map(|p| p.pid).collect(), on)
+}
+
+/// [`throttle`] for some processes of an app.
+pub fn throttle_pids(roots: &[i32], sids: &[i32], pids: &[i32], on: bool) -> usize {
+    throttle_each(|| members(roots, sids).iter().map(|p| p.pid).filter(|pid| pids.contains(pid)).collect(), on)
+}
+
+fn throttle_each(processes: impl Fn() -> Vec<i32>, on: bool) -> usize {
     let slow = cores().map(|(slow, _)| slow);
     let mut guard = locked(&NICE);
     let saved = guard.as_mut().unwrap();
@@ -229,7 +283,7 @@ pub fn throttle(roots: &[i32], sids: &[i32], on: bool) -> usize {
     // Twice, as in [`boost_session`].
     for _ in 0..2 {
         count = 0;
-        for tid in members(roots, sids).iter().flat_map(|p| threads(p.pid)) {
+        for tid in processes().into_iter().flat_map(threads) {
             let now = nice(tid);
             let slowed = now == SLOW_NICE && slow.is_none_or(|slow| affinity(tid) == Some(slow));
             if on && !slowed {
@@ -255,6 +309,38 @@ pub fn throttle(roots: &[i32], sids: &[i32], on: bool) -> usize {
         saved.retain(|tid, _| Path::new(&format!("/proc/{tid}")).exists());
     }
     count
+}
+
+/// Those of `pids` whose sound stream runs, audible or not: Firefox plays
+/// the sound of all pages in one thread, which waits for each of them.
+pub fn with_sound(pids: &[i32]) -> Vec<i32> {
+    let open: Vec<i32> = pids.iter().copied().filter(|pid| maps_contain(*pid, "/memfd:cubeb-shm")).collect();
+    if open.is_empty() {
+        return open;
+    }
+    // A stream keeps its memory while it is paused, but no thread wakes up for it.
+    let before: Vec<u64> = open.iter().map(|pid| sound_wakeups(*pid)).collect();
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    open.into_iter().zip(before).filter(|(pid, n)| sound_wakeups(*pid) > n + 1).map(|(pid, _)| pid).collect()
+}
+
+fn maps_contain(pid: i32, what: &str) -> bool {
+    let Ok(maps) = std::fs::File::open(format!("/proc/{pid}/maps")) else { return false };
+    BufReader::new(maps).split(b'\n').map_while(Result::ok).any(|l| String::from_utf8_lossy(&l).contains(what))
+}
+
+/// How often the threads of Firefox's sound client had something to do.
+fn sound_wakeups(pid: i32) -> u64 {
+    threads(pid)
+        .iter()
+        .map(|tid| format!("/proc/{pid}/task/{tid}"))
+        .filter(|t| std::fs::read_to_string(format!("{t}/comm")).is_ok_and(|name| name.starts_with("AudioIP")))
+        .filter_map(|t| voluntary_switches(&std::fs::read_to_string(format!("{t}/status")).ok()?))
+        .sum()
+}
+
+fn voluntary_switches(status: &str) -> Option<u64> {
+    status.lines().find_map(|l| l.strip_prefix("voluntary_ctxt_switches:"))?.trim().parse().ok()
 }
 
 /// The open download or package lock of an app, if it has one.
@@ -318,7 +404,21 @@ pub fn resume_leftovers() -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::split_cores;
+    use super::{split_cores, to_hold, voluntary_switches};
+    use std::collections::HashSet;
+
+    #[test]
+    fn holds_only_the_apps_own_processes_and_no_window() {
+        let members = HashSet::from([10, 11, 12, 13]);
+        assert_eq!(to_hold(&members, &[10], &[10, 11, 13, 99]), HashSet::from([11, 13]));
+    }
+
+    #[test]
+    fn reads_how_often_a_thread_slept() {
+        let status = "Name:\tAudioIP\nvoluntary_ctxt_switches:\t34\nnonvoluntary_ctxt_switches:\t7\n";
+        assert_eq!(voluntary_switches(status), Some(34));
+        assert_eq!(voluntary_switches("Name:\tx\n"), None);
+    }
 
     #[test]
     fn splits_off_the_slowest_class() {

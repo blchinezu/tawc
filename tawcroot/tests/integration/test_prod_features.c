@@ -30,6 +30,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <netinet/in.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -549,4 +550,52 @@ test(prod_io_uring_all_three_deny)
 	test_int_eq(rh_run(TAWCROOT_PROD_BIN, args), 42);
 
 	rh_rmrf(FAKE_ROOTFS);
+}
+
+/* `-d` swaps the distro's network policy for `netpolicy-direct`, for the
+ * command and for what it starts; without it that file means nothing. */
+test(prod_direct_policy)
+{
+	static const char top[] = TAWCROOT_TEST_TMPDIR "/tawcroot-test-direct";
+	char rootfs[PATH_MAX], policy[PATH_MAX], direct[PATH_MAX];
+	snprintf(rootfs, sizeof rootfs, "%s/distros/t/rootfs", top);
+	snprintf(policy, sizeof policy, "%s/distros/t/netpolicy", top);
+	snprintf(direct, sizeof direct, "%s/distros/t/netpolicy-direct", top);
+	rh_rmrf(top);
+	test_true(rh_mkdir_p(rootfs, 0755));
+	static const char *const bins[] = {
+		TAWCROOT_STATIC_UDP_CONNECT_BIN,
+		TAWCROOT_STATIC_FORK_EXEC_ARGV1_BIN, NULL,
+	};
+	test_true(rh_build_rootfs(rootfs, bins));
+
+	/* Whether this machine has a route there at all. */
+	struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(9) };
+	to.sin_addr.s_addr = htonl(0xc0000207);    /* 192.0.2.7 */
+	int fd = socket(AF_INET, SOCK_DGRAM, 0);
+	int ok = connect(fd, (struct sockaddr *)&to, sizeof to) == 0
+		? 0 : 101 + errno;
+	close(fd);
+
+	const char *plain[] = { "-r", rootfs, "--", "/bin/static_udp_connect",
+				NULL };
+	const char *d[] = { "-d", "-r", rootfs, "--", "/bin/static_udp_connect",
+			    NULL };
+	const char *child[] = { "-s", "-d", "-r", rootfs, "--",
+				"/bin/static_fork_exec_argv1",
+				"/bin/static_udp_connect", NULL };
+	const int refused = 101 + ENETUNREACH > 161 ? 161 : 101 + ENETUNREACH;
+
+	test_true(rh_write_text(policy, "tun 0 0\nroute 0.0.0.0\nhide\n"));
+	test_int_eq(rh_run(TAWCROOT_PROD_BIN, plain), refused);
+	test_int_eq(rh_run(TAWCROOT_PROD_BIN, d), ok);
+	test_int_eq(rh_run(TAWCROOT_PROD_BIN, child), ok);
+
+	test_true(rh_write_text(direct, "tun 0 0\ndeny 192.0.2.0/24\n"));
+	test_int_eq(rh_run(TAWCROOT_PROD_BIN, d), refused);
+	test_int_eq(rh_run(TAWCROOT_PROD_BIN, child), refused);
+
+	test_int_eq(unlink(policy), 0);
+	test_int_eq(rh_run(TAWCROOT_PROD_BIN, plain), ok);
+	rh_rmrf(top);
 }

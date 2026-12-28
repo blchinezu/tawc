@@ -22,6 +22,11 @@ data class ZtNetwork(
     val distros: Set<String> = emptySet(),
     /** Wi-Fi names, as typed, on which this network stays off. */
     val offOnWifi: List<String> = emptyList(),
+    /**
+     * Came from another device (notes/sync.md), and this one wasn't let in
+     * yet: starts don't wait for it, unless it routes everything.
+     */
+    val waiting: Boolean = false,
 ) {
     val label: String get() = name.ifEmpty { id }
 
@@ -36,14 +41,18 @@ data class ZtNetwork(
     fun withWifi(wifiName: String): ZtNetwork =
         if (offOnWifi.any { wifiKey(it) == wifiKey(wifiName) }) this else copy(offOnWifi = offOnWifi + wifiName)
 
-    fun toJson(): JSONObject = JSONObject()
+    fun toJson(): JSONObject = synced()
+        .put("distros", JSONArray(distros.sorted()))
+        .apply { if (waiting) put("waiting", true) }
+
+    /** What is the same on every device. */
+    fun synced(): JSONObject = JSONObject()
         .put("id", id)
         .put("name", name)
         .put("routeAll", routeAll)
         .put("share", share)
         .put("autoDisconnect", autoDisconnect)
         .put("blockAndo", blockAndo)
-        .put("distros", JSONArray(distros.sorted()))
         .put("offOnWifi", JSONArray(offOnWifi))
 
     companion object {
@@ -90,6 +99,7 @@ data class ZtNetwork(
                 offOnWifi = if (wifi == null) emptyList() else {
                     (0 until wifi.length()).mapNotNull { cleanWifiName(wifi.optString(it)) }.distinctBy { wifiKey(it) }
                 },
+                waiting = o.optBoolean("waiting", false),
             )
         }
 
@@ -107,10 +117,17 @@ data class ZtNetwork(
 
 /** `<filesDir>/zerotier/networks.json`. Not thread-safe: main thread only. */
 class ZtStore(private val file: File) {
-    fun load(): List<ZtNetwork> = runCatching { ZtNetwork.parseList(file.readText()) }.getOrDefault(emptyList())
+    /** The list is what the user made it: read or written here. An empty one from a missing or broken file isn't. */
+    @Volatile
+    var known = false
+        private set
+
+    fun load(): List<ZtNetwork> = runCatching { ZtNetwork.parseList(file.readText()) }
+        .onSuccess { known = true }.getOrDefault(emptyList())
 
     fun save(networks: List<ZtNetwork>) {
         file.parentFile?.mkdirs()
         atomicWriteText(file, ZtNetwork.listToJson(networks))
+        known = true
     }
 }

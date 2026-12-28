@@ -642,6 +642,55 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeAppThrott
     app_control::throttle(&roots, &sids, on != 0) as jint
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativePagesHold(
+    mut env: JNIEnv,
+    _class: JClass,
+    roots: JIntArray,
+    sids: JIntArray,
+    pids: JIntArray,
+) -> jint {
+    let (roots, sids) = (jint_list(&mut env, &roots), jint_list(&mut env, &sids));
+    app_control::hold(&roots, &sids, &jint_list(&mut env, &pids)) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativePagesBreathe(
+    mut env: JNIEnv,
+    _class: JClass,
+    pids: JIntArray,
+    run: jboolean,
+) {
+    app_control::breathe(&jint_list(&mut env, &pids), run != 0);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativePagesThrottle(
+    mut env: JNIEnv,
+    _class: JClass,
+    roots: JIntArray,
+    sids: JIntArray,
+    pids: JIntArray,
+    on: jboolean,
+) -> jint {
+    let (roots, sids) = (jint_list(&mut env, &roots), jint_list(&mut env, &sids));
+    app_control::throttle_pids(&roots, &sids, &jint_list(&mut env, &pids), on != 0) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativePagesWithSound(
+    mut env: JNIEnv,
+    _class: JClass,
+    pids: JIntArray,
+) -> jobject {
+    let playing = app_control::with_sound(&jint_list(&mut env, &pids));
+    let array = env.new_int_array(playing.len() as i32).and_then(|array| {
+        env.set_int_array_region(&array, 0, &playing)?;
+        Ok(array.into_raw())
+    });
+    array.unwrap_or(std::ptr::null_mut())
+}
+
 /// Null: nothing it must not be interrupted in.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeAppBusyFile(

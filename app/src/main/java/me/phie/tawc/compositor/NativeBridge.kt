@@ -525,6 +525,13 @@ object NativeBridge {
     external fun nativeAppGroups(windows: IntArray, services: IntArray): String?
     external fun nativeAppSignal(roots: IntArray, sids: IntArray, what: Int): Int
     external fun nativeAppThrottle(roots: IntArray, sids: IntArray, on: Boolean): Int
+    /** Exactly [pids] of the app's pages stand still, whatever the rest of it does. */
+    external fun nativePagesHold(roots: IntArray, sids: IntArray, pids: IntArray): Int
+    /** Those of [pids] that stand still may run for a moment. */
+    external fun nativePagesBreathe(pids: IntArray, run: Boolean)
+    external fun nativePagesThrottle(roots: IntArray, sids: IntArray, pids: IntArray, on: Boolean): Int
+    /** Those of [pids] with a running sound stream. Takes 250 ms if one is open. */
+    external fun nativePagesWithSound(pids: IntArray): IntArray?
     /** A download or package lock the app has open, or null. */
     external fun nativeAppBusyFile(roots: IntArray, sids: IntArray): String?
     external fun nativeAppDescribe(roots: IntArray, sids: IntArray): String?
@@ -625,7 +632,7 @@ object NativeBridge {
     fun activateActivity(activityId: String) {
         mainHandler.post {
             val ctx = appContext ?: return@post
-            moveActivityToFront(ctx, activityId)
+            if (!me.phie.tawc.battery.AppPower.staysBehind(activityId)) moveActivityToFront(ctx, activityId)
         }
     }
 

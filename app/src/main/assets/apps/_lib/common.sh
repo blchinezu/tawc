@@ -20,9 +20,23 @@ tawc_os_id() { if [ -r /etc/os-release ]; then (. /etc/os-release && echo "${ID:
 # The name field of an app's app.json (one key per line; no jq in the guest).
 tawc_app_name() {
     local name
+    case $1 in pkg:*) echo "${1#pkg:}"; return ;; esac
     name=$(sed -n 's/^[[:space:]]*"name":[[:space:]]*"\([^"]*\)".*/\1/p' "$TAWC_APPS_DIR/$1/app.json" 2>/dev/null | head -n 1)
     echo "${name:-$1}"
 }
+
+# --- runs without anyone to answer (notes/sync.md) ---------------------------
+# TAWC_REPORT names a file TAWC reads while such a run goes on, a line each:
+#   stage download|install   a download may be cut off, an install not
+#   begin ID                 of the app (or pkg:NAME) that is next
+#   ok|failed|unavailable ID
+#   removes ID PKG...        installing it would remove these: not done, unless
+#                            TAWC_REMOVE_OK is set
+#   takes PKG...             uninstalling it would take these along: not done
+# A file of that name with .stop ends the run before the next app.
+TAWC_REPORT=${TAWC_REPORT:-}
+[ -z "$TAWC_REPORT" ] || export DEBIAN_FRONTEND=noninteractive
+tawc_report() { [ -z "$TAWC_REPORT" ] || printf '%s\n' "$*" >>"$TAWC_REPORT"; }
 
 # --- package manager locks ---------------------------------------------------
 # PIDs of running processes named NAME... (other than this shell).
@@ -51,6 +65,8 @@ tawc_wait_for() {
 
 # --- installing packages -----------------------------------------------------
 TAWC_APT_OPTS=(-o DPkg::Lock::Timeout=600)
+# Keep the user's changes to config files instead of asking.
+[ -z "$TAWC_REPORT" ] || TAWC_APT_OPTS+=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
 # Debian: let apt keep its package cache while this script runs. The Docker image
 # the distro comes from turns that off, so every start of apt would read all
@@ -76,15 +92,35 @@ tawc_apt_cache() {
     TAWC_APT_OPTS+=(-o "Dir::Cache::srcpkgcache=$d/srcpkgcache.bin")
 }
 
+# With nobody there, packages are downloaded before anything is installed: that
+# part can be cut off when the phone goes from Wi-Fi to mobile data.
+tawc_fetch() {
+    [ -n "$TAWC_REPORT" ] || return 0
+    tawc_report stage download
+    case $TAWC_FAMILY in
+    debian) apt "${TAWC_APT_OPTS[@]}" install -y --no-remove --download-only "$@" ;;
+    arch) pacman -Sw --needed --noconfirm "$@" ;;
+    esac || return
+    tawc_report stage install
+}
+
 # apt family: install packages. Answers apt's question itself unless the install
 # would remove packages; then the user sees the list and decides.
 tawc_apt_install() {
     local sim rc=0
-    apt "${TAWC_APT_OPTS[@]}" install -y --no-remove "$@" || rc=$?
+    { tawc_fetch "$@" && apt "${TAWC_APT_OPTS[@]}" install -y --no-remove "$@"; } || rc=$?
     [ $rc -ne 0 ] || return 0
     # Refused because of a removal, or a real error, which apt has shown by now.
     if ! sim=$(apt-get -s "${TAWC_APT_OPTS[@]}" install "$@" 2>&1) || ! grep -q '^Remv ' <<<"$sim"; then
         return $rc
+    fi
+    if [ -n "$TAWC_REPORT" ]; then
+        if [ -n "${TAWC_REMOVE_OK:-}" ]; then
+            apt "${TAWC_APT_OPTS[@]}" install -y "$@"
+            return
+        fi
+        tawc_report removes "${id:-}" $(sed -n 's/^Remv \([^ :]*\).*/\1/p' <<<"$sim")
+        return 1
     fi
     echo
     tawc_note "Installing this removes other packages. Check apt's list below before answering."
@@ -93,7 +129,34 @@ tawc_apt_install() {
 
 # Arch: install packages. Conflicts make pacman stop with its own message.
 tawc_pacman_install() {
-    pacman -S --needed --noconfirm "$@"
+    tawc_fetch "$@" && pacman -S --needed --noconfirm "$@"
+}
+
+# Whether the distro's repositories have a package (or it is there already).
+tawc_available() {
+    ! tawc_pkg_installed "$1" || return 0
+    case $TAWC_FAMILY in
+    debian) [[ $(LC_ALL=C apt-cache "${TAWC_APT_OPTS[@]}" policy "$1") == *"Candidate: "[0-9]* ]] ;;
+    arch) pacman -Si "$1" >/dev/null 2>&1 ;;
+    esac
+}
+
+# A package that was installed by name on another device (pkg:NAME in run.sh).
+tawc_install_named() {
+    if ! tawc_available "$1"; then
+        tawc_err "$1 isn't in this distro's repositories."
+        tawc_report unavailable "pkg:$1"
+        return 1
+    fi
+    if [ "$TAWC_FAMILY" = debian ]; then
+        tawc_install "$1" && tawc_keep "$1"
+    else
+        # A list a repository's own package brings may be there from sync.
+        case " $TAWC_TOGETHER " in *" $1 "*) ;; *)
+            tawc_fetch "$1" && pacman -S --needed --noconfirm --overwrite '/etc/pacman.d/*' "$1" || return ;;
+        esac
+        pacman -D --asexplicit "$1" >/dev/null
+    fi
 }
 
 tawc_install() {
@@ -113,6 +176,10 @@ tawc_install() {
 tawc_app_packages() {
     local id
     for id; do
+        case $id in pkg:*)
+            ! tawc_available "${id#pkg:}" || echo "${id#pkg:}"
+            continue ;;
+        esac
         sed -n "s/^packages\(_$(tawc_os_id)\)\{0,1\}=(\(.*\))\$/\2/p" "$TAWC_APPS_DIR/$id/$TAWC_FAMILY.sh" 2>/dev/null
     done | tr ' ' '\n' | sort -u
 }
@@ -132,11 +199,11 @@ tawc_install_together() {
     case $TAWC_FAMILY in
     debian)
         TAWC_BEFORE=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' | sed -n 's/^installed //p')
-        apt "${TAWC_APT_OPTS[@]}" install -y --no-remove "${packages[@]}"
+        tawc_fetch "${packages[@]}" && apt "${TAWC_APT_OPTS[@]}" install -y --no-remove "${packages[@]}"
         ;;
     arch)
         TAWC_BEFORE=$(pacman -Qq)
-        pacman -S --needed --noconfirm "${packages[@]}"
+        tawc_fetch "${packages[@]}" && pacman -S --needed --noconfirm "${packages[@]}"
         ;;
     esac || {
         tawc_note "That didn't work for all of them together. Installing one app at a time."
@@ -220,9 +287,13 @@ tawc_pkg_version() {
 # --- downloads and files -----------------------------------------------------
 # tawc_download URL DEST
 tawc_download() {
+    local bar=--progress-bar
     command -v curl >/dev/null || tawc_need curl || return 1
     mkdir -p "$(dirname "$2")" || return 1
-    curl -fL --retry 3 --retry-delay 2 --connect-timeout 30 --progress-bar -o "$2.part" "$1" || return 1
+    [ -z "$TAWC_REPORT" ] || bar=-sS
+    tawc_report stage download
+    curl -fL --retry 3 --retry-delay 2 --connect-timeout 30 $bar -o "$2.part" "$1" || return 1
+    tawc_report stage install
     mv -f "$2.part" "$2"
 }
 
@@ -373,6 +444,7 @@ tawc_prelude_debian() {
         return 1
     fi
     tawc_note "Updating package lists..."
+    tawc_report stage download
     if ! apt "${TAWC_APT_OPTS[@]}" update; then
         tawc_err "apt update failed. Check the network connection and the sources in /etc/apt/sources.list.d/."
         return 1
@@ -394,7 +466,8 @@ tawc_prelude_arch() {
         rm -f /var/lib/pacman/db.lck
     fi
     tawc_note "Updating the system..."
-    if ! pacman -Syu --noconfirm; then
+    tawc_report stage download
+    if ! { [ -z "$TAWC_REPORT" ] || { pacman -Syuw --noconfirm && tawc_report stage install; }; } || ! pacman -Syu --noconfirm; then
         tawc_err "pacman -Syu failed. Check the network connection and the messages above."
         return 1
     fi

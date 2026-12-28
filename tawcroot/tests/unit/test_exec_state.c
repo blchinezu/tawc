@@ -44,7 +44,7 @@ test(exec_state_roundtrip_with_extras)
 		.fds = &fds,
 		.exec_fd = 7, .rootfs_host = "/host/root", .store_host = "/s",
 		.n_binds = 2, .bind_src = src, .bind_dst = dst, .bind_ro = ro,
-		.root_ro = 1, .identity = &id, .sigmask = 0x1234,
+		.root_ro = 1, .policy_direct = 1, .identity = &id, .sigmask = 0x1234,
 		.ipc_key_dev = 7, .ipc_key_ino = 9, .ipc_fd = 1100,
 	};
 
@@ -77,6 +77,7 @@ test(exec_state_roundtrip_with_extras)
 	test_int_eq(out.bind_ro[0], 0);
 	test_int_eq(out.bind_ro[1], 1);
 	test_int_eq((int)out.root_ro, 1);
+	test_int_eq((int)out.policy_direct, 1);
 	test_int_eq((int)out.ipc_key_ino, 9);
 	test_int_eq(out.ipc_fd, 1100);
 	test_int_eq(out.has_identity, 1);

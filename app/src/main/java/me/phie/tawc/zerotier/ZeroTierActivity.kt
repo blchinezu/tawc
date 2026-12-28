@@ -92,7 +92,7 @@ class ZeroTierActivity : TawcActivity() {
 
     override fun onStart() {
         super.onStart()
-        ZeroTier.acquireUi()
+        ZeroTier.onScreen(true)
         uiJob = lifecycleScope.launch { ZeroTier.state.collect { render(it) } }
     }
 
@@ -110,7 +110,7 @@ class ZeroTierActivity : TawcActivity() {
     override fun onStop() {
         uiJob?.cancel()
         uiJob = null
-        ZeroTier.releaseUi()
+        ZeroTier.onScreen(false)
         super.onStop()
     }
 

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.phie.tawc.battery.AppPower
 import me.phie.tawc.install.Installation
 import me.phie.tawc.zerotier.ZeroTier
 import java.io.File
@@ -61,11 +62,25 @@ internal object WebApps {
     private val shown = ConcurrentHashMap<String, Shown>()
 
     fun opened(installId: String, entry: LauncherEntry, plan: Plan) {
-        shown["$installId/${entry.id}"] = Shown(plan.address, entry.web?.kiosk == true, plan.browser)
+        val before = shown.put("$installId/${entry.id}", Shown(plan.address, entry.web?.kiosk == true, plan.browser))
+        if (before?.browser != plan.browser) AppPower.settingsChanged()
     }
 
     /** The browser the site [id] was last opened in. */
     fun browserOf(installId: String, id: String): String? = shown["$installId/$id"]?.browser
+
+    /**
+     * The browser whose battery and display choices count for the website
+     * [id] where it has none of its own (notes/battery.md); null for any
+     * other entry. [running]: the one it was opened in, else the one it
+     * would be opened in now. Blocking.
+     */
+    fun followed(context: Context, inst: Installation, id: String, running: Boolean = true): String? {
+        val opened = browserOf(inst.id, id)
+        if (running && opened != null) return opened
+        val web = LauncherStore(context).load(inst.id)?.shortcuts?.get(id)?.web ?: return opened
+        return browserFor(context, inst, web.browser)?.id
+    }
 
     /** Whether the window of the site [id] would open differently now: a VPN
      *  was connected or disconnected since, or the entry was edited. */

@@ -216,6 +216,7 @@ internal class AppsPane(
 
         rescan()
         uiScope.launch { WebApps.iconsFound.drop(1).collect { rescan() } }
+        uiScope.launch { me.phie.tawc.sync.SyncEngine.changes.drop(1).collect { rescan() } }
     }
 
     fun onResume() {

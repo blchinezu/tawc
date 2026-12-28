@@ -18,6 +18,7 @@ Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster)
 
 - **App catalog:** one-tap install and uninstall of Firefox, Chromium, Zen Browser, LibreOffice, Files, VLC, Audacity, Easy Effects, KeePassXC, Remmina, Sublime Text and more, set up to work out of the box.
 - **Websites as apps:** add a website and it gets a tile with its own icon and a window of its own that shows only the website (the address bar is optional). It can have a second address that is used while the distro is on a VPN; in Firefox and Zen an open window switches by itself and keeps the page.
+- **Sync between devices:** per distro, off by default. Keeps websites, tiles, apps, packages, repositories, ZeroTier networks and battery settings the same on every device, through a folder that Syncthing (or something else) carries between them. New apps install by themselves or after asking, and mobile data is only used if you allow it.
 - **Sound and camera:** Linux programs play and record sound through Android, and the phone's cameras show up as webcams. Android asks for the microphone and camera when a program first uses them, and a call keeps both while you use another app. Easy Effects can clean up the microphone (noise reduction, compressor, equalizer).
 - **Notifications:** Linux notifications appear as Android notifications; tapping one opens the right window.
 - **Media:** what a Linux program plays shows up in Android's media player, with cover and buttons, and the screen stays on while a video plays.
@@ -31,7 +32,7 @@ Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster)
 - **Graphics:** a per-program choice (libhybris, Vulkan, Zink, CPU); Chromium-based programs run on the GPU through Vulkan; WebGL in Firefox and Zen stays on the GPU; programs and TAWC redraw only what changed; smoother frame pacing; in split screen, the window without focus keeps drawing.
 - **Files and defaults:** image thumbnails, storage folders in Files and file dialogs, a default program per file type, `xdg-open`, and a Linux browser for Android's links.
 - **Home screen:** app icons, light and dark mode for TAWC and Linux programs, distros follow Android's time zone; per program, start fullscreen or keep the screen on.
-- **Battery:** Linux programs you don't see are paused after 10 seconds and closed after an hour, but not during calls, sound, screen sharing, downloads or installs. Terminals and Syncthing are never touched. A terminal in which nothing changes lets the screen turn off. Each distro and program can choose otherwise: keep running, slow down (also on screen), pause or close.
+- **Battery:** Linux programs you don't see are paused after 10 seconds and closed after an hour, but not during calls, sound, screen sharing, downloads or installs. Terminals and Syncthing are never touched. A terminal in which nothing changes lets the screen turn off. Each distro, program and website can choose otherwise: keep running, slow down (also on screen), pause or close. In Firefox and Zen this works per window: a website in the background is paused, slowed down or closed by its own settings while you use another window of the same browser.
 - **GUI scale:** automatic (about as large as in Android's own apps), or your own value for everything, a distro or a program. A monitor has a scale of its own, and a program that is open on the phone moves to the monitor when you open it there.
 - **Resolution and refresh rate:** per distro and per program; a lower resolution saves power while things move. On displays that can, the refresh rate is at its highest only while you touch or type. Otherwise it is at most half of that (60 of 120 Hz, but also 60 of 90), and less for still pages, terminals and films, no lower than the minimum you choose (24 Hz unless you change it).
 - **Distros:** Ubuntu 24.04 LTS is supported, and package mirrors can be picked by region.
@@ -40,7 +41,9 @@ Under the hood: `tawcroot` runs the distro without root (like PRoot, but faster)
 
 Download the APK from [Releases](https://github.com/blchinezu/tawc/releases). It needs Android 10 or newer on an arm64 device. Tested on a Galaxy S23 Ultra (Android 17) and a Lenovo tablet (Android 14).
 
-It's signed with a different key than upstream's builds, so it can't update them: uninstall those first (this deletes their distros).
+**Recommended keyboard:** [Unexpected Keyboard](https://f-droid.org/packages/juloo.keyboard2/), free and open source, on F-Droid. It has the keys Linux programs need and most Android keyboards lack, such as Ctrl, Alt, Esc, Tab and the arrows. Any other Android keyboard works too.
+
+TAWC's APK is signed with a different key than upstream's builds, so it can't update them: uninstall those first (this deletes their distros).
 
 ## Build
 

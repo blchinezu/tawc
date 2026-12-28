@@ -67,6 +67,8 @@ Everything lives under the app's private data dir:
           rootfs/                    # the chroot itself (what `arch-chroot` would chroot into)
           launcher/                  # launcher store: entries.json + icons/ (notes/launcher.md "Entry store")
           icon-cache/                # SVG icon renders (notes/launcher.md "SVG cache")
+          sync/                      # sync's settings and state (notes/sync.md); not exported
+          netpolicy, netpolicy-direct  # what tawcroot lets the distro reach (notes/zerotier.md); only while there is something to say
 
 The on-disk layout, the [Installation] data class, and
 [InstallationStore] already handle multiple installs side-by-side; the

@@ -1,0 +1,265 @@
+[2026-12-27T19:35:14+0000] [PACMAN] Running 'pacman -Rdd --noconfirm --noscriptlet iptables nftables'
+[2026-12-27T19:35:14+0000] [ALPM] transaction started
+[2026-12-27T19:35:14+0000] [ALPM] removed iptables (1:1.8.13-1)
+[2026-12-27T19:35:14+0000] [ALPM] removed nftables (1:1.1.7-3)
+[2026-12-27T19:35:15+0000] [ALPM] transaction completed
+[2026-12-27T19:35:15+0000] [ALPM] running '30-systemd-daemon-reload-system.hook'...
+[2026-12-27T19:35:15+0000] [ALPM-SCRIPTLET]   Skipped: Running in chroot.
+[2026-12-27T19:35:15+0000] [ALPM] running '35-systemd-update.hook'...
+[2026-12-27T19:35:15+0000] [PACMAN] Running 'pacman -Syyu --needed --noconfirm dbus inetutils libnotify pipewire pipewire-alsa pipewire-pulse ttf-dejavu wireplumber xdg-utils'
+[2026-12-27T19:35:15+0000] [PACMAN] synchronizing package lists
+[2026-12-27T19:35:16+0000] [PACMAN] starting full system upgrade
+[2026-12-27T19:35:29+0000] [ALPM] transaction started
+[2026-12-27T19:35:30+0000] [ALPM] upgraded linux-api-headers (7.3-1 -> 7.4-1)
+[2026-12-27T19:35:31+0000] [ALPM] upgraded glibc (2.44+r78+gfcfb867c58ab-1 -> 2.44+r95+ga19add984c22-1)
+[2026-12-27T19:35:31+0000] [ALPM] upgraded xz (5.8.4-1 -> 5.8.5-1)
+[2026-12-27T19:35:32+0000] [ALPM] upgraded openssl (4.1.0-1 -> 4.1.1-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded sqlite (3.54.1-1 -> 3.55.0-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded krb5 (1.22.2-2 -> 1.22.5-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded libcap-ng (0.9.6-1 -> 1.0-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded audit (4.2.1-1 -> 4.2.2-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded expat (2.10.0-1 -> 2.11.0-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded libgpg-error (1.61-1 -> 1.62-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded libgcrypt (1.12.4-1 -> 1.12.5-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded systemd-libs (262.2-1 -> 263-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded dbus (1.16.4-1 -> 1.16.6-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded pam (1.7.3-1 -> 1.7.4-1)
+[2026-12-27T19:35:33+0000] [ALPM] installed inetutils (2.8-1)
+[2026-12-27T19:35:33+0000] [ALPM] upgraded libffi (3.8.1-1 -> 3.8.3-1)
+[2026-12-27T19:35:34+0000] [ALPM] upgraded pcre2 (10.49-1 -> 10.50-1)
+[2026-12-27T19:35:34+0000] [ALPM] upgraded glib2 (2.90.2-1 -> 2.90.3-1)
+[2026-12-27T19:35:34+0000] [ALPM] installed bubblewrap (0.13.1-1)
+[2026-12-27T19:35:34+0000] [ALPM] installed libpng (1.6.59-1)
+[2026-12-27T19:35:34+0000] [ALPM] installed freetype2 (2.15.0-1)
+[2026-12-27T19:35:34+0000] [ALPM] installed fontconfig (2:2.18.4-1)
+[2026-12-27T19:35:34+0000] [ALPM-SCRIPTLET] Creating fontconfig configuration...
+[2026-12-27T19:35:34+0000] [ALPM-SCRIPTLET] Rebuilding fontconfig cache...
+[2026-12-27T19:35:34+0000] [ALPM] installed xcb-proto (1.17.0-4)
+[2026-12-27T19:35:35+0000] [ALPM] installed xorgproto (2026.1-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libxdmcp (1.1.5-2)
+[2026-12-27T19:35:35+0000] [ALPM] installed libxau (1.0.12-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libxcb (1.17.0-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libx11 (1.8.14-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libxext (1.3.7-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libxrender (0.9.13-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed lzo (2.10-5)
+[2026-12-27T19:35:35+0000] [ALPM] installed pixman (0.46.4-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed cairo (1.18.6-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libjpeg-turbo (3.2.2-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed jbigkit (2.2-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libdeflate (1.26-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libwebp (1.6.0-2)
+[2026-12-27T19:35:35+0000] [ALPM] installed libtiff (4.7.2-2)
+[2026-12-27T19:35:35+0000] [ALPM] installed lcms2 (2.20-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed giflib (6.1.3-2)
+[2026-12-27T19:35:35+0000] [ALPM] installed libunwind (1.8.3-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed gperftools (2.19.3-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed gtest (1.18.0-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed highway (1.4.0-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libjxl (0.13.0-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed dav1d (1.5.5-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed graphite (1:1.3.15-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed harfbuzz (15.2.0-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed fribidi (1.0.18-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libdatrie (0.2.14-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libthai (0.1.30-1)
+[2026-12-27T19:35:35+0000] [ALPM] installed libxft (2.3.9-1)
+[2026-12-27T19:35:36+0000] [ALPM] installed pango (1:1.59.0-1)
+[2026-12-27T19:35:36+0000] [ALPM] installed librsvg (2:2.63.5-1)
+[2026-12-27T19:35:36+0000] [ALPM] installed glycin (2.2.6-2)
+[2026-12-27T19:35:36+0000] [ALPM] installed shared-mime-info (2.5.1-2)
+[2026-12-27T19:35:36+0000] [ALPM] installed gdk-pixbuf2 (2.44.8-1)
+[2026-12-27T19:35:36+0000] [ALPM] installed libnotify (0.8.9-1)
+[2026-12-27T19:35:36+0000] [ALPM] installed libpipewire (1:1.6.12-1)
+[2026-12-27T19:35:36+0000] [ALPM] installed pipewire (1:1.6.12-1)
+[2026-12-27T19:35:36+0000] [ALPM-SCRIPTLET] Created symlink '/etc/systemd/user/sockets.target.wants/pipewire.socket' → '/usr/lib/systemd/user/pipewire.socket'.
+[2026-12-27T19:35:36+0000] [ALPM] installed alsa-card-profiles (1:1.6.12-1)
+[2026-12-27T19:35:36+0000] [ALPM] installed alsa-topology-conf (1.2.5.1-4)
+[2026-12-27T19:35:37+0000] [ALPM] installed alsa-ucm-conf (1.2.16.1-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed alsa-lib (1.2.16.1-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed bluez-libs (5.88-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed fftw (3.3.11-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed libebur128 (1.2.6-2)
+[2026-12-27T19:35:37+0000] [ALPM] installed libfdk-aac (3.0.0-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed libfreeaptx (0.2.2-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed liblc3 (1.1.3-2)
+[2026-12-27T19:35:37+0000] [ALPM] installed libldac (2.0.2.6-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed libmysofa (1.3.5-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed libogg (1.3.6-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed flac (1.5.0-2)
+[2026-12-27T19:35:37+0000] [ALPM] installed mpg123 (1.34.1-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed lame (4.0-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed libvorbis (1.3.7-4)
+[2026-12-27T19:35:37+0000] [ALPM] installed opus (1.6.1-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed libsndfile (1.2.2-4)
+[2026-12-27T19:35:37+0000] [ALPM] installed serd (0.32.10-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed zix (0.8.2-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed sord (0.16.22-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed lv2 (1.18.10-2)
+[2026-12-27T19:35:37+0000] [ALPM] installed sratom (0.6.22-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed lilv (0.28.0-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed sbc (2.2-1)
+[2026-12-27T19:35:37+0000] [ALPM] installed spandsp (3.1.2-1)
+[2026-12-27T19:35:38+0000] [ALPM] installed abseil-cpp (20260817.0-2)
+[2026-12-27T19:35:38+0000] [ALPM] installed webrtc-audio-processing-1 (1.3-6)
+[2026-12-27T19:35:38+0000] [ALPM] installed pipewire-audio (1:1.6.12-1)
+[2026-12-27T19:35:38+0000] [ALPM] installed libwireplumber (0.5.21-1)
+[2026-12-27T19:35:38+0000] [ALPM] installed lua (5.5.1-1)
+[2026-12-27T19:35:38+0000] [ALPM] installed wireplumber (0.5.21-1)
+[2026-12-27T19:35:38+0000] [ALPM-SCRIPTLET] Created symlink '/etc/systemd/user/pipewire-session-manager.service' → '/usr/lib/systemd/user/wireplumber.service'.
+[2026-12-27T19:35:38+0000] [ALPM-SCRIPTLET] Created symlink '/etc/systemd/user/pipewire.service.wants/wireplumber.service' → '/usr/lib/systemd/user/wireplumber.service'.
+[2026-12-27T19:35:38+0000] [ALPM] installed pipewire-alsa (1:1.6.12-1)
+[2026-12-27T19:35:38+0000] [ALPM] installed libdaemon (0.14-6)
+[2026-12-27T19:35:38+0000] [ALPM] installed avahi (1:0.9rc5-2)
+[2026-12-27T19:35:38+0000] [ALPM] installed dconf (51.0-1)
+[2026-12-27T19:35:38+0000] [ALPM] installed libasyncns (1:0.8+r3+g68cd5af-3)
+[2026-12-27T19:35:38+0000] [ALPM] installed libpulse (17.0+r134+g77d25a1e6-2)
+[2026-12-27T19:35:38+0000] [ALPM] installed pipewire-pulse (1:1.6.12-1)
+[2026-12-27T19:35:38+0000] [ALPM-SCRIPTLET] Created symlink '/etc/systemd/user/sockets.target.wants/pipewire-pulse.socket' → '/usr/lib/systemd/user/pipewire-pulse.socket'.
+[2026-12-27T19:35:39+0000] [ALPM] installed ttf-dejavu (2.37+18+g9b5d1b2f-8)
+[2026-12-27T19:35:39+0000] [ALPM] installed xdg-utils (1.2.1-2)
+[2026-12-27T19:35:39+0000] [ALPM] upgraded gawk (5.4.1-1 -> 5.4.2-1)
+[2026-12-27T19:35:39+0000] [ALPM] upgraded hwdata (0.412-1 -> 0.414-1)
+[2026-12-27T19:35:39+0000] [ALPM] upgraded shadow (4.20.4.arch1-1 -> 4.20.5.arch1-1)
+[2026-12-27T19:35:39+0000] [ALPM] upgraded libnghttp2 (1.71.0-1 -> 1.72.0-1)
+[2026-12-27T19:35:39+0000] [ALPM] upgraded libnghttp3 (1.19.0-1 -> 1.20.0-1)
+[2026-12-27T19:35:39+0000] [ALPM] upgraded libunistring (1.4.2-1 -> 1.5-1)
+[2026-12-27T19:35:39+0000] [ALPM] upgraded libngtcp2 (1.26.0-2 -> 1.27.0-1)
+[2026-12-27T19:35:39+0000] [ALPM] upgraded ca-certificates-mozilla (3.134-1 -> 3.135-1)
+[2026-12-27T19:35:39+0000] [ALPM] upgraded curl (8.23.0-2 -> 8.24.0-1)
+[2026-12-27T19:35:40+0000] [ALPM] upgraded systemd (262.2-1 -> 263-1)
+[2026-12-27T19:35:40+0000] [ALPM-SCRIPTLET] Creating group 'avahi' with GID 969.
+[2026-12-27T19:35:40+0000] [ALPM-SCRIPTLET] Creating user 'avahi' (Avahi mDNS/DNS-SD daemon) with UID 969 and GID 969.
+[2026-12-27T19:35:40+0000] [ALPM-SCRIPTLET] Creating group '_talkd' with GID 968.
+[2026-12-27T19:35:40+0000] [ALPM-SCRIPTLET] Creating user '_talkd' (User for legacy talkd server) with UID 968 and GID 968.
+[2026-12-27T19:35:40+0000] [ALPM-SCRIPTLET] :: This is a systemd feature update. You may want to have a look at
+[2026-12-27T19:35:40+0000] [ALPM-SCRIPTLET]    NEWS for what changed, or if you observe unexpected behavior:
+[2026-12-27T19:35:40+0000] [ALPM-SCRIPTLET]      /usr/share/doc/systemd/NEWS
+[2026-12-27T19:35:40+0000] [ALPM] upgraded libarchive (3.8.11-2 -> 3.8.12-2)
+[2026-12-27T19:35:40+0000] [ALPM] upgraded archlinux-keyring (20260909-1 -> 20261204-1)
+[2026-12-27T19:35:41+0000] [ALPM-SCRIPTLET] ==> Appending keys from archlinux.gpg...
+[2026-12-27T19:35:44+0000] [ALPM-SCRIPTLET] ==> Updating trust database...
+[2026-12-27T19:35:44+0000] [ALPM-SCRIPTLET] gpg: next trustdb check due at 2027-02-02
+[2026-12-27T19:35:45+0000] [ALPM] upgraded procps-ng (4.0.7-1 -> 4.0.8-1)
+[2026-12-27T19:35:45+0000] [ALPM] upgraded systemd-sysvcompat (262.2-1 -> 263-1)
+[2026-12-27T19:35:45+0000] [ALPM] upgraded libnl (3.12.0-1 -> 3.12.0-2)
+[2026-12-27T19:35:45+0000] [ALPM] upgraded libpcap (1.11.0-1 -> 1.11.1-1)
+[2026-12-27T19:35:45+0000] [ALPM] installed nftables (1:1.1.7-3)
+[2026-12-27T19:35:45+0000] [ALPM] installed iptables (1:1.8.13-1)
+[2026-12-27T19:35:45+0000] [ALPM] upgraded iproute2 (7.3.0-1 -> 7.4.0-1)
+[2026-12-27T19:35:45+0000] [ALPM] upgraded base (3-3 -> 3-4)
+[2026-12-27T19:35:45+0000] [ALPM] transaction completed
+[2026-12-27T19:35:46+0000] [ALPM] running '10-glibc-locale-gen.hook'...
+[2026-12-27T19:35:46+0000] [ALPM-SCRIPTLET] Generating locales...
+[2026-12-27T19:35:46+0000] [ALPM-SCRIPTLET] Generation complete.
+[2026-12-27T19:35:46+0000] [ALPM] running '11-glibc-ldconfig.hook'...
+[2026-12-27T19:35:46+0000] [ALPM] running '12-glibc-iconvconfig.hook'...
+[2026-12-27T19:35:46+0000] [ALPM] running '20-systemd-sysusers.hook'...
+[2026-12-27T19:35:46+0000] [ALPM] running '21-systemd-tmpfiles.hook'...
+[2026-12-27T19:35:46+0000] [ALPM] running '25-systemd-catalog.hook'...
+[2026-12-27T19:35:47+0000] [ALPM] running '25-systemd-hwdb.hook'...
+[2026-12-27T19:35:47+0000] [ALPM] running '25-systemd-sysctl.hook'...
+[2026-12-27T19:35:47+0000] [ALPM-SCRIPTLET]   Skipped: Running in chroot.
+[2026-12-27T19:35:47+0000] [ALPM] running '30-systemd-daemon-reload-system.hook'...
+[2026-12-27T19:35:48+0000] [ALPM-SCRIPTLET]   Skipped: Running in chroot.
+[2026-12-27T19:35:48+0000] [ALPM] running '30-systemd-daemon-reload-user.hook'...
+[2026-12-27T19:35:48+0000] [ALPM-SCRIPTLET]   Skipped: Running in chroot.
+[2026-12-27T19:35:48+0000] [ALPM] running '30-update-mime-database.hook'...
+[2026-12-27T19:35:48+0000] [ALPM] running '35-systemd-enqueue-marked.hook'...
+[2026-12-27T19:35:48+0000] [ALPM-SCRIPTLET]   Skipped: Running in chroot.
+[2026-12-27T19:35:48+0000] [ALPM] running '35-systemd-udev-reload.hook'...
+[2026-12-27T19:35:48+0000] [ALPM-SCRIPTLET]   Skipped: Running in chroot.
+[2026-12-27T19:35:48+0000] [ALPM] running '35-systemd-update.hook'...
+[2026-12-27T19:35:48+0000] [ALPM] running '40-fontconfig-config.hook'...
+[2026-12-27T19:35:49+0000] [ALPM] running '40-update-ca-trust.hook'...
+[2026-12-27T19:35:51+0000] [ALPM] running 'dbus-reload.hook'...
+[2026-12-27T19:35:51+0000] [ALPM-SCRIPTLET]   Skipped: Running in chroot.
+[2026-12-27T19:35:51+0000] [ALPM] running 'fontconfig.hook'...
+[2026-12-27T19:35:51+0000] [ALPM] running 'gio-querymodules.hook'...
+[2026-12-27T19:35:51+0000] [ALPM] running 'glib-compile-schemas.hook'...
+[2026-12-27T19:45:07+0000] [PACMAN] Running 'pacman -Syuw --noconfirm'
+[2026-12-27T19:45:07+0000] [PACMAN] synchronizing package lists
+[2026-12-27T19:45:08+0000] [PACMAN] starting full system upgrade
+[2026-12-27T19:45:08+0000] [PACMAN] Running 'pacman -Syu --noconfirm'
+[2026-12-27T19:45:08+0000] [PACMAN] synchronizing package lists
+[2026-12-27T19:45:09+0000] [PACMAN] starting full system upgrade
+[2026-12-27T19:45:10+0000] [PACMAN] Running 'pacman -Sw --needed --noconfirm ncdu noto-fonts-emoji ttf-caladea ttf-carlito ttf-liberation'
+[2026-12-27T19:45:11+0000] [PACMAN] Running 'pacman -S --needed --noconfirm ncdu noto-fonts-emoji ttf-caladea ttf-carlito ttf-liberation'
+[2026-12-27T19:45:12+0000] [ALPM] transaction started
+[2026-12-27T19:45:12+0000] [ALPM] installed ncdu (2.9.2-1)
+[2026-12-27T19:45:12+0000] [ALPM] installed noto-fonts-emoji (1:20260924-1)
+[2026-12-27T19:45:12+0000] [ALPM] installed ttf-caladea (20200113-4)
+[2026-12-27T19:45:12+0000] [ALPM] installed ttf-carlito (20230509-2)
+[2026-12-27T19:45:12+0000] [ALPM] installed ttf-liberation (2.1.5-2)
+[2026-12-27T19:45:12+0000] [ALPM] transaction completed
+[2026-12-27T19:45:12+0000] [ALPM] running '35-systemd-update.hook'...
+[2026-12-27T19:45:12+0000] [ALPM] running '40-fontconfig-config.hook'...
+[2026-12-27T19:45:13+0000] [ALPM] running 'fontconfig.hook'...
+[2026-12-27T19:45:13+0000] [PACMAN] Running 'pacman -D --asexplicit ncdu'
+[2026-12-27T19:45:14+0000] [PACMAN] Running 'pacman -S --noconfirm tree sdl2_image'
+[2026-12-27T19:45:17+0000] [ALPM] transaction started
+[2026-12-27T19:45:17+0000] [ALPM] installed tree (2.3.2-1)
+[2026-12-27T19:45:17+0000] [ALPM] installed libpciaccess (0.19.1-1)
+[2026-12-27T19:45:17+0000] [ALPM] installed libdrm (2.4.134-1)
+[2026-12-27T19:45:17+0000] [ALPM] installed libxshmfence (1.3.3-1)
+[2026-12-27T19:45:17+0000] [ALPM] installed libxxf86vm (1.1.7-1)
+[2026-12-27T19:45:17+0000] [ALPM] installed libedit (20260512_3.1-1)
+[2026-12-27T19:45:18+0000] [ALPM] installed llvm-libs (23.1.7-4)
+[2026-12-27T19:45:18+0000] [ALPM] installed lm_sensors (1:3.6.2-1)
+[2026-12-27T19:45:18+0000] [ALPM] installed spirv-tools (1:1.4.370.0-1)
+[2026-12-27T19:45:18+0000] [ALPM] installed default-cursors (3-1)
+[2026-12-27T19:45:18+0000] [ALPM] installed wayland (1.26.0-1)
+[2026-12-27T19:45:18+0000] [ALPM] installed mesa (1:26.3.3-1)
+[2026-12-27T19:45:18+0000] [ALPM] installed libglvnd (1.7.1-1)
+[2026-12-27T19:45:18+0000] [ALPM] installed libxfixes (6.0.2-1)
+[2026-12-27T19:45:18+0000] [ALPM] installed libxcursor (1.2.3-1)
+[2026-12-27T19:45:19+0000] [ALPM] installed hidapi (0.15.0-1)
+[2026-12-27T19:45:19+0000] [ALPM] installed libxi (1.8.4-1)
+[2026-12-27T19:45:20+0000] [ALPM] installed sdl3 (3.4.22-1)
+[2026-12-27T19:45:21+0000] [ALPM] installed sdl2-compat (2.32.76-1)
+[2026-12-27T19:45:21+0000] [ALPM] installed aom (3.15.3-1)
+[2026-12-27T19:45:21+0000] [ALPM] installed libyuv (r2921+644251f25-1)
+[2026-12-27T19:45:21+0000] [ALPM] installed rav1e (0.8.1-3)
+[2026-12-27T19:45:21+0000] [ALPM] installed svt-av1 (4.3.0-1)
+[2026-12-27T19:45:21+0000] [ALPM] installed libavif (1.4.2-1)
+[2026-12-27T19:45:21+0000] [ALPM] installed sdl2_image (2.8.12-3)
+[2026-12-27T19:45:21+0000] [ALPM] transaction completed
+[2026-12-27T19:45:22+0000] [ALPM] running '30-systemd-daemon-reload-system.hook'...
+[2026-12-27T19:45:22+0000] [ALPM-SCRIPTLET]   Skipped: Running in chroot.
+[2026-12-27T19:45:22+0000] [ALPM] running '35-systemd-update.hook'...
+[2026-12-27T19:45:22+0000] [PACMAN] Running 'pacman -D --asexplicit sdl2-compat'
+[2026-12-27T19:45:23+0000] [PACMAN] Running 'pacman -Rsc --noconfirm sdl2-compat'
+[2026-12-27T19:45:23+0000] [ALPM] transaction started
+[2026-12-27T19:45:23+0000] [ALPM] removed sdl2_image (2.8.12-3)
+[2026-12-27T19:45:23+0000] [ALPM] removed libavif (1.4.2-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed svt-av1 (4.3.0-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed rav1e (0.8.1-3)
+[2026-12-27T19:45:23+0000] [ALPM] removed libyuv (r2921+644251f25-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed aom (3.15.3-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed sdl2-compat (2.32.76-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed sdl3 (3.4.22-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed libxi (1.8.4-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed libxcursor (1.2.3-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed libxfixes (6.0.2-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed libglvnd (1.7.1-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed mesa (1:26.3.3-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed wayland (1.26.0-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed default-cursors (3-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed spirv-tools (1:1.4.370.0-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed lm_sensors (1:3.6.2-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed llvm-libs (23.1.7-4)
+[2026-12-27T19:45:23+0000] [ALPM] removed libedit (20260512_3.1-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed libxxf86vm (1.1.7-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed libxshmfence (1.3.3-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed libdrm (2.4.134-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed libpciaccess (0.19.1-1)
+[2026-12-27T19:45:23+0000] [ALPM] removed hidapi (0.15.0-1)
+[2026-12-27T19:45:23+0000] [ALPM] transaction completed
+[2026-12-27T19:45:23+0000] [ALPM] running '30-systemd-daemon-reload-system.hook'...
+[2026-12-27T19:45:24+0000] [ALPM-SCRIPTLET]   Skipped: Running in chroot.
+[2026-12-27T19:45:24+0000] [ALPM] running '35-systemd-update.hook'...
+[2026-12-27T19:45:24+0000] [PACMAN] Running 'pacman -Rns --noconfirm tree'
+[2026-12-27T19:45:24+0000] [ALPM] transaction started
+[2026-12-27T19:45:24+0000] [ALPM] removed tree (2.3.2-1)
+[2026-12-27T19:45:24+0000] [ALPM] transaction completed
+[2026-12-27T19:45:24+0000] [ALPM] running '35-systemd-update.hook'...

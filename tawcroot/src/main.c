@@ -38,6 +38,7 @@
 #include "io.h"
 #include "ipc.h"
 #include "loader_exec.h"
+#include "net_policy.h"
 #include "path.h"
 #include "proctitle.h"
 #include "raw_sys.h"
@@ -117,7 +118,7 @@ static __attribute__((noreturn)) void usage(int code)
 	            "  tawcroot-testhost -r ROOTFS [-b SRC:DST[:ro]]...\n");
 #else
 	tawc_io_str("tawcroot: usage:\n"
-	            "  tawcroot [-s] -r ROOTFS [-b SRC:DST[:ro]]... -- CMD [ARGS...]\n"
+	            "  tawcroot [-s] [-d] -r ROOTFS [-b SRC:DST[:ro]]... -- CMD [ARGS...]\n"
 	            "  tawcroot --exec-child <fd>\n");
 #endif
 	tawc_exit_group(code);
@@ -182,6 +183,9 @@ __attribute__((noreturn)) static void prod_main(int argc, char **argv)
 		if (tawc_streq(argv[i], "--")) { cmd_start = i + 1; break; }
 		if (tawc_streq(argv[i], "-s")) {
 			new_session = 1;
+			i++;
+		} else if (tawc_streq(argv[i], "-d")) {
+			tawcroot_policy_direct = 1;
 			i++;
 		} else if (tawc_streq(argv[i], "-r")) {
 			if (i + 1 >= argc) usage(2);

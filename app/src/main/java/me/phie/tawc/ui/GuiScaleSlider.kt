@@ -31,8 +31,8 @@ class GuiScaleSlider(
     private val automatic: () -> Float?,
     private val onPick: (Float?) -> Unit,
 ) {
-    /** [label] takes the [scale]; null as for `automatic`. */
-    class Inherited(val label: Int, val scale: () -> Float?)
+    /** [label] is given the [scale] as text; null as for `automatic`. */
+    class Inherited(val label: (String) -> String, val scale: () -> Float?)
 
     val label = TextView(context)
     private val bar = SeekBar(context).apply {
@@ -103,7 +103,7 @@ class GuiScaleSlider(
             else -> chosen
         }
         label.setIfNew(context.getString(title, name(scale)))
-        inheritedBox?.setIfNew(context.getString(inherited!!.label, name(above)))
+        inheritedBox?.setIfNew(inherited!!.label(name(above)))
         automaticBox.setIfNew(
             if (auto == null) context.getString(R.string.gui_scale_automatic_no_display)
             else context.getString(R.string.gui_scale_automatic_is, name(auto)),

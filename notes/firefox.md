@@ -58,6 +58,18 @@ For "Websites as apps" ([launcher.md](launcher.md)), since 1.62.0. `tawc.cfg` (`
 - Zen: `browser.taskbarTabs.enabled` true **as a default** (`tawc-zen.js`). Set in the profile it changes nothing. Without it a window closed while a site stayed open came back without its unpinned tabs. The button this adds to the address bar is hidden.
 - Firefox: that pref doesn't help. `FIREFOX_CONFIG` brings the last normal window back itself (only pinned tabs unless "Open previous windows and tabs" is on), and the pinned tabs of a session that started with a site.
 
+## Telling TAWC which process shows what
+
+Since 1.69.0 the last part of both browsers' `tawc.cfg` (`FirefoxDefaults.PAGES`) reports windows, pages and their processes to TAWC over `/usr/share/tawc/browser.sock`, so that single windows can be paused; the rules are in [battery.md](battery.md) "Single windows of a browser". What it uses:
+
+- Observers `window-global-created`/`destroyed` (the subject is the `WindowGlobalParent`: `osPid`, `remoteType`, `browsingContext.group`, `documentPrincipal.origin`), `browsing-context-did-set-embedder`, `browser-delayed-startup-finished`, `quit-application-granted`; window events `occlusionstatechange`, `sizemodechange`, `TabAttrModified`.
+- `window.isFullyOccluded` is true about a second after TAWC stops sending frame callbacks.
+- Only processes whose type starts with `web` or `file` are named. The start page (`privilegedabout`), extensions and service workers serve all windows.
+- `browsingContext.topChromeWindow` leads from a page to its window (`embedderElement.ownerGlobal` is undefined in this scope).
+- Socket: `nsISocketTransportService.createUnixDomainTransport`. If nobody listens it stays quiet.
+
+Checked with Zen 1.28b and Firefox 162 in a container on the PC against a stand-in for TAWC: first report at start, a frame that needs a stopped process told after 51 and 67 ms, sound, closing, quitting with stopped pages (0.4 and 0.5 s).
+
 ## Launching
 
 ```bash

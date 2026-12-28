@@ -14,7 +14,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,8 +28,11 @@ import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.launcher.LauncherEntry
 import me.phie.tawc.launcher.LauncherStore
+import me.phie.tawc.launcher.WebApps
 import me.phie.tawc.ratesMhz
+import me.phie.tawc.sync.SyncEngine
 import me.phie.tawc.ui.ChoiceDropdown
 import me.phie.tawc.ui.ChoiceDropdown.Item
 import me.phie.tawc.ui.GuiScaleSlider
@@ -40,7 +43,8 @@ import kotlin.math.roundToInt
 
 /**
  * Battery and display choices of a distro, or of one of its apps, where every
- * choice can also be left to the distro (notes/battery.md). Each pick is
+ * choice can also be left to the distro, or for a website to its browser
+ * (notes/battery.md). Each pick is
  * saved at once and applies to running apps.
  */
 class BatteryActivity : TawcActivity() {
@@ -55,6 +59,12 @@ class BatteryActivity : TawcActivity() {
     private var displayDefaults = WindowScale.DEFAULT
     private lateinit var form: LinearLayout
     private var distro = ""
+    /** For a website: the name of its browser, which it follows. */
+    private var browser: String? = null
+    /** The entry is a browser, which websites follow. */
+    private var isBrowser = false
+    /** Counts the picks, so that a [load] can tell that it is out of date. */
+    private var picks = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,31 +78,78 @@ class BatteryActivity : TawcActivity() {
         )
         setContentView(scaffold.root)
         lifecycleScope.launch {
-            val inst = withContext(Dispatchers.IO) { store.load(installId) } ?: return@launch finish()
-            val entry = entryId
-            if (entry == null) {
-                settings = inst.battery ?: BatterySettings()
-                display = inst.display ?: DisplaySettings()
-            } else {
-                val fields = withContext(Dispatchers.IO) { LauncherStore(applicationContext).load(installId)?.fields(entry) }
-                settings = fields?.battery ?: BatterySettings()
-                defaults = BatteryRules.of(inst.battery)
-                display = fields?.display ?: DisplaySettings()
-                displayDefaults = WindowScale.of(inst.display)
+            var shown: Loaded? = null
+            // Again when sync changed something: a pick saves all choices,
+            // also those that are out of date here.
+            SyncEngine.changes.collect {
+                var new: Loaded?
+                do {
+                    val before = picks
+                    // Where picks are saved, so after those that came before.
+                    new = withContext(saver.asCoroutineDispatcher()) { load() }
+                } while (picks != before)
+                if (new == null) return@collect finish()
+                // Picks of the user's are on the screen already.
+                if (new == shown?.copy(settings = settings, display = display)) return@collect
+                shown = new
+                show(new)
             }
-            distro = DistroRegistry.displayLabel(inst)
-            build()
         }
+    }
+
+    private data class Loaded(
+        val settings: BatterySettings,
+        val display: DisplaySettings,
+        val defaults: BatteryRules,
+        val displayDefaults: WindowScale,
+        val distro: String,
+        val browser: String?,
+        val isBrowser: Boolean,
+    )
+
+    private fun load(): Loaded? {
+        val context = applicationContext
+        val inst = store.load(installId) ?: return null
+        val distro = DistroRegistry.displayLabel(inst)
+        val entry = entryId ?: return Loaded(
+            inst.battery ?: BatterySettings(), inst.display ?: DisplaySettings(),
+            BatteryRules(), WindowScale.DEFAULT, distro, browser = null, isBrowser = false,
+        )
+        val entries = LauncherStore(context).load(installId)
+        val fields = entries?.fields(entry)
+        val followed = WebApps.followed(context, inst, entry, running = false)
+        val above = followed?.let { entries?.fields(it) }
+        val found = LauncherEntry.list(context, inst)
+        return Loaded(
+            fields?.battery ?: BatterySettings(), fields?.display ?: DisplaySettings(),
+            BatteryRules.of(above?.battery, inst.battery), WindowScale.of(above?.display, inst.display), distro,
+            browser = followed?.let { id -> found.firstOrNull { it.id == id }?.name },
+            isBrowser = found.any { it.id == entry && it.browser && it.web == null },
+        )
+    }
+
+    private fun show(new: Loaded) {
+        settings = new.settings
+        display = new.display
+        defaults = new.defaults
+        displayDefaults = new.displayDefaults
+        distro = new.distro
+        browser = new.browser
+        isBrowser = new.isBrowser
+        build()
     }
 
     private fun build() {
         form.removeAllViews()
-        val intro = if (entryId == null) {
-            getString(R.string.battery_intro_distro, distro)
-        } else {
-            getString(R.string.battery_intro_app, intent.getStringExtra(EXTRA_NAME).orEmpty())
-        }
-        text(intro)
+        val name = intent.getStringExtra(EXTRA_NAME).orEmpty()
+        text(
+            when {
+                entryId == null -> getString(R.string.battery_intro_distro, distro)
+                browser != null -> getString(R.string.battery_intro_web, name, browser)
+                isBrowser -> getString(R.string.battery_intro_browser, name)
+                else -> getString(R.string.battery_intro_app, name)
+            }
+        )
         val normal = Item(PowerMode.NORMAL, getString(R.string.battery_normal), getString(R.string.battery_normal_detail))
         val sliced = Item(PowerMode.THROTTLED, getString(R.string.battery_throttled), getString(R.string.battery_throttled_back_detail))
         val pause = Item(PowerMode.PAUSE, getString(R.string.battery_pause), getString(R.string.battery_pause_detail))
@@ -144,7 +201,7 @@ class BatteryActivity : TawcActivity() {
         slider(
             R.string.display_resolution, DisplaySettings.RESOLUTIONS, display.resolution, fullSize, ::percent,
             // For a distro there is nothing to follow.
-            if (entryId == null) null else getString(R.string.battery_default, percent(fullSize)),
+            if (entryId == null) null else followed(percent(fullSize)),
         ) { display.copy(resolution = it?.takeUnless { entryId == null && it == fullSize }) }
         text(getString(R.string.display_resolution_detail))
         minRate()
@@ -163,9 +220,13 @@ class BatteryActivity : TawcActivity() {
         text(getString(if (entryId == null) R.string.display_blur_recents_detail_distro else R.string.display_blur_recents_detail))
     }
 
+    /** The item that leaves a choice to the distro or the browser, where it is [value]. */
+    private fun followed(value: String): String =
+        browser?.let { getString(R.string.battery_default_browser, it, value) } ?: getString(R.string.battery_default, value)
+
     /** [above]: what applies without a choice here. */
     private fun guiScale(title: Int, chosen: Float?, above: () -> Float?, screen: () -> Screen?, change: (Float?) -> DisplaySettings) {
-        val follow = if (entryId == null) R.string.display_app_wide else R.string.battery_default
+        val follow = { value: String -> if (entryId == null) getString(R.string.display_app_wide, value) else followed(value) }
         val automatic = { screen()?.automatic }
         val slider = GuiScaleSlider(
             this, title, chosen, GuiScaleSlider.Inherited(follow) { GuiScale.resolve(automatic(), above()) }, automatic,
@@ -186,7 +247,7 @@ class BatteryActivity : TawcActivity() {
         val default = here(displayDefaults.minRate)
         slider(
             R.string.display_min_rate, rates, display.minRate?.let(::here), default, ::name,
-            if (entryId == null) null else getString(R.string.battery_default, name(default)),
+            if (entryId == null) null else followed(name(default)),
         ) { display.copy(minRate = it?.takeUnless { entryId == null && it == default }) }
         text(getString(if (entryId == null) R.string.display_min_rate_detail_distro else R.string.display_min_rate_detail))
     }
@@ -258,8 +319,8 @@ class BatteryActivity : TawcActivity() {
         )
     }
 
-    /** One setting. An app gets "Distro default" on top; a distro shows the
-     *  built-in default as chosen. */
+    /** One setting. An app gets "Distro default" on top, a website "Zen
+     *  default"; a distro shows the built-in default as chosen. */
     private fun <T : Any> choice(
         title: Int,
         items: List<Item<T>>,
@@ -280,7 +341,7 @@ class BatteryActivity : TawcActivity() {
         val all = ArrayList<Item<T?>>()
         if (entryId != null) {
             val name = items.firstOrNull { it.value == default }?.name.orEmpty()
-            all += Item(null, getString(R.string.battery_default, name))
+            all += Item(null, followed(name))
         }
         for (i in items) all += Item(i.value, i.name, i.detail)
         val dropdown = ChoiceDropdown<T?>(this, all, chosen ?: default.takeIf { entryId == null }) {
@@ -307,6 +368,7 @@ class BatteryActivity : TawcActivity() {
     private fun store(field: String, value: Any?, change: (Installation) -> Installation, saved: () -> Unit) {
         val context = applicationContext
         val (id, entry) = installId to entryId
+        picks++
         // Not in this screen's scope: it may close right after a pick.
         saver.execute {
             val ok = runCatching {
@@ -320,6 +382,8 @@ class BatteryActivity : TawcActivity() {
                 }
             }.getOrNull() != null
             saved()
+            // An app's are in LauncherStore, which it follows.
+            if (entry == null) SyncEngine.kick()
             if (!ok) {
                 ContextCompat.getMainExecutor(context).execute {
                     Toast.makeText(context, R.string.battery_save_failed, Toast.LENGTH_LONG).show()

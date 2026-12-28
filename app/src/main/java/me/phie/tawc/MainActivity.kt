@@ -274,6 +274,7 @@ class MainActivity : TawcActivity() {
     override fun onPause() {
         super.onPause()
         (pane as? Pane.Info)?.info?.stop()
+        me.phie.tawc.sync.SyncEngine.homeHidden()
     }
 
     override fun onDestroy() {
@@ -345,6 +346,7 @@ class MainActivity : TawcActivity() {
         onSelectionChanged()
         rebuildDrawerMenu(installations, inst)
         if (kind == Kind.HOME) offerAppPicker(inst!!)
+        if (kind == Kind.HOME) me.phie.tawc.sync.SyncEngine.homeShown(this, inst!!.id) else me.phie.tawc.sync.SyncEngine.homeHidden()
     }
 
     /** A new install's first home: the app picker, once (notes/app-installer.md). */

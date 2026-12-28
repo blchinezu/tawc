@@ -390,7 +390,7 @@ class CompositorService : Service() {
             stagingDir.deleteRecursively()
             stagingDir.mkdirs()
             fun extractDir(assetPath: String, destPath: File) {
-                val children = assets.list(assetPath) ?: return
+                val children = me.phie.tawc.AssetLists.of(context, assetPath)
                 if (children.isEmpty()) {
                     assets.open(assetPath).use { input ->
                         destPath.outputStream().use { output -> input.copyTo(output) }

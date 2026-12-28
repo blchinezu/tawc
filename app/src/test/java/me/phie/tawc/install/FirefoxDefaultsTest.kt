@@ -221,6 +221,9 @@ class FirefoxDefaultsTest {
             assertEquals(2, css.count { it == '\'' })
             assertTrue(css.endsWith("';"))
             assertEquals(cfg.count { it == '{' }, cfg.count { it == '}' })
+            // Which process shows which window (battery/BrowserLink.kt).
+            assertTrue("/usr/share/tawc/browser.sock" in cfg)
+            assertTrue("write('{\"bye\":true}\\n', 13)" in cfg)
         }
     }
 

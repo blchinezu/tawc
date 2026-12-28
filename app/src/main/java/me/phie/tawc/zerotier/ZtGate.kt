@@ -42,7 +42,7 @@ object ZtGate {
     @Throws(IOException::class)
     fun requireReady(distroId: String) {
         if (!ZeroTier.isReady(distroId)) {
-            val names = ZeroTier.networksFor(distroId).joinToString { it.label }
+            val names = ZeroTier.neededFor(distroId).joinToString { it.label }
             throw IOException("ZeroTier not connected: $names. Start it from TAWC.")
         }
     }

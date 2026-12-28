@@ -114,12 +114,14 @@ internal object LinuxMedia {
 
     private fun open(s: Shown) {
         s.session.setCallback(object : MediaSession.Callback() {
-            override fun onPlay() = s.from.play(s.player.owner)
-            override fun onPause() = s.from.pause(s.player.owner)
-            override fun onStop() = s.from.stop(s.player.owner)
-            override fun onSkipToNext() = s.from.next(s.player.owner)
-            override fun onSkipToPrevious() = s.from.previous(s.player.owner)
-            override fun onSeekTo(pos: Long) = s.from.seekTo(s.player.owner, pos)
+            // Its page may stand still while the browser runs (battery/AppPower.kt).
+            private fun player() = s.player.also { AppPower.wake(it.pid) }.owner
+            override fun onPlay() = s.from.play(player())
+            override fun onPause() = s.from.pause(player())
+            override fun onStop() = s.from.stop(player())
+            override fun onSkipToNext() = s.from.next(player())
+            override fun onSkipToPrevious() = s.from.previous(player())
+            override fun onSeekTo(pos: Long) = s.from.seekTo(player(), pos)
         }, main)
         s.session.setSessionActivity(tapIntent(s.key))
         s.session.isActive = true

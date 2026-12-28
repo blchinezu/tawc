@@ -49,7 +49,7 @@ Real gaps, not deliberate choices. The bigger ones have issue files:
 
 ## ZeroTier network policy
 
-`src/net_policy.c` enforces TAWC's per-distro ZeroTier policy (`<appData>/distros/<id>/netpolicy`, format in `include/net_policy.h`, design in [../zerotier.md](../zerotier.md)): at inet `connect`, addressed `sendto`/`sendmsg`/`sendmmsg` (`sendmmsg` is trapped only for this) and `accept`, it refuses, ties to the tunnel interface (`SO_BINDTOIFINDEX`) and binds the source, or protects from the VPN via netd's `fwmarkd`; rtnetlink replies are filtered for route-all distros. No file, no effect beyond one failed `openat` per such call. Unit tests: `tests/unit/test_net_policy.c`.
+`src/net_policy.c` enforces TAWC's per-distro ZeroTier policy (`<appData>/distros/<id>/netpolicy`, format in `include/net_policy.h`, design in [../zerotier.md](../zerotier.md)): at inet `connect`, addressed `sendto`/`sendmsg`/`sendmmsg` (`sendmmsg` is trapped only for this) and `accept`, it refuses, ties to the tunnel interface (`SO_BINDTOIFINDEX`) and binds the source, or protects from the VPN via netd's `fwmarkd`; rtnetlink replies are filtered for route-all distros. No file, no effect beyond one failed `openat` per such call. With `-d` a guest and everything it starts follows `netpolicy-direct` next to it instead ([../sync.md](../sync.md), "ZeroTier"); the flag travels in exec_state. Unit tests: `tests/unit/test_net_policy.c`; `-d` is covered by `prod_direct_policy`.
 
 ## Accepted syscall-fidelity divergences
 

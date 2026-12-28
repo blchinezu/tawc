@@ -22,7 +22,8 @@ import java.nio.file.attribute.PosixFilePermissions
  *   developer toolbar over local pages, and windows with their own tabs
  *   ([ZEN_FILES]).
  * - Both: websites as apps, each in its own window ([SITES],
- *   [FIREFOX_FILES]).
+ *   [FIREFOX_FILES]), and what TAWC needs to pause single windows
+ *   ([PAGES]).
  */
 internal object FirefoxDefaults {
     /** Debian's config dirs under `/etc`, each holding `<name>.js`. */
@@ -272,6 +273,192 @@ internal object FirefoxDefaults {
         }
     """.trimIndent() + "\n"
 
+    /**
+     * Single windows of a browser can be paused and slowed down while others
+     * are used (notes/battery.md "Single windows of a browser"). Only the
+     * browser knows which process shows which page, so it tells
+     * [me.phie.tawc.battery.BrowserLink], in one line of JSON for each change:
+     * numbers and the ids of TAWC's website tiles, no addresses. Nothing here
+     * is needed for the browser itself: without TAWC at the other end it is quiet.
+     */
+    private val PAGES = """
+        // Tells TAWC which process shows which window, so that it can pause the pages of hidden windows
+        // while another one is used. Only numbers, no addresses.
+        try {
+          const { classes: C, interfaces: I } = Components;
+          const observers = C["@mozilla.org/observer-service;1"].getService(I.nsIObserverService);
+          const SOCKET = "/usr/share/tawc/browser.sock";
+          const start = () => {
+            const { BrowserWindowTracker } = ChromeUtils.importESModule(
+              "resource:///modules/BrowserWindowTracker.sys.mjs"
+            );
+            const { Services } = Components.utils.getGlobalForObject(BrowserWindowTracker);
+            const pages = new Set(); // of every document in a process of its own
+            const ids = new WeakMap(); // windows
+            const origins = new Map();
+            let [nextWindow, out, input, last, queued, slow] = [1, null, null, "", false, null];
+            const number = (map, key, next) => map.get(key) ?? (map.set(key, next), next);
+            // Extensions and Firefox's own pages serve all windows.
+            const isPage = type => /^(web|file)/.test(type) && !type.startsWith("webServiceWorker");
+            const windowOf = context => {
+              const w = context.topChromeWindow;
+              return w?.gBrowser && !w.closed ? w : null;
+            };
+            const inUse = (page, w) => {
+              const tab = w.gBrowser.getTabForBrowser(page.browsingContext.top.embedderElement);
+              return ["soundplaying", "pictureinpicture", "sharing"].some(a => tab?.hasAttribute(a)) ||
+                page.hasActivePeerConnections();
+            };
+            const describe = () => {
+              const windows = Array.from(Services.wm.getEnumerator("navigator:browser")).filter(w => w.gBrowser && !w.closed);
+              const report = {
+                windows: windows.map(w => {
+                  if (!ids.has(w)) ids.set(w, nextWindow++);
+                  const root = w.document.documentElement;
+                  return [ids.get(w), root.hasAttribute("tawc-web") ? root.getAttribute("windowclass") : "",
+                    w.isFullyOccluded || w.windowState == w.STATE_MINIMIZED];
+                }),
+                inUse: false,
+                pages: [],
+              };
+              const seen = new Set();
+              for (const page of pages) {
+                if (page.isClosed) {
+                  pages.delete(page);
+                  continue;
+                }
+                if (page.osPid <= 0) continue; // its process is still starting
+                const w = windowOf(page.browsingContext);
+                // A page kept for "back" has no window; the process of any other one without is needed.
+                if (!w && !page.isCurrentGlobal) continue;
+                const used = !!w && inUse(page, w);
+                report.inUse ||= used;
+                // With one window there is nothing to tell apart.
+                if (windows.length < 2) continue;
+                const origin = number(origins, page.documentPrincipal.origin, origins.size + 1);
+                const line = [w ? ids.get(w) : 0, page.osPid, page.browsingContext.group.id, origin, used];
+                if (!seen.has("" + line)) report.pages.push(line);
+                seen.add("" + line);
+              }
+              return report;
+            };
+            const send = again => {
+              if (!out) return;
+              try {
+                const text = JSON.stringify(describe());
+                if (text == last && !again) return;
+                const bytes = text + "\n";
+                if (out.write(bytes, bytes.length) != bytes.length) throw new Error("TAWC doesn't read");
+                last = text;
+              } catch (e) {
+                close();
+                Components.utils.reportError(e);
+              }
+            };
+            // At the end of this turn: a page may be waiting for a process that stands still.
+            const soon = () => {
+              if (queued || !out) return;
+              queued = true;
+              Services.tm.dispatchToMainThread(() => {
+                queued = false;
+                send();
+              });
+            };
+            const later = () => {
+              if (slow || !out) return;
+              slow = C["@mozilla.org/timer;1"].createInstance(I.nsITimer);
+              slow.initWithCallback(() => { slow = null; send(); }, 1000, I.nsITimer.TYPE_ONE_SHOT);
+            };
+            const close = () => {
+              const [o, i] = [out, input];
+              out = input = null;
+              for (const s of [o, i]) try { s?.close(); } catch (e) {}
+            };
+            const read = {
+              onInputStreamReady(stream) {
+                try {
+                  const text = C["@mozilla.org/scriptableinputstream;1"].createInstance(I.nsIScriptableInputStream);
+                  text.init(stream);
+                  const lines = text.read(stream.available()).split("\n");
+                  for (const line of lines) {
+                    if (line == "look") send(true);
+                    if (line.startsWith("close ")) shut(Number(line.slice(6)));
+                  }
+                  stream.asyncWait(read, 0, 0, Services.tm.mainThread);
+                } catch (e) {
+                  close(); // TAWC is gone
+                }
+              },
+            };
+            // "Force close": without asking about unsaved work.
+            const shut = id => {
+              for (const w of Services.wm.getEnumerator("navigator:browser")) {
+                if (ids.get(w) != id || w.closed) continue;
+                w.skipNextCanClose = true;
+                w.close();
+              }
+            };
+            const connect = () => {
+              const file = C["@mozilla.org/file/local;1"].createInstance(I.nsIFile);
+              file.initWithPath(SOCKET);
+              if (!file.exists()) return;
+              const transport = C["@mozilla.org/network/socket-transport-service;1"]
+                .getService(I.nsISocketTransportService).createUnixDomainTransport(file);
+              out = transport.openOutputStream(0, 65536, 32);
+              input = transport.openInputStream(0, 0, 0).QueryInterface(I.nsIAsyncInputStream);
+              input.asyncWait(read, 0, 0, Services.tm.mainThread);
+            };
+            const watch = w => {
+              w.addEventListener("occlusionstatechange", soon);
+              w.addEventListener("sizemodechange", soon);
+              w.addEventListener("TabAttrModified", e => {
+                if (e.detail.changed.some(a => ["soundplaying", "pictureinpicture", "sharing"].includes(a))) soon();
+              });
+              w.addEventListener("unload", later);
+              soon();
+            };
+            const seen = {
+              observe(subject, topic) {
+                try {
+                  if (topic == "window-global-created") {
+                    if (!isPage(subject.remoteType ?? "")) return;
+                    pages.add(subject);
+                    soon();
+                  } else if (topic == "window-global-destroyed") {
+                    if (pages.delete(subject)) later();
+                  } else if (topic == "browsing-context-did-set-embedder") {
+                    soon(); // also a page that comes back with "back"
+                  } else if (topic == "browser-delayed-startup-finished") {
+                    watch(subject);
+                  } else if (out) {
+                    // The browser ends, and waits for every page.
+                    out.write('{"bye":true}\n', 13);
+                  }
+                } catch (e) {
+                  Components.utils.reportError(e);
+                }
+              },
+            };
+            for (const topic of ["window-global-created", "window-global-destroyed", "browsing-context-did-set-embedder",
+              "browser-delayed-startup-finished", "quit-application-granted"]) observers.addObserver(seen, topic);
+            connect();
+          };
+          const once = {
+            observe(subject, topic) {
+              observers.removeObserver(once, topic);
+              try {
+                start();
+              } catch (e) {
+                Components.utils.reportError(e);
+              }
+            },
+          };
+          observers.addObserver(once, "final-ui-startup");
+        } catch (e) {
+          Components.utils.reportError(e);
+        }
+    """.trimIndent() + "\n"
+
     /** Firefox's `tawc.cfg` beyond [SITES]. */
     private val FIREFOX_CONFIG = """
         // The look of those windows.
@@ -373,7 +560,7 @@ internal object FirefoxDefaults {
 
     /** Firefox's extra files, like [ZEN_FILES]. */
     val FIREFOX_FILES = listOf(
-        "tawc.cfg" to KEPT + SITES + FIREFOX_CONFIG,
+        "tawc.cfg" to KEPT + SITES + PAGES + FIREFOX_CONFIG,
         "defaults/pref/tawc-config.js" to CONFIG_PREFS,
     )
 
@@ -575,7 +762,7 @@ internal object FirefoxDefaults {
             } catch (e) {
               Components.utils.reportError(e);
             }
-        """.trimIndent() + "\n" + SITES,
+        """.trimIndent() + "\n" + SITES + PAGES,
         "defaults/pref/tawc-config.js" to CONFIG_PREFS,
     )
 

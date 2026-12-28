@@ -45,6 +45,12 @@ int  tawc_np_classify6(const char *text, size_t n, const uint8_t *dst);
 /* When hiding: may this tunnel address be shown? */
 int  tawc_np_shown4(const char *text, size_t n, uint32_t addr);
 
+/* 1 with tawcroot's `-d`, for this process and what it starts: the policy
+ * is `netpolicy-direct` instead, the one of a distro without networks of
+ * its own. TAWC installs packages with it when the user doesn't want to
+ * wait for the distro's network (notes/sync.md). */
+extern int tawcroot_policy_direct;
+
 /* Handler glue. */
 
 /* After accept() returned `fd`: 1 when a route-all distro's server

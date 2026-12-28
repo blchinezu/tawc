@@ -333,6 +333,38 @@ class LauncherStore internal constructor(
         next
     }
 
+    /**
+     * [block] with [id]'s store, under its lock, for sync (notes/sync.md):
+     * it adds any number of icons and writes at most once. False when there
+     * is no store to be had, as in [load].
+     */
+    fun edit(id: String, block: (Editor) -> Unit): Boolean = synchronized(lockFor(id)) {
+        val f = file(id)
+        val editedAt = if (f.exists()) f.lastModified() else null
+        val cur = try {
+            loadLocked(id)
+        } catch (e: Exception) {
+            Log.w(TAG, "launcher store for '$id': $e")
+            null
+        } ?: return false
+        block(Editor(id, cur, editedAt))
+        true
+    }
+
+    inner class Editor internal constructor(
+        private val id: String,
+        val entries: LauncherEntries,
+        /** When the store was last written; null: it wasn't there. */
+        val editedAt: Long?,
+    ) {
+        fun icon(name: String): File = File(iconsDir(id), name)
+
+        /** Adds a PNG; its file name in `icons/`. */
+        fun addIcon(bytes: ByteArray, slug: String): String = addIcon(id, bytes, slug)
+
+        fun write(next: LauncherEntries) = save(id, next)
+    }
+
     private fun loadLocked(id: String): LauncherEntries? {
         if (!legacy.exists(id)) return null
         val f = file(id)

@@ -497,7 +497,7 @@ internal object SessionBus {
         copyAsset("dbus/session.conf", File(dir, "session.conf"))
         // Services that must not start on demand (session.conf).
         val services = File(dir, "services")
-        val names = app.assets.list("dbus/services").orEmpty().toSet()
+        val names = me.phie.tawc.AssetLists.of(app, "dbus/services").toSet()
         services.listFiles()?.filter { it.name !in names }?.forEach { it.delete() }
         for (name in names) copyAsset("dbus/services/$name", File(services, name))
     }

@@ -79,6 +79,8 @@ class TawcApplication : Application() {
         me.phie.tawc.syncthing.Syncthing.init(this)
         me.phie.tawc.battery.AppPower.init(this)
         me.phie.tawc.syncthing.SyncthingService.install(this)
+        // After ZeroTier: its networks are synced too (notes/sync.md).
+        me.phie.tawc.sync.SyncEngine.init(this)
         // A Syncthing still running when a TAWC screen first opens gets its
         // notification back; none is ever started here (notes/syncthing.md).
         // ZeroTier's Wi-Fi lists read the Wi-Fi's name while a screen is up.
@@ -92,6 +94,7 @@ class TawcApplication : Application() {
             override fun onActivityResumed(activity: android.app.Activity) {
                 me.phie.tawc.zerotier.ZeroTier.onScreenResumed()
                 me.phie.tawc.session.Capture.onActivityResumed(activity)
+                me.phie.tawc.sync.SyncEngine.onScreenResumed()
             }
             override fun onActivityPaused(activity: android.app.Activity) {
                 me.phie.tawc.zerotier.ZeroTier.onScreenPaused()
@@ -145,6 +148,7 @@ class TawcApplication : Application() {
             } catch (t: Throwable) {
                 Log.w(TAG, "ando broker start failed", t)
             }
+            me.phie.tawc.battery.BrowserLink.start(this)
             try {
                 CameraServer.refresh(this)
             } catch (t: Throwable) {

@@ -118,6 +118,7 @@ long tawcroot_exec_state_put_extras(tawcroot_exec_state_header *h,
 			h->bind_ro[i] = ex->bind_ro ? ex->bind_ro[i] : 0;
 		}
 		h->root_ro = ex->root_ro ? 1 : 0;
+		h->policy_direct = ex->policy_direct ? 1 : 0;
 		if (ex->identity) {
 			h->has_identity = 1;
 			h->identity     = *ex->identity;
@@ -230,6 +231,7 @@ long tawcroot_exec_state_read(const void *buf, size_t buf_size,
 	}
 	#undef OPTSTR
 	out->root_ro = h->root_ro ? 1 : 0;
+	out->policy_direct = h->policy_direct ? 1 : 0;
 	out->has_identity = h->has_identity ? 1 : 0;
 	if (h->has_identity) out->identity = h->identity;
 	out->sigmask = h->sigmask;

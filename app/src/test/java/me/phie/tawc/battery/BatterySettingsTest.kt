@@ -51,4 +51,21 @@ class BatterySettingsTest {
         assertEquals(PowerMode.NORMAL, r.background)
         assertEquals(PowerMode.NORMAL, r.after)
     }
+
+    @Test
+    fun aWebsiteFollowsItsBrowserBeforeTheDistro() {
+        val distro = BatterySettings(background = PowerMode.NORMAL, forceClose = true)
+        val zen = BatterySettings(background = PowerMode.PAUSE, afterMinutes = 30)
+        val chat = BatterySettings(background = PowerMode.THROTTLED, after = PowerMode.NORMAL)
+        val site = BatteryRules.of(null, zen, distro)
+        assertEquals(PowerMode.PAUSE, site.background)
+        assertEquals(30, site.afterMinutes)
+        assertEquals(PowerMode.CLOSE, site.after)
+        assertEquals(true, site.forceClose)
+        val own = BatteryRules.of(chat, zen, distro)
+        assertEquals(PowerMode.THROTTLED, own.background)
+        // "No change" stays throttled for good.
+        assertEquals(PowerMode.THROTTLED, own.after)
+        assertEquals(30, own.afterMinutes)
+    }
 }

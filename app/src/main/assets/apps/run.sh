@@ -1,5 +1,6 @@
 #!/bin/bash
 # TAWC app installer: bash run.sh <debian|arch> <id>...
+# An id pkg:NAME is a package of the distro instead of an app.
 # Installs the given apps in order (the app puts needs first), each with
 # <id>/<family>.sh in a subshell, and keeps going when one fails. The packages
 # of several apps go in together first.
@@ -55,27 +56,37 @@ installed=()
 failed=()
 i=0
 for id; do
+    [ -z "$TAWC_REPORT" ] || [ ! -e "$TAWC_REPORT.stop" ] || break
     name=${names[$i]}
     i=$((i + 1))
     echo
     tawc_note "==> [$i/${#names[@]}] $name"
+    tawc_report begin "$id"
     script=$TAWC_APPS_DIR/$id/$TAWC_FAMILY.sh
-    if [ ! -f "$script" ]; then
+    case $id in pkg:*) script= ;; esac
+    if [ -n "$script" ] && [ ! -f "$script" ]; then
         tawc_err "$name has no install script for this distro."
+        tawc_report unavailable "$id"
         failed+=("$name")
         continue
     fi
-    (
-        set -eE -o pipefail
-        trap 'tawc_on_err "$script"' ERR
-        cd "$TAWC_APPS_DIR/$id"
-        # shellcheck source=/dev/null
-        . "$script"
-    )
+    if [ -z "$script" ]; then
+        tawc_install_named "$name"
+    else
+        (
+            set -eE -o pipefail
+            trap 'tawc_on_err "$script"' ERR
+            cd "$TAWC_APPS_DIR/$id"
+            # shellcheck source=/dev/null
+            . "$script"
+        )
+    fi
     if [ $? -eq 0 ]; then
         installed+=("$name")
+        tawc_report ok "$id"
     else
         tawc_err "$name was not installed."
+        tawc_report failed "$id"
         failed+=("$name")
     fi
 done

@@ -16,6 +16,7 @@
 #include "loader_jump.h"
 #include "loader_map.h"
 #include "loader_stack.h"
+#include "net_policy.h"
 #include "path.h"
 #include "proctitle.h"
 #include "raw_sys.h"
@@ -253,6 +254,7 @@ void tawcroot_loader_exec_child(int state_fd)
 				1);
 		/* The guest chrooted into an RO bind before this exec. */
 		tawcroot_root_ro = (int)st.root_ro;
+		tawcroot_policy_direct = (int)st.policy_direct;
 		tawcroot_set_guest_exe(st.exec_fd, st.path);
 	}
 

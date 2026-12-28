@@ -22,6 +22,7 @@
 #include "loader_elf.h"
 #include "loader_exec.h"
 #include "loader_map.h"
+#include "net_policy.h"
 #include "path.h"
 #include "proc_shadow.h"
 #include "raw_sys.h"
@@ -570,6 +571,7 @@ static long prepare(struct exec_scratch *s, const char *path,
 		extras.bind_dst = s->bind_dst;
 		extras.bind_ro  = s->bind_ro;
 		extras.root_ro  = (uint32_t)s->view.root_ro;
+		extras.policy_direct = (uint32_t)tawcroot_policy_direct;
 	}
 
 	if (r == 0) {

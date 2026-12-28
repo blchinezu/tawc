@@ -11,6 +11,7 @@
 #   test-app-scripts.sh shell FLAVOR
 #   test-app-scripts.sh clean [--all]
 #
+# ID: an app of the catalog; for run also pkg:NAME, a package (notes/sync.md).
 # FLAVOR: debian-amd64 debian-arm64 arch-x86_64 arch-aarch64
 # Needs on the host: docker, and arm64 binfmt (qemu-user) for the arm64 flavors.
 # Everything lands in tmp/app-scripts/ (override with TAWC_APPSCRIPTS_WORK).
@@ -339,6 +340,7 @@ run() { # FLAVOR RUNNAME KEEP TIMEOUT RESULTFILE ID...
     set -e
     say "run.sh exited $rc"
     for id in "$@"; do
+        case $id in pkg:*) continue ;; esac
         while IFS= read -r p; do
             [ -n "$p" ] || continue
             if [ -e "$r$p" ] || [ -L "$r$p" ]; then say "ok      $id $p"; else say "MISSING $id $p"; missing="$missing $id:$p"; fi
@@ -486,7 +488,12 @@ order_ids() {
     local -A seen=()
     local out=()
     visit() { local i n; [ -n "${seen[$1]:-}" ] && return; seen[$1]=1; for n in $(app_needs "$1"); do visit "$n"; done; out+=("$1"); }
-    for i in "$@"; do [ -f "$APPS/$i/app.json" ] || die "no app $i"; visit "$i"; done
+    for i in "$@"; do
+        # A package instead of an app (run.sh).
+        case $i in pkg:*) out+=("$i"); continue ;; esac
+        [ -f "$APPS/$i/app.json" ] || die "no app $i"
+        visit "$i"
+    done
     echo "${out[@]}"
 }
 family_flavor() { # FAMILY MODE -> flavor

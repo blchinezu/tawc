@@ -8,13 +8,14 @@ import me.phie.tawc.Screen
 import me.phie.tawc.Settings
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.launcher.LauncherStore
+import me.phie.tawc.launcher.WebApps
 import org.json.JSONObject
 
 /**
  * How the windows of one distro ([me.phie.tawc.install.Installation.display])
  * or one app ([me.phie.tawc.launcher.EntryFields.display]) are drawn; see
- * notes/battery.md. Null: the distro's choice for an app; for a distro full
- * resolution, the app-wide GUI scales, [DEFAULT_MIN_RATE] and no blur.
+ * notes/battery.md. Null: the distro's choice for an app, its browser's for a
+ * website; for a distro full resolution, the app-wide GUI scales, [DEFAULT_MIN_RATE] and no blur.
  */
 data class DisplaySettings(
     /** Percent of the screen's pixels per side. */
@@ -91,7 +92,7 @@ data class WindowScale(
         /** Counts changes to a distro's and the app-wide choices; an app's are in [LauncherStore.writes]. */
         val changes = MutableStateFlow(0)
 
-        /** [layers] from the strongest to the weakest: the app's, the distro's. */
+        /** [layers] from the strongest to the weakest: the app's, for a website its browser's, the distro's. */
         fun of(vararg layers: DisplaySettings?): WindowScale = WindowScale(
             gui = layers.firstNotNullOfOrNull { it?.guiScale },
             externalGui = layers.firstNotNullOfOrNull { it?.externalGuiScale },
@@ -100,12 +101,12 @@ data class WindowScale(
             blurRecents = layers.firstNotNullOfOrNull { it?.blurRecents } ?: DEFAULT.blurRecents,
         )
 
-        /** Reads both files; call off the main thread. */
+        /** Reads files; call off the main thread. */
         fun load(context: Context, installId: String, entryId: String): WindowScale = runCatching {
-            of(
-                LauncherStore(context).load(installId)?.fields(entryId)?.display,
-                InstallationStore(context).load(installId)?.display,
-            )
+            val inst = InstallationStore(context).load(installId)
+            val store = LauncherStore(context).load(installId)
+            val browser = inst?.let { WebApps.followed(context, it, entryId) }
+            of(store?.fields(entryId)?.display, browser?.let { store?.fields(it)?.display }, inst?.display)
         }.getOrDefault(DEFAULT)
     }
 }

@@ -236,7 +236,9 @@ int tawc_np_shown4(const char *text, size_t n, uint32_t addr)
 
 /* --- loading -------------------------------------------------------- */
 
-/* `<prefix>/distros/<id>/netpolicy` from the rootfs host path
+int tawcroot_policy_direct;
+
+/* `<prefix>/distros/<id>/netpolicy[-direct]` from the rootfs host path
  * `<prefix>/distros/<id>/rootfs[/...]`. 0 when the path isn't shaped
  * like an app install (host tests, `-r /`). */
 static int policy_path(char *out, size_t cap)
@@ -254,10 +256,13 @@ static int policy_path(char *out, size_t cap)
 		if (j == id || j + rn > n || memcmp(root + j, rf, rn) != 0 ||
 		    (j + rn < n && root[j + rn] != '/'))
 			continue;
-		static const char leaf[] = "/netpolicy";
+		static const char leaf[] = "/netpolicy-direct";
+		const size_t ln = sizeof leaf - 1 -
+			(tawcroot_policy_direct ? 0 : sizeof "-direct" - 1);
 		if (j + sizeof leaf > cap) return 0;
 		memcpy(out, root, j);
-		memcpy(out + j, leaf, sizeof leaf);
+		memcpy(out + j, leaf, ln);
+		out[j + ln] = 0;
 		return 1;
 	}
 	return 0;

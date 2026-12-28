@@ -65,6 +65,15 @@ Only questions that need a decision reach the user; tapping Install already conf
 - Debian `tawc_apt_install` runs `apt install -y --no-remove`: apt itself refuses, before downloading or changing anything, when the install would remove a package. Only after a failure it simulates (`apt-get -s install`); if that removes anything (`Remv` lines), it runs `apt install` without `-y` so the user reads the list and answers, otherwise apt's own error and exit status stand. Until 1.49.0 every install simulated first, one more start of apt (seconds). `apt`, not apt-get, for the progress bars. `DEBIAN_FRONTEND` is left alone, so debconf questions and dpkg conffile prompts still reach the terminal (Teletype frontend: the base has no whiptail).
 - Arch `tawc_pacman_install` is `pacman -S --needed --noconfirm`. pacman cannot skip only its Proceed question, so a conflict aborts that app with pacman's own message.
 
+### Unattended runs
+
+[sync.md](sync.md) runs the same scripts with nobody to answer. `TAWC_REPORT` names a file the scripts add lines to and TAWC reads meanwhile; `_lib/common.sh` lists them. With it set, downloads come first (`stage download`, may be cut off) and then the installing (`stage install`, may not), debconf doesn't ask, and changed config files stay. `<report>.stop` ends a run before the next app.
+
+- An id `pkg:NAME` is a package of the distro instead of an app; it ends up as asked for, not as a dependency.
+- An install that would remove packages is reported (`removes`) and not done, unless `TAWC_REMOVE_OK` is set. An uninstall that would take other wanted packages along likewise (`takes`, `TAWC_TAKE_ALONG`); `TAWC_GOING` names packages that go in the same run.
+- `uninstall.sh ... part ID` takes only a LibreOffice app's icon, for Arch, where all of them are one package. An uninstalled app from outside the package manager is noted in `/var/log/tawc-apps.log`.
+- `sync.sh` tells the download size and reads and adds pacman's repository keys.
+
 ### Helpers (`_lib/common.sh`)
 
 - `packages=(a b c)`: what an app's script installs from the distro's repos, on one line of its own, followed by `tawc_install "${packages[@]}"`; plain names, since run.sh reads the line with sed. `packages_debian=(...)` counts only where os-release says `debian` (Firefox, whose Ubuntu package is a snap stub). Without such a line an app is left out of the joint install: Sublime Text (its own repo comes first) and Easy Effects on Debian (it marks what it brought in as automatic).

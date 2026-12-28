@@ -6,7 +6,7 @@ Code: `app/src/main/java/me/phie/tawc/battery/` decides, `compositor/src/app_con
 
 ## Settings
 
-Settings, the distro's card, Battery and display; for one app: long-press it, Edit, Battery and display. An app's choices win over its distro's. There are no built-in exceptions for any app: the user makes them.
+Settings, the distro's card, Battery and display; for one app: long-press it, Edit, Battery and display. For each setting on its own the first choice counts: the app's, for a website tile its browser's, the distro's, the default. (The browser's since 1.69.0; the website's screen says "Zen Browser default" instead of "Distro default". It is the browser the site was opened in, `WebApps.followed`.) So one chat site can be throttled while everything else is paused. There are no built-in exceptions for any app: the user makes them.
 
 | Setting | Options | Default |
 |---|---|---|
@@ -34,6 +34,7 @@ Stored in `Installation.battery`/`display` and `EntryFields.battery`/`display`. 
 ## Rules
 
 - **Background** means that Android shows none of the app's windows (`CompositorActivity` stopped). An app beside another one in split screen is on screen, focused or not.
+- **Windows of one browser** each count on their own in Firefox and Zen ("Single windows of a browser" below); any other app is on screen as long as one of its windows is.
 - **Left alone** (no slices, pause or close): while the microphone or a camera is in use, while sound plays (and 60 s after either; a stream that has been silent for 10 s is no sound, [audio.md](audio.md)), while a window or the screen is shared, while the app downloads or installs something. Whose call or sound it is isn't known, so it holds for every app, except those already paused: they can't be the ones. A share does wake them.
 - **Downloads and installs** are recognised by the files the app has open right before it would be paused or closed (`app_group::is_busy_file`: `*.part`, `*.crdownload`, `*.opdownload`, the locks of dpkg, apt and pacman), then again every 30 s while there is one. Uploads can't be seen this way.
 - **Apps with a sound device** (Easy Effects), recognised by the PipeWire device they offer (`SoundDevices`): slow cores and low priority only while other apps run, since pausing one stops everybody's sound. They close 60 s after the last other app. Without its window one goes on in the background (Easy Effects' service mode), so it is followed there too (`AppPower.windowless`), whoever closed the window, and ended with SIGTERM: it has nothing to ask or to lose. PipeWire is asked about every app that has its library loaded (a browser after its first screen share, too); without an answer the app counts as a device and PipeWire is asked again 30 s later. Its "no" is believed for 10 minutes, as long as the app has no new process: asking starts `pw-dump` in the distro, and a browser is paused many times a day.
@@ -44,6 +45,33 @@ Stored in `Installation.battery`/`display` and `EntryFields.battery`/`display`. 
 ## What is one app
 
 The processes of a window's session (the launch's `setsid`) plus the descendants of the window's process. Programs started by the session bus live in the bus's session, where only their own process tree counts. Overlapping groups are one app: Files and the LibreOffice it opened are paused together, and only when neither is on screen.
+
+## Single windows of a browser
+
+Since 1.69.0, Firefox and Zen. All their windows, website tiles included, share one main process (network, drawing, tabs, profile), but every site has a process of its own. So the pages of a hidden window can stand still while another window of the same browser is used. Chromium stays one thing.
+
+**Who tells:** only the browser knows which process shows what. TAWC's code in its `tawc.cfg` (`FirefoxDefaults.PAGES`) connects to `share/browser.sock` (`BrowserLink`) and sends a line of JSON whenever something changed: its windows (number, website tile id, whether it noticed that it is hidden), and for each page or frame the window, process id, browsing context group, a number for its origin, and whether its tab has sound, a call, a camera, a microphone or a floating video. No addresses. A browser that says nothing, or has one window, is one app as before; with one window it only says whether a page is in use.
+
+**Who decides:** `BrowserPages` (pure) and the "single windows" part of `AppPower`. Each window (`Part`) has its own rules, idle time and level, from the same `PowerPolicy` as an app.
+
+- The browser's own processes, and every page nobody named, get the lightest level any window needs.
+- A process gets the lightest level of all pages it shows. Pages in one browsing context group (a sign-in window and the site that opened it) run together. A paused page with the same origin as a running one gets slices instead: it could hold a lock the other waits for.
+- Which normal window is hidden Android can't say, as they look the same from outside: with all or none on screen it is clear, else the browser's word counts, unless it says of more windows that they are hidden than Android does. When a normal window comes up or is closed, all of them run for 10 s.
+- **Close:** a website's window closes alone, also while others are used, by its own time in the background: neither a wake-up nor another window's closing starts it anew. Its question would bring it to the front over the window in use (Zen may raise its own), so for that time it stays behind (`AppPower.staysBehind`). After 30 s with a question it is paused again; with Force close the browser closes it without one (`skipNextCanClose`). A normal window is never closed alone, as its tabs would be gone: it stays paused until all windows are due, then the browser closes as before.
+- Tabs behind the visible one in the same window go on.
+
+**What keeps it safe:**
+
+- A visible page can be given a process that stands still (a frame of the same site, the fifth tab of one). The browser says so before the page needs it (`window-global-created`): after 50 to 70 ms in the lab the process runs again.
+- Calls start and end without an event. So TAWC asks for a fresh report (`look`) before it stops a page, which runs on without an answer, and before it pauses the whole browser, which waits 3 s for one. While a page in use keeps something awake it asks every 30 s. This also keeps a call alive in which nobody speaks and the microphone is off: before 1.69.5 it was paused after a minute.
+- **Sound:** Firefox plays the sound of all pages in one thread that waits for each page with a running stream, audible or not. One stopped page like that silences the whole browser. `app_control::with_sound` recognises it (shared memory `cubeb-shm`, and its thread wakes up); such a page is only slowed down. A paused video has a stream that doesn't run, and may stop. Playing sound in the pages themselves (`media.cubeb.sandbox` off) would solve it too, but Firefox allows that only with `security.sandbox.content.level` 0 and then warns in every window, so not done.
+- What a server sends to a stopped page piles up in shared memory. So stopped pages run for 0.3 s once a minute.
+- A browser that quits waits for every page (over 40 s with a stopped one): at `quit-application-granted` everything runs again.
+- Media keys and notification taps wake the browser's pages (`AppPower.wake`).
+
+`app_control.rs` keeps the pages stopped on their own (`hold`) apart from paused apps: pausing and continuing the browser leaves them as they are.
+
+Tried and dropped: Firefox's own suspending of pages (`dom.suspend_inactive.enabled`) stops only timers, a page with a worker or a socket used as much as before.
 
 ## Waking a paused app
 
@@ -110,6 +138,19 @@ Checked on the Lenovo tablet on 2026-12-27 (1.61.0): a saved 1.75 stayed after t
 | Background, 0.1 s in 1 s | 18% |
 | Background, paused | 0% |
 | Wikipedia, background, normal | 2% |
+
+Single windows (tablet, 2026-12-28, 1.69.0 to 1.69.5, two websites that keep a core busy hidden behind another window of the same browser):
+
+| | CPU, share of one core |
+|---|---|
+| Zen, as before (1.68.8) | 140% |
+| Zen, both paused | 3% |
+| Zen, one throttled (a chat with a message every 0.5 s), one paused | 12%, messages arrive in slices |
+| Nothing of Zen visible, one throttled, the rest paused | 14% |
+| Firefox, one hidden website, not paused | 86% |
+| Firefox, paused | 2% |
+
+A tap on a paused website shows it running after 0.1 s. While a page with a silent running stream was slowed, another page's sound lost nothing; stopped by hand it silenced it.
 
 - A live connection survived 30 s of slices and a 22 s pause; waiting messages arrived on resume. A longer pause depends on the site's own timeout.
 - Fixed work takes 4.7 times longer on the slow cores at low priority; a simple page in front still ran at 115 to 120 frames per second.

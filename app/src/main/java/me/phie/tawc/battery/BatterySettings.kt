@@ -17,8 +17,8 @@ enum class PowerMode(val key: String) {
 /**
  * Battery choices of one distro ([me.phie.tawc.install.Installation.battery])
  * or one app ([me.phie.tawc.launcher.EntryFields.battery]); see
- * notes/battery.md. Null: the distro's choice for an app, the default for a
- * distro.
+ * notes/battery.md. Null: the distro's choice for an app, its browser's for a
+ * website, the default for a distro.
  */
 data class BatterySettings(
     val foreground: PowerMode? = null,
@@ -76,7 +76,7 @@ data class BatteryRules(
     val after: PowerMode get() = maxOf(chosenAfter, background)
 
     companion object {
-        /** [layers] from the strongest to the weakest: the app's, the distro's. */
+        /** [layers] from the strongest to the weakest: the app's, for a website its browser's, the distro's. */
         fun of(vararg layers: BatterySettings?): BatteryRules {
             fun <T> pick(default: T, value: (BatterySettings) -> T?): T =
                 layers.firstNotNullOfOrNull { it?.let(value) } ?: default
