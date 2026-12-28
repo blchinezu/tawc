@@ -296,7 +296,8 @@ internal object FirefoxDefaults {
             const pages = new Set(); // of every document in a process of its own
             const ids = new WeakMap(); // windows
             const origins = new Map();
-            let [nextWindow, out, input, last, queued, slow] = [1, null, null, "", false, null];
+            const asked = new WeakMap(); // windows that were asked to close, and when
+            let [nextWindow, nextAsked, out, input, last, queued, slow] = [1, 1, null, null, "", false, null];
             const number = (map, key, next) => map.get(key) ?? (map.set(key, next), next);
             // Extensions and Firefox's own pages serve all windows.
             const isPage = type => /^(web|file)/.test(type) && !type.startsWith("webServiceWorker");
@@ -310,12 +311,12 @@ internal object FirefoxDefaults {
                 page.hasActivePeerConnections();
             };
             const describe = () => {
-              const windows = Array.from(Services.wm.getEnumerator("navigator:browser")).filter(w => w.gBrowser && !w.closed);
+              const windows = all();
               const report = {
                 windows: windows.map(w => {
                   if (!ids.has(w)) ids.set(w, nextWindow++);
                   const root = w.document.documentElement;
-                  return [ids.get(w), root.hasAttribute("tawc-web") ? root.getAttribute("windowclass") : "",
+                  return [ids.get(w), isWeb(w) ? root.getAttribute("windowclass") : "",
                     w.isFullyOccluded || w.windowState == w.STATE_MINIMIZED];
                 }),
                 inUse: false,
@@ -381,8 +382,10 @@ internal object FirefoxDefaults {
                   text.init(stream);
                   const lines = text.read(stream.available()).split("\n");
                   for (const line of lines) {
-                    if (line == "look") send(true);
-                    if (line.startsWith("close ")) shut(Number(line.slice(6)));
+                    const [what, id] = line.split(" ");
+                    if (what == "look") send(true);
+                    if (what == "close") shut(Number(id));
+                    if (what == "reload") reload(Number(id));
                   }
                   stream.asyncWait(read, 0, 0, Services.tm.mainThread);
                 } catch (e) {
@@ -390,14 +393,35 @@ internal object FirefoxDefaults {
                 }
               },
             };
-            // "Force close": without asking about unsaved work.
+            const all = () => Array.from(Services.wm.getEnumerator("navigator:browser")).filter(w => w.gBrowser && !w.closed);
+            const isWeb = w => w.document.documentElement.hasAttribute("tawc-web");
+            // Without asking about unsaved work, also while such a question is open.
+            // 0: TAWC can't tell the normal windows apart, so the one that was asked last.
             const shut = id => {
-              for (const w of Services.wm.getEnumerator("navigator:browser")) {
-                if (ids.get(w) != id || w.closed) continue;
-                w.skipNextCanClose = true;
-                w.close();
-              }
+              const w = id ? all().find(w => ids.get(w) == id)
+                : all().filter(w => asked.has(w) && !isWeb(w)).sort((a, b) => asked.get(b) - asked.get(a))[0];
+              if (!w) return;
+              w.skipNextCanClose = true;
+              w.close();
             };
+            // A site that was paused starts again, on the page it is on.
+            const reload = id => {
+              const browser = all().find(w => ids.get(w) == id)?.gBrowser.selectedBrowser;
+              if (!browser) return;
+              // What a form was sent to would ask whether to send it again.
+              const history = browser.browsingContext.sessionHistory;
+              if (history?.count && history.getEntryAtIndex(history.index).postData) return;
+              // Nor does the page ask whether to leave it.
+              const prefs = Services.prefs.getDefaultBranch("");
+              const pref = "dom.disable_beforeunload";
+              const before = prefs.getBoolPref(pref, false);
+              prefs.setBoolPref(pref, true);
+              browser.reload();
+              const timer = C["@mozilla.org/timer;1"].createInstance(I.nsITimer);
+              timer.initWithCallback(() => { keep.delete(timer); prefs.setBoolPref(pref, before); }, 2000, I.nsITimer.TYPE_ONE_SHOT);
+              keep.add(timer);
+            };
+            const keep = new Set(); // a timer that nothing holds may be collected
             const connect = () => {
               const file = C["@mozilla.org/file/local;1"].createInstance(I.nsIFile);
               file.initWithPath(SOCKET);
@@ -415,6 +439,7 @@ internal object FirefoxDefaults {
                 if (e.detail.changed.some(a => ["soundplaying", "pictureinpicture", "sharing"].includes(a))) soon();
               });
               w.addEventListener("unload", later);
+              w.addEventListener("close", () => asked.set(w, nextAsked++), true);
               soon();
             };
             const seen = {

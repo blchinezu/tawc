@@ -8,6 +8,11 @@
 # and all members verbatim.
 -keep class me.phie.tawc.compositor.NativeBridge { *; }
 
+# Started by name with app_process, outside TAWC (notes/debloater.md).
+-keep class me.phie.tawc.debloat.ShellHelper {
+    public static void main(java.lang.String[]);
+}
+
 # Keep file/line info so crash traces can be decoded with the build's
 # mapping.txt. Without LineNumberTable, retrace can't resolve line
 # numbers or disambiguate inlined frames.

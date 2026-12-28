@@ -47,6 +47,26 @@ class EntryFormTest {
     }
 
     @Test
+    fun syncthingKeepsOnlyWhatDiffers() {
+        val tile = LauncherEntry(
+            id = "tawc:syncthing", name = "Syncthing", comment = "", exec = "", terminal = false,
+            iconPath = "", source = LauncherEntry.Source.BUILTIN, builtin = LauncherEntry.Builtin.SYNCTHING,
+        )
+        val f = EntryForm.of(tile, web = WebApp.OWN)
+        assertEquals(EntryFields(), f.overrides(tile, EntryFields()))
+        val web = WebApp("", browser = "firefox", reload = true)
+        val changed = f.copy(name = "Files", web = web, keepScreenOn = true).overrides(tile, EntryFields(hidden = true))
+        assertEquals(EntryFields(name = "Files", web = web, keepScreenOn = true, hidden = true), changed)
+        // Edited again, it still knows its own name.
+        val edited = tile.with(changed, "")
+        assertEquals("Files", edited.name)
+        assertEquals("Syncthing", edited.packagedValue("name"))
+        assertEquals(setOf("name", "web", "keepScreenOn"), edited.overridden)
+        assertEquals(changed, EntryForm.of(edited, web = web).overrides(edited, changed))
+        assertNull(EntryForm.of(edited, web = web).copy(name = "Syncthing").overrides(edited, changed).name)
+    }
+
+    @Test
     fun keepScreenOnRoundTrips() {
         val f = EntryForm.of(firefox.copy(keepScreenOn = true))
         assertEquals(true, f.keepScreenOn)

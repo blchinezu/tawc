@@ -245,11 +245,12 @@ pub enum SurfaceEvent {
     /// unfocused host renders until then, and Android frees the Surface
     /// when the callback returns.
     SurfaceDestroyed { activity_id: ActivityId, done: mpsc::Sender<()> },
-    /// Activity `onDestroy`. Remove the host record entirely. Toplevels
-    /// assigned to this host become orphaned (handled by the policy layer
-    /// in later phases — for phase 0/1 this is single-Activity so the
-    /// compositor effectively goes idle).
+    /// Activity `onDestroy`. Remove the host record and ask its windows to
+    /// close. One that refuses stays assigned to the host, which is then in
+    /// `TawcState::gone_hosts`; Kotlin's `SwipedWindows` deals with it.
     ActivityDestroyed { activity_id: ActivityId },
+    /// The process of each window assigned to the host (0: unknown).
+    WindowPids { activity_id: ActivityId, response: mpsc::Sender<Vec<i32>> },
     /// Frames the host's windows may draw per 1000 seconds, 0 for no limit.
     MaxFrameRate { activity_id: ActivityId, mhz: i32 },
     /// The rates in mHz the host's display can take.
@@ -301,8 +302,9 @@ pub enum SurfaceEvent {
     },
     /// The launched program's session id is known, or it exited.
     UpdateLaunch { launch_id: ActivityId, sid: Option<i32>, exited: bool },
-    /// The launch's splash Activity is gone.
-    ReleaseLaunch { launch_id: ActivityId },
+    /// The launch's splash Activity is gone; `swiped`: the user swiped it
+    /// away, so the window it waited for is closed when it comes.
+    ReleaseLaunch { launch_id: ActivityId, swiped: bool },
     /// A Linux notification from process `pid` was tapped: answer an
     /// activation token for the app.
     NotificationToken { pid: i32, response: mpsc::Sender<String> },

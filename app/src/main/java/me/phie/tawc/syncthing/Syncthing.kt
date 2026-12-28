@@ -1,7 +1,6 @@
 package me.phie.tawc.syncthing
 
 import android.content.Context
-import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
@@ -18,6 +17,7 @@ import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.lock.DistroLock
 import me.phie.tawc.session.SessionHolds
 import me.phie.tawc.tasks.GuestServices
+import me.phie.tawc.tasks.ProcSession
 import me.phie.tawc.tasks.ProcessScanner
 import java.io.File
 import java.io.IOException
@@ -451,10 +451,11 @@ object Syncthing {
             runCatching { LoopbackHttp.request(gui, "POST", "/rest/system/shutdown", key) }
         }
         if (!waitGone(run, politeMs)) {
-            signal(run.pid, OsConstants.SIGTERM)
+            ProcSession.signal(run.pid, OsConstants.SIGTERM)
             if (!waitGone(run, 2_000)) {
-                val sid = sessionOf(run.pid) ?: run.pid
-                for (pid in sessionPids(sid)) signal(pid, OsConstants.SIGKILL)
+                // By session: Syncthing's worker runs in a process group of its own.
+                val sid = ProcSession.of(run.pid) ?: run.pid
+                for (pid in ProcSession.pids(sid)) ProcSession.signal(pid, OsConstants.SIGKILL)
                 waitGone(run, 1_000)
             }
         }
@@ -488,27 +489,6 @@ object Syncthing {
         }
         return true
     }
-
-    private fun signal(pid: Int, sig: Int) {
-        if (pid <= 0) return
-        try {
-            Os.kill(pid, sig)
-        } catch (_: ErrnoException) {
-        }
-    }
-
-    /** Syncthing's worker runs in a process group of its own, so a group kill misses it: kill by session. */
-    private fun sessionOf(pid: Int): Int? = runCatching { statField(File("/proc/$pid/stat").readText(), 3) }.getOrNull()
-
-    private fun sessionPids(sid: Int): List<Int> =
-        (File("/proc").listFiles() ?: emptyArray()).mapNotNull { dir ->
-            val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
-            pid.takeIf { runCatching { statField(File(dir, "stat").readText(), 3) == sid }.getOrDefault(false) }
-        }
-
-    /** Field [index] after the command name in /proc/<pid>/stat (0: state, 1: ppid, 2: pgrp, 3: session). */
-    private fun statField(stat: String, index: Int): Int =
-        stat.substring(stat.lastIndexOf(')') + 1).trim().split(' ')[index].toInt()
 
     // Service side, mirroring SessionHolds: start and stop serialise on [lock].
 

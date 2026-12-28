@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.battery.AppPower
 import me.phie.tawc.install.Installation
+import me.phie.tawc.syncthing.SyncthingPage
 import me.phie.tawc.zerotier.ZeroTier
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -37,9 +38,15 @@ internal object WebApps {
     /** How long a VPN has to be up or gone before a page on screen follows. */
     private const val SETTLE_MS = 2_000L
 
-    /** [entry] starts the site's browser, the entry [browser], on [address];
-     *  [sameWindow]: running it again reaches the window that is already open. */
-    class Plan(val entry: LauncherEntry, val browser: String, val address: String, val sameWindow: Boolean)
+    /** [entry] starts the site's browser, the entry [browser] called [program], on
+     *  [address]; [sameWindow]: running it again reaches the window that is already open. */
+    class Plan(
+        val entry: LauncherEntry,
+        val browser: String,
+        val program: String,
+        val address: String,
+        val sameWindow: Boolean,
+    )
 
     /**
      * A page TAWC logs the browser in to (Syncthing's): [link] makes the
@@ -78,7 +85,8 @@ internal object WebApps {
     fun followed(context: Context, inst: Installation, id: String, running: Boolean = true): String? {
         val opened = browserOf(inst.id, id)
         if (running && opened != null) return opened
-        val web = LauncherStore(context).load(inst.id)?.shortcuts?.get(id)?.web ?: return opened
+        val web = LauncherStore(context).fields(inst.id, id)?.web
+            ?: WebApp.OWN.takeIf { SyncthingPage.installOf(inst.id, id) != null } ?: return opened
         return browserFor(context, inst, web.browser)?.id
     }
 
@@ -181,7 +189,7 @@ internal object WebApps {
             graphics = browser.graphics,
             zinkGpu = browser.zinkGpu,
         )
-        return Plan(started, browser.id, address, kind == WebApp.Kind.GECKO)
+        return Plan(started, browser.id, browser.name.ifEmpty { browser.id }, address, kind == WebApp.Kind.GECKO)
     }
 
     /** Blocking. */
@@ -274,7 +282,8 @@ internal object WebApps {
     /** Gives [id]'s icon on Android's home screen, if there is one, the entry's icon. Blocking. */
     fun refreshPin(context: Context, inst: Installation, id: String) {
         val label = EntryShortcuts.pinnedName(context, inst.id, id) ?: return
-        val entry = LauncherEntry.find(context, inst, id) ?: return
+        val entry = LauncherEntry.Builtin.fromId(id)?.let { LauncherEntry.builtinIn(context, inst, it) }
+            ?: LauncherEntry.find(context, inst, id) ?: return
         EntryShortcuts.requestPin(context, inst, entry, label)
     }
 }

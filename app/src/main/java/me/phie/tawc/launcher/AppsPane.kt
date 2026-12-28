@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.debloat.DebloatLink
 import me.phie.tawc.syncthing.Syncthing
 import me.phie.tawc.apps.AppCatalog
 import me.phie.tawc.apps.AppUninstall
@@ -379,6 +380,8 @@ internal class AppsPane(
             // A tap brings a running app's window forward; this starts it again.
             EntryAction(activity.getString(R.string.launcher_action_new_window)) { launchEntry(entry, newWindow = true) }
                 .takeIf { builtin == null && !entry.terminal && entry.web == null && EntryLauncher.isRunning(installation.id, entry.id) },
+            EntryAction(activity.getString(R.string.web_open_in_browser)) { launchEntry(entry, inBrowser = true) }
+                .takeIf { entry.web != null || builtin == LauncherEntry.Builtin.SYNCTHING },
             EntryAction(activity.getString(R.string.launcher_action_add_home)) { pinEntry(entry) }
                 .takeIf { builtin == null || builtin.pinnable },
             EntryAction(activity.getString(R.string.syncthing_action_stop)) { stopSyncthing() }
@@ -392,10 +395,10 @@ internal class AppsPane(
                     }
                 else -> EntryAction(activity.getString(R.string.launcher_action_set_browser)) { setDefaultBrowser(entry) }
             },
-            // Scanned entries get field overrides, shortcuts are edited
-            // whole; both live in the LauncherStore.
+            // Scanned entries and Syncthing's get field overrides, shortcuts
+            // are edited whole; all live in the LauncherStore.
             EntryAction(activity.getString(R.string.launcher_action_edit)) { openEditor(entry) }
-                .takeIf { builtin == null },
+                .takeIf { builtin == null || builtin.editable },
             if (hidden) {
                 EntryAction(activity.getString(R.string.launcher_action_unhide)) { setEntryHidden(entry, false) }
             } else {
@@ -463,17 +466,24 @@ internal class AppsPane(
      * and no catalog app made it, or it's a base package. Blocking.
      */
     private fun uninstallFor(entry: LauncherEntry): Uninstall? {
-        val syncthing = entry.builtin == LauncherEntry.Builtin.SYNCTHING
-        if (!syncthing && (entry.source != LauncherEntry.Source.DESKTOP || entry.path.isEmpty())) return null
+        // These tiles stand for a package without a desktop file of its own.
+        val app = when (entry.builtin) {
+            LauncherEntry.Builtin.SYNCTHING -> "syncthing"
+            LauncherEntry.Builtin.DEBLOATER -> "android-debloater"
+            else -> null
+        }
+        if (app == null && (entry.source != LauncherEntry.Source.DESKTOP || entry.path.isEmpty())) return null
         val distro = DistroRegistry.forInstallation(installation) ?: return null
         val family = distro.appFamily ?: return null
         val rootfs = launcherStore.rootfs(installation.id)
         // pacman's `base` meta package holds the whole system on Arch.
         val protected = (distro.basePackages + if (family == "arch") listOf("base") else emptyList()).distinct()
-        // The Syncthing tile stands for the package of the same name.
-        if (syncthing) return Uninstall(AppUninstall.command(family, AppUninstall.Target.Package("syncthing"), protected))
-        val guestPath = AppUninstall.guestPath(rootfs, entry.path) ?: return null
         val apps = catalog ?: AppCatalog.load(activity).also { catalog = it }
+        if (app != null) {
+            val pkg = apps.firstOrNull { it.id == app }?.mainPackage(family) ?: return null
+            return Uninstall(AppUninstall.command(family, AppUninstall.Target.Package(pkg), protected))
+        }
+        val guestPath = AppUninstall.guestPath(rootfs, entry.path) ?: return null
         val target = AppUninstall.targetFor(rootfs, family, guestPath, apps, protected) ?: return null
         return Uninstall(AppUninstall.command(family, target, protected))
     }
@@ -484,6 +494,8 @@ internal class AppsPane(
             val ok = withContext(Dispatchers.IO) {
                 // A package removed from under a running Syncthing would leave it running.
                 if (entry.builtin == LauncherEntry.Builtin.SYNCTHING) Syncthing.stop(installation.id)
+                // Its key goes with adb: nothing may stay paired behind it.
+                if (entry.builtin == LauncherEntry.Builtin.DEBLOATER && DebloatLink.isPaired(installation.id)) DebloatLink.forget(installation)
                 runCatching { AppCatalog.syncGuestFiles(activity) }.isSuccess
             }
             if (!ok) {
@@ -638,7 +650,7 @@ internal class AppsPane(
             cell.icon.background = null
             cell.icon.imageTintList = null
             cell.icon.setPadding(0, 0, 0, 0)
-            if (builtin != null) {
+            if (builtin != null && entry.iconPath.isEmpty()) {
                 cell.icon.tag = null
                 cell.icon.setImageResource(builtin.iconRes)
                 if (builtin.fullColorIcon) {
@@ -676,12 +688,12 @@ internal class AppsPane(
      * the app's window (or the terminal) comes forward, and this pane
      * is what the user returns to.
      */
-    private fun launchEntry(entry: LauncherEntry, newWindow: Boolean = false) {
+    private fun launchEntry(entry: LauncherEntry, newWindow: Boolean = false, inBrowser: Boolean = false) {
         val now = SystemClock.uptimeMillis()
         if (now - lastLaunchMs < LAUNCH_DEBOUNCE_MS) return
         lastLaunchMs = now
         clearSearch()
-        EntryLauncher.launch(activity.applicationContext, installation, entry, newWindow)
+        EntryLauncher.launch(activity.applicationContext, installation, entry, newWindow, inBrowser = inBrowser)
     }
 
     internal companion object {

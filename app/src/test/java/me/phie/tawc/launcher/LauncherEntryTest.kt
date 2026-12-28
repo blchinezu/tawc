@@ -204,10 +204,14 @@ class LauncherEntryTest {
     }
 
     @Test
-    fun syncthingTileOnlyWhereInstalledOnTawcroot() {
-        assertEquals(listOf(LauncherEntry.Builtin.TERM, LauncherEntry.Builtin.TASKS, LauncherEntry.Builtin.SYNCTHING), LauncherEntry.offeredBuiltins(tawcroot = true, syncthingInstalled = true))
-        assertEquals(listOf(LauncherEntry.Builtin.TERM, LauncherEntry.Builtin.TASKS), LauncherEntry.offeredBuiltins(tawcroot = true, syncthingInstalled = false))
-        assertEquals(listOf(LauncherEntry.Builtin.TASKS), LauncherEntry.offeredBuiltins(tawcroot = false, syncthingInstalled = true))
+    fun someTilesOnlyWhereInstalledOnTawcroot() {
+        val always = listOf(LauncherEntry.Builtin.TERM, LauncherEntry.Builtin.TASKS)
+        assertEquals(always, LauncherEntry.offeredBuiltins(tawcroot = true, syncthingInstalled = false, adbInstalled = false))
+        assertEquals(always + LauncherEntry.Builtin.SYNCTHING, LauncherEntry.offeredBuiltins(tawcroot = true, syncthingInstalled = true, adbInstalled = false))
+        assertEquals(always + LauncherEntry.Builtin.DEBLOATER, LauncherEntry.offeredBuiltins(tawcroot = true, syncthingInstalled = false, adbInstalled = true))
+        assertEquals(listOf(LauncherEntry.Builtin.TASKS), LauncherEntry.offeredBuiltins(tawcroot = false, syncthingInstalled = true, adbInstalled = true))
+        assertEquals(true, LauncherEntry.Builtin.DEBLOATER.pinnable)
+        assertEquals(false, LauncherEntry.Builtin.DEBLOATER.editable)
         assertEquals(true, LauncherEntry.Builtin.SYNCTHING.pinnable)
         assertEquals(false, LauncherEntry.Builtin.SYNCTHING.opensTerminal)
         assertEquals(false, LauncherEntry.Builtin.TASKS.pinnable)

@@ -16,7 +16,7 @@ What the launcher does with it differs, and an app can't change that:
 | Lenovo ZUI, Android 14 (the tablet) | the window's | always the app's label, "TAWC": `TaskViewCustom` asks `TaskUtils.getTitle`, which reads `ApplicationInfo.loadLabel` (decompiled 2026-12-27) |
 | AOSP Launcher3, Android 14 | the window's | none, only in the content description |
 | AOSP Launcher3, Android 16 | the window's | the Activity's label from the manifest (`TaskIconCache.getCacheEntry`), "TAWC" |
-| Samsung One UI | not checked yet | not checked yet |
+| Samsung One UI 9, Android 17 (the S23, 2026-12-28) | the app's, TAWC's logo, though the task description has the window's | none on the card; its description says "TAWC" |
 
 Labels in a manifest are fixed when the APK is built, so a name per window would need a separate package per app, as Chrome does for web apps (WebAPK).
 

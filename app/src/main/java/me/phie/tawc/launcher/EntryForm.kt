@@ -62,6 +62,7 @@ internal data class EntryForm(
             // The old GPU checkbox lives on in [graphics] ([GraphicsChoice.of]).
             zinkGpu = null,
             keyboardButton = keyboardButton?.key,
+            web = web?.takeIf { it != WebApp.OWN },
         )
     }
 
@@ -99,8 +100,14 @@ internal data class EntryForm(
 
     companion object {
         /** The form showing a scanned [entry]'s effective values; [chromium]
-         *  and [settings] read its old GPU checkbox ([GraphicsChoice.of]). */
-        fun of(entry: LauncherEntry, chromium: Boolean = false, settings: GraphicsBackend? = null) = EntryForm(
+         *  and [settings] read its old GPU checkbox ([GraphicsChoice.of]).
+         *  [web]: Syncthing's, which is a website app too. */
+        fun of(
+            entry: LauncherEntry,
+            chromium: Boolean = false,
+            settings: GraphicsBackend? = null,
+            web: WebApp? = null,
+        ) = EntryForm(
             exec = entry.exec,
             name = entry.name,
             icon = if (entry.iconFile.isNotEmpty()) "" else entry.icon,
@@ -113,6 +120,7 @@ internal data class EntryForm(
             keepScreenOn = entry.keepScreenOn,
             keyboardAtStart = entry.keyboardAtStart,
             keyboardButton = KeyboardButtonMode.fromKeyOrNull(entry.keyboardButton),
+            web = web,
         )
 
         /** The form for a shortcut's store [fields]. Terminal is

@@ -97,7 +97,8 @@ class SyncthingActivity : AppCompatActivity() {
             }
             val page = withContext(Dispatchers.IO) { SyncthingPage.target(applicationContext, inst, gui, started) { pageUrl(gui) } }
             if (page != null) {
-                EntryLauncher.launch(applicationContext, page.inst, page.entry, login = page.login)?.join()
+                val inBrowser = intent.getBooleanExtra(EXTRA_IN_BROWSER, false)
+                EntryLauncher.launch(applicationContext, page.inst, page.entry, login = page.login, inBrowser = inBrowser)?.join()
             } else if (!openInAndroid(withContext(Dispatchers.IO) { pageUrl(gui) })) {
                 LaunchErrorActivity.start(this@SyncthingActivity, getString(R.string.syncthing_failed_title), getString(R.string.syncthing_no_browser))
             }
@@ -150,6 +151,7 @@ class SyncthingActivity : AppCompatActivity() {
         private const val TAG = "tawc"
         private const val EXTRA_INSTALL_ID = "installId"
         private const val EXTRA_GATED = "gated"
+        private const val EXTRA_IN_BROWSER = "inBrowser"
 
         /** Open [installId]'s Syncthing through the tile's gates; null: the running one (or ask). */
         fun intent(context: Context, installId: String?): Intent =
@@ -157,8 +159,8 @@ class SyncthingActivity : AppCompatActivity() {
                 if (installId != null) putExtra(EXTRA_INSTALL_ID, installId)
             }
 
-        /** After the gates ([EntryLauncher.launch]). */
-        internal fun gatedIntent(context: Context, installId: String): Intent =
-            intent(context, installId).putExtra(EXTRA_GATED, true)
+        /** After the gates ([EntryLauncher.launch]). [inBrowser]: as a page of the browser's normal window. */
+        internal fun gatedIntent(context: Context, installId: String, inBrowser: Boolean): Intent =
+            intent(context, installId).putExtra(EXTRA_GATED, true).putExtra(EXTRA_IN_BROWSER, inBrowser)
     }
 }

@@ -274,6 +274,8 @@ pub struct TawcState {
     /// Hosts reserved by launcher taps, waiting for their window
     /// (launch.rs). Oldest first.
     pub pending_launches: Vec<crate::launch::PendingLaunch>,
+    /// Hosts without an Activity whose windows didn't close, or not yet.
+    pub gone_hosts: std::collections::HashSet<ActivityId>,
     /// Unused activation tokens of Linux notification taps (notify.rs).
     pub notification_tokens: Vec<crate::notify::NotificationToken>,
     /// Matched launch hosts whose splash hides on their first frame with
@@ -553,6 +555,7 @@ impl TawcState {
             app_metadata_cache: HashMap::new(),
             pending_activity_spawns: Vec::new(),
             pending_launches: Vec::new(),
+            gone_hosts: Default::default(),
             notification_tokens: Vec::new(),
             launch_first_frame: HashSet::new(),
             xdg_activation_state,
@@ -814,7 +817,7 @@ impl TawcState {
     /// What Xwayland should use while no X11 window is open: the scale of
     /// the app being launched, as X11 apps read theirs when they start.
     fn x11_start_scale(&self) -> OutputScale {
-        let launch = self.pending_launches.last();
+        let launch = self.pending_launches.iter().rev().find(|l| l.swiped_at.is_none());
         launch.map_or(self.output_scale, |launch| launch.window_scale.surface(self.output_scale))
     }
 
@@ -1235,6 +1238,7 @@ impl TawcState {
                 || self.window_metadata.contains_key(host_id)
                 || self.host_fullscreen.contains_key(host_id));
         self.window_metadata.remove(host_id);
+        self.gone_hosts.remove(host_id);
         self.host_fullscreen.remove(host_id);
         self.frame_limits.remove(host_id);
         self.desktop.clear_foreground_host_if(host_id);
@@ -1245,6 +1249,31 @@ impl TawcState {
         self.sync_desktop_hosts();
         if should_finish_activity {
             crate::finish_activity_from_native(host_id);
+        }
+    }
+
+    /// The process of each window of `host_id`; 0 when unknown.
+    pub fn window_pids_for_host(&self, host_id: &ActivityId) -> Vec<i32> {
+        let wayland = self.wayland_toplevels_for_host(host_id).into_iter().map(|toplevel| {
+            let client = toplevel.wl_surface().client();
+            client.and_then(|c| c.get_credentials(&self.display_handle).ok()).map(|c| c.pid)
+        });
+        let x11 = self
+            .x11_surfaces
+            .iter()
+            .filter(|surface| self.x11_surface_host(surface).as_ref() == Some(host_id))
+            .map(|surface| surface.pid().map(|pid| pid as i32));
+        wayland.chain(x11).map(|pid| pid.unwrap_or(0)).collect()
+    }
+
+    /// An Activity was made again for a host whose windows didn't close.
+    pub fn host_is_back(&mut self, host_id: &ActivityId) {
+        if !self.gone_hosts.remove(host_id) {
+            return;
+        }
+        self.toplevels_changed = true;
+        for toplevel in self.wayland_toplevels_for_host(host_id) {
+            self.update_wayland_window_metadata(&toplevel);
         }
     }
 
@@ -1302,6 +1331,10 @@ impl TawcState {
         pid: Option<i32>,
         x11: bool,
     ) {
+        // Closed, as far as the user is concerned.
+        if self.gone_hosts.contains(host_id) {
+            return;
+        }
         let old = self.window_metadata.get(host_id);
         // An X11 window can lose or never set its pid.
         let pid = pid.or(old.map(|m| m.pid)).unwrap_or(0);
@@ -1751,7 +1784,8 @@ impl XdgShellHandler for TawcState {
         // Fallback match for launches whose session is unknown or gone.
         if surface.parent().is_none() && !self.pending_launches.is_empty() {
             let (_, app_id) = xdg_toplevel_metadata(&surface);
-            if let Some(host) = self.claim_launch_for_app_id(&app_id) {
+            let current = self.desktop.assigned_host(surface.wl_surface()).cloned();
+            if let Some(host) = self.claim_launch_for_app_id(&app_id, current.as_ref()) {
                 self.adopt_into_launch_host(surface.wl_surface(), &host);
             }
         }
@@ -1834,7 +1868,8 @@ impl XdgActivationHandler for TawcState {
         // instance) pulls that window into the launch's splash task.
         if self.is_launch_token(&token) {
             if root_toplevel {
-                if let Some(host) = self.claim_launch_for_token(&token) {
+                let current = self.desktop.assigned_host(&surface).cloned();
+                if let Some(host) = self.claim_launch_for_token(&token, current.as_ref()) {
                     self.adopt_into_launch_host(&surface, &host);
                 }
             }

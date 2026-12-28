@@ -139,9 +139,7 @@ because the activation token comes from Smithay's `XdgActivationState`,
 so `LaunchRegistry.reserve` starts it and waits (≤5 s, 3 tries) before
 the spawn. On a cold start `launchGui` has it started already: `CompositorService.startEarly`, in the same main-thread message as the splash's `startActivity`, so the service runs before the splash Activity is created (not while the bundled files are still being extracted). `TawcState.pending_launches` holds `{host, desktop_id,
 token, sid, exited}`; while any exists, `check_idle` never stops the
-compositor. The splash's `onDestroy` (Back, swipe, Close — not a
-configuration change) releases the reservation only; the program keeps
-running and a later window gets a normal Activity. The host itself
+compositor. The splash's `onDestroy` with Back or Close (not a configuration change) releases the reservation only; the program keeps running and a later window gets a normal Activity. Swiped away in recents means closed (since 1.70.0): a program that wasn't started yet isn't, else its window is closed as soon as it comes (`swipe_launch`, `SwipedWindows.came`). The compositor remembers that for 3 minutes, or 15 s after the program ended without a window (it may have handed over to one that runs), and forgets it when the same entry is started again. The host itself
 enters `hosts` when the splash registers its surface, like any host;
 it has no toplevels, so nothing finishes it for being empty.
 
@@ -183,7 +181,7 @@ has no record and finishes itself. Matched windows never need
 `spawnActivity`, so Android's background-activity-launch block doesn't
 apply to them. Unmatched windows from a client with no TAWC activity in
 front (e.g. a `nohup` job after a swipe) can't get a `CompositorActivity`
-and never show; that is Android policy, not a TAWC bug.
+at first; that is Android policy. They open when TAWC is next on screen ([multi-activity.md](multi-activity.md) "Lifecycle").
 
 Debug broker: `launcher-launch` (the tap path, with a settable
 `timeoutMs`) and `launch-state`; `query-state` reports
@@ -225,12 +223,15 @@ Checked on the tablet 2026-12-17 (1.22.0) with Firefox, Chromium and Zen: not ru
 
 Home `+` menu, **Add website** (since 1.62.0): a tile that opens a website in a browser window of its own. A second tap brings that window forward, like any app's.
 
-- **Store**: a shortcut (`tawc:app:<slug>`) with a `web` object: `{url, vpnUrl, browser, kiosk, siteIcon}` (`WebApp`, pure, `WebAppTest`). `launcher.rs` passes it through. `exec` holds a plain `<browser> --new-window <url>`: the scan needs one, and an older TAWC runs it.
+- **Store**: a shortcut (`tawc:app:<slug>`) with a `web` object: `{url, vpnUrl, browser, kiosk, siteIcon, reload}` (`WebApp`, pure, `WebAppTest`). `launcher.rs` passes it through. `exec` holds a plain `<browser> --new-window <url>`: the scan needs one, and an older TAWC runs it.
 - **Browser**: the one picked (its entry id), else the default browser if it is in this distro, else Firefox or Zen, else the first one here. Its Exec line, variables and Graphics choice are used, since it may already run; pointer, fullscreen, screen and keyboard choices are the website's own. Battery and display choices too, and where it has none, the browser's count before the distro's ([battery.md](battery.md)).
 - **Address**: `vpnUrl` while the distro is on a VPN, looked at after the ZeroTier gate (`WebApps.onVpn`): one of the distro's ZeroTier networks is in the tunnel and not off for this Wi-Fi, or another app's VPN takes in TAWC. TAWC's tunnel with only other distros' networks doesn't count. When that changed since the window was opened (or the entry was edited), a tap also sends the window to the other address; otherwise the page stays as it is.
 - **Following a VPN** (since 1.64.0): the same happens without a tap, while the window is on screen or as soon as it is again (`CompositorActivity.followSite`, `WebApps.follow`, `EntryLauncher.moveSite`). It listens to `ZeroTier.state` and to Android's default network, only while a website's window is on screen. A window that comes back is checked at once; a change while it is open has to last 2 s, since the new page loses what was typed. Without any network the page stays. The same page stays open (since 1.65.0): what the two addresses end with alike is taken off, the rest of the page's address goes behind the other one, with query and anchor, in place of the old entry in the history. If the other server answers 404 or 410, or if the window was on another site (a login page), the start page opens. The window isn't raised (`--tawc-raise no`), so split screen keeps its focus. Not where it would open a second window: Chromium, or another browser picked since; those wait for the tap. Syncthing's page has one address and isn't followed. Confirmed by the user on 2026-12-27 with a real VPN: when it disconnects, open sites go to their regular address and keep the page. Not reported yet: the way to the VPN address when it connects.
 - **Window**, Firefox and Zen: `--tawc-web <entry id> --tawc-bars yes|no [--tawc-raise no] [--tawc-page keep] --new-window <url>`, handled by TAWC's `tawc.cfg` ([firefox.md](firefox.md) "Websites in their own window"). The window's app id is the entry id, so matching, recents, icon, battery and display choices work as for any program. One window per entry; the profile and its logins are the browser's.
 - **Only the website** (`kiosk`), on for a new website (`WebApp.NEW`): no address bar, no tabs. Per window, unlike the browsers' own `--kiosk`. Android's Back still goes back a page. It doesn't hide Android's bars: that is Start fullscreen.
+- **Reload after a pause** (`reload`, off by default, since 1.70.0): a window that comes back on screen after TAWC had paused it loads the page it shows again, without a "Leave page?" question. Not after a mere slowdown, and not a page that is the answer to a sent form. Firefox and Zen only.
+- **Open in browser** (long press, since 1.70.0): the address as a tab of the browser's normal window, the last used one, or a new one if there is none. The site's own window stays as it is. Never in a website's window: checked with both browsers with only those open.
+- TAWC's notification names the browser, not the site that started it, since it stays for the others (`WebApps.Plan.program`).
 - Chromium family: `--app=<url>` with kiosk (its site windows never have an address bar), else `--new-window <url>`. Their app id is Chromium's own, so name and icon come from the launch (`CompositorService.updateWindowMetadata`). Other browsers just get the address.
 - **Icon and name** (`WebIcon`, `WebIconTest`): from the page's `<link rel>` tags, its manifest, `/apple-touch-icon.png` and `/favicon.ico`, asked of the site only, never of an icon service. The best one becomes a PNG of at most 256 in `icons/`. If the page leads to another host (a login), the first host's usual places come first and the name is the host. Looked for when an address was typed, with **From the website**, after Save when the address changed, and after Save or a tap on the tile while there is none (at most once a minute). A pin on Android's home screen follows. A site saved before its name was known has the host's and gets its own together with the icon.
 - Plain `http` addresses go over a small client of TAWC's own: the network security config forbids cleartext to protect TAWC's downloads, and home servers often have nothing else. Certificates are checked, so a self-signed one means no icon.
@@ -311,9 +312,7 @@ tests in `tests/integration/tests/launcher.rs`.
 `LauncherEntry.Builtin` entries are synthesized Kotlin-side
 (`builtinsFor` + `withBuiltins`, unit-tested) after the scan, not
 `.desktop` files. Ids carry a reserved `tawc:` prefix (scanned ids with
-it are dropped), so hide state (a `hidden` override, the only field a
-built-in takes) and pin ids work unchanged and the query matches them
-like any entry. Edit is never offered.
+it are dropped), so hide state (a `hidden` override) and pin ids work unchanged and the query matches them like any entry. That is the only field a built-in takes, and none has Edit, except Syncthing's (`Builtin.editable`, since 1.70.0): a website app but for its address ([syncthing.md](syncthing.md) "The tile").
 
 | Entry | Id | Action | Offered | Pin |
 |---|---|---|---|---|
@@ -369,7 +368,7 @@ and goes away on uninstall.
   they can't collide. A shortcut replaces a scanned entry with the same
   id (migrated v3 entries keep their old slug id). Exec is required;
   name defaults to Exec.
-- **Built-ins** take `hidden` only (`withField` refuses the rest).
+- **Built-ins** take `hidden` only (`withField` refuses the rest); Syncthing's takes all, with a `web` object without `url`.
 - **Writes**: `LauncherStore.update(id) { store, iconFile -> … }`, a
   read-modify-write under a process-global per-install lock, atomic
   temp-file rename, never creating a slot that has no `metadata.json`.

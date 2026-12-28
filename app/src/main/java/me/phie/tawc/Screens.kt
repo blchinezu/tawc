@@ -12,6 +12,7 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import me.phie.tawc.compositor.CompositorActivity
+import me.phie.tawc.compositor.NativeBridge
 import java.util.concurrent.ConcurrentHashMap
 
 /** A display, as far as the GUI scale goes. */
@@ -54,7 +55,7 @@ object Screens {
                 if (activity !is TawcActivity && activity !is CompositorActivity) used(activity)
             }
             override fun onActivityStarted(activity: Activity) {}
-            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityResumed(activity: Activity) = NativeBridge.openMissing(activity)
             override fun onActivityPaused(activity: Activity) {}
             override fun onActivityStopped(activity: Activity) {}
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}

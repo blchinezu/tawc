@@ -276,6 +276,7 @@
     <string name="builtin_term">Terminal</string>
     <string name="builtin_tasks">Task manager</string>
     <string name="builtin_syncthing">Syncthing</string>
+    <string name="builtin_debloater">Android Debloater</string>
     <string name="builtin_update">Upgrade packages</string>
     <string name="builtin_add_entry">Add entry</string>
     <string name="editor_title_new">Add entry</string>
@@ -404,6 +405,9 @@
     <string name="web_no_browser">This distro has no browser. Install one first, for example Firefox.</string>
     <string name="web_kiosk">Only the website</string>
     <string name="web_kiosk_detail">No address bar, no tabs</string>
+    <string name="web_reload">Reload after a pause</string>
+    <string name="web_reload_detail">When you come back and the website was paused, its page loads again. What was typed there is lost. Firefox and Zen only.</string>
+    <string name="web_open_in_browser">Open in browser</string>
     <string name="web_icon_get">From the website</string>
     <string name="web_icon_searching">Looking for the website\'s icon&#8230;</string>
     <string name="web_icon_none">The website has no icon TAWC can use</string>
@@ -820,6 +824,127 @@
     <string name="syncthing_start_failed">Starting Syncthing failed.</string>
     <string name="syncthing_no_port">No free port for Syncthing.</string>
     <string name="syncthing_no_browser">No browser to open Syncthing\'s page in.</string>
+
+    <!-- Android Debloater (notes/debloater.md) -->
+    <string name="debloater_search">Search Android apps</string>
+    <string name="debloater_loading">Reading the list of apps&#8230;</string>
+    <string name="debloater_downloading">Getting the safety ratings&#8230;</string>
+    <string name="debloater_no_ratings">The safety ratings couldn\'t be downloaded, so no app is rated. TAWC tries again the next time you open this.</string>
+    <string name="debloater_none">No apps here.</string>
+    <string name="debloater_filter_all">All</string>
+    <string name="debloater_filter_safe">Safe to remove</string>
+    <string name="debloater_filter_system">Preinstalled</string>
+    <string name="debloater_filter_own">Yours</string>
+    <string name="debloater_filter_disabled">Disabled</string>
+    <string name="debloater_filter_removed">Removed</string>
+    <string name="debloater_disable">Disable</string>
+    <string name="debloater_enable">Enable</string>
+    <string name="debloater_uninstall">Uninstall</string>
+    <string name="debloater_restore">Restore</string>
+    <string name="debloater_app_info">App info</string>
+    <string name="debloater_deselect">Deselect all</string>
+    <plurals name="debloater_selected">
+        <item quantity="one">%1$d app selected</item>
+        <item quantity="other">%1$d apps selected</item>
+    </plurals>
+    <string name="debloater_disabled">Disabled</string>
+    <string name="debloater_removed">Removed</string>
+    <string name="debloater_own">Your app</string>
+    <string name="debloater_rating_recommended">Safe to remove</string>
+    <string name="debloater_rating_advanced">May break something</string>
+    <string name="debloater_rating_expert">Likely breaks something</string>
+    <string name="debloater_rating_unsafe">Dangerous to remove</string>
+    <string name="debloater_rating_unknown">Not rated</string>
+    <string name="debloater_state_system">Preinstalled</string>
+    <string name="debloater_state_own">Installed by you</string>
+    <string name="debloater_state_disabled">Disabled: it stays on the device, but can\'t run.</string>
+    <string name="debloater_state_removed">Removed. The original is still in the device, so it can be restored.</string>
+    <string name="debloater_needed_by">Needed by: %1$s</string>
+    <string name="debloater_kept_tawc">This is TAWC itself.</string>
+    <string name="debloater_kept_home">This is your home screen. Choose another one in Android first.</string>
+    <string name="debloater_kept_keyboard">This is your keyboard. Choose another one in Android first.</string>
+    <string name="debloater_kept_android">Without this one you couldn\'t undo anything.</string>
+    <!-- "Disable Facebook?" -->
+    <string name="debloater_ask_one">%1$s %2$s?</string>
+    <string name="debloater_ask_many">%1$s %2$d apps?</string>
+    <string name="debloater_and_more">and %1$d more</string>
+    <string name="debloater_warn_unsafe">Dangerous: without this, Android may stop working or not start any more. Then only a computer with adb or a factory reset helps.</string>
+    <string name="debloater_warn_expert">This most likely breaks something you use. Read the description first.</string>
+    <string name="debloater_warn_advanced">This may break something you use. Read the description first.</string>
+    <string name="debloater_warn_unknown">Nobody has rated this yet, so it may break something.</string>
+    <string name="debloater_warn_uninstall">App data is deleted too. You can restore preinstalled apps later, without their data.</string>
+    <string name="debloater_warn_uninstall_own">App data is deleted too. Apps you installed yourself can\'t be restored here.</string>
+    <!-- "Facebook (Likely breaks something)" -->
+    <string name="debloater_name_rated">%1$s (%2$s)</string>
+    <string name="debloater_step_connecting">Connecting to Android&#8230;</string>
+    <string name="debloater_step_network">Android asks whether to allow wireless debugging on this Wi-Fi. Tick \"Always allow\" and tap Allow.</string>
+    <!-- "Disable: Facebook (3 of 12)" -->
+    <string name="debloater_step_change">%1$s: %2$s (%3$d of %4$d)</string>
+    <plurals name="debloater_done_disabled">
+        <item quantity="one">%1$d app disabled</item>
+        <item quantity="other">%1$d apps disabled</item>
+    </plurals>
+    <plurals name="debloater_done_enabled">
+        <item quantity="one">%1$d app enabled</item>
+        <item quantity="other">%1$d apps enabled</item>
+    </plurals>
+    <plurals name="debloater_done_uninstalled">
+        <item quantity="one">%1$d app uninstalled</item>
+        <item quantity="other">%1$d apps uninstalled</item>
+    </plurals>
+    <plurals name="debloater_done_restored">
+        <item quantity="one">%1$d app restored</item>
+        <item quantity="other">%1$d apps restored</item>
+    </plurals>
+    <string name="debloater_no_effect">Android accepted it, but nothing changed.</string>
+    <string name="debloater_refused_title">Android refused</string>
+    <plurals name="debloater_back">
+        <item quantity="one">An app you turned off is back: %2$s</item>
+        <item quantity="other">%1$d apps you turned off are back: %2$s</item>
+    </plurals>
+    <string name="debloater_back_leave">Leave them</string>
+    <string name="debloater_back_redo">Turn off again</string>
+    <string name="debloater_restore_all">Bring everything back</string>
+    <plurals name="debloater_restore_ask">
+        <item quantity="one">Bring back this app?</item>
+        <item quantity="other">Bring back these %1$d apps?</item>
+    </plurals>
+    <string name="debloater_restore_none">Nothing you turned off here is still off.</string>
+    <string name="debloater_setup_title">Allow TAWC to change apps</string>
+    <string name="debloater_setup_why">Android lets TAWC change other apps only through its Wireless debugging. You pair TAWC with it once.</string>
+    <string name="debloater_setup_steps">1. Open Wireless debugging and switch it on.\n2. Tap \"Pair device with pairing code\".\n3. Type the code into TAWC\'s notification.</string>
+    <string name="debloater_setup_keeps">From then on TAWC switches Wireless debugging on when you change an app, and off when you leave. Android would forget a pairing after 7 unused days; TAWC turns that off. While Wireless debugging is on, any program in this distro could use it too.</string>
+    <string name="debloater_setup_open">Open Wireless debugging</string>
+    <string name="debloater_setup_developer">Android\'s Developer options are off. In About, tap \"Build number\" seven times (on Samsung it is under Software information), then come back.</string>
+    <string name="debloater_setup_developer_maybe">If Android says that Developer options are off: in About, tap \"Build number\" seven times (on Samsung it is under Software information).</string>
+    <string name="debloater_setup_open_about">Open About</string>
+    <string name="debloater_setup_switch">Wireless debugging is off, and Android didn\'t let TAWC have the switch. Switch it on, then come back.</string>
+    <string name="debloater_setup_go_on">It is on</string>
+    <string name="debloater_no_settings">Android\'s settings didn\'t open. Wireless debugging is under Developer options.</string>
+    <string name="debloater_channel">Pairing with Android</string>
+    <string name="debloater_pair_title">Pair TAWC with Android</string>
+    <string name="debloater_pair_looking">Switch Wireless debugging on, then tap \"Pair device with pairing code\".</string>
+    <string name="debloater_pair_ready">Type the pairing code here</string>
+    <string name="debloater_pair_ready_text">Leave the code open and tap \"Enter code\" below.</string>
+    <string name="debloater_pair_again">That didn\'t work. Tap \"Enter code\" and type it again.</string>
+    <string name="debloater_pair_working">Pairing&#8230;</string>
+    <string name="debloater_pair_refused">That didn\'t work. Tap \"Pair device with pairing code\" again and type the new code.</string>
+    <string name="debloater_pair_type">Enter code</string>
+    <string name="debloater_pair_hint">6 digits</string>
+    <string name="debloater_no_connection">TAWC couldn\'t connect to Android\'s Wireless debugging.</string>
+    <string name="debloater_connection_lost">The connection to Android broke off. Try again.</string>
+    <string name="debloater_not_found">Wireless debugging is on, but TAWC doesn\'t find it. Switch it off and on in Android, then try again.</string>
+    <string name="debloater_network_refused">Android didn\'t allow wireless debugging on this Wi-Fi.</string>
+    <string name="debloater_no_wifi">Wireless debugging needs a Wi-Fi connection. Connect to one and try again.</string>
+    <string name="debloater_no_adb">adb isn\'t installed in this distro. Install Android Debloater from Install apps.</string>
+    <string name="debloater_forget">Forget the pairing</string>
+    <string name="debloater_forget_text">TAWC deletes its key and takes itself off Android\'s list of paired devices. Before the next change it asks to pair again.</string>
+    <string name="debloater_forgotten">Pairing forgotten</string>
+    <string name="debloater_entry_left">Android couldn\'t be reached, so its list of paired devices still shows TAWC. You can remove it there.</string>
+    <string name="debloater_forget_yes">Forget</string>
+    <string name="debloater_not_paired">TAWC isn\'t paired with Android.</string>
+    <string name="debloater_about">About the ratings</string>
+    <string name="debloater_about_text">Ratings and descriptions come from Universal Android Debloater Next Generation, a public list kept by volunteers (GPL-3.0). TAWC gets it from GitHub once a week, when you open this.\n\nDisabled apps stay on the device and keep their updates. Removed ones are gone for you, with their data; their original stays in the system, so removing frees little space. A system update can bring apps back: TAWC then says so here.</string>
 
     <!-- Sync between devices (notes/sync.md) -->
     <string name="sync_title">Sync</string>

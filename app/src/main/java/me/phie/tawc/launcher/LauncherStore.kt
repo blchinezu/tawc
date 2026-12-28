@@ -11,6 +11,7 @@ import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.util.atomicWriteBytes
 import me.phie.tawc.install.util.atomicWriteText
+import me.phie.tawc.syncthing.SyncthingPage
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
@@ -174,11 +175,12 @@ data class LauncherEntries(
     /**
      * Set [field] of [id] to [value] (null clears it): in the shortcut
      * when [id] is one, else in its override. Built-ins take `hidden`
-     * only. An override left empty is dropped.
+     * only, but for an [LauncherEntry.Builtin.editable] one. An override
+     * left empty is dropped.
      */
     fun withField(id: String, field: String, value: Any?): LauncherEntries {
         shortcuts[id]?.let { return copy(shortcuts = shortcuts + (id to it.with(field, value))) }
-        require(LauncherEntry.Builtin.fromId(id) == null || field == "hidden") {
+        require(LauncherEntry.Builtin.fromId(id)?.editable != false || field == "hidden") {
             "built-in '$id' takes hidden only"
         }
         return withOverride(id, (overrides[id] ?: EntryFields()).with(field, value))
@@ -211,12 +213,6 @@ data class LauncherEntries(
     fun fields(id: String): EntryFields? = shortcuts[id] ?: overrides[id]
 
     fun isHidden(id: String): Boolean = (shortcuts[id] ?: overrides[id])?.hidden == true
-
-    fun keepsScreenOn(id: String): Boolean = (shortcuts[id] ?: overrides[id])?.keepScreenOn == true
-
-    /** [id]'s keyboard button setting; null is automatic. */
-    fun keyboardButton(id: String): KeyboardButtonMode? =
-        KeyboardButtonMode.fromKeyOrNull((shortcuts[id] ?: overrides[id])?.keyboardButton)
 
     /** `iconFile` names some entry uses. */
     fun referencedIcons(): Set<String> =
@@ -305,6 +301,14 @@ class LauncherStore internal constructor(
             Log.w(TAG, "launcher store for '$id': $e")
             null
         }
+    }
+
+    /** What TAWC stores about the entry [entryId] that a window in the
+     *  distro [id] was opened for: Syncthing's page can be in another one's
+     *  browser, but its tile is where Syncthing runs. */
+    fun fields(id: String, entryId: String): EntryFields? {
+        val owner = SyncthingPage.installOf(id, entryId) ?: return load(id)?.fields(entryId)
+        return if (Installation.isValidId(owner)) load(owner)?.fields(LauncherEntry.Builtin.SYNCTHING.id) else null
     }
 
     /**

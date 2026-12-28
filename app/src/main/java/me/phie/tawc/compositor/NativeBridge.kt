@@ -6,11 +6,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.PointerIcon
 import android.view.Surface
 import android.view.inputmethod.EditorInfo
 import androidx.core.net.toUri
+import kotlinx.coroutines.flow.StateFlow
 import me.phie.tawc.Screens
 import me.phie.tawc.launcher.LaunchEvent
 import me.phie.tawc.launcher.LaunchRegistry
@@ -273,8 +275,9 @@ object NativeBridge {
      *  window unless the app used the token. */
     external fun nativeNotificationFallback(token: String)
 
-    /** Drop the reservation: the splash is gone. */
-    external fun nativeReleaseLaunchHost(launchId: String)
+    /** Drop the reservation: the splash is gone. [swiped]: by the user,
+     *  so its window is closed when it comes ([onSwipedWindow]). */
+    external fun nativeReleaseLaunchHost(launchId: String, swiped: Boolean)
 
     // --- Per-Activity surface lifecycle: called from CompositorActivity ---
 
@@ -313,6 +316,10 @@ object NativeBridge {
      *  In multi-window mode this drops the host and any toplevels assigned
      *  to it. For phase 0/1 (single Activity) it just removes the host. */
     external fun nativeOnActivityDestroyed(activityId: String)
+
+    /** The process of each window assigned to [activityId], also after that
+     *  is gone (0: unknown); null without a compositor. Blocking. */
+    external fun nativeWindowPids(activityId: String): IntArray?
 
     /** Forward a touch event from a specific Activity's SurfaceView to
      *  the compositor. The activityId tags the event so the compositor
@@ -610,8 +617,38 @@ object NativeBridge {
                 Log.e(TAG, "spawnActivity($activityId): no appContext yet")
                 return@post
             }
+            unopened[activityId] = SystemClock.uptimeMillis()
             Screens.start(ctx, CompositorActivity.windowIntent(ctx, activityId))
         }
+    }
+
+    /** Windows whose Activity was started and isn't there. Android ignores a
+     *  start from the background without a word. Main thread. */
+    private val unopened = LinkedHashMap<String, Long>()
+
+    fun activityOpened(activityId: String) {
+        unopened.remove(activityId)
+    }
+
+    /** TAWC is on screen again: now Android lets those open. Main thread. */
+    fun openMissing(context: Context) {
+        if (unopened.isEmpty()) return
+        val now = SystemClock.uptimeMillis()
+        for ((id, at) in unopened.toMap()) {
+            if (now - at < MISSING_MS) continue
+            Log.i(TAG, "opening the window $id, which came while TAWC was in the background")
+            unopened[id] = now
+            Screens.start(context, CompositorActivity.windowIntent(context, id))
+        }
+    }
+
+    /** An Activity that Android starts is there sooner. */
+    private const val MISSING_MS = 2_000L
+
+    /** Called from native: a window came whose splash was swiped away. */
+    @JvmStatic
+    fun onSwipedWindow(launchId: String) {
+        appContext?.let { SwipedWindows.came(it, launchId) }
     }
 
     /** Called from native: a window was assigned to the launch's splash host. */
@@ -657,7 +694,9 @@ object NativeBridge {
     }
 
     /** Open windows, most recently focused first; empty with no compositor. */
-    fun openWindows(): List<OpenWindow> = serviceRef?.get()?.openWindows?.value ?: emptyList()
+    fun openWindows(): List<OpenWindow> = openWindowsFlow()?.value ?: emptyList()
+
+    fun openWindowsFlow(): StateFlow<List<OpenWindow>>? = serviceRef?.get()?.openWindows
 
     /**
      * Called from native to finish (and remove from recents) the
@@ -667,6 +706,7 @@ object NativeBridge {
     @JvmStatic
     fun finishActivity(activityId: String) {
         mainHandler.post {
+            unopened.remove(activityId)
             val service = serviceRef?.get()
             if (service == null) {
                 synchronized(pendingFinishActivities) {

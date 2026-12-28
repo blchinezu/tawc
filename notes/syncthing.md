@@ -1,6 +1,6 @@
 # Syncthing
 
-Syncthing in a distro, started from a home screen tile. A tap starts it if needed and opens its web page in a window of its own, already logged in. It keeps syncing in the background, with a notification of its own, until stopped. Built in 1.45.0 (2026-12-21); user decisions of 2026-12-21 are marked "(decided)".
+Syncthing in a distro, started from a home screen tile. A tap starts it if needed and opens its web page in a window of its own, already logged in. It keeps syncing in the background, with a notification of its own, until its window is closed or it is stopped. Built in 1.45.0 (2026-12-21); user decisions of 2026-12-21 are marked "(decided)".
 
 Code: `app/src/main/java/me/phie/tawc/syncthing/`. Catalog app: `app/src/main/assets/apps/syncthing/`.
 
@@ -15,10 +15,11 @@ Code: `app/src/main/java/me/phie/tawc/syncthing/`. Catalog app: `app/src/main/as
 
 ## The tile
 
-`LauncherEntry.Builtin.SYNCTHING` (`tawc:syncthing`), a built-in like Terminal: pinnable, hideable, no Edit, full-color logo (`res/drawable-nodpi/ic_syncthing.png`). `LauncherEntry.offeredBuiltins` offers it on tawcroot installs with Syncthing installed.
+`LauncherEntry.Builtin.SYNCTHING` (`tawc:syncthing`), a built-in like Terminal: pinnable, hideable, full-color logo (`res/drawable-nodpi/ic_syncthing.png`). `LauncherEntry.offeredBuiltins` offers it on tawcroot installs with Syncthing installed.
 
 - The package's own launchers, `syncthing-start.desktop` (runs the daemon behind a launch splash that waits 20 s for a window that never comes) and `syncthing-ui.desktop` (opens the page without logging in), are dropped from the list wherever the tile is offered (`withoutSyncthingLaunchers`). A user's shortcut with one of those ids stays.
-- Long-press adds Stop Syncthing (while it runs) and Uninstall (the `syncthing` package through `uninstall.sh`, after stopping it).
+- **Edit** (since 1.70.0): the form of a website app without the address, which TAWC sets: name, icon, browser, Only the website (on), Reload after a pause, battery, display and the rest. Stored as overrides of `tawc:syncthing` in the distro it runs in, also when its page is in another distro's browser (`LauncherStore.fields`), and synced like other tiles ([sync.md](sync.md)). Reset brings back the defaults.
+- Long-press adds Open in browser (a tab instead of its own window), Stop Syncthing (while it runs) and Uninstall (the `syncthing` package through `uninstall.sh`, after stopping it).
 - Tap goes through `EntryLauncher.launch` like any tile, so the distro lock and the ZeroTier start gate apply; `launchBuiltin` then starts `SyncthingActivity` with the gated flag. Pinned shortcuts and the notification take the same path.
 
 ## Running it
@@ -37,15 +38,16 @@ Code: `app/src/main/java/me/phie/tawc/syncthing/`. Catalog app: `app/src/main/as
 - Syncthing's notification: Stop, for every running one.
 - The tile's long-press: Stop Syncthing, for that distro.
 - The page: Actions > Shutdown.
+- Closing the page's own window, swiped away or closed by TAWC after its time in the background (user, 2026-12-28; since 1.70.0): `SyncthingPage.windowClosed`, 2 s later unless one is open again. A page opened with Open in browser has no window of its own: Syncthing then runs until it is stopped.
 - Exit in TAWC's notification: closes and stops everything, Syncthing included (decided).
 - Teardowns: `ProcessScanner.killAllInRootfs` (Exit, uninstall, export, Task manager's stop-all) first calls `Syncthing.stopForTeardown`, unless the caller's `keepGoing` says something new started. A Syncthing start counts as new (`SessionHolds.noteStart`), so one started right after Exit survives Exit's later passes like any program.
-- Not stopping it: closing the browser or the page, swiping TAWC from recents, the screen going off, the distro lock engaging.
+- Not stopping it: the page in a normal browser tab, swiping TAWC from recents, the screen going off, the distro lock engaging.
 
 How (`Syncthing.stop`): `POST /rest/system/shutdown` with the API key, up to 10 s (3 s in teardowns), then SIGTERM to its root process (the monitor passes it on), then SIGKILL to every process in its session. Not the process group: Syncthing's worker runs in a group of its own (seen in Docker: monitor pgid 1, worker pgid = its pid, both in one session). A transfer cut short resumes from Syncthing's temporary files.
 
 ## Opening the page
 
-- **A window of its own**, only the page (user, 2026-12-27; since 1.63.0): like a website as an app with kiosk on ([launcher.md](launcher.md) "Websites as apps"). `SyncthingPage` makes up that entry (id `tawc:syncthing`, no store entry, no Edit) and launches it like any other.
+- **A window of its own**, only the page (user, 2026-12-27; since 1.63.0): like a website as an app with kiosk on ([launcher.md](launcher.md) "Websites as apps"). `SyncthingPage` makes up that entry (id `tawc:syncthing`) from the tile and its settings, and launches it like any other.
 - **Browser**: as for any website of that distro: the default browser (`DefaultBrowser`) if it is in it, else Firefox or Zen, else the first one there. A distro without a browser uses the default browser in another distro (its lock applies too; the window is `tawc:syncthing:<distro>` there, so two distros' pages don't share one). With neither, Android's default browser, never TAWC's own link handler. Until 1.62 it was always the default browser, whatever distro it was in, in a tab.
 - **A second tap** brings the window forward as it is, so nothing typed there is lost. It gets a new login link only when it may need one: Syncthing was started by this tap, or the last tap is longer ago than a login lasts unused (`loginMayBeOver`; 10 minutes in a locked distro, else a week). Otherwise the page could be left at a login form whose password nobody knows. Chromium opens another window then.
 - **Logged in**: Syncthing 2.2.0's `POST /rest/auth/logintoken` (API key) returns a single-use token valid for 10 s; `/?token=<t>` sets the session cookie and redirects to `/` (checked in Docker, reuse refused). With no GUI user the endpoint is a 404, and the plain address opens.
@@ -93,4 +95,6 @@ Nothing to migrate: the catalog entry, tile and service come with the APK; setup
 - Unit: `SyncthingPageTest`, `SyncthingConfigTest` (against the config 2.2.0 generated, `app/src/test/resources/syncthing/config.xml`), `LoginTrampolineTest` (also `LoopbackHttp`), `LauncherEntryTest` (tile offer, launcher filter).
 - Docker, Debian sid, 2.2.0 (`tmp/syncthing-probe/`, not kept): CLI flags, generated config, ping with good and bad key, token login and reuse, token endpoint 404 without a user, REST shutdown and SIGTERM leave nothing running, second-distro ports, session renewal.
 - Device, Lenovo tablet, 1.46.0, 2026-12-22: install (Debian, Arch), first and later starts, two distros at once with a 340 MB sync between them, Keep awake, taking over one started in a terminal, every way to stop but the page's Shutdown, swiping TAWC away, uninstall. Found and fixed in 1.46.2: the notification's tap did nothing, and Syncthing was killed once its starting thread retired ("Running it", Start). Not tested: distro lock, screen off, Android's default browser (no Linux browser set). A crash of TAWC's process takes Syncthing with it (Android kills the whole group).
+- Device, the same tablet, 1.70.1 to 1.70.3, 2026-12-28 ("Edit", "Open in browser", stopping with the window): name, browser and reload changed and reset, still logged in after a reload; stopped 2 to 3 s after its window was swiped away or closed by TAWC; kept running after Back on the splash and as a browser tab. Not tested: the page in another distro's browser, the synced settings (unit test only).
+- Device, the same tablet, 1.71.8, 2026-12-28 (process code moved to `tasks/ProcSession.kt`): install, start, stopped with its window in under 3 s, uninstall; a frozen one (`pkill -STOP -x syncthing`) was killed after 15 s, the worker in its own process group too.
 - Catalog size: 40 MB on both families (harness, x86_64, fresh bases 2026-12-21).

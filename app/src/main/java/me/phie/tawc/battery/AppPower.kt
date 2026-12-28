@@ -30,7 +30,6 @@ import me.phie.tawc.session.Capture
 import me.phie.tawc.session.Reason
 import me.phie.tawc.session.SessionHolds
 import me.phie.tawc.share.ScreenShares
-import me.phie.tawc.tasks.GuestServices
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -81,8 +80,8 @@ internal object AppPower {
     // app_control.rs
     private const val PAUSE = 0
     private const val RESUME = 1
-    private const val TERMINATE = 2
-    private const val KILL = 3
+    internal const val TERMINATE = 2
+    internal const val KILL = 3
 
     private data class Window(
         val id: String,
@@ -93,8 +92,8 @@ internal object AppPower {
         val visible: Boolean,
     )
 
-    /** [own]: the app has choices of its own. */
-    private class Rules(val own: Boolean, val rules: BatteryRules)
+    /** [own]: the app has choices of its own. [reload]: [me.phie.tawc.launcher.WebApp.reload]. */
+    private class Rules(val own: Boolean, val rules: BatteryRules, val reload: Boolean)
 
     private enum class Closing(val waitMs: Long) {
         ASKED(CLOSE_WAIT_MS),
@@ -208,6 +207,8 @@ internal object AppPower {
      *  apps without one (Easy Effects), and what is left of a force close. */
     @Volatile private var windowless: List<App> = emptyList()
     private val hiddenAt = HashMap<String, Long>()
+    /** Windows that were paused since they were last on screen. */
+    private val stoodStill = HashSet<String>()
     private var inUse = false
     private var sharing = false
     /** [inUse] and [sharing], or they just ended. */
@@ -262,7 +263,7 @@ internal object AppPower {
         }
         // An app's choices, also those that come from another device.
         CoroutineScope(Dispatchers.Default).launch {
-            LauncherStore.writes.drop(1).collect { if (windows.isNotEmpty()) settingsChanged() }
+            LauncherStore.writes.drop(1).collect { settingsChanged() }
         }
     }
 
@@ -335,6 +336,7 @@ internal object AppPower {
             val a = apps.firstOrNull { pid in it.roots } ?: return@execute
             try {
                 step(a)?.let(::recheckIn)
+                reloadReturned()
             } catch (t: Throwable) {
                 leaveAlone(t)
             }
@@ -357,6 +359,7 @@ internal object AppPower {
             continueShown()
             follow()
             (apps + windowless).mapNotNull { step(it) }.minOrNull()?.let(::recheckIn)
+            reloadReturned()
         } catch (t: Throwable) {
             leaveAlone(t)
         }
@@ -386,6 +389,30 @@ internal object AppPower {
             val (sites, normal) = a.parts.values.filter { it.level == Level.PAUSED }.partition { it.site.isNotEmpty() }
             sites.size + minOf(normal.size, a.windows.count { !it.visible && a.parts.values.none { p -> p.site == it.entryId } })
         }
+    }
+
+    /** A website that was paused loads its page again when it is back on
+     *  screen, if its entry says so. */
+    private fun reloadReturned() {
+        stoodStill.retainAll(windows.mapTo(HashSet()) { it.id })
+        for (a in apps) for (w in a.windows) {
+            if (!w.visible) {
+                if (standsStill(a, w)) stoodStill += w.id
+            } else if (stoodStill.remove(w.id) && rulesOf(w.entryId, w.installId).reload) {
+                val browser = BrowserLink.of(w.pid) ?: continue
+                val window = browser.report?.windows?.firstOrNull { it.site == w.entryId } ?: continue
+                browser.reload(window.key)
+            }
+        }
+    }
+
+    private fun standsStill(a: App, w: Window): Boolean {
+        if (a.level == Level.PAUSED) return true
+        if (a.stopped.isEmpty()) return false
+        val report = BrowserLink.of(w.pid)?.report ?: return false
+        val key = report.windows.firstOrNull { it.site == w.entryId }?.key ?: return false
+        val pages = report.pages.filter { it.window == key }
+        return pages.isNotEmpty() && pages.all { it.pid in a.stopped }
     }
 
     /** What is on screen again runs before anything else is looked at. */
@@ -448,13 +475,8 @@ internal object AppPower {
 
     private fun groups(open: List<Window>): List<App> {
         if (open.isEmpty()) return emptyList()
-        val lines = NativeBridge.nativeAppGroups(
-            open.map { it.pid }.distinct().toIntArray(), GuestServices.leaders(),
-        ).orEmpty().lines().filter { it.isNotEmpty() }
-        return lines.map { line ->
-            val (roots, sids, tty) = line.split(';')
-            fun ints(s: String) = s.split(',').filter { it.isNotEmpty() }.map { it.toInt() }.toIntArray()
-            App(ints(roots), ints(sids), tty == "1").also { a -> a.windows = open.filter { it.pid in a.roots } }
+        return AppGroup.of(open.map { it.pid }).map { group ->
+            App(group.roots, group.sids, group.tty).also { a -> a.windows = open.filter { it.pid in a.roots } }
         }
     }
 
@@ -984,8 +1006,8 @@ internal object AppPower {
     private fun rulesOf(entryId: String, installId: String): Rules = rules.getOrPut(installId to entryId) {
         val inst = InstallationStore(app).load(installId)
         val store = LauncherStore(app).load(installId)
-        val entry = store?.fields(entryId)?.battery
+        val entry = LauncherStore(app).fields(installId, entryId)
         val browser = inst?.let { WebApps.followed(app, it, entryId) }?.let { store?.fields(it)?.battery }
-        Rules(entry != null, BatteryRules.of(entry, browser, inst?.battery))
+        Rules(entry?.battery != null, BatteryRules.of(entry?.battery, browser, inst?.battery), entry?.web?.reload == true)
     }
 }

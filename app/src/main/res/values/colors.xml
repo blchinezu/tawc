@@ -14,6 +14,8 @@
 
     <color name="tawc_danger">#C62828</color>
     <color name="tawc_on_danger">#FFFFFF</color>
+    <!-- Danger as text on the page. -->
+    <color name="tawc_danger_text">#C62828</color>
 
     <!-- Warning yellow for cautionary text (e.g. the storage-binds
          data-safety note). Dark mustard so it reads on the light

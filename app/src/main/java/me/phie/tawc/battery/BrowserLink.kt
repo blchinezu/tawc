@@ -17,8 +17,9 @@ import kotlin.concurrent.thread
  * (`install/FirefoxDefaults.kt`, `PAGES`): `share/browser.sock`, in every
  * distro at `/usr/share/tawc/browser.sock`. One connection per running
  * browser, a line of JSON for each change ([BrowserReport]). TAWC says
- * `look` for a report right now, and `close <window>` to close one without
- * a question.
+ * `look` for a report right now, `close <window>` to close one without a
+ * question (0: the normal window that was asked to close last), and
+ * `reload <window>` to load its page again, without a question either.
  */
 internal object BrowserLink {
     private const val TAG = "tawc"
@@ -37,6 +38,7 @@ internal object BrowserLink {
 
         fun look() = say("look")
         fun close(window: Int) = say("close $window")
+        fun reload(window: Int) = say("reload $window")
 
         private fun say(line: String) {
             // A few bytes: they fit even while the browser doesn't read.

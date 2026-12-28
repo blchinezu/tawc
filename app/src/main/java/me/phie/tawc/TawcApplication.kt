@@ -77,6 +77,7 @@ class TawcApplication : Application() {
         me.phie.tawc.notify.LinuxMedia.init(this)
         me.phie.tawc.share.ScreenShares.init(this)
         me.phie.tawc.syncthing.Syncthing.init(this)
+        me.phie.tawc.debloat.DebloatLink.init(this)
         me.phie.tawc.battery.AppPower.init(this)
         me.phie.tawc.syncthing.SyncthingService.install(this)
         // After ZeroTier: its networks are synced too (notes/sync.md).
@@ -123,6 +124,9 @@ class TawcApplication : Application() {
                 .onFailure { Log.w(TAG, "default browser state failed", it) }
             runCatching { me.phie.tawc.launcher.EntryShortcuts.refreshBuiltinPins(this) }
                 .onFailure { Log.w(TAG, "refreshing pinned tiles failed", it) }
+            // Wireless debugging doesn't stay on after a TAWC that ended with it.
+            runCatching { me.phie.tawc.debloat.DebloatLink.tidyUp() }
+                .onFailure { Log.w(TAG, "tidying up after the debloater failed", it) }
             runCatching { me.phie.tawc.battery.AppPower.resumeLeftovers() }
                 .onFailure { Log.w(TAG, "continuing paused programs failed", it) }
             // Production ando broker (run Android commands from rootfs

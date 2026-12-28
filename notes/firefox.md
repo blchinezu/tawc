@@ -67,6 +67,7 @@ Since 1.69.0 the last part of both browsers' `tawc.cfg` (`FirefoxDefaults.PAGES`
 - Only processes whose type starts with `web` or `file` are named. The start page (`privilegedabout`), extensions and service workers serve all windows.
 - `browsingContext.topChromeWindow` leads from a page to its window (`embedderElement.ownerGlobal` is undefined in this scope).
 - Socket: `nsISocketTransportService.createUnixDomainTransport`. If nobody listens it stays quiet.
+- TAWC answers with `look`, `close <window>` and `reload <window>`. `close 0` means the normal window that was asked to close last (the DOM `close` event): from outside normal windows look alike. A close skips the "Leave page?" question (`skipNextCanClose`), also one that is already open; a reload does with `dom.disable_beforeunload` for 2 s.
 
 Checked with Zen 1.28b and Firefox 162 in a container on the PC against a stand-in for TAWC: first report at start, a frame that needs a stopped process told after 51 and 67 ms, sound, closing, quitting with stopped pages (0.4 and 0.5 s).
 

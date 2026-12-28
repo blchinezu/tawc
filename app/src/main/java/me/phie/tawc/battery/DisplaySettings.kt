@@ -106,7 +106,7 @@ data class WindowScale(
             val inst = InstallationStore(context).load(installId)
             val store = LauncherStore(context).load(installId)
             val browser = inst?.let { WebApps.followed(context, it, entryId) }
-            of(store?.fields(entryId)?.display, browser?.let { store?.fields(it)?.display }, inst?.display)
+            of(LauncherStore(context).fields(installId, entryId)?.display, browser?.let { store?.fields(it)?.display }, inst?.display)
         }.getOrDefault(DEFAULT)
     }
 }

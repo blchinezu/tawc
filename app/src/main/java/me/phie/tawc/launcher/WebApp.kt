@@ -18,15 +18,18 @@ data class WebApp(
     val kiosk: Boolean = false,
     /** The icon came from the website, so a new address looks for a new one. */
     val siteIcon: Boolean = false,
+    /** Back on screen after a pause, its page loads again (Firefox, Zen). */
+    val reload: Boolean = false,
 ) {
     fun address(onVpn: Boolean): String = vpnUrl?.takeIf { onVpn } ?: url
 
     fun toJson(): JSONObject = JSONObject().apply {
-        put("url", url)
+        if (url.isNotEmpty()) put("url", url)
         vpnUrl?.let { put("vpnUrl", it) }
         browser?.let { put("browser", it) }
         if (kiosk) put("kiosk", true)
         if (siteIcon) put("siteIcon", true)
+        if (reload) put("reload", true)
     }
 
     /** How a browser is told to give a site a window of its own. */
@@ -41,14 +44,19 @@ data class WebApp(
         /** What the form for a new website starts with. */
         val NEW = WebApp(url = "", kiosk = true)
 
+        /** Syncthing's page, as long as its tile isn't edited. */
+        val OWN = NEW
+
+        /** Without an address: Syncthing's, which TAWC knows ([OWN]). */
         fun fromJson(o: JSONObject?): WebApp? {
             fun str(k: String) = (o?.opt(k) as? String)?.ifBlank { null }
             return WebApp(
-                url = DefaultBrowser.webLink(str("url")) ?: return null,
+                url = if (o?.has("url") == false) "" else DefaultBrowser.webLink(str("url")) ?: return null,
                 vpnUrl = DefaultBrowser.webLink(str("vpnUrl")),
                 browser = str("browser"),
                 kiosk = o?.opt("kiosk") == true,
                 siteIcon = o?.opt("siteIcon") == true,
+                reload = o?.opt("reload") == true,
             )
         }
 

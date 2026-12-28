@@ -591,6 +591,25 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnActivit
     host::send_surface_event(SurfaceEvent::ActivityDestroyed { activity_id });
 }
 
+/// The process of each window that is assigned to an Activity, whether that
+/// still exists or not (0: unknown); null without a compositor.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeWindowPids(
+    mut env: JNIEnv,
+    _class: JClass,
+    activity_id: JString,
+) -> jobject {
+    let activity_id = jstring_to_id(&mut env, activity_id);
+    let (tx, rx) = mpsc::channel();
+    if !host::send_surface_event(SurfaceEvent::WindowPids { activity_id, response: tx }) {
+        return std::ptr::null_mut();
+    }
+    let Ok(pids) = rx.recv_timeout(Duration::from_secs(1)) else {
+        return std::ptr::null_mut();
+    };
+    int_array_or_null(&mut env, &pids)
+}
+
 // ---------------------------------------------------------------------------
 // JNI: pausing and slowing down Linux apps (app_control.rs)
 // ---------------------------------------------------------------------------
@@ -601,6 +620,14 @@ fn jint_list(env: &mut JNIEnv, array: &JIntArray) -> Vec<i32> {
         out.clear();
     }
     out
+}
+
+fn int_array_or_null(env: &mut JNIEnv, values: &[i32]) -> jobject {
+    let array = env.new_int_array(values.len() as i32).and_then(|array| {
+        env.set_int_array_region(&array, 0, values)?;
+        Ok(array.into_raw())
+    });
+    array.unwrap_or(std::ptr::null_mut())
 }
 
 fn string_or_null(env: &mut JNIEnv, s: &str) -> jobject {
@@ -684,11 +711,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativePagesWith
     pids: JIntArray,
 ) -> jobject {
     let playing = app_control::with_sound(&jint_list(&mut env, &pids));
-    let array = env.new_int_array(playing.len() as i32).and_then(|array| {
-        env.set_int_array_region(&array, 0, &playing)?;
-        Ok(array.into_raw())
-    });
-    array.unwrap_or(std::ptr::null_mut())
+    int_array_or_null(&mut env, &playing)
 }
 
 /// Null: nothing it must not be interrupted in.
@@ -830,9 +853,10 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeReleaseLa
     mut env: JNIEnv,
     _class: JClass,
     launch_id: JString,
+    swiped: jboolean,
 ) {
     let launch_id = jstring_to_id(&mut env, launch_id);
-    host::send_surface_event(SurfaceEvent::ReleaseLaunch { launch_id });
+    host::send_surface_event(SurfaceEvent::ReleaseLaunch { launch_id, swiped: swiped != 0 });
 }
 
 // ---------------------------------------------------------------------------
@@ -1809,6 +1833,11 @@ pub fn spawn_activity_from_native(activity_id: &str) {
 /// Reverse-JNI: a root window was assigned to the reserved launch host.
 pub fn launch_matched_from_native(launch_id: &str) {
     call_native_bridge_string("onLaunchMatched", launch_id);
+}
+
+/// Reverse-JNI: the window of a launch whose splash was swiped away came.
+pub fn swiped_window_from_native(launch_id: &str) {
+    call_native_bridge_string("onSwipedWindow", launch_id);
 }
 
 /// Reverse-JNI: the matched launch host rendered its window; the splash

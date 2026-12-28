@@ -77,6 +77,8 @@ import java.io.File
  *   addresses, the browser and kiosk mode instead of the command and what
  *   belongs to it (variables, Terminal, Graphics: the browser's own), and
  *   gets its icon and name from the site ([WebApps.look]).
+ * - Syncthing's tile is a website whose address TAWC knows: the same form
+ *   without what is about the address, stored as overrides.
  *
  * The widgets are read into an [EntryForm], which is the dirty check,
  * the reset controls' state and what Save writes. Form: Command
@@ -93,8 +95,9 @@ class EntryEditorActivity : TawcActivity() {
 
     /** What the form edits. */
     private sealed interface Target {
-        /** A scanned entry: the fields become overrides of its packaged values. */
-        class Scanned(val entry: LauncherEntry) : Target
+        /** A scanned entry, or Syncthing's with its [web] choices: the
+         *  fields become overrides of its packaged values. */
+        class Scanned(val entry: LauncherEntry, val web: WebApp? = null) : Target
 
         /** A store shortcut, or a new one when [id] is null. */
         class Shortcut(val id: String?, val fields: EntryFields) : Target
@@ -149,10 +152,13 @@ class EntryEditorActivity : TawcActivity() {
 
     /** The form is a website's. */
     private var isWeb = false
+    /** Syncthing's, whose address isn't the user's to set. */
+    private val ownAddress get() = scannedEntry?.builtin != null
     private lateinit var installation: Installation
     private lateinit var urlField: EditText
     private lateinit var vpnField: EditText
     private lateinit var kiosk: CheckBox
+    private lateinit var reload: CheckBox
     /** What the icon search is doing, or found out. */
     private lateinit var siteStatus: TextView
     private var browsers: List<LauncherEntry> = emptyList()
@@ -224,7 +230,7 @@ class EntryEditorActivity : TawcActivity() {
                 return@launch
             }
             target = loaded
-            isWeb = isWeb || (loaded as? Target.Shortcut)?.fields?.web != null
+            isWeb = isWeb || (loaded as? Target.Shortcut)?.fields?.web != null || (loaded as? Target.Scanned)?.web != null
             if (isWeb) {
                 browsers = withContext(Dispatchers.IO) { WebApp.browsers(LauncherEntry.list(applicationContext, inst)) }
             }
@@ -236,6 +242,11 @@ class EntryEditorActivity : TawcActivity() {
      *  scanned entry; null when gone. No id = a new shortcut. */
     private fun loadTarget(inst: Installation, entryId: String?): Target? {
         if (entryId == null) return Target.Shortcut(null, EntryFields(web = if (isWeb) WebApp.NEW else null))
+        LauncherEntry.Builtin.fromId(entryId)?.let { kind ->
+            if (!kind.editable) return null
+            val web = launcher.load(installId)?.fields(entryId)?.web ?: WebApp.OWN
+            return Target.Scanned(LauncherEntry.builtinIn(applicationContext, inst, kind), web)
+        }
         launcher.load(installId)?.shortcuts?.get(entryId)?.let { return Target.Shortcut(entryId, it) }
         return LauncherEntry.find(applicationContext, inst, entryId)
             ?.takeIf { it.source == LauncherEntry.Source.DESKTOP }
@@ -251,7 +262,7 @@ class EntryEditorActivity : TawcActivity() {
             },
         )
         val initial = when (t) {
-            is Target.Scanned -> EntryForm.of(t.entry, chromium, Settings.graphicsBackend)
+            is Target.Scanned -> EntryForm.of(t.entry, chromium, Settings.graphicsBackend, t.web)
             is Target.Shortcut -> EntryForm.of(t.fields, terminalDefault = t.id == null && !isWeb, chromium, Settings.graphicsBackend)
         }
         iconFile = initial.iconFile
@@ -398,6 +409,7 @@ class EntryEditorActivity : TawcActivity() {
         browser = browserChoice,
         kiosk = kiosk.isChecked,
         siteIcon = iconFromSite && (iconFile != null || pendingIcon != null),
+        reload = reload.isChecked,
     )
 
     /** [site] with whole addresses, or null while one of them can't be one. */
@@ -412,11 +424,14 @@ class EntryEditorActivity : TawcActivity() {
      * Address on a VPN      [             ]
      * Browser               [ Automatic (Zen Browser) v ]
      * [x] Only the website
+     * [ ] Reload after a pause
      * ```
      */
     private fun addSiteFields(form: LinearLayout, web: WebApp?, pad: Int) {
+        // Read like the others, but not shown.
+        val addresses = if (ownAddress) LinearLayout(this) else form
         fun address(labelRes: Int, value: String?, hintRes: Int, detailRes: Int?): EditText {
-            label(form, labelRes)
+            label(addresses, labelRes)
             val edit = EditText(this).apply {
                 setText(value.orEmpty())
                 isSingleLine = true
@@ -430,9 +445,9 @@ class EntryEditorActivity : TawcActivity() {
                     lookAtSite(byItself = true)
                 }
             }
-            form.addView(edit, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = if (detailRes == null) pad / 2 else 0))
+            addresses.addView(edit, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = if (detailRes == null) pad / 2 else 0))
             detailRes?.let {
-                form.addView(detail(getString(it)), verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+                addresses.addView(detail(getString(it)), verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
             }
             return edit
         }
@@ -457,15 +472,17 @@ class EntryEditorActivity : TawcActivity() {
             form.addView(dropdown.view, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
         }
 
-        kiosk = CheckBox(this).apply {
+        fun check(titleRes: Int, detailRes: Int, checked: Boolean) = CheckBox(this).apply {
             text = SpannableStringBuilder()
-                .append(getString(R.string.web_kiosk))
+                .append(getString(titleRes))
                 .append('\n')
-                .inSpans(RelativeSizeSpan(0.85f)) { append(getString(R.string.web_kiosk_detail)) }
-            isChecked = web?.kiosk == true
+                .inSpans(RelativeSizeSpan(0.85f)) { append(getString(detailRes)) }
+            isChecked = checked
             setOnCheckedChangeListener { _, _ -> revalidate() }
+            form.addView(this, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
         }
-        form.addView(kiosk, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        kiosk = check(R.string.web_kiosk, R.string.web_kiosk_detail, web?.kiosk == true)
+        reload = check(R.string.web_reload, R.string.web_reload_detail, web?.reload == true)
     }
 
     private fun detail(text: String) = TextView(this).apply {
@@ -629,7 +646,7 @@ class EntryEditorActivity : TawcActivity() {
             loadIcon.launch(arrayOf("image/*"))
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         column.addView(buttons, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        if (isWeb) {
+        if (isWeb && !ownAddress) {
             column.addView(
                 tonalButton(getString(R.string.web_icon_get)) {
                     if (site().checked() == null) urlField.error = getString(R.string.web_address_invalid) else lookAtSite(byItself = false)
@@ -662,7 +679,8 @@ class EntryEditorActivity : TawcActivity() {
      *  else the same fallback glyph. */
     private fun refreshPreview(debounce: Boolean) {
         if (!::iconPreview.isInitialized || !::terminalCheckbox.isInitialized) return
-        val fallback = if (terminalCheckbox.isChecked) R.drawable.ic_terminal_fallback else R.drawable.ic_app_fallback
+        val fallback = scannedEntry?.builtin?.iconRes
+            ?: if (terminalCheckbox.isChecked) R.drawable.ic_terminal_fallback else R.drawable.ic_app_fallback
         val pending = pendingIcon
         val stored = iconFile?.let { File(launcher.iconsDir(installId), it).path }
         val value = iconField.text.toString().ifBlank { scannedEntry?.packagedValue("icon").orEmpty() }
@@ -803,9 +821,8 @@ class EntryEditorActivity : TawcActivity() {
         keyboardButtonBlock.visibility = if (form.terminal) View.GONE else View.VISIBLE
         batteryButton?.visibility = keyboardButtonBlock.visibility
         val envOk = validateEnv(form)
-        val runnable = if (isWeb) form.web?.checked() != null else form.exec.isNotBlank() || target is Target.Scanned
+        val runnable = target is Target.Scanned || if (isWeb) form.web?.checked() != null else form.exec.isNotBlank()
         saveButton.isEnabled = runnable && envOk
-        discardGuard.isEnabled = isDirty()
     }
 
     /** What a website is called when Name is blank. */
@@ -824,9 +841,10 @@ class EntryEditorActivity : TawcActivity() {
         )
     }
 
-    /** Back/gesture interception, enabled only while there are unsaved
-     *  changes so a clean form keeps the system's predictive back. */
-    private val discardGuard = object : OnBackPressedCallback(false) {
+    /** On from the start: switched on at the first change it would come
+     *  before the keyboard's own, and Back asked to discard instead of
+     *  hiding the keyboard (Android 16+). */
+    private val discardGuard = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() = requestClose()
     }
 
@@ -876,7 +894,10 @@ class EntryEditorActivity : TawcActivity() {
                                 store.withShortcut(id, form.shortcut(store.shortcuts[id] ?: EntryFields(), newIcon))
                             }
                         }
-                    }.also { written -> if (written != null && isWeb) saved?.let(::afterSiteSaved) }
+                    }.also { written ->
+                        if (written != null && isWeb) saved?.let(::afterSiteSaved)
+                        if (written != null && ownAddress) runCatching { WebApps.refreshPin(applicationContext, installation, scannedEntry!!.id) }
+                    }
                 }
             }
             val written = result.getOrNull()

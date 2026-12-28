@@ -255,6 +255,25 @@ class TileSyncTest {
     }
 
     @Test
+    fun syncthingsTileTakesItsSettings() {
+        val f = Folder()
+        val a = Device("aaaaaa", f)
+        val b = Device("bbbbbb", f)
+        a.joined = true
+        b.joined = true
+        val web = WebApp("", browser = "zen", reload = true)
+        a.edit { it.withOverride("tawc:syncthing", EntryFields(name = "Files", web = web)) }
+        a.sync()
+        b.sync()
+        assertEquals(EntryFields(name = "Files", web = web), b.store.overrides["tawc:syncthing"])
+        a.edit { it.withoutOverrides("tawc:syncthing") }
+        a.sync()
+        b.sync()
+        assertNull(b.store.overrides["tawc:syncthing"])
+        assertEquals(emptyList<String>(), b.sync().sent)
+    }
+
+    @Test
     fun whatThisVersionDoesNotKnowIsPassedOn() {
         val f = Folder()
         val a = Device("aaaaaa", f)

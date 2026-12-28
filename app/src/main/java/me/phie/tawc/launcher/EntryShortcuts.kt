@@ -147,12 +147,12 @@ object EntryShortcuts {
     }
 
     private fun pinIcon(context: Context, entry: LauncherEntry): IconCompat {
-        entry.builtin?.takeIf { it.fullColorIcon }?.let { builtin ->
+        entry.builtin?.takeIf { it.fullColorIcon && entry.iconPath.isEmpty() }?.let { builtin ->
             // A logo, like a scanned app's icon.
             drawablePinBitmap(context, builtin.iconRes, PIN_BACKGROUND)
                 ?.let { return IconCompat.createWithAdaptiveBitmap(it) }
         }
-        entry.builtin?.let { builtin ->
+        entry.builtin?.takeIf { entry.iconPath.isEmpty() }?.let { builtin ->
             // White on black, like a terminal entry's fallback, and
             // about its glyph size: a bare glyph at full safe-zone size
             // reads far heavier than other pins.

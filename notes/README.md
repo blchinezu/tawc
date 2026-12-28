@@ -33,6 +33,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [distro-lock.md](distro-lock.md) - locking a distro behind the fingerprint or screen lock: what asks, when it locks again, the prompt.
 - [battery.md](battery.md) - throttling, pausing and closing Linux apps in the background, per distro and per app; what holds it off, waking a paused app; pausing single windows of Firefox and Zen; resolution and GUI scale per window, automatic GUI scale; blur in Android's recent apps.
 - [syncthing.md](syncthing.md) - Syncthing per distro from a tile: setup, ports, the logged-in link, its own notification, stopping.
+- [debloater.md](debloater.md) - Android Debloater tile: the list, the adb connection to the device itself, pairing, Wireless debugging, ratings.
 - [sync.md](sync.md) - Tiles, apps, packages, repositories and ZeroTier networks kept the same between devices through a folder: format, merging, background installs.
 - [multi-activity.md](multi-activity.md) - one-Android-task-per-window design and implementation notes; more than one display (DeX).
 - [task-icons-window-index.md](task-icons-window-index.md) - task recents icons/labels and Kotlin open-window metadata mirror.

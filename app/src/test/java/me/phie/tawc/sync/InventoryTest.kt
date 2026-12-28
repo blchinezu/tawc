@@ -265,6 +265,7 @@ class InventoryTest {
                 AppCatalog.FAMILIES.filter { "$it.sh" in files }.associateWith { File(d, "$it.sh").readText() })!!
         }
         val odd = mapOf(
+            "android-debloater" to ("adb" to "android-tools"),
             "extra-fonts" to ("fonts-noto-color-emoji" to "noto-fonts-emoji"), "world-fonts" to ("fonts-noto-core" to "noto-fonts"),
             "libreoffice-calc" to ("libreoffice-calc" to "libreoffice-fresh"), "libreoffice-draw" to ("libreoffice-draw" to "libreoffice-fresh"),
             "libreoffice-impress" to ("libreoffice-impress" to "libreoffice-fresh"),

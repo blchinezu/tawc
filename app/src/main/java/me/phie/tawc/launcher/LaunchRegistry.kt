@@ -18,6 +18,7 @@ import me.phie.tawc.Screens
 import me.phie.tawc.Settings
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.compositor.NativeBridge
+import me.phie.tawc.compositor.SwipedWindows
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
@@ -160,11 +161,21 @@ class Launch internal constructor(
 
     internal var reserved = false
     internal var released = false
+    /** The user swiped the splash away. */
+    @Volatile internal var swiped = false
     internal var timer: Job? = null
     /** Main thread only. */
     internal var exitCode: Int? = null
     /** Uptime of the window match; 0 before. */
     @Volatile internal var matchedAt = 0L
+
+    /** Its window isn't there yet, and opens in an Activity of its own
+     *  should the splash close now. */
+    val windowComes: Boolean
+        get() = when (state.value) {
+            LaunchState.Waiting, LaunchState.Handoff, LaunchState.TimedOut, LaunchState.Detached -> true
+            else -> false
+        }
 
     internal fun setState(state: LaunchState) {
         _state.value = state
@@ -337,7 +348,7 @@ object LaunchRegistry {
                     launch.released
                 }
                 if (releasedMeanwhile) {
-                    NativeBridge.nativeReleaseLaunchHost(launch.id)
+                    NativeBridge.nativeReleaseLaunchHost(launch.id, swiped = false)
                     return null
                 }
                 return token
@@ -348,16 +359,19 @@ object LaunchRegistry {
     }
 
     /** The splash Activity closed: drop the record and the reservation.
-     *  The program keeps running. */
-    fun release(id: String) {
+     *  The program keeps running; [swiped] away before its window came, it
+     *  isn't started any more, or that window is closed when it comes. */
+    fun release(id: String, swiped: Boolean = false) {
         val launch = launches.remove(id) ?: return
         val reserved = synchronized(launch) {
+            launch.swiped = swiped && launch.matchedAt == 0L
             launch.released = true
             launch.reserved
         }
         launch.timer?.cancel()
         launch.dropLog()
-        if (reserved) NativeBridge.nativeReleaseLaunchHost(id)
+        if (launch.swiped) SwipedWindows.splashClosed(launch)
+        if (reserved) NativeBridge.nativeReleaseLaunchHost(id, launch.swiped)
     }
 
     /** Whether any process is still in session [sid]. */

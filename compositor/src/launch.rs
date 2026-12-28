@@ -8,6 +8,9 @@
 //! (cross-process handoff), then app_id / WM_CLASS for launches whose
 //! session is unknown or gone.
 
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
 use log::info;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, Resource};
@@ -29,6 +32,24 @@ pub struct PendingLaunch {
     /// The entry's pointer emulation override; `None` = global setting.
     pub pointer_emulation: Option<Mode>,
     pub window_scale: WindowScale,
+    /// Hosts that had a window when it was reserved.
+    others: HashSet<ActivityId>,
+    /// The user swiped the splash away: its window is closed when it comes.
+    pub swiped_at: Option<Instant>,
+}
+
+/// The program of a swiped launch exited: a running instance that it handed
+/// over to opens the window within this.
+const SWIPED_HANDOFF: Duration = Duration::from_secs(15);
+/// A swiped launch whose program shows no window for this long never will.
+const SWIPED_MAX: Duration = Duration::from_secs(180);
+
+impl PendingLaunch {
+    /// When to stop waiting for its window; `None`: the splash decides.
+    fn ends_at(&self) -> Option<Instant> {
+        let swiped_at = self.swiped_at?;
+        Some(swiped_at + if self.exited { SWIPED_HANDOFF } else { SWIPED_MAX })
+    }
 }
 
 /// Session id (`/proc/<pid>/stat` field 6) of a process.
@@ -50,6 +71,8 @@ impl TawcState {
         window_scale: WindowScale,
     ) -> String {
         self.release_launch(&host);
+        // Started again: now its window is wanted.
+        self.pending_launches.retain(|l| l.swiped_at.is_none() || l.desktop_id != desktop_id);
         if fullscreen {
             // Before the program starts, so its window's first configure
             // is already fullscreen. Kotlin preset its own side.
@@ -66,6 +89,8 @@ impl TawcState {
             exited: false,
             pointer_emulation,
             window_scale,
+            others: self.window_metadata.keys().cloned().collect(),
+            swiped_at: None,
         });
         self.sync_x11_scale();
         token_str
@@ -100,6 +125,28 @@ impl TawcState {
         self.launch_first_frame.remove(host);
     }
 
+    /// The user swiped the splash away. The program goes on starting (a
+    /// browser stopped half way could lose data); its window is closed.
+    pub fn swipe_launch(&mut self, host: &ActivityId) {
+        if let Some(launch) = self.pending_launches.iter_mut().find(|l| &l.host == host) {
+            launch.swiped_at = Some(Instant::now());
+            info!("launch {} swiped away", host);
+        }
+        self.launch_first_frame.remove(host);
+    }
+
+    pub fn swiped_launch_ends(&self) -> Option<Instant> {
+        self.pending_launches.iter().filter_map(|l| l.ends_at()).min()
+    }
+
+    pub fn forget_swiped_launches(&mut self) {
+        let now = Instant::now();
+        if self.swiped_launch_ends().is_some_and(|at| at <= now) {
+            self.pending_launches.retain(|l| l.ends_at().is_none_or(|at| at > now));
+            self.sync_x11_scale();
+        }
+    }
+
     pub fn is_launch_token(&self, token: &XdgActivationToken) -> bool {
         self.pending_launches.iter().any(|l| &l.token == token)
     }
@@ -111,7 +158,7 @@ impl TawcState {
             return None;
         }
         let sid = session_of(pid)?;
-        self.claim_launch(&Fact::Session(sid))
+        self.claim_launch(&Fact::Session(sid), None)
     }
 
     pub fn claim_launch_for_client(&mut self, client: &Client) -> Option<ActivityId> {
@@ -122,40 +169,55 @@ impl TawcState {
         self.claim_launch_for_pid(pid)
     }
 
-    pub fn claim_launch_for_app_id(&mut self, app_id: &str) -> Option<ActivityId> {
+    /// `current`: the host the window already has.
+    pub fn claim_launch_for_app_id(&mut self, app_id: &str, current: Option<&ActivityId>) -> Option<ActivityId> {
         if self.single_activity_mode {
             return None;
         }
-        self.claim_launch(&Fact::AppId(app_id))
+        self.claim_launch(&Fact::AppId(app_id), current)
     }
 
-    pub fn claim_launch_for_token(&mut self, token: &XdgActivationToken) -> Option<ActivityId> {
+    pub fn claim_launch_for_token(
+        &mut self,
+        token: &XdgActivationToken,
+        current: Option<&ActivityId>,
+    ) -> Option<ActivityId> {
         if self.single_activity_mode {
             return None;
         }
         let i = self.pending_launches.iter().position(|l| &l.token == token)?;
-        Some(self.take_launch(i))
+        self.take_launch(i, current)
     }
 
-    fn claim_launch(&mut self, fact: &Fact) -> Option<ActivityId> {
+    fn claim_launch(&mut self, fact: &Fact, current: Option<&ActivityId>) -> Option<ActivityId> {
         let candidates: Vec<Candidate> = self
             .pending_launches
             .iter()
             .map(|l| Candidate { sid: l.sid, exited: l.exited, desktop_id: &l.desktop_id })
             .collect();
         let i = launch_match::find(&candidates, fact, crate::launcher::desktop_id_matches_app_id)?;
-        Some(self.take_launch(i))
+        self.take_launch(i, current)
     }
 
-    fn take_launch(&mut self, i: usize) -> ActivityId {
+    fn take_launch(&mut self, i: usize, current: Option<&ActivityId>) -> Option<ActivityId> {
         let launch = self.pending_launches.remove(i);
         self.xdg_activation_state.remove_token(&launch.token);
+        if launch.swiped_at.is_some() {
+            // A program that only raised the window it had: that one stays.
+            if current.is_some_and(|host| launch.others.contains(host)) {
+                return None;
+            }
+            info!("launch {} was swiped away: closing its window", launch.host);
+            self.gone_hosts.insert(launch.host.clone());
+            crate::swiped_window_from_native(&launch.host);
+            return Some(launch.host);
+        }
         self.launch_first_frame.insert(launch.host.clone());
         self.set_host_pointer_emulation(&launch.host, launch.pointer_emulation);
         info!("launch {} matched", launch.host);
         // Not `sync_x11_scale`: its X11 window counts as open only in a moment.
         crate::launch_matched_from_native(&launch.host);
-        launch.host
+        Some(launch.host)
     }
 
     /// Move a root window that already has a host, together with

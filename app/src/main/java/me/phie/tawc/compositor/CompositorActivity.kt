@@ -70,6 +70,7 @@ import me.phie.tawc.launcher.KeyboardButtonMode
 import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.launcher.StartFullscreen
 import me.phie.tawc.launcher.WebApps
+import me.phie.tawc.syncthing.SyncthingPage
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -151,6 +152,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     /** The app in this window (install id, entry id), for its "Keep screen
      *  on" option; null while no window of it is up, or it is unknown. */
     private val windowApp = MutableStateFlow<Pair<String, String>?>(null)
+
+    /** [windowApp] from the launch on, and until the end. */
+    private var openedFor: Pair<String, String>? = null
     /** Its distro, also when the app is unknown; else empty. */
     private val windowDistro = MutableStateFlow("")
     /** [windowApp], while the window says by itself that it is the entry's:
@@ -213,6 +217,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             finishAndRemoveTask()
             return
         }
+        NativeBridge.activityOpened(activityId)
 
         // Ensure and bind the CompositorService. The Service owns the
         // compositor thread (and runs xkb-data extraction) and survives
@@ -295,10 +300,10 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 val entry = withContext(Dispatchers.IO) {
                     (EntryLauncher.find(applicationContext, app.first, app.second) as? EntryLauncher.Found.Entry)?.entry
                 }
-                // TAWC's own (Syncthing's page) have nothing to edit.
-                if (entry == null || entry.builtin != null) return@collectLatest
-                editedLook = entry.name to entry.iconPath
-                applyTaskDescription(entry.name, entry.iconPath)
+                if (entry == null) return@collectLatest
+                val icon = withContext(Dispatchers.IO) { SyncthingPage.iconOf(applicationContext, entry) }
+                editedLook = entry.name to icon
+                applyTaskDescription(entry.name, icon)
             }
         }
     }
@@ -413,7 +418,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             combine(windowApp, LauncherStore.writes) { app, _ -> app }.collectLatest { app ->
                 keyboardButton.setProgram(app?.let { "${it.first}/${it.second}" } ?: "")
                 keyboardButtonMode = app?.let {
-                    withContext(Dispatchers.IO) { LauncherStore(applicationContext).load(it.first)?.keyboardButton(it.second) }
+                    withContext(Dispatchers.IO) {
+                        KeyboardButtonMode.fromKeyOrNull(LauncherStore(applicationContext).fields(it.first, it.second)?.keyboardButton)
+                    }
                         ?: KeyboardButtonMode.defaultFor(it.second, launchedChromium(it.second))
                 }
                 keyboardButtonWantedChanged()
@@ -479,7 +486,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         metadataScope.launch {
             combine(windowApp, LauncherStore.writes) { app, _ -> app }.collectLatest { app ->
                 entryKeepsScreenOn = app != null && withContext(Dispatchers.IO) {
-                    LauncherStore(applicationContext).load(app.first)?.keepsScreenOn(app.second) == true
+                    LauncherStore(applicationContext).fields(app.first, app.second)?.keepScreenOn == true
                 }
                 keepScreenOnChanged()
             }
@@ -495,11 +502,12 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     private fun showLaunchSplash(launch: Launch) {
         launch.attached = true
+        openedFor = launch.installId to launch.desktopId
         launch.taskId = taskId
         applyTaskDescription(launch.name, launch.iconPath)
-        val splash = LaunchSplash(this, rootView, launch, close = { finishAndRemoveTask() }) { graphics ->
+        val splash = LaunchSplash(this, rootView, launch, close = ::close) { graphics ->
             EntryLauncher.relaunch(applicationContext, launch, graphics)
-            finishAndRemoveTask()
+            close()
         }
         rootView.addView(splash.view, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -523,13 +531,21 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             val state = LaunchRegistry.get(id)?.state?.value
             if (state == LaunchState.Closing || state is LaunchState.Exited) return
         }
+        close()
+    }
+
+    /** Not the user, who swiped the task away, but TAWC finishes it. */
+    private var closes = false
+
+    private fun close() {
+        closes = true
         finishAndRemoveTask()
     }
 
     /** Back while the splash or its log is up closes the task. */
     private fun backClosesSplash(): Boolean {
         if (launchSplash?.active != true) return false
-        finishAndRemoveTask()
+        close()
         return true
     }
 
@@ -553,9 +569,13 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 Screens.windowGone(activityId)
                 NativeBridge.setHalfFrameRate(activityId, false)
                 NativeBridge.clearActivityImeState(activityId)
-                // Drops only the reservation; the program keeps running.
-                launchId?.let { LaunchRegistry.release(it) }
+                val swiped = isFinishing && !closes
+                // Back on the splash: the window still comes.
+                val comes = !swiped && launchId?.let { LaunchRegistry.get(it) }?.windowComes == true
+                launchId?.let { LaunchRegistry.release(it, swiped) }
                 NativeBridge.nativeOnActivityDestroyed(activityId)
+                if (swiped) SwipedWindows.closed(this, activityId, openedFor)
+                if (!comes) openedFor?.let { SyncthingPage.windowClosed(it.first, it.second) }
             }
             compositorService?.unregisterActivity(activityId)
             if (!isChangingConfigurations) compositorService?.removeWindow(activityId)
@@ -921,6 +941,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             ?: (window.installId to window.desktopId).takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() }
         if (app != windowApp.value) editedLook = null
         windowApp.value = app
+        if (app != null) openedFor = app
         windowSite.value = app?.takeIf { window.appId.equals(it.second, ignoreCase = true) }
         // The program's name, as on its tile, not the title: that is what
         // Android shows for other apps, and it gives nothing away.

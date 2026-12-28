@@ -63,14 +63,17 @@ class WebAppTest {
 
     @Test
     fun storesAndReadsBack() {
-        val full = WebApp("https://a.example/", "http://10.0.0.2/", "zen", kiosk = true, siteIcon = true)
+        val full = WebApp("https://a.example/", "http://10.0.0.2/", "zen", kiosk = true, siteIcon = true, reload = true)
         assertEquals(full, WebApp.fromJson(JSONObject(full.toJson().toString())))
         val plain = WebApp("https://a.example/")
         assertEquals("""{"url":"https://a.example/"}""", plain.toJson().toString())
         assertEquals(plain, WebApp.fromJson(plain.toJson()))
         // A store edited by hand can't start anything else.
         assertNull(WebApp.fromJson(JSONObject("""{"url":"javascript:x"}""")))
-        assertNull(WebApp.fromJson(JSONObject("{}")))
+        // Syncthing's has no address of its own, and here no choice either.
+        assertEquals("{}", WebApp("").toJson().toString())
+        assertEquals(WebApp(""), WebApp.fromJson(JSONObject("{}")))
+        assertNull(WebApp.fromJson(null))
         assertNull(WebApp.fromJson(JSONObject("""{"url":"https://a.example/","vpnUrl":"file:///x"}"""))!!.vpnUrl)
 
         val fields = EntryFields(name = "A", exec = "x", web = full)

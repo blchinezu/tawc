@@ -986,7 +986,7 @@ fn claim_launch_for_x11(state: &mut TawcState, surface: &X11Surface) -> Option<A
     if let Some(host) = surface.pid().and_then(|pid| state.claim_launch_for_pid(pid as i32)) {
         return Some(host);
     }
-    state.claim_launch_for_app_id(&surface.class())
+    state.claim_launch_for_app_id(&surface.class(), None)
 }
 
 /// Pick a host for a freshly-mapped X11 surface using the same

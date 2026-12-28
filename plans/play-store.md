@@ -60,6 +60,7 @@ Play policy moves; re-verify the policy-dependent items below before acting.
    line in the listing, and the in-app UI must not dangle references to it.
 4. **specialUse FGS review.** Requires a written justification and a video;
    a reviewer may push for a standard type. None fits a compositor.
+5. **Android Debloater.** `QUERY_ALL_PACKAGES` needs a declaration, and changing other apps over adb is likely refused: leave the debloater out of a Play build ([notes/debloater.md](../notes/debloater.md)).
 
 ## Steps
 

@@ -30,7 +30,7 @@ TAWC only reads and writes a folder. Something else carries it between devices, 
 
 An icon picked from a theme goes by name, so it shows where that distro has it; pictures (a website's own, loaded ones) go as files. `exec` of a website is only a fallback: the browser is chosen at each start.
 
-A tile's battery choices and blur are part of it. A website follows its browser's and those the distro's, so with all three synced it is treated the same everywhere. The settings item came after the others (1.69.6): a distro without a trace of it puts both sides together, as in a first sync. The battery page loads again when sync changed something (`SyncEngine.changes`), as a pick saves all its choices.
+Of the tiles TAWC brings itself only the hiding is synced, but all of Syncthing's settings (since 1.70.0). A tile's battery choices and blur are part of it. A website follows its browser's and those the distro's, so with all three synced it is treated the same everywhere. The settings item came after the others (1.69.6): a distro without a trace of it puts both sides together, as in a first sync. The battery page loads again when sync changed something (`SyncEngine.changes`), as a pick saves all its choices.
 
 What stays on the device: scaling, resolution, refresh rate, pins on Android's home screen (a pinned tile's picture follows), logins, the ZeroTier identity and what is connected.
 

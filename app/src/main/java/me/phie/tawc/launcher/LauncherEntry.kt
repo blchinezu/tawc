@@ -89,6 +89,21 @@ data class LauncherEntry(
         else -> ""
     }
 
+    /** A built-in entry with the user's [fields] over its own values. */
+    internal fun with(fields: EntryFields, iconPath: String): LauncherEntry = copy(
+        name = fields.name ?: name,
+        icon = fields.icon.orEmpty(),
+        iconFile = fields.iconFile.orEmpty(),
+        iconPath = iconPath,
+        packaged = mapOf("name" to name, "icon" to ""),
+        overridden = fields.toJson().keys().asSequence().toSet() - "hidden",
+        pointer = fields.pointer,
+        fullscreen = fields.fullscreen,
+        keepScreenOn = fields.keepScreenOn == true,
+        keyboardAtStart = fields.keyboardAtStart == true,
+        keyboardButton = fields.keyboardButton,
+    )
+
     /** The scanned `Terminal=` value. */
     val packagedTerminal: Boolean get() = packagedValue("terminal") == "true"
 
@@ -113,7 +128,13 @@ data class LauncherEntry(
          * ([me.phie.tawc.syncthing.SyncthingActivity]). Offered where
          * Syncthing is installed (notes/syncthing.md).
          */
-        SYNCTHING("tawc:syncthing", R.string.builtin_syncthing, R.drawable.ic_syncthing);
+        SYNCTHING("tawc:syncthing", R.string.builtin_syncthing, R.drawable.ic_syncthing),
+        /**
+         * This device's Android apps, to turn off, remove and bring back
+         * ([me.phie.tawc.debloat.DebloaterActivity]). Offered where `adb`
+         * is installed (notes/debloater.md).
+         */
+        DEBLOATER("tawc:debloater", R.string.builtin_debloater, R.drawable.ic_debloater_app);
 
         /** Opens a terminal tab. */
         val opensTerminal: Boolean get() = this == TERM || this == UPDATE
@@ -124,8 +145,14 @@ data class LauncherEntry(
         /** Can be added to Android's home screen. */
         val pinnable: Boolean get() = this != TASKS
 
+        /** Opens a screen of TAWC's; nothing starts in the distro by that. */
+        val opensScreen: Boolean get() = this == TASKS || this == DEBLOATER
+
         /** Its icon is a full-color logo, not a glyph to tint. */
-        val fullColorIcon: Boolean get() = this == SYNCTHING
+        val fullColorIcon: Boolean get() = this == SYNCTHING || this == DEBLOATER
+
+        /** A website app but for its address, with choices like any other's. */
+        val editable: Boolean get() = this == SYNCTHING
 
         companion object {
             fun fromId(id: String): Builtin? = entries.firstOrNull { it.id == id }
@@ -146,17 +173,30 @@ data class LauncherEntry(
                 builtin = kind,
             )
 
+        /** [kind] as [inst] has it: an [Builtin.editable] one with what the user changed. Blocking. */
+        fun builtinIn(context: Context, inst: Installation, kind: Builtin, store: LauncherEntries? = LauncherStore(context).load(inst.id)): LauncherEntry {
+            val plain = builtin(context, kind, store?.isHidden(kind.id) == true)
+            val fields = store?.overrides?.get(kind.id)?.takeIf { kind.editable } ?: return plain
+            val launcher = LauncherStore(context)
+            val iconPath = fields.iconFile?.let { File(launcher.iconsDir(inst.id), it).path }
+                ?: fields.icon?.let { runCatching { NativeBridge.nativeResolveIcon(launcher.rootfs(inst.id).path, it) }.getOrNull() }
+            return plain.with(fields, iconPath.orEmpty())
+        }
+
         /** The tiles [inst] offers, with their hide state from [store]. */
         fun builtinsFor(context: Context, inst: Installation, store: LauncherEntries?): List<LauncherEntry> {
             val tawcroot = inst.method == TawcrootMethod.KEY
-            val syncthing = tawcroot && me.phie.tawc.syncthing.Syncthing.isInstalled(LauncherStore(context).rootfs(inst.id))
-            return offeredBuiltins(tawcroot, syncthing).map { builtin(context, it, store?.isHidden(it.id) == true) }
+            val rootfs = LauncherStore(context).rootfs(inst.id)
+            val syncthing = tawcroot && me.phie.tawc.syncthing.Syncthing.isInstalled(rootfs)
+            val adb = tawcroot && me.phie.tawc.debloat.DebloatLink.isInstalled(rootfs)
+            return offeredBuiltins(tawcroot, syncthing, adb).map { builtinIn(context, inst, it, store) }
         }
 
-        /** Which tiles a distro offers: those that start something on tawcroot only, Syncthing where installed. */
-        fun offeredBuiltins(tawcroot: Boolean, syncthingInstalled: Boolean): List<Builtin> =
+        /** Which tiles a distro offers: those that start something on tawcroot only, two where their program is installed. */
+        fun offeredBuiltins(tawcroot: Boolean, syncthingInstalled: Boolean, adbInstalled: Boolean): List<Builtin> =
             Builtin.entries.filter {
-                it.listed && (!it.tawcrootOnly || tawcroot) && (it != Builtin.SYNCTHING || syncthingInstalled)
+                it.listed && (!it.tawcrootOnly || tawcroot) && (it != Builtin.SYNCTHING || syncthingInstalled) &&
+                    (it != Builtin.DEBLOATER || adbInstalled)
             }
 
         /**
@@ -283,7 +323,7 @@ data class LauncherEntry(
                                 browser = o.optBoolean("browser", false),
                                 categories = list(o.optJSONArray("categories")),
                                 mimeTypes = list(o.optJSONArray("mimeTypes")),
-                                web = WebApp.fromJson(o.optJSONObject("web")),
+                                web = WebApp.fromJson(o.optJSONObject("web"))?.takeIf { it.url.isNotEmpty() },
                             )
                         )
                     }

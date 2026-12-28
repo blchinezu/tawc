@@ -1,0 +1,7 @@
+{
+  "name": "Android Debloater",
+  "description": "Turn off or remove Android apps",
+  "category": "utilities",
+  "installed": {"debian": ["/usr/bin/adb"], "arch": ["/usr/bin/adb"]},
+  "size": {"debian": 10, "arch": 60}
+}

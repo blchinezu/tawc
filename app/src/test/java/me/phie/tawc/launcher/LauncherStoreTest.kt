@@ -91,6 +91,10 @@ class LauncherStoreTest {
             fail()
         } catch (_: IllegalArgumentException) {
         }
+        // Syncthing's page is a website app like the user's own.
+        val syncthing = LauncherEntries().withField("tawc:syncthing", "web", WebApp("", reload = true))
+        assertEquals(syncthing, LauncherEntries.parse(syncthing.toJson()))
+        assertTrue(syncthing.fields("tawc:syncthing")!!.web!!.reload)
     }
 
     @Test
@@ -119,10 +123,10 @@ class LauncherStoreTest {
             .withField("firefox", "keepScreenOn", true)
             .withShortcut("tawc:app:a", EntryFields(exec = "a"))
         e = LauncherEntries.parse(e.toJson())
-        assertTrue(e.keepsScreenOn("firefox"))
-        assertEquals(false, e.keepsScreenOn("vlc"))
-        assertEquals(false, e.keepsScreenOn("tawc:app:a"))
-        assertTrue(e.withField("tawc:app:a", "keepScreenOn", true).keepsScreenOn("tawc:app:a"))
+        assertEquals(true, e.fields("firefox")?.keepScreenOn)
+        assertNull(e.fields("vlc"))
+        assertNull(e.fields("tawc:app:a")?.keepScreenOn)
+        assertEquals(true, e.withField("tawc:app:a", "keepScreenOn", true).fields("tawc:app:a")?.keepScreenOn)
         assertNull(e.withField("firefox", "keepScreenOn", null).overrides["firefox"])
     }
 

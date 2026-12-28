@@ -1377,7 +1377,7 @@ pub fn run(
                 data.frame_clock.measured_period_ns,
                 data.frame_clock.tick_latency_max_ns,
                 data.output_refresh_mhz,
-                data.pending_launches.len(),
+                data.pending_launches.iter().filter(|l| l.swiped_at.is_none()).count(),
                 host_windows,
                 windows,
                 scrim,
@@ -1650,12 +1650,13 @@ fn after_dispatch(data: &mut TawcState, vsync: &crate::vsync::Vsync) {
         data.render.free_textures();
     }
 
+    data.forget_swiped_launches();
     check_idle(data);
     pace_displays(data);
     // The rest of what waits for a time.
     let now = Instant::now();
     let keyboard_button = data.text_input_state.focus_since.map(|since| since + KEYBOARD_BUTTON_AFTER);
-    for at in [data.xwayland_start_after, keyboard_button].into_iter().flatten() {
+    for at in [data.xwayland_start_after, keyboard_button, data.swiped_launch_ends()].into_iter().flatten() {
         if at > now {
             wake_by(data, at);
         }
@@ -2095,8 +2096,10 @@ fn toplevel_count(data: &TawcState) -> usize {
     data.xdg_shell_state.toplevel_surfaces().len()
 }
 
+/// What the notification counts: not what the user swiped away.
 fn client_toplevel_count(data: &TawcState) -> usize {
-    toplevel_count(data) + data.x11_surfaces.len()
+    let swiped: usize = data.gone_hosts.iter().map(|host| data.window_pids_for_host(host).len()).sum();
+    (toplevel_count(data) + data.x11_surfaces.len()).saturating_sub(swiped)
 }
 
 // ---------------------------------------------------------------------------
@@ -2137,6 +2140,7 @@ fn handle_surface_event(
             if let Some(host) = data.hosts.get_mut(&activity_id) {
                 host.fullscreen = fullscreen;
             }
+            data.host_is_back(&activity_id);
             crate::set_activity_fullscreen_from_native(&activity_id, fullscreen);
             data.sync_advertised_output_to_host_if_visible(&activity_id);
             data.sync_desktop_hosts();
@@ -2197,8 +2201,11 @@ fn handle_surface_event(
             // Ask every window assigned to this host to close. Well-behaved
             // clients then destroy/unmap their surfaces; the cleanup paths
             // remove the remaining assignments on later events.
-            // (Phase 7 polish: handle clients that refuse to close.)
             let closed = data.request_close_windows_for_host(&activity_id);
+            if closed > 0 {
+                data.gone_hosts.insert(activity_id.clone());
+                data.toplevels_changed = true;
+            }
             if data.hosts.remove(&activity_id).is_some() {
                 info!("Host {} removed (closed {} windows)", activity_id, closed);
             }
@@ -2226,6 +2233,9 @@ fn handle_surface_event(
             if let Some(host) = data.hosts.get_mut(&activity_id) {
                 host.speed.set_rates(rates);
             }
+        }
+        SurfaceEvent::WindowPids { activity_id, response } => {
+            let _ = response.send(data.window_pids_for_host(&activity_id));
         }
         SurfaceEvent::CloseWindows { activity_id } => {
             data.request_close_windows_for_host(&activity_id);
@@ -2296,8 +2306,12 @@ fn handle_surface_event(
         SurfaceEvent::UpdateLaunch { launch_id, sid, exited } => {
             data.update_launch(&launch_id, sid, exited);
         }
-        SurfaceEvent::ReleaseLaunch { launch_id } => {
-            data.release_launch(&launch_id);
+        SurfaceEvent::ReleaseLaunch { launch_id, swiped } => {
+            if swiped {
+                data.swipe_launch(&launch_id);
+            } else {
+                data.release_launch(&launch_id);
+            }
         }
         SurfaceEvent::ShareStart { token, source, response } => {
             let _ = response.send(crate::screenshare::start(data, token, source));

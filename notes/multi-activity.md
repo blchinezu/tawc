@@ -405,14 +405,12 @@ Efficiency consequences:
 Picking reasonable defaults — none of these need to be perfect first try, but
 they do need to leave room for tightening later.
 
-- **User swipes the task away in recents** → `onDestroy`. Native sees
-  `nativeOnActivityDestroyed`. The compositor sends `xdg_toplevel.close` to
-  every toplevel assigned to that host. If a client honours close, its
-  toplevel dies and the host record is dropped. If a client refuses (e.g.
-  shows a "save?" dialog), the toplevel stays alive but currently has no
-  host to render into. Initial behaviour: the toplevel goes invisible until
-  it dies on its own. We can revisit (re-spawn an Activity? show a dummy
-  "this window can't be closed" Activity?) once we see real cases.
+- **Swiped away** in recents → `onDestroy` → `nativeOnActivityDestroyed`: the compositor asks every toplevel of that host to close. Swiped away means closed, without a question, as for any Android app (user, 2026-12-28; since 1.70.0). A program that asks one ("Leave page?", "Save?") has no Activity left to show it, and used to stay open unseen until Exit. `SwipedWindows` follows up on it (`nativeWindowPids`, `TawcState.gone_hosts`):
+  - After 1.5 s Firefox and Zen are told to close that window without its question ([battery.md](battery.md) "Single windows of a browser").
+  - After 6 s any other program is ended: SIGTERM, 10 s later SIGKILL (one started in a terminal: only its own process). Not while the user has another window of it open, which would go too: then once those are closed.
+  - The splash swiped away before its window came: [launcher.md](launcher.md) "Launch splash".
+  - Tablet, 2026-12-28 (1.70.0 to 1.70.3): a website and a normal Zen window whose page asks, right away and after a pause, gone within 2 s; the splash of a website with and without a running browser; a GTK 4 program that refuses (6 s, 16 s when it ignores SIGTERM), one with a second window, one started in a terminal, which stayed.
+- **A window that comes while TAWC is in the background** gets no Activity: Android ignores the start without a word. `NativeBridge` starts it again when a TAWC screen is next in front (`openMissing`, since 1.70.0).
 - **User backgrounds via home button or switches tasks** →
   `onWindowFocusChanged(false)` first (host → Background, configure with
   `Suspended`/un-`Activated`, stop frame callbacks), then `onPause`/`onStop`
