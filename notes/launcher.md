@@ -542,7 +542,7 @@ are covered by the tests listed under "Entry store".
 
 ## Home-screen shortcuts (pinned)
 
-Per-entry action **"Add to home screen"** asks for a name (the entry's, or the one the icon already has) and pins the entry as an Android pinned shortcut (`ShortcutManagerCompat.requestPinShortcut`, system sheet handles placement; unsupported launchers get a toast). The name is only the icon's; the tile in TAWC keeps its own. An app has one icon: adding it again renames that one. Code:
+Per-entry action **"Add to home screen"** asks for a name (the entry's, or the one the icon already has) and a background color, and pins the entry as an Android pinned shortcut (`ShortcutManagerCompat.requestPinShortcut`, system sheet handles placement; unsupported launchers get a toast). The name is only the icon's; the tile in TAWC keeps its own. An app has one icon: adding it again changes that one. Code:
 `EntryShortcuts` (build/pin + icon) and `ShortcutLaunchActivity` (tap
 trampoline).
 
@@ -582,25 +582,9 @@ trampoline).
   list; an existing pin is explicit user intent. Terminal entries get
   no special casing: dispatch goes through `EntryLauncher`, same as
   the in-app list.
-- Pins from before 1.71.15 are drawn again once at app start for the rounded corners of square icons (`EntryShortcuts.roundPins`, `Settings.pinsRounded`), keeping their names.
-- **Icon**: entry PNG decoded via `IconLoader.appIcon`, centered on a
-  neutral square at 2/3 edge (adaptive-icon safe zone) and wrapped
-  with `IconCompat.createWithAdaptiveBitmap` so it masks correctly on
-  every launcher shape; no/undecodable icon falls back to the same
-  glyph the grid cell uses (`ic_terminal_fallback` for `Terminal=true`,
-  `ic_app_fallback` otherwise) on a black backdrop — not the TAWC app
-  icon, which would make a pinned icon-less app look like TAWC itself. Geometry (`pinIconFit`) + id mapping are JVM-unit-tested
-  (`EntryShortcutsTest`); pinning itself is a launcher-UI interaction,
-  so end-to-end coverage is manual.
-
-### Without a background
-
-A pinned shortcut always gets a tile: Launcher3, and Lenovo's and Samsung's launchers with it, put a plain picture on white, and `AdaptiveIconDrawable` fills what is see-through with black. So "Add to home screen" has a box **No background** (`EntryWidget`, since 1.73.1, on by default, the last choice is kept), which adds a 1x1 app widget instead (`requestPinAppWidget`): the icon as the app list shows it and the name, nothing behind them. Launchers take widgets neither into the dock nor into folders, so both kinds stay, and an app can have one of each.
-
-- What a widget shows is kept in the preferences `home_widgets`: widget number to `<installId>/<desktopId>` and name. The number arrives with the broadcast that `requestPinAppWidget` sends when the launcher is done. Android asks for a new drawing after a restart and an update of TAWC (`onUpdate`).
-- A tap starts `ShortcutLaunchActivity`, as an icon's does. An entry that is gone fades the widget (`fade`, from `EntryShortcuts.disablePins`).
-- The icon has the launcher's icon size (`launcherLargeIconSize`), the label's size and distance follow from it. The label is white or, on a light wallpaper, dark (`WallpaperColors.HINT_SUPPORTS_DARK_TEXT`), read when the widget is drawn.
-- It isn't in the launcher's own list of widgets (`hide_from_picker`), as it would have no program there.
+- **Background** (`Pin.background`, since 1.73.5): the same dialog (`PinDialog`) asks for the color behind the icon, black by default, from a few swatches or typed as `#RRGGBB`, with a preview. It lives in the shortcut's own extras, so it goes on when a website's new icon is drawn (`WebApps.refreshPin`). See-through isn't possible: Launcher3, and Lenovo's and Samsung's launchers with it, put a plain picture on white, and `AdaptiveIconDrawable` fills what is see-through with black. 1.73.4 had 1x1 widgets for that, which the user didn't want: they fit neither the dock nor a folder.
+- When the look of pins changes, `PIN_LOOK` goes up and all are drawn again once at app start, with their names and colors (`EntryShortcuts.redrawPins`, `Settings.pinLook`): 1.71.15 for the rounded corners of square icons, 1.73.5 for black instead of light grey.
+- **Icon**: entry PNG decoded via `IconLoader.appIcon`, centered on a square of the chosen color at 2/3 edge (adaptive-icon safe zone) and wrapped with `IconCompat.createWithAdaptiveBitmap` so it masks correctly on every launcher shape; no/undecodable icon falls back to the same glyph the grid cell uses (`ic_terminal_fallback` for `Terminal=true`, `ic_app_fallback` otherwise), not the TAWC app icon, which would make a pinned icon-less app look like TAWC itself. Built-in glyphs are white, or black on a light color. Geometry (`pinIconFit`), id mapping and colors are JVM-unit-tested (`EntryShortcutsTest`); pinning itself is a launcher-UI interaction, so end-to-end coverage is manual.
 
 ## Icon resolution
 

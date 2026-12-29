@@ -1076,6 +1076,8 @@ internal object AppPower {
             a.breathAt = now
             a.catchUpUntil = now + CATCH_UP_MS
             a.heldMost = held
+        } else {
+            a.behind = false
         }
         val all = now >= a.breathAt
         a.breathing = if (all) a.sliced + a.stopped else a.sliced

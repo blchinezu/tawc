@@ -4,9 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.os.PersistableBundle
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -17,8 +17,7 @@ import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 
 /**
- * Pinned home-screen shortcuts for launcher entries. Launchers put them on
- * a tile; [EntryWidget] is the choice without one.
+ * Pinned home-screen shortcuts for launcher entries.
  *
  * The shortcut intent carries only `(installId, desktopId)` plus a label
  * for error dialogs — never the Exec string. [ShortcutLaunchActivity]
@@ -53,25 +52,31 @@ object EntryShortcuts {
         UNSUPPORTED,
     }
 
-    /** The name of [desktopId]'s icon on the home screen, or null if it
-     *  has none. */
-    fun pinnedName(context: Context, installId: String, desktopId: String): String? =
+    /** What the user chose for an icon. [background]: opaque; launchers
+     *  give every icon a tile, so a see-through one would come out white. */
+    data class Pin(val name: String, val background: Int = DEFAULT_BACKGROUND)
+
+    /** [desktopId]'s icon on the home screen, or null if it has none. */
+    fun pinned(context: Context, installId: String, desktopId: String): Pin? =
         ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
             .firstOrNull { it.id == shortcutId(installId, desktopId) && it.isEnabled }
-            ?.shortLabel?.toString()
+            ?.let(::pinOf)
+
+    private fun pinOf(info: ShortcutInfoCompat) =
+        Pin(info.shortLabel.toString(), info.extras?.getInt(EXTRA_BACKGROUND, DEFAULT_BACKGROUND) ?: DEFAULT_BACKGROUND)
 
     /**
      * Ask the system launcher to pin [entry] on the home screen as
-     * [label]; the system sheet handles placement/confirmation. An
+     * [pin]; the system sheet handles placement/confirmation. An
      * already-pinned id is updated in place instead; re-requesting would duplicate the
      * workspace icon on launchers that don't dedupe (Pixel launcher
      * does not). Decodes the entry icon, so call off the main thread.
      */
-    fun requestPin(context: Context, inst: Installation, entry: LauncherEntry, label: String): PinResult {
+    fun requestPin(context: Context, inst: Installation, entry: LauncherEntry, pin: Pin): PinResult {
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
             return PinResult.UNSUPPORTED
         }
-        val info = shortcut(context, inst.id, entry, label)
+        val info = shortcut(context, inst.id, entry, pin)
         val pinned = ShortcutManagerCompat
             .getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
             .any { it.id == info.id }
@@ -88,42 +93,43 @@ object EntryShortcuts {
         }
     }
 
-    private fun shortcut(context: Context, installId: String, entry: LauncherEntry, label: String): ShortcutInfoCompat {
+    private fun shortcut(context: Context, installId: String, entry: LauncherEntry, pin: Pin): ShortcutInfoCompat {
+        // Shortcut intents require an action; the extras are the payload.
+        val intent = Intent(context, ShortcutLaunchActivity::class.java)
+            .setAction(Intent.ACTION_VIEW)
+            .putExtra(ShortcutLaunchActivity.EXTRA_INSTALL_ID, installId)
+            .putExtra(ShortcutLaunchActivity.EXTRA_DESKTOP_ID, entry.id)
+            .putExtra(ShortcutLaunchActivity.EXTRA_LABEL, pin.name)
         return ShortcutInfoCompat.Builder(context, shortcutId(installId, entry.id))
-            .setShortLabel(label)
-            .setIcon(pinIcon(context, entry))
-            .setIntent(launchIntent(context, installId, entry.id, label))
+            .setShortLabel(pin.name)
+            .setIcon(pinIcon(context, entry, pin.background))
+            .setIntent(intent)
+            .setExtras(PersistableBundle().apply { putInt(EXTRA_BACKGROUND, pin.background) })
             .build()
     }
 
-    /** Shortcut intents require an action; the extras are the payload. */
-    internal fun launchIntent(context: Context, installId: String, desktopId: String, label: String): Intent =
-        Intent(context, ShortcutLaunchActivity::class.java)
-            .setAction(Intent.ACTION_VIEW)
-            .putExtra(ShortcutLaunchActivity.EXTRA_INSTALL_ID, installId)
-            .putExtra(ShortcutLaunchActivity.EXTRA_DESKTOP_ID, desktopId)
-            .putExtra(ShortcutLaunchActivity.EXTRA_LABEL, label)
-
     /**
-     * Once: draw the pins of scanned apps and websites from before 1.71.15
-     * again, for the rounded corners of square icons ([IconShape]). Scans
-     * their distros; call off the main thread.
+     * Once per [PIN_LOOK]: draw the pins from before it again, with the
+     * names and colors they have. Scans their distros; call off the main
+     * thread.
      */
-    fun roundPins(context: Context) {
-        if (Settings.pinsRounded) return
+    fun redrawPins(context: Context) {
+        if (Settings.pinLook >= PIN_LOOK) return
+        // 1.73.4 could add widgets instead; Android took them away with the update.
+        context.deleteSharedPreferences("home_widgets")
         val pins = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
             .filter { it.isEnabled }
-            .mapNotNull { info -> splitShortcutId(info.id)?.let { (installId, desktopId) -> Triple(installId, desktopId, info.shortLabel.toString()) } }
-            .filter { (_, desktopId) -> LauncherEntry.Builtin.fromId(desktopId) == null }
+            .mapNotNull { info -> splitShortcutId(info.id)?.let { (installId, desktopId) -> Triple(installId, desktopId, pinOf(info)) } }
             .groupBy { it.first }
         val installs = InstallationStore(context).list().filter { it.state == Installation.State.READY }
         val infos = installs.filter { it.id in pins }.flatMap { inst ->
             val entries = LauncherEntry.list(context, inst).associateBy { it.id }
-            pins.getValue(inst.id).mapNotNull { (_, desktopId, label) ->
-                entries[desktopId]?.let { shortcut(context, inst.id, it, label) }
+            pins.getValue(inst.id).mapNotNull { (_, desktopId, pin) ->
+                val entry = LauncherEntry.Builtin.fromId(desktopId)?.let { LauncherEntry.builtinIn(context, inst, it) } ?: entries[desktopId]
+                entry?.let { shortcut(context, inst.id, it, pin) }
             }
         }
-        if (infos.isEmpty() || ShortcutManagerCompat.updateShortcuts(context, infos)) Settings.pinsRounded = true
+        if (infos.isEmpty() || ShortcutManagerCompat.updateShortcuts(context, infos)) Settings.pinLook = PIN_LOOK
     }
 
     /**
@@ -136,13 +142,8 @@ object EntryShortcuts {
         val infos = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED).mapNotNull { info ->
             val (installId, desktopId) = splitShortcutId(info.id) ?: return@mapNotNull null
             val kind = LauncherEntry.Builtin.fromId(desktopId) ?: return@mapNotNull null
-            val label = context.getString(kind.nameRes)
             if (info.shortLabel.toString() !in FORMER_TILE_NAMES) return@mapNotNull null
-            ShortcutInfoCompat.Builder(context, info.id)
-                .setShortLabel(label)
-                .setIcon(pinIcon(context, LauncherEntry.builtin(context, kind)))
-                .setIntent(launchIntent(context, installId, desktopId, label))
-                .build()
+            shortcut(context, installId, LauncherEntry.builtin(context, kind), pinOf(info).copy(name = context.getString(kind.nameRes)))
         }
         if (infos.isNotEmpty()) ShortcutManagerCompat.updateShortcuts(context, infos)
     }
@@ -166,50 +167,59 @@ object EntryShortcuts {
         disablePins(context, message) { it == shortcutId(installId, desktopId) }
 
     private fun disablePins(context: Context, message: String, match: (id: String) -> Boolean) {
-        runCatching { EntryWidget.fade(context, match) }
         val ids = ShortcutManagerCompat
             .getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
             .mapNotNull { info -> info.id.takeIf(match) }
         if (ids.isNotEmpty()) ShortcutManagerCompat.disableShortcuts(context, ids, message)
     }
 
-    private fun pinIcon(context: Context, entry: LauncherEntry): IconCompat {
-        entry.builtin?.takeIf { it.fullColorIcon && entry.iconPath.isEmpty() }?.let { builtin ->
+    /** [entry]'s icon on [background], for the home screen. Decodes; call off the main thread. */
+    fun pinIcon(context: Context, entry: LauncherEntry, background: Int): IconCompat {
+        val builtin = entry.builtin?.takeIf { entry.iconPath.isEmpty() }
+        val own = when {
+            builtin == null -> pinBitmap(entry.iconPath, background)
             // A logo, like a scanned app's icon.
-            drawablePinBitmap(context, builtin.iconRes, PIN_BACKGROUND)
-                ?.let { return IconCompat.createWithAdaptiveBitmap(it) }
-        }
-        entry.builtin?.takeIf { entry.iconPath.isEmpty() }?.let { builtin ->
-            // White on black, like a terminal entry's fallback, and
-            // about its glyph size: a bare glyph at full safe-zone size
-            // reads far heavier than other pins.
-            drawablePinBitmap(context, builtin.iconRes, 0xFF000000.toInt(), Color.WHITE, BUILTIN_GLYPH_SCALE)
-                ?.let { return IconCompat.createWithAdaptiveBitmap(it) }
+            builtin.fullColorIcon -> drawablePinBitmap(context, builtin.iconRes, background)
+            // About the size of a terminal entry's fallback: a bare glyph
+            // at full safe-zone size reads far heavier than other pins.
+            else -> drawablePinBitmap(context, builtin.iconRes, background, glyphColor(background), BUILTIN_GLYPH_SCALE)
         }
         // No usable entry icon → same fallbacks as the launcher list:
         // ">_" badge for terminal entries, the neutral window glyph
         // otherwise. Not the TAWC app icon: a pinned icon-less app would
         // then be indistinguishable from TAWC itself on the home screen.
-        // Black backdrop so the badge's own black tile extends over the
-        // whole adaptive bitmap — launcher masks show a margin around the
-        // safe zone, and the neutral grey reads as stripes there.
         val fallbackRes =
             if (entry.terminal) R.drawable.ic_terminal_fallback else R.drawable.ic_app_fallback
-        val bmp = pinBitmap(entry.iconPath)
-            ?: drawablePinBitmap(context, fallbackRes, 0xFF000000.toInt())
+        val bmp = own ?: drawablePinBitmap(context, fallbackRes, background)
         return if (bmp != null) IconCompat.createWithAdaptiveBitmap(bmp)
         else IconCompat.createWithResource(context, R.mipmap.ic_launcher)
     }
 
+    /** White, or black where that would be hard to see. */
+    internal fun glyphColor(background: Int): Int {
+        val light = 299 * (background shr 16 and 0xFF) + 587 * (background shr 8 and 0xFF) + 114 * (background and 0xFF)
+        return if (light > 150_000) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+    }
+
+    /** `#RRGGBB` or `#RGB`, with or without the `#`; null for anything else. */
+    internal fun parseColor(text: String): Int? {
+        val hex = text.trim().removePrefix("#")
+        val full = if (hex.length == 3) hex.map { "$it$it" }.joinToString("") else hex
+        if (full.length != 6 || full.any { it.digitToIntOrNull(16) == null }) return null
+        return full.toInt(16) or 0xFF000000.toInt()
+    }
+
+    internal fun colorText(color: Int): String = "#%06X".format(color and 0xFFFFFF)
+
     /**
-     * The entry icon centered on a neutral square for
+     * The entry icon centered on a [background] square for
      * [IconCompat.createWithAdaptiveBitmap] (masks correctly on every
      * launcher shape), or null when the icon is missing/undecodable.
      */
-    private fun pinBitmap(iconPath: String): Bitmap? {
+    private fun pinBitmap(iconPath: String, background: Int): Bitmap? {
         if (iconPath.isEmpty()) return null
         val src = IconLoader.appIcon(iconPath, PIN_BITMAP_PX * 2 / 3) ?: return null
-        return pinCanvas(PIN_BACKGROUND, src.width, src.height) { canvas, fit ->
+        return pinCanvas(background, src.width, src.height) { canvas, fit ->
             canvas.drawBitmap(src, null, fit, Paint(Paint.FILTER_BITMAP_FLAG))
         }
     }
@@ -279,6 +289,13 @@ object EntryShortcuts {
     /** Adaptive-bitmap edge: 108 dp at xxhdpi. */
     private const val PIN_BITMAP_PX = 324
 
-    /** Neutral light grey behind transparent icon regions. */
-    private const val PIN_BACKGROUND = 0xFFF2F2F2.toInt()
+    /** Until 1.73.4 it was a light grey. */
+    const val DEFAULT_BACKGROUND = 0xFF000000.toInt()
+
+    /** In the shortcut's own extras, which Android keeps with it. */
+    private const val EXTRA_BACKGROUND = "background"
+
+    /** Goes up when pins are to be drawn again: 1 had the rounded
+     *  corners of square icons ([IconShape]), 2 has black behind icons. */
+    private const val PIN_LOOK = 2
 }

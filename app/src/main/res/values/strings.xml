@@ -298,11 +298,11 @@
     <string name="shortcut_pin_unsupported">This launcher does not support pinned shortcuts.</string>
     <string name="shortcut_pin_updated">Updated the existing home-screen shortcut.</string>
     <string name="shortcut_pin_name_hint">Name on the home screen</string>
-    <string name="shortcut_pin_exists">It is on your home screen already. This changes the name there.</string>
-    <string name="shortcut_pin_plain">No background</string>
-    <string name="shortcut_pin_plain_detail">Shows the icon as it is in TAWC, as a small widget. It can\'t go in the dock or a folder.</string>
+    <string name="shortcut_pin_exists">It is on your home screen already. This changes its name and background there.</string>
     <string name="shortcut_pin_add">Add</string>
-    <string name="shortcut_pin_rename">Rename</string>
+    <string name="shortcut_pin_change">Change</string>
+    <string name="shortcut_pin_background">Background color</string>
+    <string name="shortcut_pin_background_invalid">Use a color like #1565C0.</string>
     <string name="shortcut_install_not_ready">Installation is %1$s.</string>
     <string name="shortcut_entry_gone">This app is no longer installed in the distro.</string>
     <string name="shortcut_distro_uninstalled">The distro was uninstalled.</string>

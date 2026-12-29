@@ -189,7 +189,7 @@ class TawcApplication : Application() {
             } catch (t: Throwable) {
                 Log.w(TAG, "rootfs /tmp sweep failed", t)
             }
-            runCatching { me.phie.tawc.launcher.EntryShortcuts.roundPins(this) }
+            runCatching { me.phie.tawc.launcher.EntryShortcuts.redrawPins(this) }
                 .onFailure { Log.w(TAG, "drawing pinned icons again failed", it) }
         }
         // Dev-only exec broker and its action handlers. [DevHooks] has

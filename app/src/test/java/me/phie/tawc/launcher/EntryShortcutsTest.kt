@@ -49,4 +49,24 @@ class EntryShortcutsTest {
         // Extreme aspect scales the short edge to zero.
         assertNull(EntryShortcuts.pinIconFit(324, 2000, 1))
     }
+
+    @Test
+    fun colorsAreReadAsTyped() {
+        val blue = 0xFF1565C0.toInt()
+        for (text in listOf("#1565C0", "1565c0", " #1565C0 ")) assertEquals(blue, EntryShortcuts.parseColor(text))
+        assertEquals(0xFFFFAA00.toInt(), EntryShortcuts.parseColor("#fa0"))
+        for (text in listOf("", "#", "#12345", "#80112233", "#-12345", "blue")) assertNull(text, EntryShortcuts.parseColor(text))
+        assertEquals("#1565C0", EntryShortcuts.colorText(blue))
+        assertEquals("#000000", EntryShortcuts.colorText(EntryShortcuts.DEFAULT_BACKGROUND))
+    }
+
+    @Test
+    fun glyphsStandOutFromTheirBackground() {
+        val black = 0xFF000000.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        assertEquals(white, EntryShortcuts.glyphColor(black))
+        assertEquals(white, EntryShortcuts.glyphColor(0xFF1565C0.toInt()))
+        assertEquals(black, EntryShortcuts.glyphColor(white))
+        assertEquals(black, EntryShortcuts.glyphColor(0xFFF9A825.toInt()))
+    }
 }

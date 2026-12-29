@@ -284,10 +284,9 @@ internal object WebApps {
 
     /** Gives [id]'s icon on Android's home screen, if there is one, the entry's icon. Blocking. */
     fun refreshPin(context: Context, inst: Installation, id: String) {
-        EntryWidget.refresh(context, inst.id, id)
-        val label = EntryShortcuts.pinnedName(context, inst.id, id) ?: return
+        val pin = EntryShortcuts.pinned(context, inst.id, id) ?: return
         val entry = LauncherEntry.Builtin.fromId(id)?.let { LauncherEntry.builtinIn(context, inst, it) }
             ?: LauncherEntry.find(context, inst, id) ?: return
-        EntryShortcuts.requestPin(context, inst, entry, label)
+        EntryShortcuts.requestPin(context, inst, entry, pin)
     }
 }
