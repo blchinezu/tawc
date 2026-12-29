@@ -376,6 +376,18 @@
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 
+        <!-- Programs on the home screen without a background. -->
+        <receiver
+            android:name=".launcher.EntryWidget"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/entry_widget" />
+        </receiver>
+
         <!-- Links from Android, for the Linux browser set as default
              (DefaultBrowser; notes/launcher.md "Default browser"). Off
              until one is set. The filter has no host, which is what makes

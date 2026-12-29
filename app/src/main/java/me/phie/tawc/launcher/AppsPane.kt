@@ -20,6 +20,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -516,18 +517,24 @@ internal class AppsPane(
     }
 
     /**
-     * Pin [entry] to the home screen ([EntryShortcuts]), under a name
-     * asked for here; the name in TAWC stays. Then the system pin sheet
-     * takes over.
+     * Put [entry] on the home screen, as an icon ([EntryShortcuts]) or as
+     * a widget without a background ([EntryWidget]), under a name asked
+     * for here; the name in TAWC stays. Then the system pin sheet takes
+     * over.
      */
     private fun pinEntry(entry: LauncherEntry) {
         val inst = installation
         uiScope.launch {
-            val pinnedAs = withContext(Dispatchers.IO) { EntryShortcuts.pinnedName(activity, inst.id, entry.id) }
-            askPinName(entry, pinnedAs) { name ->
+            val (iconName, widgetName) = withContext(Dispatchers.IO) {
+                EntryShortcuts.pinnedName(activity, inst.id, entry.id) to EntryWidget.nameOf(activity, inst.id, entry.id)
+            }
+            askPinName(entry, iconName, widgetName) { name, asWidget ->
                 // Icon decode is I/O.
                 uiScope.launch {
-                    val result = withContext(Dispatchers.IO) { EntryShortcuts.requestPin(activity, inst, entry, name) }
+                    val result = withContext(Dispatchers.IO) {
+                        if (asWidget) EntryWidget.requestPin(activity, inst, entry, name)
+                        else EntryShortcuts.requestPin(activity, inst, entry, name)
+                    }
                     val toast = when (result) {
                         EntryShortcuts.PinResult.REQUESTED -> null
                         EntryShortcuts.PinResult.UPDATED -> R.string.shortcut_pin_updated
@@ -539,30 +546,55 @@ internal class AppsPane(
         }
     }
 
-    /** [pinnedAs]: the name of [entry]'s icon if it has one already. */
-    private fun askPinName(entry: LauncherEntry, pinnedAs: String?, onName: (String) -> Unit) {
+    /** [iconName], [widgetName]: the name of what [entry] has on the home screen already. */
+    private fun askPinName(entry: LauncherEntry, iconName: String?, widgetName: String?, onName: (String, Boolean) -> Unit) {
         val field = EditText(activity).apply {
-            setText(pinnedAs ?: entry.name.ifEmpty { entry.id })
+            setText(widgetName ?: iconName ?: entry.name.ifEmpty { entry.id })
             setSelectAllOnFocus(true)
             hint = activity.getString(R.string.shortcut_pin_name_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
             isSingleLine = true
         }
+        val canBePlain = EntryWidget.isSupported(activity)
+        val plain = CheckBox(activity).apply {
+            text = activity.getString(R.string.shortcut_pin_plain)
+            isChecked = canBePlain && EntryWidget.isPreferred(activity)
+        }
+        fun line(textRes: Int) = TextView(activity).apply {
+            setText(textRes)
+            textSize = 13f
+            alpha = 0.7f
+        }
+        val exists = line(R.string.shortcut_pin_exists)
+        val gap = (8 * density).toInt()
         val pad = (20 * density).toInt()
         val dialog = AlertDialog.Builder(activity)
             .setTitle(R.string.launcher_action_add_home)
-            .apply { if (pinnedAs != null) setMessage(R.string.shortcut_pin_exists) }
-            .setView(FrameLayout(activity).apply {
+            .setView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
                 setPadding(pad, 0, pad, 0)
-                addView(field)
+                addView(field, verticalLp(MATCH_PARENT, WRAP_CONTENT, gap))
+                if (canBePlain) {
+                    addView(plain, verticalLp(MATCH_PARENT, WRAP_CONTENT))
+                    addView(line(R.string.shortcut_pin_plain_detail), verticalLp(MATCH_PARENT, WRAP_CONTENT, gap))
+                }
+                addView(exists, verticalLp(MATCH_PARENT, WRAP_CONTENT))
             })
-            .setPositiveButton(if (pinnedAs == null) R.string.shortcut_pin_add else R.string.shortcut_pin_rename) { _, _ ->
-                onName(field.text.toString().trim().ifEmpty { entry.name.ifEmpty { entry.id } })
+            .setPositiveButton(R.string.shortcut_pin_add) { _, _ ->
+                if (canBePlain) EntryWidget.setPreferred(activity, plain.isChecked)
+                onName(field.text.toString().trim().ifEmpty { entry.name.ifEmpty { entry.id } }, plain.isChecked)
             }
             .setNegativeButton(R.string.action_cancel, null)
             .create()
+        fun showWhatItDoes() {
+            val isThere = (if (plain.isChecked) widgetName else iconName) != null
+            exists.visibility = if (isThere) View.VISIBLE else View.GONE
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setText(if (isThere) R.string.shortcut_pin_rename else R.string.shortcut_pin_add)
+        }
+        plain.setOnCheckedChangeListener { _, _ -> showWhatItDoes() }
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         dialog.show()
+        showWhatItDoes()
         field.requestFocus()
     }
 

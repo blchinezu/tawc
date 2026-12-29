@@ -537,6 +537,11 @@ object NativeBridge {
     external fun nativePagesHold(roots: IntArray, sids: IntArray, pids: IntArray): Int
     /** Those of [pids] that stand still may run for a moment. */
     external fun nativePagesBreathe(pids: IntArray, run: Boolean)
+    /** Bytes [pids] hold, shared memory included: a browser's grow with what its stopped pages haven't read.
+     *  Not [closely]: with everybody's shared memory, which is much cheaper to ask for. */
+    external fun nativeHeldMemory(pids: IntArray, closely: Boolean): Long
+    /** Whether one of [pids] has work to do. Takes 100 ms. */
+    external fun nativePagesBusy(pids: IntArray): Boolean
     external fun nativePagesThrottle(roots: IntArray, sids: IntArray, pids: IntArray, on: Boolean): Int
     /** Those of [pids] with a running sound stream. Takes 250 ms if one is open. */
     external fun nativePagesWithSound(pids: IntArray): IntArray?
@@ -698,6 +703,12 @@ object NativeBridge {
     fun openWindows(): List<OpenWindow> = openWindowsFlow()?.value ?: emptyList()
 
     fun openWindowsFlow(): StateFlow<List<OpenWindow>>? = serviceRef?.get()?.openWindows
+
+    /** Called from native: a window that was listed never gets an Activity. */
+    @JvmStatic
+    fun forgetWindow(activityId: String) {
+        mainHandler.post { serviceRef?.get()?.removeWindow(activityId) }
+    }
 
     /**
      * Called from native to finish (and remove from recents) the

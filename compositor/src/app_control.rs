@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::AtomicI32;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -197,6 +198,74 @@ pub fn breathe(pids: &[i32], run: bool) {
     for pid in pids.iter().filter(|pid| held.as_ref().unwrap().contains(pid)) {
         send(*pid, if run { libc::SIGCONT } else { libc::SIGSTOP });
     }
+}
+
+/// Bytes in the hands of `pids`: their own memory and the shared memory they
+/// have open. What a browser's stopped pages haven't read is there.
+pub fn held_memory(pids: &[i32]) -> u64 {
+    let mut seen = HashSet::new();
+    let mut sum = own_memory_of(pids);
+    for pid in pids {
+        let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { continue };
+        for fd in fds.flatten().map(|fd| fd.path()) {
+            if !std::fs::read_link(&fd).is_ok_and(|target| is_shared_memory(&target.to_string_lossy())) {
+                continue;
+            }
+            if let Ok(file) = std::fs::metadata(&fd) {
+                if seen.insert((file.dev(), file.ino())) {
+                    sum += file.blocks() * 512;
+                }
+            }
+        }
+    }
+    sum
+}
+
+/// Much cheaper: the shared memory is everybody's, so only a change says something.
+pub fn held_memory_roughly(pids: &[i32]) -> u64 {
+    own_memory_of(pids) + shared_memory(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default())
+}
+
+/// Of `/proc/meminfo`. It can be swapped out, so what is counts too.
+fn shared_memory(meminfo: &str) -> u64 {
+    let swapped = status_kb(meminfo, "SwapTotal:").saturating_sub(status_kb(meminfo, "SwapFree:"));
+    (status_kb(meminfo, "Shmem:") + swapped) * 1024
+}
+
+fn own_memory_of(pids: &[i32]) -> u64 {
+    pids.iter().map(|pid| own_memory(&std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default())).sum()
+}
+
+fn status_kb(text: &str, name: &str) -> u64 {
+    let value = text.lines().find_map(|line| line.strip_prefix(name)).unwrap_or_default();
+    value.trim().trim_end_matches(" kB").parse().unwrap_or(0)
+}
+
+/// Of `/proc/<pid>/status`, swapped out or not.
+fn own_memory(status: &str) -> u64 {
+    (status_kb(status, "RssAnon:") + status_kb(status, "VmSwap:")) * 1024
+}
+
+fn is_shared_memory(fd_target: &str) -> bool {
+    fd_target.starts_with("/memfd:") || fd_target.contains("/dev/shm/")
+}
+
+/// Whether one of `pids` has work to do. Takes 100 ms.
+pub fn are_busy(pids: &[i32]) -> bool {
+    let ticks = || -> Vec<u64> {
+        let stat = |pid: &i32| std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        pids.iter().map(|pid| cpu_ticks(&stat(pid))).collect()
+    };
+    let before = ticks();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    // 10 ms each: half of the time.
+    ticks().iter().zip(before).any(|(now, before)| *now >= before + 5)
+}
+
+/// Of `/proc/<pid>/stat`: user and system time.
+fn cpu_ticks(stat: &str) -> u64 {
+    let after_name = stat.rfind(')').map_or("", |i| &stat[i + 1..]);
+    after_name.split_whitespace().skip(11).take(2).filter_map(|n| n.parse::<u64>().ok()).sum()
 }
 
 /// Returns how many processes got the signal.
@@ -404,13 +473,26 @@ pub fn resume_leftovers() -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{split_cores, to_hold, voluntary_switches};
+    use super::{cpu_ticks, is_shared_memory, own_memory, shared_memory, split_cores, to_hold, voluntary_switches};
     use std::collections::HashSet;
 
     #[test]
     fn holds_only_the_apps_own_processes_and_no_window() {
         let members = HashSet::from([10, 11, 12, 13]);
         assert_eq!(to_hold(&members, &[10], &[10, 11, 13, 99]), HashSet::from([11, 13]));
+    }
+
+    #[test]
+    fn reads_memory_and_time_of_a_process() {
+        let status = "Name:\tzen\nVmRSS:\t  900 kB\nRssAnon:\t  300 kB\nRssFile:\t  600 kB\nVmSwap:\t  20 kB\n";
+        assert_eq!(own_memory(status), 320 * 1024);
+        assert_eq!(own_memory(""), 0);
+        let meminfo = "MemFree: 1 kB\nSwapTotal:  500 kB\nSwapFree:  460 kB\nShmem:  100 kB\nShmemHugePages: 7 kB\n";
+        assert_eq!(shared_memory(meminfo), 140 * 1024);
+        assert_eq!(cpu_ticks("77 (Web Co (x) S 1 1 1 0 -1 4194560 9 0 0 0 250 30 5 5 20 0 29 0"), 280);
+        assert_eq!(cpu_ticks(""), 0);
+        assert!(is_shared_memory("/memfd:mozilla-ipc (deleted)"));
+        assert!(!is_shared_memory("socket:[123]"));
     }
 
     #[test]

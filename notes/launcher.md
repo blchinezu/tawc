@@ -593,6 +593,15 @@ trampoline).
   (`EntryShortcutsTest`); pinning itself is a launcher-UI interaction,
   so end-to-end coverage is manual.
 
+### Without a background
+
+A pinned shortcut always gets a tile: Launcher3, and Lenovo's and Samsung's launchers with it, put a plain picture on white, and `AdaptiveIconDrawable` fills what is see-through with black. So "Add to home screen" has a box **No background** (`EntryWidget`, since 1.73.1, on by default, the last choice is kept), which adds a 1x1 app widget instead (`requestPinAppWidget`): the icon as the app list shows it and the name, nothing behind them. Launchers take widgets neither into the dock nor into folders, so both kinds stay, and an app can have one of each.
+
+- What a widget shows is kept in the preferences `home_widgets`: widget number to `<installId>/<desktopId>` and name. The number arrives with the broadcast that `requestPinAppWidget` sends when the launcher is done. Android asks for a new drawing after a restart and an update of TAWC (`onUpdate`).
+- A tap starts `ShortcutLaunchActivity`, as an icon's does. An entry that is gone fades the widget (`fade`, from `EntryShortcuts.disablePins`).
+- The icon has the launcher's icon size (`launcherLargeIconSize`), the label's size and distance follow from it. The label is white or, on a light wallpaper, dark (`WallpaperColors.HINT_SUPPORTS_DARK_TEXT`), read when the widget is drawn.
+- It isn't in the launcher's own list of widgets (`hide_from_picker`), as it would have no program there.
+
 ## Icon resolution
 
 `iconPath` is always a decodable PNG or empty — that contract is what

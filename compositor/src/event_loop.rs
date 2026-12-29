@@ -2116,6 +2116,25 @@ fn client_toplevel_count(data: &TawcState) -> usize {
 // Surface event handling (per-Activity SurfaceView lifecycle)
 // ---------------------------------------------------------------------------
 
+/// How long dialogs get before the windows under them are asked too: less
+/// than `SwipedWindows.kt` waits before it ends the program.
+const DIALOGS_CLOSE: Duration = Duration::from_secs(4);
+
+fn close_windows(loop_handle: &LoopHandle<'static, TawcState>, data: &mut TawcState, activity_id: &ActivityId) -> usize {
+    let asked = data.request_close_windows_for_host(activity_id);
+    if data.closing_hosts.get(activity_id).is_some_and(|order| order.is_waiting()) {
+        let host = activity_id.clone();
+        let timer = Timer::from_duration(DIALOGS_CLOSE);
+        if let Err(e) = loop_handle.insert_source(timer, move |_, _, data| {
+            data.close_rest(&host);
+            TimeoutAction::Drop
+        }) {
+            warn!("no timer to close {}: {}", activity_id, e);
+        }
+    }
+    asked
+}
+
 fn handle_surface_event(
     loop_handle: &LoopHandle<'static, TawcState>,
     data: &mut TawcState,
@@ -2211,11 +2230,11 @@ fn handle_surface_event(
             // Ask every window assigned to this host to close. Well-behaved
             // clients then destroy/unmap their surfaces; the cleanup paths
             // remove the remaining assignments on later events.
-            let closed = data.request_close_windows_for_host(&activity_id);
-            if closed > 0 {
+            if data.host_has_windows(&activity_id) {
                 data.gone_hosts.insert(activity_id.clone());
                 data.toplevels_changed = true;
             }
+            let closed = close_windows(loop_handle, data, &activity_id);
             if data.hosts.remove(&activity_id).is_some() {
                 info!("Host {} removed (closed {} windows)", activity_id, closed);
             }
@@ -2248,12 +2267,14 @@ fn handle_surface_event(
             let _ = response.send(data.window_pids_for_host(&activity_id));
         }
         SurfaceEvent::CloseWindows { activity_id } => {
-            data.request_close_windows_for_host(&activity_id);
+            close_windows(loop_handle, data, &activity_id);
         }
         SurfaceEvent::FocusChanged { activity_id, has_focus } => {
             // The foreground_host pointer and keyboard / text input focus,
             // then the Activated/Suspended configures that follow from it.
             if has_focus {
+                // In use again: closing a dialog there closes only that.
+                data.closing_hosts.remove(&activity_id);
                 let previous = data.desktop.foreground_host().cloned();
                 data.desktop.set_foreground_host(Some(activity_id.clone()));
                 if let Some(previous) = previous.filter(|previous| previous != &activity_id) {

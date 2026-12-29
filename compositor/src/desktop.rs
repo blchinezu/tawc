@@ -266,6 +266,10 @@ impl DesktopRegistry {
             .find_map(|window| window.wl_surface().map(|surface| surface.into_owned()))
     }
 
+    pub fn assigned_hosts(&self) -> impl Iterator<Item = &ActivityId> {
+        self.surface_to_host.values()
+    }
+
     pub fn assigned_host(&self, surface: &WlSurface) -> Option<&ActivityId> {
         self.surface_to_host.get(surface)
     }

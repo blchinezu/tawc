@@ -18,6 +18,7 @@ import me.phie.tawc.battery.BrowserLink
 import me.phie.tawc.battery.BrowserReport
 import me.phie.tawc.launcher.Launch
 import me.phie.tawc.launcher.LauncherStore
+import java.io.File
 
 /**
  * Swiped away in Android's recent apps means closed, as for any Android app
@@ -34,6 +35,8 @@ internal object SwipedWindows {
     private const val CLOSE_MS = 6_000L
     /** ...and this long to end when told to. */
     private const val END_MS = 10_000L
+    /** ...and this long without a window. */
+    private const val LEFT_MS = 3_000L
     private const val NEW_MS = 500L
     private const val LOOK_MS = 250L
 
@@ -55,17 +58,38 @@ internal object SwipedWindows {
         splashes[launch.id] = launch.installId to launch.desktopId
     }
 
+    /** The splash of window [id] was, or, without one, all other windows of its program just now. */
     fun came(context: Context, id: String) {
         val app = synchronized(splashes) { splashes.remove(id) }
         scope.launch {
             // It may not hear it yet.
-            repeat(3) {
-                delay(NEW_MS)
-                NativeBridge.nativeCloseWindows(id)
-                if (isGone(id, ASK_MS)) return@launch
-            }
-            follow(context, id, app)
+            delay(NEW_MS)
+            val late = if (app == null) pids(id).firstOrNull { it > 0 } else null
+            if (!askToClose(id)) follow(context, id, app)
+            // LibreOffice stays without a window then, and opens no new one.
+            if (late != null) endWithoutWindow(late)
         }
+    }
+
+    private suspend fun askToClose(id: String): Boolean {
+        repeat(3) {
+            NativeBridge.nativeCloseWindows(id)
+            if (isGone(id, ASK_MS)) return true
+            delay(NEW_MS)
+        }
+        return false
+    }
+
+    /** Ends the program of [pid], unless it does by itself or has a window again. */
+    private suspend fun endWithoutWindow(pid: Int) {
+        val group = AppGroup.of(listOf(pid)).firstOrNull() ?: return
+        suspend fun hasEnded(ms: Long) = waitFor(ms) { !File("/proc/$pid").exists() }
+        fun hasWindow() = NativeBridge.openWindows().any { it.pid in group.roots }
+        if (hasEnded(LEFT_MS) || hasWindow()) return
+        Log.i(TAG, "swiped away: ending $pid, which stayed without a window")
+        signal(listOf(pid), group, OsConstants.SIGTERM, AppPower.TERMINATE)
+        if (hasEnded(END_MS) || hasWindow()) return
+        signal(listOf(pid), group, OsConstants.SIGKILL, AppPower.KILL)
     }
 
     private suspend fun follow(context: Context, id: String, app: Pair<String, String>?) {
@@ -108,21 +132,21 @@ internal object SwipedWindows {
                 continue
             }
             Log.i(TAG, "swiped away: ending $name")
-            signal(id, group, OsConstants.SIGTERM, AppPower.TERMINATE)
+            signal(pids(id), group, OsConstants.SIGTERM, AppPower.TERMINATE)
             if (isGone(id, END_MS)) return
             Log.i(TAG, "swiped away: killing $name")
-            signal(id, group, OsConstants.SIGKILL, AppPower.KILL)
+            signal(pids(id), group, OsConstants.SIGKILL, AppPower.KILL)
             return
         }
     }
 
-    private fun signal(id: String, group: AppGroup, signal: Int, what: Int) {
+    private fun signal(windows: List<Int>, group: AppGroup, signal: Int, what: Int) {
         if (!group.tty) {
             NativeBridge.nativeAppSignal(group.roots, group.sids, what)
             return
         }
         // Started in a terminal, which stays.
-        for (pid in pids(id).filter { it > 0 }.distinct()) {
+        for (pid in windows.filter { it > 0 }.distinct()) {
             try {
                 Os.kill(pid, signal)
             } catch (_: ErrnoException) {
@@ -130,10 +154,12 @@ internal object SwipedWindows {
         }
     }
 
-    private suspend fun isGone(id: String, ms: Long): Boolean {
+    private suspend fun isGone(id: String, ms: Long): Boolean = waitFor(ms) { pids(id).isEmpty() }
+
+    private suspend fun waitFor(ms: Long, done: () -> Boolean): Boolean {
         val until = SystemClock.uptimeMillis() + ms
         while (true) {
-            if (pids(id).isEmpty()) return true
+            if (done()) return true
             val left = until - SystemClock.uptimeMillis()
             if (left <= 0) return false
             delay(minOf(left, LOOK_MS))

@@ -36,6 +36,7 @@ mod remote_jni;
 mod zerotier_jni;
 mod wlegl;
 mod clipboard;
+mod close_order;
 mod compositor;
 mod cursor;
 mod desktop;
@@ -689,6 +690,26 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativePagesBrea
     run: jboolean,
 ) {
     app_control::breathe(&jint_list(&mut env, &pids), run != 0);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeHeldMemory(
+    mut env: JNIEnv,
+    _class: JClass,
+    pids: JIntArray,
+    closely: jboolean,
+) -> jlong {
+    let pids = jint_list(&mut env, &pids);
+    (if closely != 0 { app_control::held_memory(&pids) } else { app_control::held_memory_roughly(&pids) }) as jlong
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativePagesBusy(
+    mut env: JNIEnv,
+    _class: JClass,
+    pids: JIntArray,
+) -> jboolean {
+    app_control::are_busy(&jint_list(&mut env, &pids)) as jboolean
 }
 
 #[unsafe(no_mangle)]
@@ -1861,6 +1882,11 @@ fn call_native_bridge_string(method: &str, arg: &str) {
         env.call_static_method(class, method, "(Ljava/lang/String;)V", &[(&jstr).into()])?;
         Ok(())
     });
+}
+
+/// Reverse-JNI: a window that was listed never gets an Activity.
+pub fn forget_window_from_native(activity_id: &str) {
+    call_native_bridge_string("forgetWindow", activity_id);
 }
 
 /// Reverse-JNI: ask Kotlin to finish (and remove from recents) the

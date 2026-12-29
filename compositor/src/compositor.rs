@@ -74,6 +74,7 @@ use smithay::wayland::xdg_activation::{
 use smithay::wayland::xwayland_shell::XWaylandShellState;
 use smithay::xwayland::{X11Surface, X11Wm, XWaylandActivation, XWaylandClientData};
 
+use crate::close_order::{self, CloseOrder};
 use crate::host::{ActivityId, OutputHost};
 use crate::keyboard_focus::KeyboardFocus;
 use crate::placement::Role;
@@ -127,6 +128,17 @@ const DEFAULT_OUTPUT_REFRESH_MHZ: u32 = 60_000;
 /// `i32` that `wl_output.mode` carries.
 const MIN_OUTPUT_REFRESH_MHZ: u32 = 10_000;
 const MAX_OUTPUT_REFRESH_MHZ: u32 = 240_000;
+
+/// A window that a program opens this soon after its last one was swiped
+/// away was on its way already.
+const LATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A window an Activity shows, of either kind.
+#[derive(Clone, PartialEq)]
+pub enum WindowId {
+    Wayland(WlSurface),
+    X11(u32),
+}
 
 pub struct TawcState {
     pub display_handle: DisplayHandle,
@@ -276,6 +288,10 @@ pub struct TawcState {
     pub pending_launches: Vec<crate::launch::PendingLaunch>,
     /// Hosts without an Activity whose windows didn't close, or not yet.
     pub gone_hosts: std::collections::HashSet<ActivityId>,
+    /// Hosts whose windows were asked to close, dialogs first.
+    pub closing_hosts: HashMap<ActivityId, CloseOrder<WindowId>>,
+    /// Processes whose windows were swiped away, and when.
+    pub swiped_programs: HashMap<i32, std::time::Instant>,
     /// Unused activation tokens of Linux notification taps (notify.rs).
     pub notification_tokens: Vec<crate::notify::NotificationToken>,
     /// Matched launch hosts whose splash hides on their first frame with
@@ -559,6 +575,8 @@ impl TawcState {
             pending_activity_spawns: Vec::new(),
             pending_launches: Vec::new(),
             gone_hosts: Default::default(),
+            closing_hosts: HashMap::new(),
+            swiped_programs: HashMap::new(),
             notification_tokens: Vec::new(),
             launch_first_frame: HashSet::new(),
             xdg_activation_state,
@@ -1241,8 +1259,9 @@ impl TawcState {
             && (self.hosts.contains_key(host_id)
                 || self.window_metadata.contains_key(host_id)
                 || self.host_fullscreen.contains_key(host_id));
-        self.window_metadata.remove(host_id);
+        let listed = self.window_metadata.remove(host_id).is_some();
         self.gone_hosts.remove(host_id);
+        self.closing_hosts.remove(host_id);
         self.host_fullscreen.remove(host_id);
         self.frame_limits.remove(host_id);
         self.desktop.clear_foreground_host_if(host_id);
@@ -1253,6 +1272,9 @@ impl TawcState {
         self.sync_desktop_hosts();
         if should_finish_activity {
             crate::finish_activity_from_native(host_id);
+        } else if listed {
+            // A dialog that got its parent a moment later.
+            crate::forget_window_from_native(host_id);
         }
     }
 
@@ -1281,26 +1303,96 @@ impl TawcState {
         }
     }
 
-    pub fn request_close_windows_for_host(&mut self, host_id: &ActivityId) -> usize {
-        let mut closed = 0;
-        for toplevel in self.wayland_toplevels_for_host(host_id) {
-            toplevel.send_close();
-            closed += 1;
-        }
-
-        let x11_surfaces: Vec<_> = self
+    /// The windows of `host_id`, each with the one it is a dialog of.
+    fn open_windows_for_host(&self, host_id: &ActivityId) -> Vec<close_order::Open<WindowId>> {
+        let wayland = self.wayland_toplevels_for_host(host_id).into_iter().map(|toplevel| {
+            (WindowId::Wayland(toplevel.wl_surface().clone()), toplevel.parent().map(WindowId::Wayland))
+        });
+        let x11 = self
             .x11_surfaces
             .iter()
             .filter(|surface| self.x11_surface_host(surface).as_ref() == Some(host_id))
-            .cloned()
-            .collect();
-        for surface in x11_surfaces {
-            if let Err(e) = surface.close() {
-                warn!("xwayland: failed to close window {}: {}", surface.window_id(), e);
-            }
-            closed += 1;
+            .map(|surface| (WindowId::X11(surface.window_id()), surface.is_transient_for().map(WindowId::X11)));
+        wayland.chain(x11).collect()
+    }
+
+    /// The host for a new window of `pid` that nobody will see, if all its
+    /// others were swiped away just now: LibreOffice's first dialog comes
+    /// even when the window under it is closed already.
+    pub fn late_window_host(&mut self, pid: i32) -> Option<ActivityId> {
+        self.swiped_programs.retain(|_, at| at.elapsed() < LATE_WINDOW);
+        // The user starts something, maybe this.
+        let starting = self.pending_launches.iter().any(|launch| launch.swiped_at.is_none());
+        if !self.swiped_programs.contains_key(&pid) || starting || self.single_activity_mode {
+            return None;
         }
-        closed
+        let shown = self.desktop.assigned_hosts().any(|host| {
+            !self.gone_hosts.contains(host) && self.window_pids_for_host(host).contains(&pid)
+        });
+        if shown {
+            return None;
+        }
+        let host = crate::host::new_activity_id();
+        info!("a window of swiped away process {} came late: closing it", pid);
+        self.gone_hosts.insert(host.clone());
+        crate::swiped_window_from_native(&host);
+        Some(host)
+    }
+
+    /// Ask the windows of `host_id` to close, each after its dialogs
+    /// ([`Self::close_next`]). Asked again, all at once.
+    pub fn request_close_windows_for_host(&mut self, host_id: &ActivityId) -> usize {
+        let open = self.open_windows_for_host(host_id);
+        if open.is_empty() {
+            return 0;
+        }
+        if self.gone_hosts.contains(host_id) {
+            for pid in self.window_pids_for_host(host_id).into_iter().filter(|pid| *pid > 0) {
+                self.swiped_programs.entry(pid).or_insert_with(std::time::Instant::now);
+            }
+        }
+        if self.closing_hosts.remove(host_id).is_some() {
+            self.ask_to_close(open.iter().map(|(id, _)| id));
+        } else {
+            self.closing_hosts.insert(host_id.clone(), CloseOrder::new(&open));
+            self.close_next(host_id);
+        }
+        open.len()
+    }
+
+    /// A window of `host_id` closed: the one it was a dialog of may be next.
+    pub fn close_next(&mut self, host_id: &ActivityId) {
+        if !self.closing_hosts.contains_key(host_id) {
+            return;
+        }
+        let open = self.open_windows_for_host(host_id);
+        let next = self.closing_hosts.get_mut(host_id).map(|order| order.next(&open)).unwrap_or_default();
+        self.ask_to_close(&next);
+    }
+
+    /// Dialogs that didn't close don't keep the windows under them.
+    pub fn close_rest(&mut self, host_id: &ActivityId) {
+        let rest = self.closing_hosts.get_mut(host_id).map(|order| order.rest()).unwrap_or_default();
+        self.ask_to_close(&rest);
+    }
+
+    fn ask_to_close<'a>(&self, windows: impl IntoIterator<Item = &'a WindowId>) {
+        for id in windows {
+            match id {
+                WindowId::Wayland(surface) => {
+                    if let Some(toplevel) = self.xdg_shell_state.toplevel_surfaces().iter().find(|t| t.wl_surface() == surface) {
+                        toplevel.send_close();
+                    }
+                }
+                WindowId::X11(window) => {
+                    if let Some(surface) = self.x11_surfaces.iter().find(|s| s.window_id() == *window) {
+                        if let Err(e) = surface.close() {
+                            warn!("xwayland: failed to close window {}: {}", window, e);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub fn request_close_all_client_windows_for_test(&mut self) -> usize {
@@ -1635,10 +1727,12 @@ impl XdgShellHandler for TawcState {
         // launch's splash host. Otherwise run the desktop registry's
         // assignment policy, which may spawn a new Activity.
         let launch_host = match surface.parent() {
-            None => surface
-                .wl_surface()
-                .client()
-                .and_then(|client| self.claim_launch_for_client(&client)),
+            None => surface.wl_surface().client().and_then(|client| {
+                self.claim_launch_for_client(&client).or_else(|| {
+                    let pid = client.get_credentials(&self.display_handle).ok()?.pid;
+                    self.late_window_host(pid)
+                })
+            }),
             Some(_) => None,
         };
         let assignment = match launch_host {
@@ -1833,7 +1927,9 @@ impl XdgShellHandler for TawcState {
         self.sync_desktop_hosts();
         self.toplevels_changed = true;
         if let Some(host) = host {
-            self.finish_host_if_unused(&host);
+            if !self.finish_host_if_unused(&host) {
+                self.close_next(&host);
+            }
         }
     }
 }

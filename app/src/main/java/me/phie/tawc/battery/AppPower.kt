@@ -37,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
  * Saves battery by slowing down, pausing and closing Linux apps
@@ -77,6 +78,16 @@ internal object AppPower {
     /** Pages that stand still run for [PowerPolicy.SLICE_RUN_MS] this often:
      *  what a server sends them piles up in memory until they read it. */
     private const val BREATH_MS = 60_000L
+    /** Looked at this often, they also run when it has grown by this much... */
+    private const val PILE_CHECK_MS = 5_000L
+    private const val PILE_BYTES = 32L shl 20
+    /** A rough look that moved by this calls for a close one. */
+    private const val LOOK_BYTES = 16L shl 20
+    /** ...until they have read it, but no longer than this. */
+    private const val CATCH_UP_MS = 5_000L
+    private const val CATCH_UP_LOOK_MS = 100L
+    /** Pages that weren't done by then go on after this. */
+    private const val BEHIND_MS = 1_000L
     /** A page that is to load again waits this long for a network. */
     private const val NETWORK_WAIT_MS = 30_000L
     private const val NETWORK_CHECK_MS = 300L
@@ -189,6 +200,17 @@ internal object AppPower {
         /** Lets [sliced] and [stopped] pages run for a moment. */
         var pageTimer: ScheduledFuture<*>? = null
         var breathing: Set<Int> = emptySet()
+        /** The least that browser and pages held since they last caught up; 0: unknown. */
+        var held = 0L
+        /** When last looked at closely, and what a rough look said then. */
+        var heldNow = 0L
+        var heldRoughly = 0L
+        /** The most, when they began to. */
+        var heldMost = 0L
+        /** They didn't get through everything. */
+        var behind = false
+        /** Uptime until which they may go on reading. */
+        var catchUpUntil = 0L
         /** Page processes by window that don't run anymore, as the window
          *  loads again, and until when (uptime) at the latest. */
         val outgoing = HashMap<Int, Set<Int>>()
@@ -992,6 +1014,11 @@ internal object AppPower {
         if (stopped + sliced != a.stopped + a.sliced || a.level >= Level.SLICED) {
             holdPages(a, stopped + sliced)
         }
+        // Counted anew for others.
+        if (stopped + sliced != a.stopped + a.sliced) {
+            a.held = 0L
+            a.behind = false
+        }
         a.stopped = stopped
         a.sliced = sliced
         if (a.breathAt == 0L) a.breathAt = SystemClock.uptimeMillis() + BREATH_MS
@@ -1022,25 +1049,58 @@ internal object AppPower {
     private fun planBreath(a: App) {
         val ms = when {
             a.sliced.isNotEmpty() -> PowerPolicy.SLICE_MS - PowerPolicy.SLICE_RUN_MS
-            a.stopped.isNotEmpty() -> (a.breathAt - SystemClock.uptimeMillis()).coerceAtLeast(0)
+            a.stopped.isNotEmpty() -> (a.breathAt - SystemClock.uptimeMillis()).coerceIn(0, PILE_CHECK_MS)
             else -> return
         }
-        a.pageTimer = executor.schedule({ breathe(a) }, ms, TimeUnit.MILLISECONDS)
+        if (a.held == 0L) a.held = heldMemory(a)
+        a.pageTimer = executor.schedule({ breathe(a) }, if (a.behind) BEHIND_MS else ms, TimeUnit.MILLISECONDS)
+    }
+
+    /** What waits for a page is first in the browser's hands, then in its own. */
+    private fun heldMemory(a: App, closely: Boolean = false): Long {
+        val pids = a.roots + a.stopped + a.sliced
+        val roughly = NativeBridge.nativeHeldMemory(pids, false)
+        // Counting a browser's open files takes 20 ms.
+        if (closely || a.held == 0L || abs(roughly - a.heldRoughly) > LOOK_BYTES) {
+            a.heldRoughly = roughly
+            a.heldNow = NativeBridge.nativeHeldMemory(pids, true)
+        }
+        return a.heldNow
     }
 
     private fun breathe(a: App) {
-        val all = SystemClock.uptimeMillis() >= a.breathAt
+        val now = SystemClock.uptimeMillis()
+        val held = heldMemory(a)
+        a.held = minOf(a.held, held)
+        if (held - a.held > PILE_BYTES) {
+            a.breathAt = now
+            a.catchUpUntil = now + CATCH_UP_MS
+            a.heldMost = held
+        }
+        val all = now >= a.breathAt
         a.breathing = if (all) a.sliced + a.stopped else a.sliced
-        if (all) a.breathAt = SystemClock.uptimeMillis() + BREATH_MS
+        if (all) a.breathAt = now + BREATH_MS
+        if (a.breathing.isEmpty()) return planBreath(a)
         NativeBridge.nativePagesBreathe(a.breathing.toIntArray(), true)
         a.pageTimer = executor.schedule({ endBreath(a) }, PowerPolicy.SLICE_RUN_MS, TimeUnit.MILLISECONDS)
     }
 
     private fun endBreath(a: App) {
+        val catchingUp = a.catchUpUntil != 0L
+        val busy = catchingUp && NativeBridge.nativePagesBusy(a.breathing.toIntArray())
+        if (busy && SystemClock.uptimeMillis() < a.catchUpUntil) {
+            a.pageTimer = executor.schedule({ endBreath(a) }, CATCH_UP_LOOK_MS, TimeUnit.MILLISECONDS)
+            return
+        }
         // Did one of them start a sound stream? It must not stop then.
         val playing = if (AudioBridge.playing) NativeBridge.nativePagesWithSound(a.breathing.toIntArray()) else null
         if (playing == null || playing.isEmpty()) {
             stopPageTimer(a)
+            if (catchingUp) {
+                // Busy without getting anywhere: it was the browser that grew.
+                a.behind = busy && heldMemory(a, closely = true) < a.heldMost - (a.heldMost - a.held) / 4
+                if (!a.behind) a.held = 0L
+            }
             return planBreath(a)
         }
         val now = SystemClock.elapsedRealtime()
@@ -1053,6 +1113,7 @@ internal object AppPower {
         a.pageTimer = null
         if (a.breathing.isNotEmpty()) NativeBridge.nativePagesBreathe(a.breathing.toIntArray(), false)
         a.breathing = emptySet()
+        a.catchUpUntil = 0L
     }
 
     /** [a] is one thing again: its pages do what all of it does. */

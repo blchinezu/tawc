@@ -17,7 +17,8 @@ import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 
 /**
- * Pinned home-screen shortcuts for launcher entries.
+ * Pinned home-screen shortcuts for launcher entries. Launchers put them on
+ * a tile; [EntryWidget] is the choice without one.
  *
  * The shortcut intent carries only `(installId, desktopId)` plus a label
  * for error dialogs — never the Exec string. [ShortcutLaunchActivity]
@@ -88,18 +89,20 @@ object EntryShortcuts {
     }
 
     private fun shortcut(context: Context, installId: String, entry: LauncherEntry, label: String): ShortcutInfoCompat {
-        // Shortcut intents require an action; the extras are the payload.
-        val intent = Intent(context, ShortcutLaunchActivity::class.java)
-            .setAction(Intent.ACTION_VIEW)
-            .putExtra(ShortcutLaunchActivity.EXTRA_INSTALL_ID, installId)
-            .putExtra(ShortcutLaunchActivity.EXTRA_DESKTOP_ID, entry.id)
-            .putExtra(ShortcutLaunchActivity.EXTRA_LABEL, label)
         return ShortcutInfoCompat.Builder(context, shortcutId(installId, entry.id))
             .setShortLabel(label)
             .setIcon(pinIcon(context, entry))
-            .setIntent(intent)
+            .setIntent(launchIntent(context, installId, entry.id, label))
             .build()
     }
+
+    /** Shortcut intents require an action; the extras are the payload. */
+    internal fun launchIntent(context: Context, installId: String, desktopId: String, label: String): Intent =
+        Intent(context, ShortcutLaunchActivity::class.java)
+            .setAction(Intent.ACTION_VIEW)
+            .putExtra(ShortcutLaunchActivity.EXTRA_INSTALL_ID, installId)
+            .putExtra(ShortcutLaunchActivity.EXTRA_DESKTOP_ID, desktopId)
+            .putExtra(ShortcutLaunchActivity.EXTRA_LABEL, label)
 
     /**
      * Once: draw the pins of scanned apps and websites from before 1.71.15
@@ -135,15 +138,10 @@ object EntryShortcuts {
             val kind = LauncherEntry.Builtin.fromId(desktopId) ?: return@mapNotNull null
             val label = context.getString(kind.nameRes)
             if (info.shortLabel.toString() !in FORMER_TILE_NAMES) return@mapNotNull null
-            val intent = Intent(context, ShortcutLaunchActivity::class.java)
-                .setAction(Intent.ACTION_VIEW)
-                .putExtra(ShortcutLaunchActivity.EXTRA_INSTALL_ID, installId)
-                .putExtra(ShortcutLaunchActivity.EXTRA_DESKTOP_ID, desktopId)
-                .putExtra(ShortcutLaunchActivity.EXTRA_LABEL, label)
             ShortcutInfoCompat.Builder(context, info.id)
                 .setShortLabel(label)
                 .setIcon(pinIcon(context, LauncherEntry.builtin(context, kind)))
-                .setIntent(intent)
+                .setIntent(launchIntent(context, installId, desktopId, label))
                 .build()
         }
         if (infos.isNotEmpty()) ShortcutManagerCompat.updateShortcuts(context, infos)
@@ -168,6 +166,7 @@ object EntryShortcuts {
         disablePins(context, message) { it == shortcutId(installId, desktopId) }
 
     private fun disablePins(context: Context, message: String, match: (id: String) -> Boolean) {
+        runCatching { EntryWidget.fade(context, match) }
         val ids = ShortcutManagerCompat
             .getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
             .mapNotNull { info -> info.id.takeIf(match) }

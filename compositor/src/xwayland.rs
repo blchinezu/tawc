@@ -678,7 +678,13 @@ impl XwmHandler for TawcState {
         // desktop host-placement policy.
         let assignment = match claim_launch_for_x11(self, &window) {
             Some(host) => crate::desktop::HostAssignment { host, spawn_activity: false },
-            None => assign_host_for_x11(self, &window),
+            None => match assign_host_for_x11(self, &window) {
+                new if new.spawn_activity => match window.pid().and_then(|pid| self.late_window_host(pid as i32)) {
+                    Some(host) => crate::desktop::HostAssignment { host, spawn_activity: false },
+                    None => new,
+                },
+                known => known,
+            },
         };
         if let Err(e) = window.set_mapped(true) {
             warn!("xwayland: set_mapped(true) failed: {}", e);
@@ -744,7 +750,9 @@ impl XwmHandler for TawcState {
         self.toplevels_changed = true;
         self.sync_desktop_hosts();
         if let Some(host) = host {
-            self.finish_host_if_unused(&host);
+            if !self.finish_host_if_unused(&host) {
+                self.close_next(&host);
+            }
         }
     }
 
@@ -758,7 +766,9 @@ impl XwmHandler for TawcState {
         self.toplevels_changed = true;
         self.sync_desktop_hosts();
         if let Some(host) = host {
-            self.finish_host_if_unused(&host);
+            if !self.finish_host_if_unused(&host) {
+                self.close_next(&host);
+            }
         }
     }
 
