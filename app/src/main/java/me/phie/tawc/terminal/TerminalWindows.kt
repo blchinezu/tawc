@@ -49,6 +49,7 @@ internal class TerminalWindow(
     /** For the SSH connection that is up or being made. */
     var passwords: PasswordTyper? = null
     var hop: EntryHop? = null
+    var sshs = 1
 
     /** The [session] installs ssh. */
     var installing = false

@@ -147,7 +147,7 @@ data class SshTile(
         private fun afterLogin(run: String): String =
             """printf "\033]0;$LOGGED_IN\007"; trap : INT; $run; exec "${'$'}SHELL" -l"""
 
-        /** ssh's own way to say that the connection failed or was lost. */
+        /** ssh's own way to say that the connection failed or was lost, unless it says otherwise ([SshEnd]). */
         const val CONNECTION_FAILED = 255
 
         /** Whether the user's ssh settings, or [command], already say how to notice a lost connection. */

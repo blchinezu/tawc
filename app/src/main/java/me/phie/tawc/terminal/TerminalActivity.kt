@@ -255,6 +255,7 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
             }
             terminal.passwords = connection.passwords
             terminal.hop = connection.hop
+            terminal.sshs = connection.sshs
             run(TerminalPane.CommandTab(connection.command, terminal.name, held = false))
         }
     }
@@ -334,7 +335,9 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
         val failed = when {
             terminal.installing -> code != 0
             hop?.end != null -> hop.end == EntryHop.End.LOST
-            else -> terminal.ssh && code == SshTile.CONNECTION_FAILED
+            else -> terminal.ssh && code == SshTile.CONNECTION_FAILED &&
+                // The terminal's own message about the end is below, after an empty line.
+                !SshEnd.isLogout(pane.linesAbove(session, terminal.sshs + 3), terminal.sshs)
         }
         terminal.installing = false
         when {

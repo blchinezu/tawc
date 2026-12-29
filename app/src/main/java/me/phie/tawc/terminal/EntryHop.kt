@@ -71,13 +71,13 @@ internal class EntryHop(
         if (!away) return null
         away = false
         val lines = above()
-        val from = CLOSED.matchEntire(lines.lastOrNull().orEmpty().trim())?.groupValues?.get(1)
+        val from = SshEnd.machine(lines.lastOrNull().orEmpty())
         // The machine's own prompt may look the same, below an ssh from there.
         if (from == null || (commonPrompt && from != machine)) {
             commonPrompt = true
             return null
         }
-        end = if (lines.size > 1 && LOST in lines[lines.size - 2]) End.LOST else End.OVER
+        end = if (lines.any(SshEnd::isLost)) End.LOST else End.OVER
         return end
     }
 
@@ -104,7 +104,5 @@ internal class EntryHop(
 
     private companion object {
         const val AT_ONCE_MS = 20_000L
-        const val LOST = "closed by remote host"
-        val CLOSED = Regex("""Connection to (\S+) closed\.""")
     }
 }

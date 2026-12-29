@@ -14,7 +14,7 @@ internal object ScreenLines {
     fun above(emulator: TerminalEmulator, count: Int): List<String> {
         val lines = ArrayDeque<String>()
         var row = at(emulator, emulator.cursorRow).first - 1
-        while (row >= 0 && lines.size < count) {
+        while (row >= top(emulator) && lines.size < count) {
             val (from, text) = at(emulator, row)
             lines.addFirst(text)
             row = from - 1
@@ -25,7 +25,19 @@ internal object ScreenLines {
     /** The line that ends in [row], and the row it starts in. */
     private fun at(emulator: TerminalEmulator, row: Int): Pair<Int, String> {
         var from = row
-        while (from > 0 && row - from < MAX_ROWS && emulator.screen.getLineWrap(from - 1)) from--
+        while (from > top(emulator) && row - from < MAX_ROWS && goesOn(emulator, from - 1)) from--
         return from to emulator.screen.getSelectedText(0, from, emulator.mColumns, row, true).orEmpty()
     }
+
+    /** What scrolled off a small window counts too. */
+    private fun top(emulator: TerminalEmulator): Int = -emulator.screen.activeTranscriptRows
+
+    /**
+     * Whether the line in [row] goes on in the next one. The terminal keeps
+     * that mark when a row is cleared and written again, so the text has to
+     * reach the end too, but for a space or half of a wide character.
+     */
+    private fun goesOn(emulator: TerminalEmulator, row: Int): Boolean =
+        emulator.screen.getLineWrap(row) &&
+            emulator.screen.getSelectedText(emulator.mColumns - 2, row, emulator.mColumns, row).isNotBlank()
 }

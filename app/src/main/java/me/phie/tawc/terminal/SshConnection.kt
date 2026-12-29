@@ -17,6 +17,8 @@ internal class SshConnection(
     val passwords: PasswordTyper,
     /** With an entry machine. */
     val hop: EntryHop?,
+    /** How many ssh end together with it, for [SshEnd.isLogout]. */
+    val sshs: Int,
     /** The distro has no ssh. */
     val sshMissing: Boolean,
 ) {
@@ -41,6 +43,8 @@ internal class SshConnection(
             return SshConnection(
                 command = tile.command(route, keepAlive = !SshTile.setsKeepAlive(route.entry ?: route.command, configs), typed),
                 hop = route.entry?.let { EntryHop(it, if (typed) tile.onEntry(route) else null, SshTile.hostIn(route.command), now) },
+                // One that is typed ends before, at the entry machine's prompt.
+                sshs = if (route.entry != null && !typed) 2 else 1,
                 passwords = if (route.entry == null) {
                     PasswordTyper(secrets.get(vpn, SshSlot.MACHINE, route), null)
                 } else {

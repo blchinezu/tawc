@@ -19,6 +19,7 @@ class SshConnectionTest {
         val c = of(SshTile(direct), secrets = SshSecrets().with(false, SshSlot.MACHINE, direct, "pw"))
         assertEquals("ssh -t -o ServerAliveInterval=30 me@box", c.command)
         assertNull(c.hop)
+        assertEquals(1, c.sshs)
         assertEquals("pw", c.passwords.asked(connected = false))
     }
 
@@ -30,6 +31,7 @@ class SshConnectionTest {
         val c = of(tile, vpn = true, secrets)
         assertEquals("ssh -t -o ServerAliveInterval=30 me@gate 'ssh me@box'", c.command)
         assertNotNull(c.hop)
+        assertEquals(2, c.sshs)
         assertEquals("gate-pw", c.passwords.asked(connected = false))
         assertEquals("pw", c.passwords.asked(connected = true))
     }
@@ -42,6 +44,7 @@ class SshConnectionTest {
         val c = of(SshTile(route))
         assertEquals("ssh -t -o ServerAliveInterval=30 me@picky", c.command)
         assertEquals("ssh me@box", c.hop!!.output("$ ", connected = true, now = 1))
+        assertEquals(1, c.sshs)
         // Others are not affected.
         assertNull(of(SshTile(throughGate)).hop!!.output("$ ", connected = true, now = 1))
         assertNull(of(SshTile(direct)).hop)
