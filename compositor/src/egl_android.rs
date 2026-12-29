@@ -135,6 +135,30 @@ impl PartialUpdate {
     }
 }
 
+/// `eglPresentationTimeANDROID`: when Android is to show what is swapped
+/// next on the current surface, and from then on.
+#[derive(Clone, Copy)]
+pub struct ShowAt(unsafe extern "C" fn(*const c_void, *const c_void, i64) -> u32);
+
+impl ShowAt {
+    pub fn load(display: *const c_void) -> Option<Self> {
+        // SAFETY: an initialized display; the signature is the extension's.
+        unsafe {
+            let ext = egl_ffi::egl::QueryString(display as _, egl_ffi::egl::EXTENSIONS as i32);
+            if ext.is_null() || !std::ffi::CStr::from_ptr(ext).to_bytes().split(|b| *b == b' ').any(|e| e == b"EGL_ANDROID_presentation_time") {
+                return None;
+            }
+            let f = egl_ffi::egl::GetProcAddress(c"eglPresentationTimeANDROID".as_ptr()) as *const c_void;
+            (!f.is_null()).then(|| Self(std::mem::transmute(f)))
+        }
+    }
+
+    /// `ns` of `CLOCK_MONOTONIC`; one that is over means at once.
+    pub fn set(&self, display: *const c_void, surface: *const c_void, ns: i64) {
+        unsafe { (self.0)(display, surface, ns) };
+    }
+}
+
 /// Wraps a raw ANativeWindow pointer as an EGLNativeSurface for Smithay.
 pub struct AndroidNativeSurface {
     window: *mut c_void,

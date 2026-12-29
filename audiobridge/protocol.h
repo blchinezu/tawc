@@ -24,6 +24,9 @@ enum audio_op {
     /* The app, about once per second of sound: */
     AUDIO_LEVEL = 4, /* a lowest number of frames left just before new ones came, b gaps, c us until a new frame is heard */
 
+    /* The app, when that changes: */
+    AUDIO_CYCLE = 8, /* a longest cycle of the graph in frames, 0 as PipeWire likes */
+
     /* Microphone. tawc-audio: */
     AUDIO_RECORD = 5, /* a program records; a number of this recording */
     AUDIO_END = 6,    /* none does any more */

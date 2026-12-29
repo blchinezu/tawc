@@ -1737,16 +1737,21 @@ fn wake_displays(data: &mut TawcState) {
 fn pace_displays(data: &mut TawcState) {
     let now_ns = crate::frame_stats::monotonic_ns();
     let mut next_ns: Option<i64> = None;
+    let mut moving = false;
     for (id, host) in &mut data.hosts {
         if host.egl_surface.is_none() {
             continue;
         }
         let (mhz, at_ns) = host.speed.check(now_ns);
+        moving |= host.speed.moving();
         if let Some(mhz) = mhz {
             data.frame_stats.display_rate(now_ns, mhz, false);
             crate::display_rate_from_native(id, mhz);
         }
         next_ns = next_ns.into_iter().chain(at_ns).min();
+    }
+    if std::mem::replace(&mut data.moving, moving) != moving {
+        crate::moving_from_native(moving);
     }
     if let Some(at_ns) = next_ns {
         wake_by(data, Instant::now() + Duration::from_nanos((at_ns - now_ns).max(0) as u64));
@@ -1771,7 +1776,7 @@ fn hurry(data: &mut TawcState) {
             (hurry.armed, hurry.next_ns) = (false, now_ns + period_ns);
             if needs_refresh(data) {
                 let drawn = data.frame_count;
-                frame_tick(data, VsyncEvent { time_ns: now_ns, deadlines: Default::default() });
+                frame_tick(data, VsyncEvent { time_ns: now_ns, deadlines: Default::default(), shown_ns: now_ns });
                 if let Some(hurry) = &mut data.pace.hurry {
                     hurry.pictures += u32::from(data.frame_count != drawn);
                 }
@@ -1793,6 +1798,7 @@ fn frame_tick(data: &mut TawcState, vsync: VsyncEvent) {
     let period = data.output_refresh_period();
     let (now_ns, period_ns) = (crate::frame_stats::monotonic_ns(), period.as_nanos() as i64);
     data.frame_clock.tick(vsync.time_ns, period);
+    data.frame_clock.shown_ns = vsync.shown_ns;
     data.frame_stats.tick(vsync.time_ns, now_ns);
 
     // Before the callbacks: a client gets its last buffer back and then
@@ -2272,11 +2278,11 @@ fn handle_surface_event(
             apply_output_scale(data, OutputScale::new(scale));
         }
         SurfaceEvent::OtherInput => wake_displays(data),
-        SurfaceEvent::OutputRefreshChanged { mhz, for_now } => {
+        SurfaceEvent::OutputRefreshChanged { mhz, panel_mhz, for_now } => {
             data.set_output_refresh_mhz(mhz, for_now);
             data.frame_stats.display_rate(crate::frame_stats::monotonic_ns(), mhz as i32, true);
             for host in data.hosts.values_mut() {
-                host.speed.given(mhz as i32);
+                host.speed.given(mhz as i32, panel_mhz);
             }
         }
         SurfaceEvent::XwaylandChanged { enabled } => {

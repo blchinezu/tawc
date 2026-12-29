@@ -448,8 +448,9 @@ object NativeBridge {
     external fun nativeOtherInput()
 
     /** Display refresh rate (mHz) for `wl_output.mode`, or [forNow]: TAWC has
-     *  the display run slower, and the programs aren't told. */
-    external fun nativeSetOutputRefreshRate(mhz: Int, forNow: Boolean)
+     *  the display run slower, and the programs aren't told. [panelMhz]: what
+     *  it runs at itself, 0 if unknown. */
+    external fun nativeSetOutputRefreshRate(mhz: Int, panelMhz: Int, forNow: Boolean)
 
     /** Start/stop the compositor-owned Xwayland server live. */
     external fun nativeSetXwaylandEnabled(enabled: Boolean)
@@ -754,6 +755,12 @@ object NativeBridge {
     @JvmStatic
     fun setDisplayRate(activityId: String, mhz: Int) {
         mainHandler.post { serviceRef?.get()?.getActivity(activityId)?.setDisplayRate(mhz) }
+    }
+
+    /** Reverse-JNI: whether moving pictures are on the screen, a video or a game. */
+    @JvmStatic
+    fun setMoving(moving: Boolean) {
+        me.phie.tawc.audio.AudioBridge.moving = moving
     }
 
     private val keepScreenOn = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()

@@ -49,8 +49,8 @@
 #define READY_SECONDS 20
 #define SILENCE_FRAMES (10 * AUDIO_RATE)
 /* Shorter cycles while something records: less delay in a call. */
-#define QUANTUM_PLAYING "1024"
-#define QUANTUM_RECORDING "512"
+#define QUANTUM_PLAYING 1024
+#define QUANTUM_RECORDING 512
 /* Report a new delay only if it moved this much. */
 #define DELAY_STEP_NS (5 * SPA_NSEC_PER_MSEC)
 #define PLAY_DELAY_NS (70 * SPA_NSEC_PER_MSEC)
@@ -98,6 +98,7 @@ struct bridge {
     /* Main thread. */
     struct control play_control;
     uint32_t recordings;
+    uint32_t longest; /* cycle, 0 any */
 
     /* Audio thread. */
     uint32_t zeros;
@@ -326,6 +327,16 @@ static void on_level(struct bridge *b, const struct audio_msg *m) {
     if (m->c && m->c < 3000000) report_delay(&b->play, (int64_t)m->c * 1000);
 }
 
+static void set_quantum(struct bridge *b) {
+    if (!b->settings) return;
+    uint32_t least = b->recording ? QUANTUM_RECORDING : QUANTUM_PLAYING;
+    char min[16], max[16];
+    snprintf(min, sizeof min, "%u", b->longest ? SPA_MIN(least, b->longest) : least);
+    snprintf(max, sizeof max, "%u", b->longest); /* 0: the default */
+    pw_metadata_set_property(b->settings, PW_ID_CORE, "clock.min-quantum", "", min);
+    pw_metadata_set_property(b->settings, PW_ID_CORE, "clock.max-quantum", "", max);
+}
+
 static void on_hang_up(void *data, int fd, uint32_t mask) {
     struct bridge *b = data;
     if (b->ending) return;
@@ -342,14 +353,14 @@ static void on_socket(void *data, int fd, uint32_t mask) {
     }
     struct audio_msg m;
     while (read(fd, &m, sizeof m) == (ssize_t)sizeof m)
-        if (m.op == AUDIO_LEVEL) on_level(b, &m);
+        if (m.op == AUDIO_LEVEL) {
+            on_level(b, &m);
+        } else if (m.op == AUDIO_CYCLE) {
+            b->longest = m.a;
+            set_quantum(b);
+        }
 }
 
-static void set_quantum(struct bridge *b) {
-    if (b->settings)
-        pw_metadata_set_property(b->settings, PW_ID_CORE, "clock.min-quantum", "",
-            b->recording ? QUANTUM_RECORDING : QUANTUM_PLAYING);
-}
 
 static void on_global(void *data, uint32_t id, uint32_t permissions, const char *type, uint32_t version, const struct spa_dict *props) {
     struct bridge *b = data;
@@ -530,7 +541,7 @@ static int start(struct bridge *b, struct pw_context *context, const char *socke
             PW_KEY_MEDIA_CLASS, "Audio/Source",
             PW_KEY_NODE_NAME, "tawc-input",
             PW_KEY_NODE_DESCRIPTION, "Android microphone",
-            PW_KEY_NODE_LATENCY, QUANTUM_RECORDING "/48000",
+            PW_KEY_NODE_LATENCY, SPA_STRINGIFY(QUANTUM_RECORDING) "/48000",
             NULL))) {
         say("no devices: %s\n", strerror(errno));
         return -EIO;

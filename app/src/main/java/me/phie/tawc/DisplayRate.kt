@@ -28,6 +28,18 @@ internal fun Display.ratesMhz(): List<Int> {
 }
 
 /**
+ * What the display itself runs at, in mHz. `refreshRate` is what this app
+ * gets of it: a display that ignores the wish for a slower rate leaves out
+ * refreshes instead. 0 if unknown: the mode of a display whose rate varies
+ * is only its fastest.
+ */
+internal fun Display.panelMhz(): Int = when {
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> 0
+    Build.VERSION.SDK_INT >= 36 && hasArrSupport() -> 0
+    else -> RefreshRate.usableMhz(mode.refreshRate) ?: 0
+}
+
+/**
  * Ask for the display rate [hz] for this window, 0 for none in particular.
  * [surfaceHz] is what a surface in it asks for.
  *

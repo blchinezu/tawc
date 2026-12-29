@@ -89,11 +89,24 @@ internal object AudioStack {
     /** [ensure] for an install id (terminal tabs know only that). */
     fun ensureForInstall(id: String) {
         if (!::app.isInitialized || !Settings.audioEnabled) return
+        executor.execute { startIn(id) }
+    }
+
+    private fun startIn(id: String) {
+        val store = InstallationStore(app)
+        val inst = store.load(id) ?: return
+        val method = InstallationMethod.forKey(app, inst.method) ?: return
+        startIfNeeded(method, store.rootfsDir(id).absolutePath)
+    }
+
+    /** Nothing runs in [id] any more, but in [next]: if the stack is in
+     *  [id], it moves. Async. */
+    fun move(id: String, next: String) {
+        if (!::app.isInitialized) return
         executor.execute {
-            val store = InstallationStore(app)
-            val inst = store.load(id) ?: return@execute
-            val method = InstallationMethod.forKey(app, inst.method) ?: return@execute
-            startIfNeeded(method, store.rootfsDir(id).absolutePath)
+            if (running?.rootfs != InstallationStore(app).rootfsDir(id).absolutePath) return@execute
+            stopNow()
+            startIn(next)
         }
     }
 

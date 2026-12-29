@@ -55,6 +55,7 @@ import me.phie.tawc.RefreshRate
 import me.phie.tawc.Screen
 import me.phie.tawc.Screens
 import me.phie.tawc.Settings
+import me.phie.tawc.panelMhz
 import me.phie.tawc.preferDisplayRate
 import me.phie.tawc.ratesMhz
 import me.phie.tawc.shownOn
@@ -762,11 +763,12 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      * changes later when the mode switch lands.
      */
     private fun reportRefreshRate() {
-        val mhz = currentDisplay()?.let { RefreshRate.usableMhz(it.refreshRate) } ?: return
+        val display = currentDisplay() ?: return
+        val mhz = RefreshRate.usableMhz(display.refreshRate) ?: return
         // Slower for a moment, not a slower display.
         val forNow = displayRateMhz != 0 || SystemClock.uptimeMillis() < speedsUpUntilMs
         if (!forNow) Settings.outputRefreshMhz = mhz
-        NativeBridge.nativeSetOutputRefreshRate(mhz, forNow)
+        NativeBridge.nativeSetOutputRefreshRate(mhz, display.panelMhz(), forNow)
     }
 
     private fun currentDisplay(): Display? = shownOn

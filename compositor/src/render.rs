@@ -132,6 +132,7 @@ pub struct RenderState {
     pub egl_config_id: *const c_void,
     /// `None` where the driver can't: every frame is drawn whole.
     partial: Option<crate::egl_android::PartialUpdate>,
+    show_at: Option<crate::egl_android::ShowAt>,
     /// Last so it drops after the renderer is done with the context.
     _raw_context: RawEglContext,
 }
@@ -187,6 +188,7 @@ impl RenderState {
             egl_pixel_format,
             egl_config_id,
             partial: crate::egl_android::PartialUpdate::load(raw_display),
+            show_at: crate::egl_android::ShowAt::load(raw_display),
             _raw_context: raw,
         })
     }
@@ -928,7 +930,7 @@ pub fn render_frame(
         return Ok(false);
     };
     host.tempo.drew(now_ns, new_pixels, pixels(size.0, size.1));
-    host.speed.drew(now_ns, new_pixels, pixels(size.0, size.1));
+    let large = host.speed.drew(now_ns, new_pixels, pixels(size.0, size.1));
     state.frame_stats.picture(now_ns, new_pixels, pixels(size.0, size.1));
     let damage = partial_draw::widen(damage, size);
     let display_raw = **render.egl_display.get_display_handle() as *const c_void;
@@ -956,6 +958,19 @@ pub fn render_frame(
 
     let sync = frame.finish()?;
     drop(target);
+    if let Some(show_at) = render.show_at {
+        match host.speed.film_ns() {
+            Some(film_ns) => {
+                let beat = host.beat.get_or_insert_default();
+                let (vsync_ns, period_ns) = refresh;
+                let at = if large { beat.picture(vsync_ns, state.frame_clock.shown_ns, period_ns, film_ns) } else { beat.other(period_ns) };
+                show_at.set(display_raw, surface_raw, at.unwrap_or(now_ns));
+            }
+            // It would go for the next pictures as well.
+            None if host.beat.take().is_some() => show_at.set(display_raw, surface_raw, now_ns),
+            None => {}
+        }
+    }
     let frame_id = state.frame_stats.before_swap(display_raw, surface_raw);
     let swap_start = crate::frame_stats::monotonic_ns();
     match partial {

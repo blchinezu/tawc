@@ -205,6 +205,10 @@ class SessionService : Service() {
                 if (reasons.isNotEmpty()) strays = strays - SessionSummary.OWN
                 tail -= asked.filterTo(HashSet()) { it !in strays }
                 tail += strays.keys - SessionSummary.OWN
+                // One audio stack serves all distros, from the one that started it.
+                DistroClose.inUse().firstOrNull()?.let { next ->
+                    for (id in asked - holding - strays.keys) AudioStack.move(id, next)
+                }
                 notifyNow()
                 if (reasons.isNotEmpty() && tail.isEmpty()) return@launch
                 // What just lost its last window is often still ending.

@@ -395,6 +395,9 @@ pub struct TawcState {
     /// The one timer for what waits for a time instead of an event
     /// (`event_loop::wake_by`).
     pub wake: Option<(std::time::Instant, RegistrationToken)>,
+    /// Moving pictures are on the screen, as told to the sound
+    /// (`display_speed::Speed::moving`).
+    pub moving: bool,
     /// Windows shared with Linux apps (screenshare.rs).
     pub shares: crate::screenshare::Shares,
     /// Refresh rate in the output's single mode, in mHz, as the Activity
@@ -591,6 +594,7 @@ impl TawcState {
             pace: Default::default(),
             touch_frame_owed: false,
             wake: None,
+            moving: false,
             shares: Default::default(),
             output_refresh_mhz: DEFAULT_OUTPUT_REFRESH_MHZ,
             display_mhz: DEFAULT_OUTPUT_REFRESH_MHZ,

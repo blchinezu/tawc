@@ -1371,20 +1371,22 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOtherInpu
     host::send_surface_event(SurfaceEvent::OtherInput);
 }
 
-/// Refresh rate (mHz) the Activity's display runs at for this app;
-/// `for_now` while TAWC itself has it run slower.
+/// Refresh rate (mHz) the Activity's display runs at for this app, and the
+/// one it runs at itself (0: unknown); `for_now` while TAWC itself has it
+/// run slower.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetOutputRefreshRate(
     _env: JNIEnv,
     _class: JClass,
     mhz: jint,
+    panel_mhz: jint,
     for_now: jboolean,
 ) {
     if mhz <= 0 {
         log::error!("Ignoring invalid output refresh rate: {}", mhz);
         return;
     }
-    host::send_surface_event(SurfaceEvent::OutputRefreshChanged { mhz: mhz as u32, for_now: for_now != 0 });
+    host::send_surface_event(SurfaceEvent::OutputRefreshChanged { mhz: mhz as u32, panel_mhz, for_now: for_now != 0 });
 }
 
 #[unsafe(no_mangle)]
@@ -2017,6 +2019,14 @@ pub fn display_rate_from_native(activity_id: &str, mhz: i32) {
             "(Ljava/lang/String;I)V",
             &[(&id_jstr).into(), JValue::Int(mhz)],
         )?;
+        Ok(())
+    });
+}
+
+/// Reverse-JNI: whether moving pictures are on the screen.
+pub fn moving_from_native(moving: bool) {
+    with_native_bridge("setMoving", |env, class| {
+        env.call_static_method(class, "setMoving", "(Z)V", &[JValue::Bool(moving as jboolean)])?;
         Ok(())
     });
 }

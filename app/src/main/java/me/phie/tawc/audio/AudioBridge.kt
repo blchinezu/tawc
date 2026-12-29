@@ -30,6 +30,10 @@ internal object AudioBridge {
             me.phie.tawc.battery.AppPower.useChanged()
         }
 
+    /** Moving pictures are on the screen: a video follows the clock of its
+     *  sound, so that has to be exact (notes/audio.md "The film's clock"). */
+    @Volatile var moving = false
+
     /** Idempotent. [dir] is the guest's /usr/share/tawc/audio. False: no socket there. */
     @Synchronized
     fun start(context: Context, dir: File, fifo: Boolean): Boolean {

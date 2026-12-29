@@ -41,6 +41,8 @@ pub struct OutputHost {
     /// Whether 60 Hz is enough for this window.
     pub speed: crate::display_speed::Speed,
     pub tempo: crate::pacing::Tempo,
+    /// A film's pictures are shown on it, or were with the last swap.
+    pub beat: Option<crate::pacing::Beat>,
 
     /// Owned ANativeWindow pointer. Released by `Drop`.
     /// `None` after the Surface has been destroyed but the host record
@@ -114,6 +116,7 @@ impl OutputHost {
         Self {
             activity_id,
             speed: Default::default(),
+            beat: None,
             tempo: Default::default(),
             native_window,
             egl_surface: None,
@@ -269,7 +272,7 @@ pub enum SurfaceEvent {
     /// Input that doesn't come through the compositor: a gamepad.
     OtherInput,
     /// `for_now`: only until the window needs the full rate again.
-    OutputRefreshChanged { mhz: u32, for_now: bool },
+    OutputRefreshChanged { mhz: u32, panel_mhz: i32, for_now: bool },
     /// Runtime toggle for the compositor-owned Xwayland process.
     XwaylandChanged { enabled: bool },
     /// Global pointer emulation setting changed.

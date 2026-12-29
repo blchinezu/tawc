@@ -22,6 +22,9 @@ use crate::pacing::Deadlines;
 pub struct VsyncEvent {
     pub time_ns: i64,
     pub deadlines: Deadlines,
+    /// When a refresh is seen, by Android's plan. How far that is from the
+    /// ticks differs from start to start.
+    pub shown_ns: i64,
 }
 
 struct Shared {
@@ -120,6 +123,7 @@ struct Timelines {
     frame_time: unsafe extern "C" fn(*const Data) -> i64,
     preferred: unsafe extern "C" fn(*const Data) -> usize,
     deadline: unsafe extern "C" fn(*const Data, usize) -> i64,
+    shown: unsafe extern "C" fn(*const Data, usize) -> i64,
 }
 
 impl Timelines {
@@ -143,6 +147,9 @@ impl Timelines {
                 )?),
                 deadline: std::mem::transmute::<*mut c_void, _>(sym(
                     c"AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos",
+                )?),
+                shown: std::mem::transmute::<*mut c_void, _>(sym(
+                    c"AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos",
                 )?),
             })
         }
@@ -205,7 +212,7 @@ fn run(shared: Arc<Shared>, looper_tx: mpsc::Sender<LooperPtr>) {
 unsafe extern "C" fn on_frame(frame_time_nanos: i64, data: *mut c_void) {
     // SAFETY: `data` is the vsync thread's live ThreadState.
     let state = unsafe { &*(data as *const ThreadState) };
-    state.deliver(VsyncEvent { time_ns: frame_time_nanos, deadlines: Deadlines::default() });
+    state.deliver(VsyncEvent { time_ns: frame_time_nanos, deadlines: Deadlines::default(), shown_ns: frame_time_nanos });
 }
 
 unsafe extern "C" fn on_vsync(frame: *const Data, data: *mut c_void) {
@@ -221,6 +228,7 @@ unsafe extern "C" fn on_vsync(frame: *const Data, data: *mut c_void) {
                 earliest_ns: (t.deadline)(frame, 0),
                 planned_ns: (t.deadline)(frame, (t.preferred)(frame)),
             },
+            shown_ns: (t.shown)(frame, 0),
         }
     };
     state.deliver(event);
@@ -235,6 +243,8 @@ pub struct FrameClock {
     /// Estimated vsync count (MSC), advanced across skipped vsyncs.
     pub msc: u64,
     pub last_vsync_ns: i64,
+    /// `VsyncEvent::shown_ns` of the last tick.
+    pub shown_ns: i64,
     /// Shortest gap between ticks over the last [`PERIOD_WINDOW`] ticks,
     /// which is the vsync period once anything animates; 0 until then.
     pub measured_period_ns: i64,

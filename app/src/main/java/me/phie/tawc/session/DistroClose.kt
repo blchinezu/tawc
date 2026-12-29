@@ -116,7 +116,7 @@ internal object DistroClose {
     fun isClosed(context: Context, inst: Installation): Boolean = processes(context, inst).isEmpty()
 
     /** Distros with a terminal, a window or a program TAWC started. */
-    private fun inUse(): Set<String> = SessionSummary.of(SessionHolds.reasons.value)
+    fun inUse(): Set<String> = SessionSummary.of(SessionHolds.reasons.value)
         .filterValues { it.terminals > 0 || it.windows > 0 || it.commands.isNotEmpty() }.keys - SessionSummary.OWN
 
     private fun programs(context: Context, inst: Installation) =

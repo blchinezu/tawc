@@ -277,8 +277,121 @@ impl Tempo {
     }
 }
 
+/// How long after the start of a refresh what is drawn in it and shown is
+/// ready even in a slow one: four refreshes at 120 Hz, where most need three.
+const AHEAD_NS: i64 = 33 * MS;
+/// This far off a picture is late, and with the next one too the film goes
+/// on at another beat: after a pause or a jump.
+const OFF_BEAT_NS: i64 = 12 * MS;
+
+/// When each picture of a film is to be seen. The program hands them over a
+/// few ms early or late, and drawing one takes 7 ms, the next one 12: shown
+/// as they come, one stays for 4 refreshes and the next one for 6. Android
+/// shows a picture when it is told to, so each stays as long as in the film.
+#[derive(Default)]
+pub struct Beat {
+    /// When the last one is due by the film's own clock.
+    due_ns: i64,
+    /// The refresh it is shown at.
+    at_ns: i64,
+    late: bool,
+}
+
+impl Beat {
+    /// The time to give Android for a picture of a film with a new one every
+    /// `film_ns`, drawn in the refresh that began at `vsync_ns`; one is seen
+    /// at `shown_ns`. `None`: as soon as it can, the display is too slow to
+    /// choose.
+    pub fn picture(&mut self, vsync_ns: i64, shown_ns: i64, period_ns: i64, film_ns: i64) -> Option<i64> {
+        if period_ns <= 0 || period_ns * 3 > film_ns + film_ns / 50 {
+            *self = Self::default();
+            return None;
+        }
+        let ready = vsync_ns + AHEAD_NS;
+        let steps = (ready - self.due_ns + film_ns / 2) / film_ns;
+        if steps <= 0 {
+            return self.other(period_ns);
+        }
+        let refresh = |ns: i64| shown_ns + (ns - shown_ns + period_ns / 2).div_euclid(period_ns) * period_ns;
+        let due = self.due_ns + steps * film_ns;
+        let off = ready - due;
+        let late = std::mem::replace(&mut self.late, off.abs() > OFF_BEAT_NS);
+        if self.at_ns == 0 || late && self.late {
+            (self.due_ns, self.at_ns, self.late) = (ready, refresh(ready), false);
+        } else {
+            // Slowly, or the unevenness would come through.
+            self.due_ns = due + if self.late { 0 } else { off / 16 };
+            // A due time between two refreshes must not go back and forth.
+            let even = refresh(self.at_ns + steps * film_ns);
+            let near = (even - self.due_ns).abs() * 4 <= period_ns * 3;
+            self.at_ns = if near { even } else { refresh(self.due_ns) };
+        }
+        self.other(period_ns)
+    }
+
+    /// For a change beside the film, a subtitle or a progress bar: with the
+    /// film's last picture, which it contains.
+    pub fn other(&self, period_ns: i64) -> Option<i64> {
+        // Android takes the first refresh after the time.
+        (self.at_ns > 0).then(|| self.at_ns - period_ns / 2)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// Films at 24, 23.976, 25 and 30 fps on a 120 Hz display, handed over
+    /// 0 to 8 ms late, sometimes a refresh more: which refreshes they get.
+    #[test]
+    fn a_film_keeps_its_beat() {
+        let period = 8_333_333;
+        for (film_ns, exact_ns, gaps) in [
+            (1_000_000_000_000 / 23_988, 41_666_667, 5..=5),
+            (1_000_000_000_000 / 23_988, 41_708_333, 5..=6),
+            (40 * MS, 40 * MS, 4..=5),
+            (1_000_000_000_000 / 29_985, 33_333_333, 4..=4),
+        ] {
+            let mut beat = Beat::default();
+            let (mut random, mut last, mut odd) = (7u32, 0, 0);
+            for n in 0..2000i64 {
+                random = random.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                let late = i64::from((random >> 16) % 8_000) * 1000 + if n % 40 == 39 { period } else { 0 };
+                let drawn = (5 * MS + n * exact_ns + late + period - 1) / period * period;
+                let at = beat.picture(drawn, drawn + 2 * period + 3 * MS, period, film_ns).unwrap() + period / 2;
+                assert_eq!(at.rem_euclid(period), 3 * MS);
+                // It can be ready by then, and doesn't wait long.
+                assert!((11 * MS..=6 * period).contains(&(at - drawn)), "{n}: {}", at - drawn);
+                let gap = (at - last) / period;
+                if n > 40 {
+                    assert!(gaps.contains(&gap), "{n}: {gap} at {exact_ns}");
+                    odd += i64::from(gap != *gaps.end());
+                }
+                last = at;
+                assert_eq!(beat.other(period), Some(at - period / 2));
+            }
+            // 25 per second: one of five stays shorter.
+            assert!(exact_ns != 40 * MS || (380..=402).contains(&odd), "{odd}");
+        }
+    }
+
+    #[test]
+    fn a_jump_in_the_film_starts_a_new_beat() {
+        let (period, film) = (8_333_333, 41_666_667);
+        let mut beat = Beat::default();
+        for n in 0..20 {
+            beat.picture(n * 5 * period, n * 5 * period, period, film);
+        }
+        // A pause, and on almost half a picture later.
+        beat.picture(997 * period, 997 * period, period, film);
+        let drawn = 1002 * period;
+        assert_eq!(beat.picture(drawn, drawn, period, film), Some(drawn + 4 * period - period / 2));
+        // Something large right after it: with that one.
+        assert_eq!(beat.picture(drawn + period, drawn + period, period, film), Some(drawn + 4 * period - period / 2));
+        assert_eq!(beat.picture(drawn + 5 * period, drawn + 5 * period, period, film), Some(drawn + 9 * period - period / 2));
+        // Too slow to choose.
+        assert_eq!(beat.picture(drawn, drawn, 2 * period, film), None);
+        assert_eq!(beat.other(2 * period), None);
+    }
+
     use super::*;
 
     const P: i64 = 8_333_333;

@@ -109,7 +109,7 @@ class CompositorService : Service() {
         // 0 means none has run yet.
         me.phie.tawc.Settings.outputRefreshMhz
             .takeIf { it > 0 }
-            ?.let { NativeBridge.nativeSetOutputRefreshRate(it, forNow = false) }
+            ?.let { NativeBridge.nativeSetOutputRefreshRate(it, panelMhz = 0, forNow = false) }
         NativeBridge.nativeSetXwaylandEnabled(me.phie.tawc.Settings.xwayland)
         NativeBridge.nativeSetPointerEmulation(me.phie.tawc.Settings.pointerEmulation.ordinal)
         // A fresh watcher re-seeds mouse presence; a surviving one would

@@ -182,6 +182,9 @@ internal class AudioLink(private val context: Context, private val file: File) {
             wantsLowLatency = { recordedAt.let { it == RECORDING || it != 0L && SystemClock.uptimeMillis() - it < LINGER_MS } },
             nowUs = ::nowUs,
         )
+        var moving = false
+        // What was played since pictures moved.
+        var stillBytes = 0
         fun pause() {
             playback.stop()
             c.timeoutMs = 0
@@ -201,6 +204,11 @@ internal class AudioLink(private val context: Context, private val file: File) {
                         c.timeoutMs = IDLE_PAUSE_MS
                         playback.play(c.bytes, HEADER, n - HEADER, sentUs = c.a, margin = c.b, silent = c.c != 0)
                             ?.let { c.writeMessage(LEVEL, it.lowest, it.gaps, it.delayUs) }
+                        stillBytes = if (AudioBridge.moving) 0 else (stillBytes + n - HEADER).coerceAtMost(STILL_BYTES)
+                        if (if (moving) stillBytes == STILL_BYTES else AudioBridge.moving) {
+                            moving = !moving
+                            c.writeMessage(CYCLE, if (moving) MOVING_CYCLE else 0, 0, 0)
+                        }
                     }
                     SILENT -> pause()
                 }
@@ -368,6 +376,12 @@ internal class AudioLink(private val context: Context, private val file: File) {
         const val RECORD = 5
         const val END = 6
         const val CAPTURED = 7
+        const val CYCLE = 8
+
+        /** In frames, 11 ms. */
+        const val MOVING_CYCLE = 512
+        /** A minute: a change of the cycle makes the film's clock jump, so not at each pause. */
+        const val STILL_BYTES = 60 * AudioPorts.RATE * AudioPorts.OUT_FRAME
 
         const val TIMEOUT = -1
         const val HELLO_MS = 2000
