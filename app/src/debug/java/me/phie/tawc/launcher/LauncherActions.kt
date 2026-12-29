@@ -199,7 +199,7 @@ internal object LauncherActions {
             val raw = args["value"]
             val value: Any? = when {
                 raw == null -> null
-                field == "terminal" || field == "hidden" || field == "keepScreenOn" || field == "keyboardAtStart" || field == "zinkGpu" ->
+                field == "terminal" || field == "hidden" || field == "keepScreenOn" || field == "keyboardAtStart" || field == "zinkGpu" || field == "locked" || field == "lockAgain" ->
                     raw.toBooleanStrictOrNull()
                     ?: return ctx.fail("set-entry-override: invalid boolean '$raw'")
                 field == "env" -> runCatching { JSONObject(raw) }.getOrNull()

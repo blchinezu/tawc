@@ -1,6 +1,7 @@
 package me.phie.tawc.install
 
 import me.phie.tawc.tasks.ProcessScanner
+import me.phie.tawc.terminal.SshPasswords
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -149,7 +150,8 @@ object RootfsCleaner {
         // emulation store, sibling of rootfs, present iff the tawcroot
         // method ever ran; notes/tawcroot/link-emulation.md), the
         // launcher store and icon cache (notes/launcher.md), sync's
-        // settings and state (notes/sync.md), the ando
+        // settings and state (notes/sync.md), the passwords of SSH tiles
+        // (notes/terminal.md), the ando
         // broker dir (socket + dir, present iff ando was ever enabled;
         // notes/ando.md), any half-written `metadata.json.tmp`, then
         // `metadata.json`, then `rmdir`. `find -depth` leaves
@@ -175,6 +177,7 @@ object RootfsCleaner {
                 for (f in listOf("netpolicy", "netpolicy.tmp", "netpolicy-direct", "netpolicy-direct.tmp")) {
                     appendLine("rm -f ${Sh.quote("$installPath/$f")}")
                 }
+                for (f in listOf(SshPasswords.FILE, "${SshPasswords.FILE}.tmp")) appendLine("rm -f ${Sh.quote("$installPath/$f")}")
                 appendLine("rm -f ${Sh.quote("$installPath/metadata.json.tmp")}")
                 appendLine("rm -f ${Sh.quote("$installPath/metadata.json")}")
                 appendLine("rmdir ${Sh.quote(installPath)}")

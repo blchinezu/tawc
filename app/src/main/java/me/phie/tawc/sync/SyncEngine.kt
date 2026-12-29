@@ -12,6 +12,7 @@ import android.os.Looper
 import android.provider.Settings.Global
 import android.system.Os
 import android.util.Log
+import androidx.appcompat.app.AppCompatActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +44,7 @@ import me.phie.tawc.launcher.LauncherEntry
 import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.launcher.WebApps
 import me.phie.tawc.lock.DistroLock
+import me.phie.tawc.lock.LockPassword
 import me.phie.tawc.session.SessionHolds
 import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessScanner
@@ -71,10 +73,23 @@ data class SyncStatus(
     /** Changed networks wait until nothing runs in the distro. */
     val networksWait: Boolean = false,
     val question: SyncQuestion? = null,
+    val passphrase: Shared = Shared.YES,
+    /** Entry ids of SSH tiles whose passwords wait for the passphrase. */
+    val passwordsWait: Set<String> = emptySet(),
     /** When it last looked, 0: not yet. */
     val lookedAt: Long = 0,
 ) {
+    /** Whether the other devices have the same passphrase as this one. */
+    enum class Shared {
+        YES,
+        /** One of them has another. */
+        NO,
+        /** One of them still has the one that was replaced here. */
+        NOT_YET,
+    }
+
     enum class Paused(val text: Int) {
+        NO_PASSPHRASE(R.string.sync_paused_passphrase),
         /** The distro with the folder is gone. */
         NO_DISTRO(R.string.sync_paused_distro),
         NO_FOLDER(R.string.sync_paused_folder),
@@ -87,7 +102,8 @@ data class SyncStatus(
 
 /**
  * Keeps distros the same as their share in a folder (notes/sync.md), which
- * something else, Syncthing usually, carries between devices. Looks when a
+ * something else, Syncthing usually, carries between devices; everything
+ * in it is encrypted ([ShareBox]). Looks when a
  * file there or here changes and when a screen of TAWC comes up; does
  * nothing at all while no distro has sync on.
  *
@@ -105,6 +121,8 @@ object SyncEngine {
     private lateinit var store: InstallationStore
     private lateinit var launcher: LauncherStore
     private lateinit var installs: SyncInstalls
+    private lateinit var passphrase: Passphrase.Store
+    private lateinit var lockPassword: LockPassword
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -148,7 +166,7 @@ object SyncEngine {
         var last: SyncPass.Result? = null
         /** Of the last look that could see the packages. */
         var jobs: List<AppSync.Job> = emptyList()
-        var toldPaused = false
+        var toldPaused: SyncStatus.Paused? = null
     }
 
     private class Watch(val inode: Long, val observer: FileObserver)
@@ -160,6 +178,8 @@ object SyncEngine {
         app = context.applicationContext
         store = InstallationStore(app)
         launcher = LauncherStore(app)
+        passphrase = Passphrase.Store(app)
+        lockPassword = LockPassword(app)
         installs = SyncInstalls(app, store, { catalog }, ::change, ::kick) { _changes.update { it + 1 } }
         work { reload() }
     }
@@ -278,9 +298,10 @@ object SyncEngine {
     private fun pause(slot: Slot, why: SyncStatus.Paused) {
         slot.stamp = null
         _status.update { it + (slot.id to SyncStatus(paused = why, lookedAt = System.currentTimeMillis())) }
-        if (slot.toldPaused) return
-        slot.toldPaused = true
+        if (slot.toldPaused == why) return
+        slot.toldPaused = why
         store.load(slot.id)?.let { SyncAlerts.paused(app, it, why) }
+        if (why == SyncStatus.Paused.NO_PASSPHRASE) askPassphrase()
     }
 
     private fun look(slot: Slot) {
@@ -295,13 +316,14 @@ object SyncEngine {
         val distro = DistroRegistry.forInstallation(inst)
         if (inst.state != Installation.State.READY || distro == null) return
         val folder = slot.config.folder ?: return
+        val typed = passphrase.load() ?: return pause(slot, SyncStatus.Paused.NO_PASSPHRASE)
         // An export copies what is there.
         if (DistroBusy.isBusy(id) || DistroBusy.isBusy(folder.distro)) return kick(60_000)
         val at = locate(folder)
         val picked = at.dir ?: return pause(slot, at.paused!!)
         val share = File(picked, slot.config.share)
-        if (slot.toldPaused) {
-            slot.toldPaused = false
+        if (slot.toldPaused != null) {
+            slot.toldPaused = null
             SyncAlerts.clearPaused(app, id)
         }
         val source = slot.source ?: distro.appFamily?.let { family ->
@@ -313,7 +335,7 @@ object SyncEngine {
         val stamp = stamp(slot, inst, share, source, networks)
         val last = slot.last
         val result = if (last != null && stamp == slot.stamp) last else {
-            val r = pass(slot, inst, distro, share, source, networks).run()
+            val r = pass(slot, inst, distro, share, source, networks, typed).run()
             slot.last = r
             // As it was before: what the pass itself wrote is looked at again.
             slot.stamp = stamp.takeIf { r.apps != null || source == null }
@@ -346,7 +368,14 @@ object SyncEngine {
         _status.update {
             it + (id to SyncStatus(
                 devices = result.devices, tooNew = result.tooNew, jobs = jobs, holds = seen.holds,
-                networksWait = networksWait, question = seen.question, lookedAt = System.currentTimeMillis(),
+                networksWait = networksWait, question = seen.question,
+                passphrase = when {
+                    (result.shut - typed.replaces).isNotEmpty() || result.passwords?.state == PasswordSync.State.OTHER_PASSPHRASE -> SyncStatus.Shared.NO
+                    result.shut.isNotEmpty() -> SyncStatus.Shared.NOT_YET
+                    else -> SyncStatus.Shared.YES
+                },
+                passwordsWait = result.passwords?.waiting.orEmpty(),
+                lookedAt = System.currentTimeMillis(),
             ))
         }
         ask(inst, seen.question)
@@ -357,8 +386,9 @@ object SyncEngine {
 
     private fun pass(
         slot: Slot, inst: Installation, distro: Distro, share: File, source: Inventory.Source?, networks: List<ZtNetwork>?,
+        typed: Passphrase,
     ) = SyncPass(
-        inst.id, slot.config, files(inst.id), SyncFolder(share), launcher,
+        inst.id, slot.config, files(inst.id), SyncFolder(share, slot.config.device, typed), launcher,
         deviceName = "${deviceName()} (${DistroRegistry.displayLabel(inst)})",
         distro = distro.key, now = System.currentTimeMillis(), networks = networks,
         settings = { change ->
@@ -368,6 +398,8 @@ object SyncEngine {
                 change(here, store.metadataFile(i.id).lastModified()).takeIf { it != here }?.into(i)
             }
         },
+        passphrase = typed,
+        lock = { theirs -> lockPassword.newest(theirs) { !DistroLock.hasScreenLock(app) } },
         inventory = { known, logs -> source?.let { inventory(slot, inst, it, known, logs) } },
     )
 
@@ -385,6 +417,7 @@ object SyncEngine {
         share.listFiles().orEmpty().filter { !it.name.startsWith(".") }.sortedBy { it.name }.forEach { sb.append(of(it)).append('\n') }
         sb.append(of(launcher.file(slot.id))).append('\n').append(networks?.hashCode()).append('\n')
         sb.append(DistroSettings.of(inst)).append('\n')
+        sb.append(of(launcher.passwords(slot.id).file)).append(' ').append(passphrase.stamp).append(' ').append(lockPassword.stamp).append('\n')
         // After Exit or a run something else may hold, without a file changing.
         if (source != null) sb.append(packagesStamp(source))
         return sb.toString()
@@ -531,6 +564,7 @@ object SyncEngine {
         if (!on) return
         home = activity to id
         opened(id)
+        if (_status.value.values.any { it.paused == SyncStatus.Paused.NO_PASSPHRASE }) askPassphrase()
         // Shown again on every return, unless put off.
         _status.value[id]?.question?.let { showOnHome(it) }
     }
@@ -548,6 +582,54 @@ object SyncEngine {
             kick(0)
         }
         if (ZeroTier.networksFor(id).any { it.waiting }) main.post { ZeroTier.probe() }
+    }
+
+    // --- The passphrase ----------------------------------------------------------
+
+    enum class Typed { OK, OTHER, FAILED }
+
+    /** [id] syncs, and no passphrase was typed on this device. Blocking. */
+    fun needsPassphrase(id: String): Boolean = config(id)?.let { it.on && it.folder != null } == true && passphrase.load() == null
+
+    /** Blocking. */
+    fun hasPassphrase(): Boolean = passphrase.load() != null
+
+    @Volatile
+    private var askedPassphrase = false
+
+    /** Once on the home of a distro: sync that was set up before 1.75 needs one now. */
+    private fun askPassphrase() {
+        main.post {
+            val activity = home?.first as? AppCompatActivity ?: return@post
+            if (askedPassphrase || activity.isFinishing || activity.isDestroyed) return@post
+            askedPassphrase = true
+            PassphraseDialog.show(activity)
+        }
+    }
+
+    /**
+     * Uses [text] for all distros, and brings them up to date.
+     * [Typed.OTHER] and nothing changed when another device has a different
+     * one in a share, also in that of [next], which is to be synced; unless
+     * this is to [replace] that. Answers on the main thread.
+     */
+    fun setPassphrase(text: String, replace: Boolean, next: SyncConfig? = null, answer: (Typed) -> Unit) = work {
+        val typed = try {
+            val new = passphrase.load()?.copy(text = text, replaces = emptySet()) ?: Passphrase(text)
+            val fits = (slots.values.map { it.config to files(it.id).state(launcher.file(it.id)) } + listOfNotNull(next?.to(null))).map { (c, state) ->
+                val dir = c.folder?.let(::locate)?.dir
+                Passphrase.fit(text, dir?.let { SyncFolder(File(it, c.share), c.device, new).read() }, state, c.device)
+            }
+            if (fits.any { it.others.isNotEmpty() } && !replace) Typed.OTHER else {
+                passphrase.save(new.copy(replaces = fits.flatMap { it.replaces }.toSet()))
+                lookAtAll()
+                Typed.OK
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "sync: passphrase: ${t.javaClass.simpleName}")
+            Typed.FAILED
+        }
+        main.post { answer(typed) }
     }
 
     fun onExit() {
@@ -623,6 +705,8 @@ object SyncEngine {
         val paused: SyncStatus.Paused?,
         /** Something couldn't be looked at just now. */
         val partly: Boolean,
+        /** What another device has there can't be read with the passphrase of this one. */
+        val otherPassphrase: Boolean = false,
     )
 
     /** Blocking; not on the main thread. */
@@ -630,10 +714,12 @@ object SyncEngine {
         val inst = store.load(id) ?: return@Callable null
         val distro = DistroRegistry.forInstallation(inst) ?: return@Callable null
         val at = locate(config.folder ?: return@Callable null)
-        val picked = at.dir ?: return@Callable Preview(emptyList(), emptyList(), emptyList(), emptyList(), false, emptyList(), emptyList(), at.paused, false)
+        val typed = passphrase.load()
+        val paused = at.paused ?: SyncStatus.Paused.NO_PASSPHRASE.takeIf { typed == null }
+        if (paused != null) return@Callable Preview(emptyList(), emptyList(), emptyList(), emptyList(), false, emptyList(), emptyList(), paused, false)
         val source = distro.appFamily?.let { Inventory.Source(store.rootfsDir(id), distro.key, it, distro.basePackages, catalog, scripts(it)) }
         val networks = linked(id)
-        val r = pass(Slot(id, config), inst, distro, File(picked, config.share), source, networks).run(dry = true)
+        val r = pass(Slot(id, config), inst, distro, File(at.dir!!, config.share), source, networks, typed!!).run(dry = true)
         val have = networks.orEmpty().map { it.id }.toSet()
         val jobs = r.apps?.jobs.orEmpty()
         // A changed tile without a name of its own is known by its id only.
@@ -652,6 +738,7 @@ object SyncEngine {
             devices = r.devices,
             paused = null,
             partly = r.apps == null && source != null || r.tiles == null || r.settings == null || networks == null,
+            otherPassphrase = (r.shut - typed.replaces).isNotEmpty(),
         )
     }).get()
 

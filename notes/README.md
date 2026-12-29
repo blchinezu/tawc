@@ -30,7 +30,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [terminal.md](terminal.md) - in-app per-distro terminal (vendored termux terminal modules, tawcroot pty spawn path).
 - [remote-access.md](remote-access.md) - ssh into a distro from anywhere via the sshyeet.com relay: Rust client (`remote/`), trust model, protocol, tests.
 - [zerotier.md](zerotier.md) - TAWC's own ZeroTier node and per-distro networks through a TAWC-only VPN: core build, bridge, start gate.
-- [distro-lock.md](distro-lock.md) - locking a distro behind the fingerprint or screen lock: what asks, when it locks again, the prompt.
+- [distro-lock.md](distro-lock.md) - locking a distro or a single tile behind the fingerprint or screen lock: what asks, when it locks again, the prompt.
 - [battery.md](battery.md) - throttling, pausing and closing Linux apps in the background, per distro and per app; what holds it off, waking a paused app; pausing single windows of Firefox and Zen; resolution and GUI scale per window, automatic GUI scale; blur in Android's recent apps.
 - [syncthing.md](syncthing.md) - Syncthing per distro from a tile: setup, ports, the logged-in link, its own notification, stopping.
 - [debloater.md](debloater.md) - Android Debloater tile: the list, the adb connection to the device itself, pairing, Wireless debugging, ratings.

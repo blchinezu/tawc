@@ -1,8 +1,6 @@
 package me.phie.tawc.compositor
 
-import android.app.ActivityManager
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -220,6 +218,8 @@ object NativeBridge {
         /** The entry's [me.phie.tawc.PointerEmulation.ordinal] override,
          *  or -1 for the global setting. */
         pointerEmulation: Int,
+        /** A website: the program is its browser, whose other windows don't take over [pointerEmulation]. */
+        site: Boolean,
         /** Start the window fullscreen ([me.phie.tawc.launcher.StartFullscreen.APP]). */
         fullscreen: Boolean,
         /** [me.phie.tawc.battery.WindowScale]. */
@@ -458,6 +458,9 @@ object NativeBridge {
     /** Global pointer emulation: [me.phie.tawc.PointerEmulation.ordinal]. */
     external fun nativeSetPointerEmulation(mode: Int)
 
+    /** The same for the window of [activityId] only; -1: as the app-wide one. */
+    external fun nativeSetWindowPointerEmulation(activityId: String, mode: Int)
+
     /** Test hook: ask every attached Wayland/XWayland client window to close. */
     external fun nativeCloseAllClientsForTest(): Int
 
@@ -549,6 +552,9 @@ object NativeBridge {
     external fun nativeAppBusyFile(roots: IntArray, sids: IntArray): String?
     external fun nativeAppDescribe(roots: IntArray, sids: IntArray): String?
     external fun nativeResumeLeftovers(): Int
+    /** Of the terminal behind the pty master [fd]: 1 while it waits for whole lines, 2 while
+     *  it shows what is typed; -1 when it is gone. */
+    external fun nativeTtyMode(fd: Int): Int
     external fun nativeX11ClipboardOwner(): Int
     external fun nativeCloseWindows(activityId: String)
     /** Frames a window may draw per 1000 seconds, 0 for no limit. */
@@ -681,23 +687,10 @@ object NativeBridge {
 
     /** Bring [activityId]'s task to the front, on the display in use
      *  ([Screens]). False if it has none. Any thread. */
-    fun moveActivityToFront(context: Context, activityId: String): Boolean {
-        val uri = "tawc://activity/$activityId".toUri()
-        val task = context.getSystemService(ActivityManager::class.java)?.appTasks
-            ?.firstOrNull { runCatching { it.taskInfo.baseIntent.data == uri }.getOrDefault(false) }
-            ?: return false
-        if (!Screens.isHere(activityId)) {
-            // AppTask can't change displays; starting the document that is
-            // open does.
-            val intent = CompositorActivity.windowIntent(context, activityId).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            }
-            runCatching { Screens.start(context, intent) }
-                .onSuccess { return true }
-                .onFailure { Log.w(TAG, "moving $activityId to the display in use: $it") }
+    fun moveActivityToFront(context: Context, activityId: String): Boolean =
+        Screens.toFront(context, activityId, "tawc://activity/$activityId".toUri()) {
+            CompositorActivity.windowIntent(context, activityId)
         }
-        return runCatching { task.moveToFront() }.isSuccess
-    }
 
     /** Open windows, most recently focused first; empty with no compositor. */
     fun openWindows(): List<OpenWindow> = openWindowsFlow()?.value ?: emptyList()

@@ -822,6 +822,22 @@ pub fn terminal_state() -> io::Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// Open the tile `entry_id` in its terminal window like a tap, or with
+/// `new` like "New window" (notes/exec-broker.md `terminal-open`).
+pub fn terminal_open(entry_id: &str, new: bool) -> io::Result<Output> {
+    let install_id = crate::install_id();
+    let new = if new { "true" } else { "false" };
+    broker_action("terminal-open", &[("installId", &install_id), ("entryId", entry_id), ("new", new)])
+}
+
+/// The test install's terminal windows, one per line:
+/// `<id> <entry id> pid:<pid> visible:<true|false>`.
+pub fn terminal_windows() -> io::Result<Vec<String>> {
+    let install_id = crate::install_id();
+    let output = broker_action("terminal-windows", &[("installId", &install_id)])?;
+    Ok(String::from_utf8_lossy(&output.stdout).lines().map(str::to_string).collect())
+}
+
 /// Remote access agent status JSON (`tawc_remote::Status`; see
 /// notes/remote-access.md). `{"state":"stopped",…}` before any start.
 pub fn remote_status() -> io::Result<String> {

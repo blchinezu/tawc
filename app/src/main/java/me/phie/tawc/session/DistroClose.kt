@@ -22,6 +22,7 @@ import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessInfo
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.terminal.TerminalSessions
+import me.phie.tawc.terminal.TerminalWindows
 import java.util.concurrent.TimeUnit
 
 /**
@@ -86,7 +87,9 @@ internal object DistroClose {
         val rootfs = InstallationStore(context).rootfsDir(inst.id).absolutePath
         if (RemoteSession.state.value.distroId == inst.id) RemoteSession.stopNow()
         LaunchRegistry.ending(inst.id)
-        // A shell ignores SIGTERM; its tab closes the normal way.
+        // A shell ignores SIGTERM; its tab closes the normal way. An SSH
+        // connection's window would stay to make it again.
+        TerminalWindows.closeAll(context, inst.id)
         TerminalSessions.hangUp(TerminalSessions.list(inst.id))
         for (p in programs(context, inst)) {
             signal(p, OsConstants.SIGTERM)

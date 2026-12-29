@@ -28,6 +28,8 @@ data class DisplaySettings(
     val minRate: Int? = null,
     /** In Android's recent apps ([me.phie.tawc.RecentsBlur]). */
     val blurRecents: Boolean? = null,
+    /** Multiplies a terminal's text size, as [Settings.terminalScale]. */
+    val textScale: Float? = null,
 ) {
     val isEmpty: Boolean get() = this == DisplaySettings()
 
@@ -37,6 +39,7 @@ data class DisplaySettings(
         externalGuiScale?.let { put("externalGuiScale", GuiScale.toJson(it)) }
         minRate?.let { put("minRate", it) }
         blurRecents?.let { put("blurRecents", it) }
+        textScale?.let { put("textScale", Settings.formatTerminalScale(it).toDouble()) }
     }
 
     companion object {
@@ -55,6 +58,7 @@ data class DisplaySettings(
                 // Another device may have made it: any plausible one will do.
                 minRate = (o.opt("minRate") as? Number)?.toInt()?.takeIf { it in 1..RefreshRate.MAX_HZ },
                 blurRecents = o.opt("blurRecents") as? Boolean,
+                textScale = (o.opt("textScale") as? Number)?.toFloat()?.let(Settings::snapTerminalScale),
             ).takeUnless { it.isEmpty }
         }
     }
@@ -71,6 +75,8 @@ data class WindowScale(
     /** In Hz. */
     val minRate: Int = DisplaySettings.DEFAULT_MIN_RATE,
     val blurRecents: Boolean = false,
+    /** Of a terminal's text; null: the app-wide one. */
+    val text: Float? = null,
 ) {
     /** Screen pixels per Wayland logical pixel on [screen]. */
     fun guiOn(screen: Screen, appWide: Float? = Settings.guiScaleFor(screen)): Float =
@@ -99,6 +105,7 @@ data class WindowScale(
             resolution = layers.firstNotNullOfOrNull { it?.resolution }?.let { it / 100f } ?: DEFAULT.resolution,
             minRate = layers.firstNotNullOfOrNull { it?.minRate } ?: DEFAULT.minRate,
             blurRecents = layers.firstNotNullOfOrNull { it?.blurRecents } ?: DEFAULT.blurRecents,
+            text = layers.firstNotNullOfOrNull { it?.textScale },
         )
 
         /** Reads files; call off the main thread. */

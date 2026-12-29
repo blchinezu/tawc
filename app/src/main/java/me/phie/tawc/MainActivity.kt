@@ -542,6 +542,7 @@ class MainActivity : TawcActivity() {
         }
         add(DialItem(R.drawable.ic_add_entry, getString(R.string.builtin_add_entry)) { home.apps.addEntry() })
         add(DialItem(R.drawable.ic_add_website, getString(R.string.web_title_new)) { home.apps.addWebsite() })
+        if (terminal) add(DialItem(R.drawable.ic_add_ssh, getString(R.string.ssh_title_new)) { home.apps.addSsh() })
         if (home.apps.showingHidden) {
             add(DialItem(R.drawable.ic_visibility_off, getString(R.string.launcher_menu_hide_hidden)) {
                 home.apps.showingHidden = false

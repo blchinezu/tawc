@@ -30,6 +30,9 @@ import me.phie.tawc.install.UserRootfsSession
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.syncthing.SyncthingActivity
 import me.phie.tawc.syncthing.SyncthingPage
+import me.phie.tawc.terminal.TerminalPane
+import me.phie.tawc.terminal.TerminalWindow
+import me.phie.tawc.terminal.TerminalWindows
 import java.io.File
 
 /**
@@ -37,13 +40,14 @@ import java.io.File
  * the single point every launch surface goes through (the home
  * screen's [AppsPane] and pinned shortcuts via [ShortcutLaunchActivity]).
  *
- * `Terminal=true` entries on tawcroot installs open a new terminal tab
- * on the home screen ([MainActivity.commandIntent]) with the entry's
+ * `Terminal=true` entries on tawcroot installs open a terminal window of
+ * their own ([TerminalWindows]) with the entry's
  * Exec as its command instead of a headless spawn — a CLI program run
  * to /dev/null would be invisible. The terminal is tawcroot-only, so
  * proot/chroot keep the headless launch with a logcat warn; those
- * methods are debug-only. The terminal built-ins (TAWC Term, Update
- * packages) open a tab the same way.
+ * methods are debug-only. The Terminal tile opens a plain shell the same
+ * way, an old Update packages pin a tab on the home screen
+ * ([MainActivity.commandIntent]).
  *
  * GUI entries open their window's task at once: a [CompositorActivity]
  * splash whose host is reserved for the program's first window
@@ -108,7 +112,7 @@ object EntryLauncher {
     }
 
     /**
-     * Fire-and-forget launch of [entry] in [inst]'s rootfs. A GUI entry
+     * Fire-and-forget launch of [entry] in [inst]'s rootfs. One
      * with an open window brings that window forward instead, unless
      * [newWindow] (the tile's long-press "New window"). [link] is an
      * argument for a browser ([DefaultBrowser.webLink]); a running one gets
@@ -141,9 +145,10 @@ object EntryLauncher {
             )
             return null
         }
-        // A locked distro asks first, unless something of it runs (notes/distro-lock.md).
-        if (!me.phie.tawc.lock.DistroLock.allows(appContext, inst)) {
-            me.phie.tawc.lock.DistroLock.runWhenUnlocked(appContext, inst) {
+        // A locked distro or tile asks first, unless something of it runs (notes/distro-lock.md).
+        val tile = me.phie.tawc.lock.DistroLock.Tile(entry.id, entry.name.ifEmpty { entry.id })
+        if (!me.phie.tawc.lock.DistroLock.allows(appContext, inst, tile)) {
+            me.phie.tawc.lock.DistroLock.runWhenUnlocked(appContext, inst, tile) {
                 launch(appContext, inst, entry, newWindow, link, login, inBrowser)
             }
             return null
@@ -153,8 +158,11 @@ object EntryLauncher {
             launchBuiltin(appContext, inst, entry, it, method, inBrowser)
             return null
         }
-        val opensTab = entry.builtin != null || (entry.terminal && method is TawcrootMethod)
-        val running = !newWindow && !opensTab && !inBrowser && bringForward(appContext, inst.id, entry.id)
+        val opensTerminal = method is TawcrootMethod &&
+            (entry.builtin == LauncherEntry.Builtin.TERM || (entry.builtin == null && entry.terminal))
+        if (opensTerminal && !newWindow && link == null && TerminalWindows.bringForward(appContext, inst.id, entry.id)) return null
+        val running = !newWindow && !opensTerminal && entry.builtin == null && !inBrowser &&
+            bringForward(appContext, inst.id, entry.id)
         if (running && link == null && login?.reload != true && !WebApps.hasMoved(appContext, inst.id, entry.id, entry.web)) {
             WebApps.fetchMissingIcon(appContext, inst, entry)
             return null
@@ -166,6 +174,10 @@ object EntryLauncher {
             }
             return null
         }
+        if (opensTerminal) {
+            openTerminal(appContext, inst, entry, link)
+            return null
+        }
         val builtin = entry.builtin
         if (builtin != null) {
             launchBuiltin(appContext, inst, entry, builtin, method, inBrowser)
@@ -175,19 +187,7 @@ object EntryLauncher {
             return if (inBrowser) openInBrowser(appContext, inst, entry, login)
             else launchWeb(appContext, inst, entry, method, running, login)
         }
-        val graphics = graphicsFor(entry)
-        if (entry.terminal) {
-            if (method is TawcrootMethod) {
-                val command = envPrefix(entry.env) + entry.exec + linkArg(link)
-                Screens.start(
-                    appContext,
-                    MainActivity.commandIntent(appContext, inst.id, command, entry.name.ifEmpty { entry.id }, graphics)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-                return null
-            }
-            Log.w(TAG, "terminal entry ${entry.id}: native terminal is tawcroot-only, running headless")
-        }
+        if (entry.terminal) Log.w(TAG, "terminal entry ${entry.id}: native terminal is tawcroot-only, running headless")
         val rootfs = InstallationStore(appContext).rootfsDir(inst.id).absolutePath
         if (running && link != null) {
             passLink(appContext, method, rootfs, entry, link)
@@ -204,6 +204,21 @@ object EntryLauncher {
             link = link,
         )
         return null
+    }
+
+    /** A window with a plain shell for the Terminal tile, with the machine
+     *  of an SSH tile, or with [entry]'s command. */
+    private fun openTerminal(appContext: Context, inst: Installation, entry: LauncherEntry, link: String?) {
+        val name = entry.name.ifEmpty { entry.id }
+        val ssh = entry.builtin == null && LauncherStore(appContext).load(inst.id)?.fields(entry.id)?.ssh != null
+        val command = when {
+            ssh || entry.builtin != null -> null
+            else -> TerminalPane.CommandTab(envPrefix(entry.env) + entry.exec + linkArg(link), name, graphicsFor(entry))
+        }
+        TerminalWindows.open(
+            appContext,
+            TerminalWindow(TerminalWindows.newId(), inst.id, entry.id, name, entry.iconPath, command, ssh),
+        )
     }
 
     /**
@@ -238,6 +253,7 @@ object EntryLauncher {
                         pointerEmulation = pointerEmulationFor(entry),
                         fullscreen = startFullscreenFor(entry),
                         program = plan.program,
+                        site = true,
                     )
                 }
             }
@@ -329,7 +345,11 @@ object EntryLauncher {
             .any { NativeBridge.moveActivityToFront(appContext, it) }
 
     /** Whether [desktopId] has an open window, or is about to. */
-    fun isRunning(installId: String, desktopId: String): Boolean = hosts(installId, desktopId).isNotEmpty()
+    fun isRunning(installId: String, desktopId: String): Boolean =
+        TerminalWindows.isOpen(installId, desktopId) || hasWindow(installId, desktopId)
+
+    /** [isRunning], but for terminals. */
+    fun hasWindow(installId: String, desktopId: String): Boolean = hosts(installId, desktopId).isNotEmpty()
 
     private fun hosts(installId: String, desktopId: String): List<String> {
         val launches = LaunchRegistry.all().map {
@@ -391,6 +411,7 @@ object EntryLauncher {
         link: String? = null,
         /** What the notification calls it: a website runs in its browser, which stays for others. */
         program: String = entry.name,
+        site: Boolean = false,
     ): Launch {
         val name = entry.name.ifEmpty { entry.id }
         // The first program of a distro waits for its session bus, so that
@@ -405,7 +426,7 @@ object EntryLauncher {
         val launch = LaunchRegistry.create(
             installId, entry.id, name, entry.iconPath, entry.terminal,
             lazy { choiceFor(entry, chromium.value) }, chromium,
-            timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart, scale, screen,
+            timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart, scale, screen, site,
         )
         // The splash starts fullscreen too; the compositor hears it from
         // the reservation, before the window can map.
@@ -651,8 +672,8 @@ object EntryLauncher {
     fun startFullscreenFor(entry: LauncherEntry): StartFullscreen? =
         StartFullscreen.fromKeyOrNull(entry.fullscreen)
 
-    /** A tile: a new terminal tab (a plain shell for Terminal, the
-     *  upgrade for an old Update packages pin), or one of TAWC's screens. */
+    /** A tile that isn't a terminal window: one of TAWC's screens, or for an
+     *  old Update packages pin a tab on the home screen with the upgrade. */
     private fun launchBuiltin(
         appContext: Context,
         inst: Installation,
@@ -662,6 +683,7 @@ object EntryLauncher {
         inBrowser: Boolean,
     ) {
         val exec = when (builtin) {
+            // Only without tawcroot ([openTerminal]).
             LauncherEntry.Builtin.TERM -> null
             LauncherEntry.Builtin.UPDATE -> DistroRegistry.forInstallation(inst)?.upgradeCommand
             LauncherEntry.Builtin.TASKS -> {
@@ -691,7 +713,7 @@ object EntryLauncher {
                 return
             }
         }
-        if (method !is TawcrootMethod || (builtin == LauncherEntry.Builtin.UPDATE && exec == null)) {
+        if (method !is TawcrootMethod || exec == null) {
             LaunchErrorActivity.start(
                 appContext,
                 appContext.getString(R.string.launcher_launch_failed_title, entry.name),
@@ -699,10 +721,9 @@ object EntryLauncher {
             )
             return
         }
-        val label = if (builtin == LauncherEntry.Builtin.TERM) null else entry.name
         Screens.start(
             appContext,
-            MainActivity.commandIntent(appContext, inst.id, exec, label).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            MainActivity.commandIntent(appContext, inst.id, exec, entry.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
 }

@@ -1381,7 +1381,7 @@ pub fn run(
                 host_windows,
                 windows,
                 scrim,
-                data.pointer_emulation.global.name(),
+                data.pointer_emulation.modes.global.name(),
                 data.pointer_emulation.last_touch.map_or("unset", |m| m.name()),
                 data.pointer_emulation.touch_downs,
             );
@@ -2242,13 +2242,16 @@ fn handle_surface_event(
             data.frame_limits.remove(&activity_id);
             data.window_metadata.remove(&activity_id);
             data.launch_first_frame.remove(&activity_id);
-            data.set_host_pointer_emulation(&activity_id, None);
+            data.forget_host_pointer_emulation(&activity_id);
             data.desktop.clear_foreground_host_if(&activity_id);
             if data.advertised_output_host.as_ref() == Some(&activity_id) {
                 data.advertised_output_host = None;
             }
             data.sync_desktop_hosts();
             data.toplevels_changed = true;
+        }
+        SurfaceEvent::WindowPointerEmulation { activity_id, mode } => {
+            data.set_host_pointer_emulation(&activity_id, mode);
         }
         SurfaceEvent::MaxFrameRate { activity_id, mhz } => {
             if mhz > 0 {
@@ -2332,8 +2335,8 @@ fn handle_surface_event(
             wake_displays(data);
             handle_hardware_key(data, &activity_id, evdev_keycode, pressed, repeat_count);
         }
-        SurfaceEvent::ReserveLaunch { launch_id, desktop_id, pointer_emulation, fullscreen, window_scale, response } => {
-            let _ = response.send(data.reserve_launch(launch_id, desktop_id, pointer_emulation, fullscreen, window_scale));
+        SurfaceEvent::ReserveLaunch { launch_id, desktop_id, pointer_emulation, site, fullscreen, window_scale, response } => {
+            let _ = response.send(data.reserve_launch(launch_id, desktop_id, pointer_emulation, site, fullscreen, window_scale));
         }
         SurfaceEvent::UpdateLaunch { launch_id, sid, exited } => {
             data.update_launch(&launch_id, sid, exited);

@@ -129,20 +129,16 @@ Opening the app lands in the open distro's app list. `MainActivity` (`singleTask
 |---|---|---|
 | Intro | no installs | `[≡] TAWC [settings]`, logo, blurb, accent Install |
 | Info (`DistroInfoView`) | open distro not READY | `[≡] <label> [settings][info]`; state row links to the live op log |
-| Home (`DistroHome`) | READY | `[≡] <label> [settings][remote][info]`, or `[≡][⊞][tabs…][+][settings][remote][info]` with terminals (`TerminalTabBar`) over the apps tab (`launcher/AppsPane`) or a terminal (`terminal/TerminalPane`) |
+| Home (`DistroHome`) | READY | `[≡] <label> [settings][remote][info]`, or `[≡][⊞][tabs…][settings][remote][info]` while an install, uninstall or upgrade runs in a terminal tab (`TerminalTabBar`) over the apps tab (`launcher/AppsPane`) or a terminal (`terminal/TerminalPane`) |
 
 - **Open distro:** `Settings.openDistroId` (pref `open_distro`; the test
   store starts null). Always read through `OpenDistro.resolve` (stored
   id → first READY → first install → null, written back). Written by
   the drawer, `InstallActivity` on Install (a fresh install opens on its
   own progress), and command launches.
-- **Tabs:** while terminal tabs exist, ⊞ (apps) is first, then the
-  terminal tabs and `+`; otherwise the bar shows the distro label. Selection is in-memory activity state
-  (kept across recreation, apps on a cold start, a distro switch or a
-  finished install). Non-tawcroot installs show only the label. Tab lifecycle
-  and keyboard rules: [terminal.md](terminal.md).
-- **`+` FAB:** apps tab of any READY home. A tap unfolds labelled mini FABs above it over a scrim (the FAB turns into ×; a scrim tap or Back folds it): Install apps (tawcroot, a distro with `Distro.appFamily`; brings an install already running there to the front instead, notes/app-installer.md), Upgrade packages (tawcroot; a terminal tab running `Distro.upgradeCommand`), Add entry (the editor), Add website ([launcher.md](launcher.md) "Websites as apps"), Show hidden (N) / Stop showing hidden (with hidden entries). Hides while the grid scrolls down, returns on scroll up.
-- **Top row icons:** settings (on that distro's card, `SettingsActivity.EXTRA_ID`), remote access (READY tawcroot only; accent while Remote access runs for this distro), distro info (holds Delete). The intro has settings only. Terminal tab actions are gone: each tab has its ×, Keep awake is in the session notification. The Terminal and Task manager tiles live in the app grid (notes/launcher.md).
+- **Tabs:** only for what the home runs itself (Install apps, Uninstall, Upgrade packages); terminals are windows of their own ([terminal.md](terminal.md) "Windows"). While there are any, ⊞ (apps) is first, then the tabs; otherwise the bar shows the distro label. Selection is in-memory activity state (kept across recreation, apps on a cold start, a distro switch or a finished install). Non-tawcroot installs show only the label. Tab lifecycle and keyboard rules: [terminal.md](terminal.md).
+- **`+` FAB:** apps tab of any READY home. A tap unfolds labelled mini FABs above it over a scrim (the FAB turns into ×; a scrim tap or Back folds it): Install apps (tawcroot, a distro with `Distro.appFamily`; brings an install already running there to the front instead, notes/app-installer.md), Upgrade packages (tawcroot; a terminal tab running `Distro.upgradeCommand`), Add entry (the editor), Add website ([launcher.md](launcher.md) "Websites as apps"), New SSH connection (tawcroot; [terminal.md](terminal.md) "SSH connections"), Show hidden (N) / Stop showing hidden (with hidden entries). Hides while the grid scrolls down, returns on scroll up.
+- **Top row icons:** settings (on that distro's card, `SettingsActivity.EXTRA_ID`), remote access (READY tawcroot only; accent while Remote access runs for this distro), distro info (holds Delete). The intro has settings only. Each terminal tab has its ×, Keep awake is in the session notification. The Terminal and Task manager tiles live in the app grid (notes/launcher.md).
 - **First-run picker:** `Installer` adds a new install's id to `Settings.appPickerPending`; its first home opens `InstallAppsActivity` with Skip, once (not after an import).
 - **Drawer:** a checkable row per install (` · state` for non-READY, ` · N terminals` for live shells, re-read as the drawer opens), each with a trailing ⋮ (Settings, Remote access, Distro info for *that* install, no switch); then Install new distro (no divider). The open distro's row has a
   neutral fill and a left accent strip (`drawable/nav_item_bg`).

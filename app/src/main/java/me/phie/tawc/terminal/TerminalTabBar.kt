@@ -21,16 +21,16 @@ import me.phie.tawc.R
 
 /**
  * Top row of the home screen's [DistroHome]:
- * `[≡][⊞][ tabs… ][+] …… [actions]`, or `[≡] Title …… [actions]` while
+ * `[≡][⊞][ tabs… ] …… [actions]`, or `[≡] Title …… [actions]` while
  * there are no terminal tabs. ⊞ is the apps tab: first, an icon instead
- * of a label, no `×`, shown only alongside terminal tabs. ⊞, the
- * terminal tabs and `+` scroll horizontally together; `≡` and the
+ * of a label, no `×`, shown only alongside terminal tabs. ⊞ and the
+ * terminal tabs scroll horizontally together; `≡` and the
  * action icons ([addAction]: settings, remote access, distro info) are
  * pinned at the edges. Each terminal tab is
  * an ellipsized label plus a small `×` close button.
  *
  * Imperative custom view, no XML layout (app style). Terminal tab
- * indices map 1:1 to `TerminalSessions.list(distroId)` — the bar never
+ * indices map 1:1 to `TerminalSessions.tabs(distroId)`: the bar never
  * reorders; [DistroHome] drives all mutations and supplies the
  * callbacks. Click handlers resolve the index at click time
  * (`indexOfChild`) so removals don't stale captured positions.
@@ -43,14 +43,12 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
     var onAppsSelected: () -> Unit = {}
     var onTabSelected: (Int) -> Unit = {}
     var onTabCloseClicked: (Int) -> Unit = {}
-    var onNewTabClicked: () -> Unit = {}
     var onDrawerClicked: () -> Unit = {}
 
     private val scroller: HorizontalScrollView
     private val strip: LinearLayout
     private val appsTab: ImageButton
     private val titleView: TextView
-    private val newTab: View
     private val buttons = mutableListOf<ImageButton>()
     /** Action icons drawn in the accent colour (a running service). */
     private val highlighted = HashSet<ImageButton>()
@@ -71,7 +69,7 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
 
         addView(
             barButton(R.drawable.ic_menu, R.string.action_open_drawer) { onDrawerClicked() },
-            LayoutParams(dp(NEW_TAB_WIDTH_DP), MATCH_PARENT),
+            LayoutParams(dp(BUTTON_WIDTH_DP), MATCH_PARENT),
         )
         titleView = TextView(context).apply {
             text = title
@@ -84,19 +82,17 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
         addView(titleView, LayoutParams(0, MATCH_PARENT, 1f))
         appsTab = barButton(R.drawable.ic_apps, R.string.action_apps) { onAppsSelected() }.apply {
             // Same glyph size as the other bar buttons in a wider cell.
-            val h = dp(APPS_TAB_WIDTH_DP - NEW_TAB_WIDTH_DP) / 2 + dp(ICON_PAD_DP)
+            val h = dp(APPS_TAB_WIDTH_DP - BUTTON_WIDTH_DP) / 2 + dp(ICON_PAD_DP)
             setPadding(h, dp(ICON_PAD_DP) + dp(2), h, dp(ICON_PAD_DP) + dp(2))
         }
 
         strip = LinearLayout(context).apply { orientation = HORIZONTAL }
-        newTab = barButton(R.drawable.ic_add, R.string.terminal_new_tab) { onNewTabClicked() }
-        // ⊞ and `+` flank the strip inside the scroller so they scroll with
-        // the tabs; they stay siblings of `strip` so tab indices are unchanged.
+        // ⊞ stands beside the strip inside the scroller so it scrolls with
+        // the tabs; it stays a sibling of `strip` so tab indices are unchanged.
         val scrolled = LinearLayout(context).apply {
             orientation = HORIZONTAL
             addView(appsTab, LayoutParams(dp(APPS_TAB_WIDTH_DP), MATCH_PARENT))
             addView(strip, LayoutParams(WRAP_CONTENT, MATCH_PARENT))
-            addView(newTab, LayoutParams(dp(NEW_TAB_WIDTH_DP), MATCH_PARENT))
         }
         scroller = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
@@ -113,7 +109,7 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
     /** Append an action icon at the end of the row. */
     fun addAction(icon: Int, description: CharSequence, onClick: () -> Unit): ImageButton {
         val button = barButton(icon, 0, onClick).apply { contentDescription = description }
-        addView(button, LayoutParams(dp(NEW_TAB_WIDTH_DP), MATCH_PARENT))
+        addView(button, LayoutParams(dp(BUTTON_WIDTH_DP), MATCH_PARENT))
         tint(button)
         return button
     }
@@ -160,7 +156,7 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
         updateTabsShown()
     }
 
-    /** Title alone with no terminal tabs; ⊞, tabs and `+` otherwise. */
+    /** Title alone with no terminal tabs; ⊞ and tabs otherwise. */
     private fun updateTabsShown() {
         val tabs = tabCount() > 0
         titleView.visibility = if (tabs) GONE else VISIBLE
@@ -237,9 +233,7 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
         // Post: a freshly added/restyled tab has no geometry until the
         // next layout pass.
         scroller.post {
-            // The last tab brings the `+` after it along.
-            val extra = if (tab === strip.getChildAt(tabCount() - 1)) newTab.width else 0
-            tab.requestRectangleOnScreen(Rect(0, 0, tab.width + extra, tab.height), false)
+            tab.requestRectangleOnScreen(Rect(0, 0, tab.width, tab.height), false)
         }
     }
 
@@ -255,7 +249,7 @@ internal class TerminalTabBar(context: Context, title: CharSequence) : LinearLay
         private const val TAB_MAX_LABEL_DP = 180
         private const val TAB_PAD_H_DP = 12
         private const val CLOSE_WIDTH_DP = 36
-        private const val NEW_TAB_WIDTH_DP = 44
+        private const val BUTTON_WIDTH_DP = 44
         // About a short terminal tab (`Term 1 ×`), so it reads as one.
         private const val APPS_TAB_WIDTH_DP = 64
         private const val ICON_PAD_DP = 10

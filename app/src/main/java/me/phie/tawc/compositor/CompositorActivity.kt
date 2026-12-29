@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.phie.tawc.PointerEmulation
 import me.phie.tawc.RecentsBlur
 import me.phie.tawc.RefreshRate
 import me.phie.tawc.Screen
@@ -69,6 +70,8 @@ import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.LaunchState
 import me.phie.tawc.launcher.KeyboardButtonMode
 import me.phie.tawc.launcher.LauncherStore
+import me.phie.tawc.lock.DistroLock
+import me.phie.tawc.lock.LockCover
 import me.phie.tawc.launcher.StartFullscreen
 import me.phie.tawc.launcher.WebApps
 import me.phie.tawc.syncthing.SyncthingPage
@@ -167,6 +170,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     /** The splash and its log are in the Activity's own window. */
     private val recentsBlur = RecentsBlur(this, { rootView }, { surfaceView.takeIf { launchSplash?.active != true } })
 
+    private lateinit var lockCover: LockCover
+
     /** The floating keyboard button ([KeyboardButton]) and the program's
      *  setting for it (Edit program; null is automatic). */
     private lateinit var keyboardButton: KeyboardButton
@@ -262,6 +267,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         keyboardButton = KeyboardButton(this, rootView) { onKeyboardButtonTap() }
         keyboardButton.physicalKeyboard = physicalKeyboardConnected()
         setContentView(rootView)
+        lockCover = LockCover(this, activityId, lifted = ::lockLifted)
         surfaceView.holder.addCallback(this)
         surfaceView.isFocusable = true
         surfaceView.isFocusableInTouchMode = true
@@ -285,8 +291,10 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         if (launch != null) showLaunchSplash(launch)
         followKeepScreenOn()
         followKeyboardButton()
+        followPointerEmulation()
         followScale()
         followRecentsBlur()
+        followLock()
         followLook()
         followSite()
     }
@@ -319,6 +327,23 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 WebApps.follow(applicationContext, site.first, site.second) {
                     EntryLauncher.moveSite(applicationContext, site.first, site.second)
                 }
+            }
+        }
+    }
+
+    /** What touch does follows the window's program and edits made while it
+     *  runs. Without a choice there the launch's holds (notes/input.md), but
+     *  a website never takes over what its browser was started with. */
+    private fun followPointerEmulation() {
+        val launch = launchId?.let { LaunchRegistry.get(it) }
+        var own = launch?.site == true || launch?.pointerEmulation != null
+        metadataScope.launch {
+            combine(windowApp, LauncherStore.writes) { app, _ -> app }.collectLatest { app ->
+                if (app == null) return@collectLatest
+                val fields = withContext(Dispatchers.IO) { LauncherStore(applicationContext).fields(app.first, app.second) }
+                val mode = PointerEmulation.fromKeyOrNull(fields?.pointer)
+                own = own || mode != null || fields?.web != null
+                if (own) NativeBridge.nativeSetWindowPointerEmulation(activityId, mode?.ordinal ?: -1)
             }
         }
     }
@@ -377,6 +402,28 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 recentsBlur.enabled = withContext(Dispatchers.IO) { WindowScale.load(applicationContext, distro, entry) }.blurRecents
             }
         }
+    }
+
+    /** The lock of the window's tile: no picture in the recent apps, and
+     *  maybe a question each time it comes back. */
+    private fun followLock() {
+        val launch = launchId?.let { LaunchRegistry.get(it) }
+        metadataScope.launch {
+            combine(windowApp, LauncherStore.writes) { app, _ -> app ?: openedFor ?: launch?.let { it.installId to it.desktopId } }.collectLatest { app ->
+                if (app == null) return@collectLatest
+                val lock = withContext(Dispatchers.IO) { DistroLock.tileLock(applicationContext, app.first, app.second) }
+                recentsBlur.noPicture = lock != null
+                val name = taskLook?.first ?: launch?.name ?: app.second
+                lockCover.follow(LockCover.Guard(app.first, DistroLock.Tile(app.second, name)).takeIf { lock == DistroLock.TileLock.EACH_TIME })
+            }
+        }
+    }
+
+    /** The window has the keyboard and mouse again. */
+    private fun lockLifted() {
+        surfaceView.requestFocus()
+        if (captureWanted && !captureReleasedByUser && hasWindowFocus()) surfaceView.requestPointerCapture()
+        NativeBridge.replayPendingKeyboardForActivity(activityId, this)
     }
 
     /** Give the Surface [scale]'s share of the view's pixels. */
@@ -543,8 +590,13 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         finishAndRemoveTask()
     }
 
-    /** Back while the splash or its log is up closes the task. */
-    private fun backClosesSplash(): Boolean {
+    /** Back isn't the program's while the lock's cover is up, or the splash
+     *  or its log, where it closes the task. */
+    private fun backIsOurs(): Boolean {
+        if (lockCover.isUp) {
+            moveTaskToBack(true)
+            return true
+        }
         if (launchSplash?.active != true) return false
         close()
         return true
@@ -593,7 +645,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     @Deprecated("Deprecated in Android; kept for pre-OnBackInvoked dispatch.")
     override fun onBackPressed() {
         if (initialized) {
-            if (backClosesSplash()) return
+            if (backIsOurs()) return
             NativeBridge.nativeOnBackPressed(activityId)
         } else {
             super.onBackPressed()
@@ -804,7 +856,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             applyPenHandwriting()
             surfaceView.requestFocus()
             applyCompositorFullscreen(compositorFullscreen)
-            if (captureWanted && !captureReleasedByUser) surfaceView.requestPointerCapture()
+            if (captureWanted && !captureReleasedByUser && !lockCover.isUp) surfaceView.requestPointerCapture()
             // Copies made in other apps don't fire the clip-changed
             // listener while we're backgrounded (Android 10+); catch up.
             ClipboardBridge.syncOnWindowFocusGained()
@@ -859,7 +911,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     }
 
     internal fun showKeyboardFromCompositor(raise: Int) {
-        if (!initialized) return
+        // Asked for again once the cover is gone.
+        if (!initialized || lockCover.isUp) return
         surfaceView.requestFocus()
         // A program focusing a text field by itself does not raise the
         // keyboard; a tap does (KeyboardGate).
@@ -1030,7 +1083,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
     private fun registerBackCallbackApi33() {
         val callback = OnBackInvokedCallback {
-            if (initialized && !backClosesSplash()) NativeBridge.nativeOnBackPressed(activityId)
+            if (initialized && !backIsOurs()) NativeBridge.nativeOnBackPressed(activityId)
         }
         backCallback = callback
         onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -1241,7 +1294,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         captureWanted = capture
         captureReleasedByUser = false
         if (capture) {
-            if (hasWindowFocus()) surfaceView.requestPointerCapture()
+            if (hasWindowFocus() && !lockCover.isUp) surfaceView.requestPointerCapture()
         } else if (surfaceView.hasPointerCapture()) {
             surfaceView.releasePointerCapture()
         }

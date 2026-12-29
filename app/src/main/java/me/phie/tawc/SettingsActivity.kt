@@ -26,6 +26,9 @@ import me.phie.tawc.battery.WindowScale
 import me.phie.tawc.camera.CameraServer
 import me.phie.tawc.compositor.MouseWatcher
 import me.phie.tawc.compositor.NativeBridge
+import me.phie.tawc.lock.DistroLock
+import me.phie.tawc.lock.LockPassword
+import me.phie.tawc.lock.LockPasswordDialog
 import me.phie.tawc.install.AllFilesAccess
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
@@ -173,6 +176,10 @@ class SettingsActivity : TawcActivity() {
             verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
         )
         column.addView(
+            buildSectionCard(getString(R.string.lock_password_title), buildLockPassword()),
+            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
+        )
+        column.addView(
             buildSectionCard(getString(R.string.zt_title), buildZeroTierSettings()),
             verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
         )
@@ -216,6 +223,28 @@ class SettingsActivity : TawcActivity() {
         super.onDestroy()
         // Queued commits still run; this only lets the worker exit.
         andoCommitExecutor.shutdown()
+    }
+
+    private fun buildLockPassword(): android.view.View {
+        val pad = (12 * resources.displayMetrics.density).toInt()
+        val password = LockPassword(this)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                setText(R.string.lock_password_detail)
+                textSize = 13f
+                alpha = 0.7f
+            })
+            addView(
+                tonalButton(getString(R.string.lock_password_set)) {
+                    fun choose() = LockPasswordDialog.choose(this@SettingsActivity) {}
+                    // Nobody else's to set or change, also from another device. Without any lock there is nothing to ask for yet.
+                    if (!password.isSet && !DistroLock.hasScreenLock(this@SettingsActivity)) choose()
+                    else DistroLock.authenticate(this@SettingsActivity, getString(R.string.lock_password_title)) { ok -> if (ok) choose() }
+                },
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = pad / 2 },
+            )
+        }
     }
 
     /**

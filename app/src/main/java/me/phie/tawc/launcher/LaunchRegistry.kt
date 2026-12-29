@@ -136,6 +136,8 @@ class Launch internal constructor(
     scale: Lazy<WindowScale> = lazyOf(WindowScale.DEFAULT),
     /** The display its splash was started on. */
     val screen: Screen = Screens.main(),
+    /** A website: what runs is its browser, which has other windows too. */
+    val site: Boolean = false,
 ) {
     // Read from files, so [EntryLauncher] has them read off the main
     // thread; whoever needs one before that is done waits for it.
@@ -263,11 +265,12 @@ object LaunchRegistry {
         keyboardAtStart: Boolean = false,
         scale: Lazy<WindowScale> = lazyOf(WindowScale.DEFAULT),
         screen: Screen = Screens.main(),
+        site: Boolean = false,
     ): Launch {
         val id = "launch-%016x".format(Random.nextLong())
         val launch = Launch(
             id, installId, desktopId, name, iconPath, terminal, graphics, chromium, timeoutMs, pointerEmulation,
-            fullscreen, link, keyboardAtStart, scale, screen,
+            fullscreen, link, keyboardAtStart, scale, screen, site,
         )
         launches[id] = launch
         scope.launch { schedule(launch, LaunchState.Waiting) }
@@ -357,6 +360,7 @@ object LaunchRegistry {
                 launch.id,
                 launch.desktopId,
                 launch.pointerEmulation?.ordinal ?: -1,
+                launch.site,
                 launch.fullscreen == StartFullscreen.APP,
                 launch.scale.ownGuiOn(launch.screen),
                 launch.scale.resolutionOn(launch.screen),

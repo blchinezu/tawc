@@ -17,7 +17,8 @@ import me.phie.tawc.install.distro.DistroRegistry
  * The lock's screen for [DistroLock.runWhenUnlocked]: invisible over the
  * launching screen (or a home screen icon), it runs the waiting start
  * when a program of the distro turns out to run, or after the user
- * unlocks it; on a cancel the start is dropped.
+ * unlocks it; on a cancel the start is dropped. For a tile with a lock of
+ * its own only the user can.
  */
 class UnlockActivity : AppCompatActivity() {
 
@@ -35,22 +36,25 @@ class UnlockActivity : AppCompatActivity() {
             finishWith(false, null)
             return
         }
+        val asked = intent.getStringExtra(EXTRA_TILE)?.let { DistroLock.Tile(it, intent.getStringExtra(EXTRA_TILE_NAME).orEmpty()) }
         lifecycleScope.launch {
-            if (withContext(Dispatchers.IO) { DistroLock.hasPrograms(applicationContext, inst) }) {
+            val tile = asked?.takeIf { !DistroLock.allowsTile(applicationContext, inst.id, it.id) }
+            if (tile == null && withContext(Dispatchers.IO) { DistroLock.hasPrograms(applicationContext, inst) }) {
                 finishWith(true, inst.id)
                 return@launch
             }
-            val title = getString(R.string.lock_prompt_title, DistroRegistry.displayLabel(inst))
-            DistroLock.authenticate(this@UnlockActivity, title) { ok -> finishWith(ok, inst.id) }
+            val title = getString(R.string.lock_prompt_title, tile?.name ?: DistroRegistry.displayLabel(inst))
+            DistroLock.authenticate(this@UnlockActivity, title) { ok -> finishWith(ok, inst.id, tile) }
         }
     }
 
-    private fun finishWith(ok: Boolean, id: String?) {
+    private fun finishWith(ok: Boolean, id: String?, tile: DistroLock.Tile? = null) {
         if (done) return
         done = true
         val action = DistroLock.take(token)
         if (ok && id != null) {
             DistroLock.grant(id)
+            if (tile != null) DistroLock.grantTile(id, tile.id)
             action?.invoke()
         }
         finish()
@@ -66,11 +70,15 @@ class UnlockActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_ID = "id"
+        private const val EXTRA_TILE = "tile"
+        private const val EXTRA_TILE_NAME = "tileName"
         private const val EXTRA_TOKEN = "token"
 
-        fun intent(context: Context, installId: String, token: Int): Intent =
+        fun intent(context: Context, installId: String, tile: DistroLock.Tile?, token: Int): Intent =
             Intent(context, UnlockActivity::class.java)
                 .putExtra(EXTRA_ID, installId)
+                .putExtra(EXTRA_TILE, tile?.id)
+                .putExtra(EXTRA_TILE_NAME, tile?.name)
                 .putExtra(EXTRA_TOKEN, token)
     }
 }

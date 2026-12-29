@@ -16,6 +16,8 @@ recents list, the way Chrome's "merge tabs and apps" mode shows each tab as a
 separate task. Tapping a card brings that window forward; swiping it away
 closes that window.
 
+Terminal windows are tasks of the same kind without the compositor ([terminal.md](terminal.md) "Windows").
+
 ## Non-goals (for the first cut)
 
 - Freeform / floating / split-screen behaviour. We render one window per task

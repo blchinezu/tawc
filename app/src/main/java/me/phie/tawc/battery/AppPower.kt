@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.FileObserver
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +25,7 @@ import me.phie.tawc.compositor.OpenWindow
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.launcher.LaunchRegistry
+import me.phie.tawc.launcher.LauncherEntry
 import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.launcher.WebApp
 import me.phie.tawc.launcher.WebApps
@@ -31,6 +34,8 @@ import me.phie.tawc.session.Capture
 import me.phie.tawc.session.Reason
 import me.phie.tawc.session.SessionHolds
 import me.phie.tawc.share.ScreenShares
+import me.phie.tawc.terminal.TerminalWindow
+import me.phie.tawc.terminal.TerminalWindows
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -107,6 +112,8 @@ internal object AppPower {
         val entryId: String,
         val x11: Boolean,
         val visible: Boolean,
+        /** One of TAWC's own terminals ([TerminalWindows]); [pid] is its shell. */
+        val terminal: Boolean = false,
     )
 
     /** [own]: the app has choices of its own. [web]: the website it is. */
@@ -218,17 +225,24 @@ internal object AppPower {
 
         val installId get() = windows.first().installId
         val visible get() = windows.any { it.visible }
+        /** With a terminal in it that isn't TAWC's: whatever runs there is the user's to stop. What was
+         *  started from one of TAWC's own terminals goes with that. */
+        val leftAlone get() = tty && windows.none { it.terminal }
         fun overlaps(other: App) = roots.any { it in other.roots } || sids.any { it in other.sids }
         fun isSame(other: App) = roots.contentEquals(other.roots) && sids.contentEquals(other.sids)
         override fun toString() = windows.firstOrNull()?.run { entryId.ifEmpty { id } } ?: roots.joinToString()
     }
 
     private lateinit var app: Context
+    private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "tawc-power").apply { isDaemon = true }
     }
 
     @Volatile private var windows: List<Window> = emptyList()
+    /** The two halves of [windows]. */
+    private var programs: List<Window> = emptyList()
+    private var terminals: List<Window> = emptyList()
     @Volatile private var charging = false
     /** Distros with a terminal or a remote login. */
     @Volatile private var shells: Set<String> = emptySet()
@@ -259,9 +273,12 @@ internal object AppPower {
     /** Windows asked to close, until when (uptime) they stay where they are. */
     private val askedToClose = ConcurrentHashMap<String, Long>()
 
-    private val mutablePausedWindows = MutableStateFlow<Map<String, Int>>(emptyMap())
-    /** For the notifications: how many open windows are paused, by distro. */
-    val pausedWindows: StateFlow<Map<String, Int>> get() = mutablePausedWindows
+    /** How many programs' windows and how many terminals are paused. */
+    data class Paused(val windows: Int = 0, val terminals: Int = 0)
+
+    private val mutablePausedWindows = MutableStateFlow<Map<String, Paused>>(emptyMap())
+    /** For the notifications, by distro. */
+    val pausedWindows: StateFlow<Map<String, Paused>> get() = mutablePausedWindows
 
     /** `Application.onCreate`. */
     fun init(context: Context) {
@@ -320,10 +337,24 @@ internal object AppPower {
                 val launch = LaunchRegistry.get(it.activityId)
                 Window(it.activityId, it.pid, it.installId, launch?.desktopId ?: it.desktopId, it.x11, it.visible)
             }
-            .sortedBy { it.id }
-        // Mostly titles and focus.
-        if (now == windows) return
-        windows = now
+        changed { programs = now }
+    }
+
+    /** The same for the terminal windows. */
+    fun terminalsChanged(open: List<TerminalWindow>) {
+        if (!::app.isInitialized || !Settings.batterySaving) return
+        val now = open.filter { it.pid > 0 }.map { Window(it.id, it.pid, it.installId, it.entryId, x11 = false, it.visible, terminal = true) }
+        changed { terminals = now }
+    }
+
+    private fun changed(change: () -> Unit) {
+        synchronized(this) {
+            change()
+            val now = (programs + terminals).sortedBy { it.id }
+            // Mostly titles and focus.
+            if (now == windows) return
+            windows = now
+        }
         queue()
     }
 
@@ -346,7 +377,7 @@ internal object AppPower {
         val now = SystemClock.uptimeMillis()
         askedToClose.values.removeIf { it < now }
         askedToClose[w.id] = now + CLOSE_WAIT_MS
-        NativeBridge.nativeCloseWindows(w.id)
+        if (w.terminal) main.post { TerminalWindows.closeCard(app, w.id) } else NativeBridge.nativeCloseWindows(w.id)
     }
 
     /** Something needs an answer from process [pid]: let its app run for a
@@ -432,14 +463,17 @@ internal object AppPower {
     }
 
     private fun countPaused() {
-        val paused = HashMap<String, Int>()
+        val paused = HashMap<String, Paused>()
         for (a in apps) {
             val distro = a.windows.firstOrNull()?.installId ?: continue
-            val n = if (a.level == Level.PAUSED) a.windows.size else {
+            val terminals = if (a.level == Level.PAUSED) a.windows.count { it.terminal } else 0
+            val n = if (a.level == Level.PAUSED) a.windows.size - terminals else {
                 val (sites, normal) = a.parts.values.filter { it.level == Level.PAUSED }.partition { it.site.isNotEmpty() }
                 sites.size + minOf(normal.size, a.windows.count { !it.visible && a.parts.values.none { p -> p.site == it.entryId } })
             }
-            if (n > 0) paused[distro] = (paused[distro] ?: 0) + n
+            if (n + terminals == 0) continue
+            val before = paused[distro] ?: Paused()
+            paused[distro] = Paused(before.windows + n, before.terminals + terminals)
         }
         mutablePausedWindows.value = paused
     }
@@ -500,7 +534,7 @@ internal object AppPower {
     }
 
     private fun wasDue(a: App, w: Window, since: Long, now: Long): Boolean {
-        if (a.tty || !supported(a.installId)) return false
+        if (a.leftAlone || !supported(a.installId)) return false
         val part = a.parts.values.firstOrNull { it.site == w.entryId }
         return PowerPolicy.wasDue(
             rulesOf(w.entryId, w.installId).rules, charging, since,
@@ -573,6 +607,7 @@ internal object AppPower {
     /** Whether to go on following [a], which has no window anymore. */
     private fun stillMatters(a: App, now: Long): Boolean {
         // Its processes may be part of an entry in [apps] now.
+        // What a closed terminal left behind was started to outlive it.
         if (a.tty || a.refusedClose || apps.any { it.overlaps(a) }) return false
         if (now < a.leftoverCheckAt) return true
         describe(a, now)
@@ -589,9 +624,8 @@ internal object AppPower {
     /** Bring [a] to where it should be. Returns the milliseconds after which
      *  to look again, if time changes anything. */
     private fun step(a: App): Long? {
-        // A terminal program, or one with a terminal in it: whatever runs
-        // there is the user's to stop. Only tawcroot was tried.
-        if (a.tty || !supported(a.installId)) {
+        // Only tawcroot was tried.
+        if (a.leftAlone || !supported(a.installId)) {
             for (w in a.windows) limitFrameRate(w, false)
             release(a)
             setLevel(a, Level.NORMAL)
@@ -617,7 +651,6 @@ internal object AppPower {
             a.closing = null
         }
         a.closing?.let { return continueClosing(a, it) }
-
         val r = rulesOf(a)
         for (w in a.windows) if (w.visible) {
             val part = a.parts.values.firstOrNull { it.site == w.entryId || (it.site.isEmpty() && w.id in a.normal) }
@@ -720,9 +753,13 @@ internal object AppPower {
         release(a)
         setLevel(a, Level.NORMAL)
         if (a.windowless) return end(a, Closing.TERMINATED)
-        a.windows.forEach(::ask)
+        askToClose(a)
         return startClosing(a, Closing.ASKED)
     }
+
+    /** A terminal takes what was started from it along, so it goes after the
+     *  windows of that, which may have questions. */
+    private fun askToClose(a: App) = a.windows.filter { !it.terminal }.ifEmpty { a.windows }.forEach(::ask)
 
     private fun end(a: App, how: Closing): Long {
         Log.i(TAG, "battery: ending $a (${how.name.lowercase()})")
@@ -738,6 +775,10 @@ internal object AppPower {
 
     /** [a] is still there. */
     private fun continueClosing(a: App, step: Closing): Long? {
+        if (step == Closing.ASKED && !a.windowless && a.windows.all { it.terminal && !askedToClose.containsKey(it.id) }) {
+            askToClose(a)
+            return startClosing(a, Closing.ASKED)
+        }
         val left = a.closingUntil - SystemClock.uptimeMillis()
         if (left > 0) return left
         // A sound device without its window has nothing to ask or to lose.
@@ -843,7 +884,7 @@ internal object AppPower {
             NativeBridge.nativeX11ClipboardOwner() in a.pids
 
     private fun limitFrameRate(w: Window, on: Boolean) {
-        if (w.visible) NativeBridge.setHalfFrameRate(w.id, on)
+        if (w.visible && !w.terminal) NativeBridge.setHalfFrameRate(w.id, on)
     }
 
     // --- The single windows of a browser ([BrowserPages]) ---
@@ -1167,7 +1208,9 @@ internal object AppPower {
         val inst = InstallationStore(app).load(installId)
         val store = LauncherStore(app).load(installId)
         val entry = LauncherStore(app).fields(installId, entryId)
-        val browser = inst?.let { WebApps.followed(app, it, entryId) }?.let { store?.fields(it)?.battery }
-        Rules(entry?.battery != null, BatteryRules.of(entry?.battery, browser, inst?.battery), entry?.web)
+        val followed = inst?.let { WebApps.followed(app, it, entryId) }
+        val terminal = BatterySettings.TERMINAL.takeIf { LauncherEntry.Builtin.TERM.id.let { it == entryId || it == followed } }
+        val above = followed?.let { store?.fields(it)?.battery }
+        Rules(entry?.battery != null, BatteryRules.of(entry?.battery, above, terminal, inst?.battery), entry?.web)
     }
 }

@@ -7,8 +7,11 @@ import me.phie.tawc.MainActivity
 import me.phie.tawc.OpenDistro
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
+import me.phie.tawc.launcher.EntryLauncher
+import me.phie.tawc.launcher.LauncherEntry
 import me.phie.tawc.terminal.TerminalSessions
 import me.phie.tawc.terminal.TerminalTabBar
+import me.phie.tawc.terminal.TerminalWindows
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -20,11 +23,49 @@ import java.util.concurrent.TimeUnit
  * |--------|------|--------|
  * | `home-tab` | `tab` ∈ apps\|new\|<n>, optional `installId` | show that install's (or the open distro's) home on the apps tab, a new terminal tab, or terminal tab n of a live [MainActivity] |
  * | `terminal-state` | optional `installId` (default: the open distro) | prints `tabs:<n> selected:<apps\|i\|none>` |
+ * | `terminal-open` | `installId`, `entryId`, optional `new` | opens a tile that runs in a terminal as a tap does, or with `new=true` as New window does |
+ * | `terminal-windows` | optional `installId` | prints a line per terminal window: `<id> <entry id> pid:<pid> visible:<true\|false>` |
  */
 internal object HomeActions {
     fun registerAll() {
         ActionRegistry.register("home-tab", HomeTabAction)
         ActionRegistry.register("terminal-state", TerminalStateAction)
+        ActionRegistry.register("terminal-open", TerminalOpenAction)
+        ActionRegistry.register("terminal-windows", TerminalWindowsAction)
+    }
+
+    private object TerminalOpenAction : BrokerAction {
+        override fun run(args: Map<String, String>, ctx: ActionContext): Int {
+            val inst = args["installId"]?.takeIf(Installation::isValidId)?.let { InstallationStore(ctx.appContext).load(it) }
+            val entryId = args["entryId"]
+            if (inst == null || entryId == null) {
+                ctx.err("terminal-open: --arg installId=<id> --arg entryId=<id>")
+                return 2
+            }
+            val entry = LauncherEntry.Builtin.fromId(entryId)?.let { LauncherEntry.builtinIn(ctx.appContext, inst, it) }
+                ?: LauncherEntry.find(ctx.appContext, inst, entryId)
+            if (entry?.terminal != true) {
+                ctx.err("terminal-open: '$entryId' is no terminal entry")
+                return 1
+            }
+            val latch = CountDownLatch(1)
+            Handler(Looper.getMainLooper()).post {
+                try { EntryLauncher.launch(ctx.appContext, inst, entry, newWindow = args["new"] == "true") } finally { latch.countDown() }
+            }
+            if (latch.await(5, TimeUnit.SECONDS)) return 0
+            ctx.err("terminal-open: main loop did not run within 5s")
+            return 1
+        }
+    }
+
+    private object TerminalWindowsAction : BrokerAction {
+        override fun run(args: Map<String, String>, ctx: ActionContext): Int {
+            for (w in TerminalWindows.all()) {
+                if (args["installId"].let { it != null && it != w.installId }) continue
+                ctx.out("${w.id} ${w.entryId} pid:${w.pid} visible:${w.visible}")
+            }
+            return 0
+        }
     }
 
     private fun liveMain(): MainActivity? =
@@ -110,7 +151,7 @@ internal object HomeActions {
                 TerminalTabBar.APPS -> "apps"
                 else -> s.toString()
             }
-            ctx.out("tabs:${TerminalSessions.list(id).size} selected:$sel")
+            ctx.out("tabs:${TerminalSessions.tabs(id).size} selected:$sel")
             return 0
         }
     }

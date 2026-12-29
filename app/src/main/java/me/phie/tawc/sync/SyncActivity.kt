@@ -222,13 +222,29 @@ class SyncActivity : TawcActivity() {
         }
     }
 
-    /** Asks once before the first sync with a folder. */
+    /** Asks once before the first sync with a folder, and for the passphrase if there is none yet. */
     private fun begin(next: SyncConfig) {
         lifecycleScope.launch {
+            suspend fun has() = withContext(Dispatchers.IO) { SyncEngine.hasPassphrase() }
+            if (!has()) {
+                return@launch PassphraseDialog.show(this@SyncActivity, next = next) {
+                    lifecycleScope.launch { if (has()) begin(next) else build() }
+                }
+            }
             val p = withContext(Dispatchers.IO) { runCatching { SyncEngine.preview(inst.id, next) }.getOrNull() }
             if (p == null || p.paused != null) {
                 Toast.makeText(this@SyncActivity, p?.paused?.text ?: R.string.sync_preview_failed, Toast.LENGTH_LONG).show()
                 return@launch build()
+            }
+            if (p.otherPassphrase) {
+                MaterialAlertDialogBuilder(this@SyncActivity)
+                    .setTitle(R.string.sync_passphrase_other_title)
+                    .setMessage(R.string.sync_passphrase_no)
+                    .setNegativeButton(R.string.action_cancel) { _, _ -> build() }
+                    .setOnCancelListener { build() }
+                    .setPositiveButton(R.string.sync_passphrase_set) { _, _ -> PassphraseDialog.show(this@SyncActivity, next = next) { begin(next) } }
+                    .show()
+                return@launch
             }
             fun line(title: Int, names: List<String>) = names.takeIf { it.isNotEmpty() }?.let { getString(title, it.joinToString()) }
             val here = listOfNotNull(
@@ -264,6 +280,7 @@ class SyncActivity : TawcActivity() {
             if (st == null) return@card line(getString(R.string.sync_state_starting))
             st.paused?.let {
                 line(getString(R.string.sync_state_paused, getString(it.text)))
+                if (it == SyncStatus.Paused.NO_PASSPHRASE) addView(passphraseButton(R.string.sync_passphrase_set), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
                 return@card
             }
             line(
@@ -282,8 +299,22 @@ class SyncActivity : TawcActivity() {
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             }
             for (j in st.jobs) addView(jobRow(j, st.holds[j.key]), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = dp(12)))
+        if (st == null || st.paused != null) return
+        state.addView(card(R.string.sync_passphrase_card) {
+            val fine = st.passphrase == SyncStatus.Shared.YES
+            val what = when (st.passphrase) {
+                SyncStatus.Shared.YES -> R.string.sync_passphrase_yes
+                SyncStatus.Shared.NO -> R.string.sync_passphrase_no
+                SyncStatus.Shared.NOT_YET -> R.string.sync_passphrase_not_yet
+            }
+            addView(text(getString(what), if (fine) 13f else 15f, dim = fine))
+            val button = passphraseButton(if (st.passphrase == SyncStatus.Shared.NO) R.string.sync_passphrase_set else R.string.sync_passphrase_change)
+            addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = dp(12)))
     }
+
+    private fun passphraseButton(title: Int) = tonalButton(getString(title)) { PassphraseDialog.show(this) }
 
     private fun jobRow(j: AppSync.Job, hold: SyncHold?): View {
         val name = SyncNames.of(this, j, catalog)

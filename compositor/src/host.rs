@@ -256,6 +256,8 @@ pub enum SurfaceEvent {
     WindowPids { activity_id: ActivityId, response: mpsc::Sender<Vec<i32>> },
     /// Frames the host's windows may draw per 1000 seconds, 0 for no limit.
     MaxFrameRate { activity_id: ActivityId, mhz: i32 },
+    /// What touch does in this host's window; `None`: the global setting.
+    WindowPointerEmulation { activity_id: ActivityId, mode: Option<crate::pointer_emulation::Mode> },
     /// The rates in mHz the host's display can take.
     DisplayRates { activity_id: ActivityId, rates: Vec<i32> },
     /// Ask the host's windows to close, keeping the host.
@@ -298,6 +300,7 @@ pub enum SurfaceEvent {
         launch_id: ActivityId,
         desktop_id: String,
         pointer_emulation: Option<crate::pointer_emulation::Mode>,
+        site: bool,
         /// The window starts fullscreen (the entry's "Like F11").
         fullscreen: bool,
         window_scale: WindowScale,

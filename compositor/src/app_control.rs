@@ -268,6 +268,22 @@ fn cpu_ticks(stat: &str) -> u64 {
     after_name.split_whitespace().skip(11).take(2).filter_map(|n| n.parse::<u64>().ok()).sum()
 }
 
+/// Whether `pid`, which was told to stop, stands still or is gone. Takes a
+/// moment, longer without a free core.
+fn has_stopped(pid: i32) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    loop {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        if app_group::parse_stat(pid, &stat).is_none_or(|p| matches!(p.state, b'T' | b't' | b'Z' | b'X')) {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+}
+
 /// Returns how many processes got the signal.
 pub fn signal(roots: &[i32], sids: &[i32], what: i32) -> usize {
     if what == PAUSE {
@@ -275,12 +291,24 @@ pub fn signal(roots: &[i32], sids: &[i32], what: i32) -> usize {
         // Until nothing new shows up: a process may fork before its turn.
         for _ in 0..4 {
             let before = done.len();
-            for p in members(roots, sids) {
-                if !done.contains(&p.pid) && send(p.pid, libc::SIGSTOP) {
+            let all = members(roots, sids);
+            let inside: HashSet<i32> = all.iter().map(|p| p.pid).collect();
+            let mut late = HashSet::new();
+            for p in app_group::parents_first(all) {
+                if done.contains(&p.pid) || app_group::is_stopped_job(&p) {
+                    continue;
+                }
+                // A shell that isn't standing still yet when its program stops
+                // takes the terminal back. Rather let that program run on.
+                if p.tty != 0 && inside.contains(&p.ppid) && (late.contains(&p.ppid) || !has_stopped(p.ppid)) {
+                    late.extend([p.ppid, p.pid]);
+                    continue;
+                }
+                if send(p.pid, libc::SIGSTOP) {
                     done.insert(p.pid);
                 }
             }
-            if done.len() == before {
+            if done.len() == before && late.is_empty() {
                 break;
             }
         }
@@ -304,13 +332,14 @@ pub fn signal(roots: &[i32], sids: &[i32], what: i32) -> usize {
     let held = held.as_mut().unwrap();
     if what == RESUME {
         stopped.retain(|pid| !held.contains(pid));
+        let procs = app_group::snapshot().into_iter().filter(|p| stopped.contains(&p.pid)).collect();
         // To one that ended and whose pid is another of ours by now, it
         // means nothing.
-        stopped.retain(|pid| send(*pid, libc::SIGCONT));
-        count = stopped.len();
+        count = app_group::parents_first(procs).iter().rev().filter(|p| send(p.pid, libc::SIGCONT)).count();
     }
-    for p in members(roots, sids) {
-        if what == RESUME && (stopped.contains(&p.pid) || held.contains(&p.pid)) {
+    for p in app_group::parents_first(members(roots, sids)).into_iter().rev() {
+        let theirs = app_group::is_stopped_job(&p) || held.contains(&p.pid);
+        if what == RESUME && (stopped.contains(&p.pid) || theirs) {
             continue;
         }
         held.remove(&p.pid);
@@ -471,10 +500,73 @@ pub fn resume_leftovers() -> usize {
         .count()
 }
 
+/// The line settings of the terminal behind the pty master `fd`: 1 for
+/// waiting for whole lines (`ICANON`), 2 for showing what is typed (`ECHO`).
+/// -1 when it is gone.
+pub fn tty_mode(fd: i32) -> i32 {
+    let mut settings = std::mem::MaybeUninit::<libc::termios>::zeroed();
+    // SAFETY: the kernel fills a live termios.
+    if unsafe { libc::tcgetattr(fd, settings.as_mut_ptr()) } != 0 {
+        return -1;
+    }
+    // SAFETY: filled by the successful call; zeroed before.
+    let flags = unsafe { settings.assume_init() }.c_lflag;
+    (flags & libc::ICANON != 0) as i32 | ((flags & libc::ECHO != 0) as i32) << 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::{cpu_ticks, is_shared_memory, own_memory, shared_memory, split_cores, to_hold, voluntary_switches};
     use std::collections::HashSet;
+
+    /// Throttled in the background, a terminal stops and goes on every few seconds.
+    #[test]
+    fn a_shell_keeps_its_program_in_front() {
+        use std::os::fd::FromRawFd;
+        use std::os::unix::process::CommandExt;
+        use std::time::Duration;
+        let (mut master, mut slave) = (0, 0);
+        let none = std::ptr::null_mut::<libc::termios>();
+        // SAFETY: fills the two descriptors.
+        assert_eq!(unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), none, std::ptr::null_mut()) }, 0);
+        // SAFETY: a descriptor of its own for each.
+        let tty = || unsafe { std::process::Stdio::from_raw_fd(libc::dup(slave)) };
+        let mut bash = std::process::Command::new("bash");
+        bash.args(["--norc", "-i"]).stdin(tty()).stdout(tty()).stderr(tty());
+        // SAFETY: only system calls between fork and exec.
+        unsafe {
+            bash.pre_exec(|| {
+                libc::setsid();
+                libc::ioctl(0, libc::TIOCSCTTY, 0);
+                Ok(())
+            })
+        };
+        let mut bash = bash.spawn().unwrap();
+        let shell = bash.id() as i32;
+        let typed = b"sleep 4321\n";
+        // SAFETY: of that length.
+        assert_eq!(unsafe { libc::write(master, typed.as_ptr().cast(), typed.len()) }, typed.len() as isize);
+        // SAFETY: no memory is passed.
+        let in_front = || unsafe { libc::tcgetpgrp(master) };
+        let program = (0..500)
+            .find_map(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                Some(in_front()).filter(|p| *p > 0 && *p != shell)
+            })
+            .expect("bash runs what is typed");
+        for _ in 0..300 {
+            assert_eq!(super::signal(&[shell], &[], super::PAUSE), 2);
+            super::signal(&[shell], &[], super::RESUME);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let after = in_front();
+        super::signal(&[shell], &[], super::KILL);
+        bash.wait().unwrap();
+        // SAFETY: both are this test's.
+        unsafe { (libc::close(master), libc::close(slave)) };
+        assert_eq!(after, program, "bash took its terminal back");
+    }
 
     #[test]
     fn holds_only_the_apps_own_processes_and_no_window() {

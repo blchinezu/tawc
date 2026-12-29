@@ -1,7 +1,15 @@
 package me.phie.tawc.launcher
 
 import me.phie.tawc.GraphicsBackend
+import me.phie.tawc.battery.BatterySettings
+import me.phie.tawc.terminal.SshRoute
+import me.phie.tawc.terminal.SshSecrets
+import me.phie.tawc.terminal.SshSlot
+import me.phie.tawc.terminal.SshTile
+import me.phie.tawc.terminal.TerminalChoices
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -67,6 +75,38 @@ class EntryFormTest {
     }
 
     @Test
+    fun theTerminalTileKeepsOnlyWhatDiffers() {
+        val tile = LauncherEntry(
+            id = "tawc:term", name = "Terminal", comment = "", exec = "", terminal = true,
+            iconPath = "", source = LauncherEntry.Source.BUILTIN, builtin = LauncherEntry.Builtin.TERM,
+        )
+        val f = EntryForm.of(tile)
+        assertEquals(EntryFields(), f.overrides(tile, EntryFields()))
+        val look = TerminalChoices(hideBars = true)
+        val changed = f.copy(term = look).overrides(tile, EntryFields(hidden = true))
+        assertEquals(EntryFields(term = look, hidden = true), changed)
+        assertEquals(look, EntryForm.of(tile.with(changed, ""), term = changed.term).term)
+    }
+
+    @Test
+    fun anSshConnectionIsAShortcut() {
+        val ssh = SshTile(SshRoute("ssh me@box"))
+        val f = EntryForm.of(EntryFields(terminal = true), terminalDefault = false)
+            .copy(name = "Box", exec = ssh.plainCommand(), ssh = ssh, term = TerminalChoices(keysBar = false))
+        val battery = BatterySettings(afterMinutes = 5)
+        val stored = f.shortcut(EntryFields(battery = battery))
+        assertEquals(
+            EntryFields(name = "Box", exec = "ssh -t me@box", terminal = true, ssh = ssh, term = TerminalChoices(keysBar = false), battery = battery),
+            stored,
+        )
+        assertEquals(f, EntryForm.of(stored, terminalDefault = false))
+        // A password counts as a change, though it isn't stored with the tile.
+        val secret = f.copy(secrets = SshSecrets().with(false, SshSlot.MACHINE, ssh.direct, "hush"))
+        assertNotEquals(f, secret)
+        assertFalse(secret.toString().contains("hush"))
+    }
+
+    @Test
     fun keepScreenOnRoundTrips() {
         val f = EntryForm.of(firefox.copy(keepScreenOn = true))
         assertEquals(true, f.keepScreenOn)
@@ -76,6 +116,24 @@ class EntryFormTest {
         assertNull(f.copy(keepScreenOn = false).overrides(firefox, EntryFields(keepScreenOn = true)).keepScreenOn)
         assertEquals(true, EntryForm.of(EntryFields(keepScreenOn = true), false).keepScreenOn)
         assertEquals(false, EntryForm.of(EntryFields(), false).keepScreenOn)
+    }
+
+    @Test
+    fun theLockRoundTrips() {
+        val f = EntryForm.of(firefox, locked = true)
+        assertEquals(true, f.overrides(firefox, EntryFields()).locked)
+        assertEquals(true, f.shortcut(EntryFields()).locked)
+        assertNull(f.copy(locked = false).overrides(firefox, EntryFields(locked = true)).locked)
+        assertNull(f.copy(locked = false).shortcut(EntryFields(locked = true)).locked)
+        assertEquals(true, EntryForm.of(EntryFields(locked = true), false).locked)
+        assertEquals(false, EntryForm.of(EntryFields(), false).locked)
+        assertEquals(true, EntryFields.fromJson(EntryFields(locked = true).toJson()).locked)
+
+        assertNull(f.shortcut(EntryFields(lockAgain = true)).lockAgain)
+        val again = EntryForm.of(EntryFields(locked = true, lockAgain = true), false)
+        assertEquals(EntryFields(locked = true, lockAgain = true), again.overrides(firefox, EntryFields()).let { EntryFields(locked = it.locked, lockAgain = it.lockAgain) })
+        // Not without the lock.
+        assertNull(again.copy(locked = false).shortcut(EntryFields(lockAgain = true)).lockAgain)
     }
 
     @Test

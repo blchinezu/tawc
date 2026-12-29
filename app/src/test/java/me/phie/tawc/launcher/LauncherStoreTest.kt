@@ -1,5 +1,12 @@
 package me.phie.tawc.launcher
 
+import me.phie.tawc.terminal.SshLogin
+import me.phie.tawc.terminal.SshRoute
+import me.phie.tawc.terminal.SshSecrets
+import me.phie.tawc.terminal.SshSlot
+import me.phie.tawc.terminal.SshTile
+import me.phie.tawc.terminal.TerminalChoices
+import me.phie.tawc.terminal.TestSeal
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,13 +91,17 @@ class LauncherStoreTest {
 
     @Test
     fun builtinsTakeHiddenOnly() {
-        val e = LauncherEntries().withField("tawc:term", "hidden", true)
-        assertTrue(e.isHidden("tawc:term"))
+        val e = LauncherEntries().withField("tawc:tasks", "hidden", true)
+        assertTrue(e.isHidden("tawc:tasks"))
         try {
-            e.withField("tawc:term", "name", "x")
+            e.withField("tawc:tasks", "name", "x")
             fail()
         } catch (_: IllegalArgumentException) {
         }
+        // How terminals look and are paused is the Terminal tile's.
+        val term = LauncherEntries().withField("tawc:term", "term", TerminalChoices(keysBar = false))
+        assertEquals(term, LauncherEntries.parse(term.toJson()))
+        assertEquals(false, term.fields("tawc:term")!!.term!!.keysBar)
         // Syncthing's page is a website app like the user's own.
         val syncthing = LauncherEntries().withField("tawc:syncthing", "web", WebApp("", reload = true))
         assertEquals(syncthing, LauncherEntries.parse(syncthing.toJson()))
@@ -156,7 +167,52 @@ class LauncherStoreTest {
     }
 
     private fun store(legacy: LauncherMigration.Legacy = FakeLegacy(), shadows: Map<String, String> = emptyMap()) =
-        LauncherStore({ File(tmp.root, it) }, legacy, { shadows }, { _, _, _ -> false })
+        LauncherStore({ File(tmp.root, it) }, legacy, { shadows }, { _, _, _ -> false }, TestSeal())
+
+    @Test
+    fun passwordsGoWithTheirTile() {
+        val s = store()
+        val ssh = EntryFields(name = "Box", exec = "ssh box", terminal = true, ssh = SshTile(SshRoute("ssh box"), run = "screen -dr"))
+        s.update("a") { e, _ -> e.withShortcut("tawc:app:box", ssh).withShortcut("tawc:app:b", ssh) }
+        assertEquals(ssh, s.load("a")!!.fields("tawc:app:box"))
+        val route = SshRoute("ssh box")
+        for (id in listOf("tawc:app:box", "tawc:app:b")) s.passwords("a").set(id, SshSecrets().with(false, SshSlot.MACHINE, route, "pw"))
+        // Not where an export takes it along.
+        assertFalse(s.passwords("a").file.path.startsWith(s.dir("a").path))
+        s.update("a") { e, _ -> e.withoutShortcut("tawc:app:box") }
+        assertTrue(s.passwords("a").get("tawc:app:box").isEmpty)
+        assertEquals("pw", s.passwords("a").get("tawc:app:b").get(false, SshSlot.MACHINE, route))
+        s.update("a") { e, _ -> e.withoutShortcut("tawc:app:b") }
+        assertFalse(s.passwords("a").file.exists())
+    }
+
+    @Test
+    fun aNewSshTileStartsFromTheLastEntryMachine() {
+        val s = store()
+        fun entry() = s.load("a")!!.lastEntryMachine { s.passwords("a").get(it) }
+        fun last() = entry()?.login
+        fun put(id: String, tile: SshTile, last: Boolean = tile.hasEntry) = s.update("a") { e, _ ->
+            e.withShortcut(id, EntryFields(exec = "ssh", terminal = true, ssh = tile)).let { if (last) it.copy(lastEntry = id) else it }
+        }
+        put("tawc:app:plain", SshTile(SshRoute("ssh box")))
+        assertNull(last())
+        val home = SshRoute("ssh box", entry = "ssh me@home")
+        put("tawc:app:b", SshTile(SshRoute("ssh box"), vpn = home))
+        s.passwords("a").set("tawc:app:b", SshSecrets().with(true, SshSlot.ENTRY, home, "pw").with(true, SshSlot.MACHINE, home, "other"))
+        assertEquals(SshLogin("ssh me@home", "pw", saved = true), last())
+        put("tawc:app:a", SshTile(SshRoute("ssh nas", entry = "ssh me@work")))
+        assertEquals(SshLogin("ssh me@work"), last())
+        // Saved again, that one is the last.
+        put("tawc:app:b", SshTile(SshRoute("ssh box"), vpn = home))
+        assertEquals("ssh me@home", last()!!.command)
+        // Its tile is gone: another one's.
+        s.update("a") { e, _ -> e.withoutShortcut("tawc:app:b") }
+        assertEquals("ssh me@work", last()!!.command)
+        // The form asks before it takes a locked tile's.
+        assertNull(entry()!!.lockedAs)
+        s.update("a") { e, _ -> e.withField("tawc:app:a", "locked", true).withField("tawc:app:a", "name", "NAS") }
+        assertEquals("NAS", entry()!!.lockedAs)
+    }
 
     @Test
     fun firstLoadMigratesAndWrites() {

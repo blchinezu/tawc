@@ -44,6 +44,12 @@ object SyncKey {
     const val ZEROTIER = "zerotier"
     /** The distro's own choices for all its apps ([DistroSettings]), in one. */
     const val SETTINGS = "settings"
+    /** The device's lock password, as a hash ([me.phie.tawc.lock.LockPassword]). */
+    const val LOCK = "lock"
+    /** The passwords of an SSH tile, encrypted once more, by the name part of its [TILE] key ([PasswordSync]). */
+    const val PASSWORDS = "passwords:"
+    /** How to tell the passphrase for those, one for the whole share. */
+    const val PASSPHRASE = "passphrase"
     /** An app of Install apps, by its catalog id. */
     const val APP = "app:"
     /** `package:<distro key>:<name>`. */
@@ -107,7 +113,7 @@ object Json {
 }
 
 /**
- * What one device writes into the sync folder, `<device>.json`: every item
+ * What one device writes into the sync folder, encrypted ([SyncFolder]): every item
  * as that device knows it. Only that device writes it, so Syncthing never
  * has two versions to choose from.
  */

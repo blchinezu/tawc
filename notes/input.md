@@ -96,17 +96,13 @@ launcher entry editor's "Override pointer emulation" sets one per entry
 leaves the slop or lifts, so a still finger can become a long press instead.
 One `Full` gesture at a time; extra fingers on a `Full` window are dropped.
 
-**Which mode a touch gets** is decided at touch-down from the hit surface:
-the launch override for the client's session id (`/proc/<pid>/stat`, like
-launch matching), else the override of the host the window is on, else the
-global mode. `nativeReserveLaunchHost` carries the entry's override;
-`update_launch` records it by the launched session, `take_launch` by the
-matched launch host. Session ids cover every window of the launched process
-tree; the host covers handoffs to a running instance and X11 (whose client
-is Xwayland). Launches with no reserved host (no splash) get no override.
-Host entries go with `ActivityDestroyed`; session entries are overwritten
-when a new launch reuses the id. `query-state` reports `pointer_emulation`
-(global), `last_touch_emulation` and `touch_downs`.
+**Which mode a touch gets** is decided at touch-down from the hit surface (`pointer_mode.rs`, unit-tested): what the entry of the window on that host says, else the launch override for the client's session id (`/proc/<pid>/stat`, like launch matching), else the global mode.
+
+- The host's comes from the launch first (`nativeReserveLaunchHost`, applied by `take_launch`), which covers handoffs to a running instance and X11 (whose client is Xwayland), then from `CompositorActivity.followPointerEmulation`, which knows the window's entry and follows edits while it is open, also those that sync brings.
+- The session's covers every window of the launched process tree that no entry is known for. `update_launch` records it, but not for a website: its process is the browser, which has other windows. Until 1.74.5 the session came first, so one website's override held for every window of the browser it had started, and the others' own did nothing.
+- A website without an override gets the global mode, not its browser's.
+
+Host entries go with `ActivityDestroyed`; session entries are overwritten when a new launch reuses the id. `query-state` reports `pointer_emulation` (global), `last_touch_emulation` and `touch_downs`.
 
 ## Pointer Input
 

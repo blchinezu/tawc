@@ -96,7 +96,7 @@ internal object SyncthingPage {
         }
     }
 
-    private fun isOpen(owner: String): Boolean =
+    fun isOpen(owner: String): Boolean =
         EntryLauncher.isRunning(owner, ID) || LaunchRegistry.all().any { it.desktopId == "$ID:$owner" && RunningApp.isLive(it.state.value) }
 
     @SuppressLint("ResourceType") // A PNG as it is.

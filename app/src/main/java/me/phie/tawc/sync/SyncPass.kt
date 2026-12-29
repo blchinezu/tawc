@@ -23,6 +23,10 @@ class SyncPass(
     /** Those linked to the distro; null: not now. */
     private val networks: List<ZtNetwork>?,
     private val settings: SettingsStore,
+    /** The one of [folder]. */
+    private val passphrase: Passphrase,
+    private val passwordRounds: Int = PasswordBox.ROUNDS,
+    private val lock: LockStore = LockStore { it },
     /** Null: the packages can't be looked at now. */
     private val inventory: (known: Set<String>, logs: Map<String, String>) -> Inventory?,
 ) {
@@ -30,6 +34,11 @@ class SyncPass(
         /** Stores what [change] makes of the distro's settings, under their lock; [at] is when they were
          *  last written. Doesn't call it when they can't be changed now. */
         fun edit(change: (here: DistroSettings, at: Long) -> DistroSettings)
+    }
+
+    fun interface LockStore {
+        /** The device's lock password ([SyncKey.LOCK]) becomes [theirs] if that is newer; returns what it is now. */
+        fun newest(theirs: SyncItem?): SyncItem?
     }
 
     class Result(
@@ -49,6 +58,10 @@ class SyncPass(
         val tooNew: Boolean,
         /** A tile's icon hasn't arrived yet. */
         val iconsMissing: Boolean,
+        /** [SyncFolder.Contents.shut]. */
+        val shut: Set<String>,
+        /** How the passwords of SSH tiles stand; null: not looked at. */
+        val passwords: PasswordSync.Result?,
     )
 
     /** [dry]: only what would happen; nothing is written. */
@@ -85,6 +98,17 @@ class SyncPass(
                 store.write(r.store)
             }
         }
+
+        val passwords = if (dry) null else passwords(state, remote)
+        passwords?.let { r ->
+            state = state.copy(
+                items = state.items.filterKeys { !PasswordSync.handles(it) } + r.items,
+                applied = state.applied.filterKeys { !PasswordSync.handles(it) } + r.applied,
+            )
+        }
+
+        val lockNow = listOfNotNull(state.items[SyncKey.LOCK], remote[SyncKey.LOCK]).maxByOrNull { it.version }.let { if (dry) it else lock.newest(it) }
+        if (lockNow != null) state = state.copy(items = state.items + (SyncKey.LOCK to lockNow))
 
         // Cut off after this, the next look finds the same here as there.
         var changed: SettingsSync.Result? = null
@@ -123,14 +147,16 @@ class SyncPass(
 
         // What this distro has no use for, and kinds of a newer TAWC: passed on.
         val rest = remote.filter { (k, item) ->
-            !TileSync.handles(k) && k != SyncKey.ZEROTIER && k != SyncKey.SETTINGS && !SyncKey.isInstallable(k, distro) && item.newerThan(state.items[k])
+            !TileSync.handles(k) && !PasswordSync.handles(k) && k != SyncKey.ZEROTIER && k != SyncKey.SETTINGS && k != SyncKey.LOCK && !SyncKey.isInstallable(k, distro) && item.newerThan(state.items[k])
         }
         if (rest.isNotEmpty()) state = state.copy(items = state.items + rest)
 
         if (!dry) {
             if (state != old) files.save(state)
             folder.write(DeviceFile(config.device, deviceName, distro, state.items))
-            if (!contents.tooNew) folder.dropIcons(TileSync.icons(state.items) + contents.files.flatMap { TileSync.icons(it.items) }, now)
+            folder.dropPlain(state.items)
+            // Whoever can't be read may still use an icon.
+            if (!contents.tooNew && contents.shut.isEmpty()) folder.dropIcons(TileSync.icons(state.items) + contents.files.flatMap { TileSync.icons(it.items) }, now)
         }
         return Result(
             state = state,
@@ -142,8 +168,21 @@ class SyncPass(
             networksSent = networksSent,
             devices = contents.files.filter { it.device != config.device }.distinctBy { it.device }.map { it.name }.sorted(),
             tooNew = contents.tooNew,
+            shut = contents.shut,
             iconsMissing = state.applied.values.any { it.waitsForIcon != null },
+            passwords = passwords,
         )
+    }
+
+    private fun passwords(state: SyncState, remote: Map<String, SyncItem>): PasswordSync.Result? {
+        val tiles = launcher.load(id)?.shortcuts?.filterValues { it.ssh != null }?.keys ?: return null
+        val sync = PasswordSync(config.device, now, passphrase, passwordRounds)
+        if (tiles.isEmpty()) return sync.merge(emptyMap(), 0, tiles, state.items, state.applied, remote)
+        var result: PasswordSync.Result? = null
+        launcher.passwords(id).edit { here, at ->
+            sync.merge(here, at, tiles, state.items, state.applied, remote).also { result = it }.here
+        }
+        return result
     }
 
     private class Hashed(val stamp: String, val hash: String)

@@ -39,13 +39,14 @@ import me.phie.tawc.ui.GuiScaleSlider
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.verticalLp
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * Battery and display choices of a distro, or of one of its apps, where every
- * choice can also be left to the distro, or for a website to its browser
- * (notes/battery.md). Each pick is
- * saved at once and applies to running apps.
+ * choice can also be left to the distro, for a website to its browser and for
+ * what runs in a terminal to the Terminal tile (notes/battery.md). Each pick
+ * is saved at once and applies to running apps.
  */
 class BatteryActivity : TawcActivity() {
     private val store by lazy { InstallationStore(this) }
@@ -59,8 +60,10 @@ class BatteryActivity : TawcActivity() {
     private var displayDefaults = WindowScale.DEFAULT
     private lateinit var form: LinearLayout
     private var distro = ""
-    /** For a website: the name of its browser, which it follows. */
+    /** The name of what the entry follows: a website's browser, a terminal's Terminal tile. */
     private var browser: String? = null
+    /** The entry is the Terminal tile or runs in a terminal. */
+    private var isTerminal = false
     /** The entry is a browser, which websites follow. */
     private var isBrowser = false
     /** Counts the picks, so that a [load] can tell that it is out of date. */
@@ -105,6 +108,7 @@ class BatteryActivity : TawcActivity() {
         val distro: String,
         val browser: String?,
         val isBrowser: Boolean,
+        val isTerminal: Boolean = false,
     )
 
     private fun load(): Loaded? {
@@ -120,11 +124,13 @@ class BatteryActivity : TawcActivity() {
         val followed = WebApps.followed(context, inst, entry, running = false)
         val above = followed?.let { entries?.fields(it) }
         val found = LauncherEntry.list(context, inst)
+        val isTerminal = LauncherEntry.Builtin.TERM.id.let { it == entry || it == followed }
         return Loaded(
             fields?.battery ?: BatterySettings(), fields?.display ?: DisplaySettings(),
-            BatteryRules.of(above?.battery, inst.battery), WindowScale.of(above?.display, inst.display), distro,
+            BatteryRules.of(above?.battery, BatterySettings.TERMINAL.takeIf { isTerminal }, inst.battery), WindowScale.of(above?.display, inst.display), distro,
             browser = followed?.let { id -> found.firstOrNull { it.id == id }?.name },
             isBrowser = found.any { it.id == entry && it.browser && it.web == null },
+            isTerminal = isTerminal,
         )
     }
 
@@ -136,6 +142,7 @@ class BatteryActivity : TawcActivity() {
         distro = new.distro
         browser = new.browser
         isBrowser = new.isBrowser
+        isTerminal = new.isTerminal
         build()
     }
 
@@ -147,6 +154,7 @@ class BatteryActivity : TawcActivity() {
                 entryId == null -> getString(R.string.battery_intro_distro, distro)
                 browser != null -> getString(R.string.battery_intro_web, name, browser)
                 isBrowser -> getString(R.string.battery_intro_browser, name)
+                isTerminal -> getString(R.string.battery_intro_terminal, name)
                 else -> getString(R.string.battery_intro_app, name)
             }
         )
@@ -158,7 +166,10 @@ class BatteryActivity : TawcActivity() {
             listOf(normal, Item(PowerMode.THROTTLED, getString(R.string.battery_throttled), getString(R.string.battery_throttled_front_detail))),
             settings.foreground, defaults.foreground,
         ) { settings.copy(foreground = it) }
-        choice(R.string.battery_background, listOf(normal, sliced, pause), settings.background, defaults.background) {
+        // The Terminal tile has a default of its own here, not the distro's.
+        val inBackground: (String) -> String =
+            if (isTerminal && browser == null) { value -> getString(R.string.battery_default_browser, name, value) } else ::followed
+        choice(R.string.battery_background, listOf(normal, sliced, pause), settings.background, defaults.background, inBackground) {
             // The choices below depend on it.
             form.post(::build)
             settings.copy(background = it)
@@ -181,6 +192,7 @@ class BatteryActivity : TawcActivity() {
             // A stored one that is lighter now means no change.
             settings.after?.let { if (stricter(it)) it else PowerMode.NORMAL },
             if (stricter(defaults.after)) defaults.after else PowerMode.NORMAL,
+            inBackground,
         ) { settings.copy(after = it) }
         fun onOff(on: Int, off: Int) = listOf(
             Item(false, getString(R.string.battery_off), getString(off)),
@@ -194,8 +206,31 @@ class BatteryActivity : TawcActivity() {
             R.string.battery_only_on_battery, onOff(R.string.battery_only_on_detail, R.string.battery_only_off_detail),
             settings.onlyOnBattery, defaults.onlyOnBattery,
         ) { settings.copy(onlyOnBattery = it) }
-        text(getString(R.string.battery_left_alone))
+        text(getString(if (isTerminal) R.string.battery_terminal_detail else R.string.battery_left_alone))
 
+        if (isTerminal) textSize() else sizes()
+        minRate()
+        dropdown(
+            R.string.display_blur_recents, onOff(R.string.display_blur_recents_on_detail, R.string.display_blur_recents_off_detail),
+            display.blurRecents, displayDefaults.blurRecents,
+        ) { saveDisplay(display.copy(blurRecents = it)) }
+        text(getString(if (entryId == null) R.string.display_blur_recents_detail_distro else R.string.display_blur_recents_detail))
+    }
+
+    /** All that a terminal's size is about. */
+    private fun textSize() {
+        val steps = ((Settings.MAX_TERMINAL_SCALE - Settings.MIN_TERMINAL_SCALE) / Settings.TERMINAL_SCALE_STEP).roundToInt()
+        val scales = (0..steps).map { Settings.snapTerminalScale(Settings.MIN_TERMINAL_SCALE + it * Settings.TERMINAL_SCALE_STEP) }
+        fun step(scale: Float) = scales.minBy { abs(it - scale) }
+        val default = step(displayDefaults.text ?: Settings.terminalScale)
+        val name = Settings.formatTerminalScale(default)
+        slider(
+            R.string.display_text_scale, scales, display.textScale?.let(::step), default, Settings::formatTerminalScale,
+            if (browser == null) getString(R.string.display_app_wide, name) else followed(name),
+        ) { display.copy(textScale = it) }
+    }
+
+    private fun sizes() {
         val fullSize = (displayDefaults.resolution * 100).roundToInt()
         fun percent(value: Int) = getString(R.string.display_percent, value)
         slider(
@@ -204,7 +239,6 @@ class BatteryActivity : TawcActivity() {
             if (entryId == null) null else followed(percent(fullSize)),
         ) { display.copy(resolution = it?.takeUnless { entryId == null && it == fullSize }) }
         text(getString(R.string.display_resolution_detail))
-        minRate()
         guiScale(R.string.gui_scale_main, display.guiScale, { displayDefaults.gui ?: Settings.guiScale }, { Screens.main() }) {
             display.copy(guiScale = it)
         }
@@ -213,14 +247,9 @@ class BatteryActivity : TawcActivity() {
             { displayDefaults.externalGui ?: Settings.externalGuiScale }, { Screens.external() },
         ) { display.copy(externalGuiScale = it) }
         text(getString(R.string.display_gui_scale_detail))
-        dropdown(
-            R.string.display_blur_recents, onOff(R.string.display_blur_recents_on_detail, R.string.display_blur_recents_off_detail),
-            display.blurRecents, displayDefaults.blurRecents,
-        ) { saveDisplay(display.copy(blurRecents = it)) }
-        text(getString(if (entryId == null) R.string.display_blur_recents_detail_distro else R.string.display_blur_recents_detail))
     }
 
-    /** The item that leaves a choice to the distro or the browser, where it is [value]. */
+    /** The item that leaves a choice to the distro or to [browser], where it is [value]. */
     private fun followed(value: String): String =
         browser?.let { getString(R.string.battery_default_browser, it, value) } ?: getString(R.string.battery_default, value)
 
@@ -320,16 +349,25 @@ class BatteryActivity : TawcActivity() {
     }
 
     /** One setting. An app gets "Distro default" on top, a website "Zen
-     *  default"; a distro shows the built-in default as chosen. */
+     *  default", an SSH connection "Terminal default"; a distro shows the built-in default as chosen. */
     private fun <T : Any> choice(
         title: Int,
         items: List<Item<T>>,
         chosen: T?,
         default: T,
+        follow: (String) -> String = ::followed,
         change: (T?) -> BatterySettings,
-    ) = dropdown(title, items, chosen, default) { save(change(it)) }
+    ) = dropdown(title, items, chosen, default, follow) { save(change(it)) }
 
-    private fun <T : Any> dropdown(title: Int, items: List<Item<T>>, chosen: T?, default: T, pick: (T?) -> Unit) {
+    private fun <T : Any> dropdown(
+        title: Int,
+        items: List<Item<T>>,
+        chosen: T?,
+        default: T,
+        /** The name of the item without a choice, from that of [default]. */
+        follow: (String) -> String = ::followed,
+        pick: (T?) -> Unit,
+    ) {
         val pad = (16 * resources.displayMetrics.density).toInt()
         form.addView(
             TextView(this).apply {
@@ -341,7 +379,7 @@ class BatteryActivity : TawcActivity() {
         val all = ArrayList<Item<T?>>()
         if (entryId != null) {
             val name = items.firstOrNull { it.value == default }?.name.orEmpty()
-            all += Item(null, followed(name))
+            all += Item(null, follow(name))
         }
         for (i in items) all += Item(i.value, i.name, i.detail)
         val dropdown = ChoiceDropdown<T?>(this, all, chosen ?: default.takeIf { entryId == null }) {

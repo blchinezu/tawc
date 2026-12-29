@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.style.RelativeSizeSpan
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MenuItem
@@ -38,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.phie.tawc.PointerEmulation
 import me.phie.tawc.R
@@ -48,6 +50,14 @@ import me.phie.tawc.battery.BatteryActivity
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
+import me.phie.tawc.lock.DistroLock
+import me.phie.tawc.sync.PassphraseDialog
+import me.phie.tawc.sync.SyncEngine
+import me.phie.tawc.terminal.SshFields
+import me.phie.tawc.terminal.SshSecrets
+import me.phie.tawc.terminal.TerminalChoices
+import me.phie.tawc.terminal.TerminalFields
+import me.phie.tawc.terminal.TerminalLook
 import me.phie.tawc.ui.Scaffold
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.ChoiceDropdown
@@ -61,6 +71,7 @@ import me.phie.tawc.ui.primaryButton
 import me.phie.tawc.ui.tonalButton
 import me.phie.tawc.ui.verticalLp
 import java.io.File
+import kotlin.coroutines.resume
 
 /**
  * Edit a launcher entry's TAWC-side fields, or make a shortcut. Writes
@@ -80,6 +91,10 @@ import java.io.File
  *   gets its icon and name from the site ([WebApps.look]).
  * - Syncthing's tile is a website whose address TAWC knows: the same form
  *   without what is about the address, stored as overrides.
+ * - An SSH connection ([me.phie.tawc.terminal.SshTile]) is a shortcut whose form has [SshFields]
+ *   instead of the command. A program in a terminal has [TerminalFields]
+ *   instead of what is about windows; so does the Terminal tile, whose
+ *   choices the others follow.
  *
  * The widgets are read into an [EntryForm], which is the dirty check,
  * the reset controls' state and what Save writes. Form: Command
@@ -88,7 +103,7 @@ import java.io.File
  * preview, picked by [IconPickerActivity], or an image imported by
  * [IconImport] into the store), Terminal, graphics backend / pointer
  * emulation overrides, how the window starts, and whether it keeps the
- * screen on. Launched for result by [AppsPane];
+ * screen on. One with a lock asks before it shows. Launched for result by [AppsPane];
  * RESULT_OK = rescan. Rotation is a handled config change (manifest),
  * so the form survives it.
  */
@@ -96,12 +111,30 @@ class EntryEditorActivity : TawcActivity() {
 
     /** What the form edits. */
     private sealed interface Target {
-        /** A scanned entry, or Syncthing's with its [web] choices: the
-         *  fields become overrides of its packaged values. */
-        class Scanned(val entry: LauncherEntry, val web: WebApp? = null) : Target
+        /** A scanned entry, or a tile of TAWC's (Syncthing's with its
+         *  [web] choices): the fields become overrides of its packaged
+         *  values. */
+        class Scanned(
+            val entry: LauncherEntry,
+            val web: WebApp? = null,
+            val term: TerminalChoices? = null,
+            override val locked: Boolean = false,
+            val lockAgain: Boolean = false,
+        ) : Target
 
         /** A store shortcut, or a new one when [id] is null. */
-        class Shortcut(val id: String?, val fields: EntryFields) : Target
+        class Shortcut(
+            val id: String?,
+            val fields: EntryFields,
+            val secrets: SshSecrets = SshSecrets(),
+            /** The entry machine last used, for an SSH connection. */
+            val lastEntry: LauncherEntries.LastEntry? = null,
+        ) : Target {
+            override val locked get() = fields.locked == true
+        }
+
+        /** It has a lock of its own, which also guards this form. */
+        val locked: Boolean
     }
 
     private val launcher by lazy { LauncherStore(this) }
@@ -143,16 +176,27 @@ class EntryEditorActivity : TawcActivity() {
     private lateinit var keyboardAtStart: CheckBox
     /** Null: automatic. */
     private var keyboardButtonChoice: KeyboardButtonMode? = null
-    /** The Keyboard button label and choices, hidden for terminal entries. */
-    private lateinit var keyboardButtonBlock: View
-    /** Hidden for terminal entries too: those are never paused. */
-    private var batteryButton: View? = null
+    /** What is about windows of programs, hidden for terminal entries too. */
+    private lateinit var windowBlock: View
+    /** For terminal entries only. */
+    private lateinit var terminalFields: TerminalFields
+    private lateinit var terminalBlock: View
+    private lateinit var lock: CheckBox
+    private lateinit var lockAgain: CheckBox
+    /** The fingerprint or screen lock was given in this form. */
+    private var unlocked = false
+    /** What a terminal looks like without a choice of its own; null: the form is the Terminal tile's. */
+    private var terminalAbove: TerminalLook? = TerminalLook()
     /** The program is Chromium-family ([ChromiumVulkan.isChromiumFamily]),
      *  for Graphics' Default and the old GPU checkbox. */
     private var chromium = false
 
     /** The form is a website's. */
     private var isWeb = false
+    /** The form is an SSH connection's. */
+    private var isSsh = false
+    private var sshFields: SshFields? = null
+    private val isTerminalTile get() = scannedEntry?.builtin == LauncherEntry.Builtin.TERM
     /** Syncthing's, whose address isn't the user's to set. */
     private val ownAddress get() = scannedEntry?.builtin != null
     private lateinit var installation: Installation
@@ -202,11 +246,13 @@ class EntryEditorActivity : TawcActivity() {
         // The screen goes up at once (a later setContentView misses the
         // system-bar insets); the form fills in once the entry loads.
         isWeb = intent?.getBooleanExtra(EXTRA_WEB, false) == true
+        isSsh = intent?.getBooleanExtra(EXTRA_SSH, false) == true
         scaffold = buildChildScreen(
             getString(
                 when {
                     isWeb && entryId == null -> R.string.web_title_new
                     isWeb -> R.string.web_title_edit
+                    isSsh -> R.string.ssh_title_new
                     entryId == null -> R.string.editor_title_new
                     else -> R.string.editor_title_edit
                 },
@@ -230,7 +276,20 @@ class EntryEditorActivity : TawcActivity() {
                 finish()
                 return@launch
             }
+            if (loaded.locked) {
+                val name = when (loaded) {
+                    is Target.Scanned -> loaded.entry.name
+                    is Target.Shortcut -> loaded.fields.name
+                }
+                if (!askToUnlock(name ?: entryId.orEmpty())) return@launch finish()
+            }
             target = loaded
+            if (entryId != null && (loaded as? Target.Shortcut)?.fields?.ssh != null) {
+                isSsh = true
+                scaffold.toolbar.setTitle(R.string.ssh_title_edit)
+            } else if (isTerminalTile) {
+                terminalAbove = null
+            }
             isWeb = isWeb || (loaded as? Target.Shortcut)?.fields?.web != null || (loaded as? Target.Scanned)?.web != null
             if (isWeb) {
                 browsers = withContext(Dispatchers.IO) { WebApp.browsers(LauncherEntry.list(applicationContext, inst)) }
@@ -239,19 +298,47 @@ class EntryEditorActivity : TawcActivity() {
         }
     }
 
+    private suspend fun askToUnlock(name: String): Boolean {
+        if (!unlocked) {
+            unlocked = suspendCancellableCoroutine { answer ->
+                DistroLock.authenticate(this, getString(R.string.lock_prompt_title, name)) { answer.resume(it) }
+            }
+        }
+        return unlocked
+    }
+
+    /** Runs [use], which takes the password of [last]'s tile, asking first if that is locked. */
+    private fun whenUnlocked(last: LauncherEntries.LastEntry?, use: () -> Unit) {
+        val name = last?.lockedAs ?: return use()
+        lifecycleScope.launch { if (askToUnlock(name)) use() }
+    }
+
     /** [entryId]'s target: a store shortcut by its key, else the merged
      *  scanned entry; null when gone. No id = a new shortcut. */
     private fun loadTarget(inst: Installation, entryId: String?): Target? {
-        if (entryId == null) return Target.Shortcut(null, EntryFields(web = if (isWeb) WebApp.NEW else null))
+        val store = launcher.load(installId)
+        terminalAbove = TerminalLook.of(store?.fields(LauncherEntry.Builtin.TERM.id)?.term)
+        val passwords by lazy { launcher.passwords(installId) }
+        fun lastEntry() = store?.lastEntryMachine { passwords.get(it) }
+        if (entryId == null) {
+            val fields = EntryFields(web = if (isWeb) WebApp.NEW else null, terminal = true.takeIf { isSsh })
+            return Target.Shortcut(null, fields, lastEntry = if (isSsh) lastEntry() else null)
+        }
         LauncherEntry.Builtin.fromId(entryId)?.let { kind ->
             if (!kind.editable) return null
-            val web = launcher.load(installId)?.fields(entryId)?.web ?: WebApp.OWN
-            return Target.Scanned(LauncherEntry.builtinIn(applicationContext, inst, kind), web)
+            val fields = store?.fields(entryId)
+            val web = (fields?.web ?: WebApp.OWN).takeIf { kind == LauncherEntry.Builtin.SYNCTHING }
+            return Target.Scanned(LauncherEntry.builtinIn(applicationContext, inst, kind), web, fields?.term, fields?.locked == true, fields?.lockAgain == true)
         }
-        launcher.load(installId)?.shortcuts?.get(entryId)?.let { return Target.Shortcut(entryId, it) }
+        store?.shortcuts?.get(entryId)?.let {
+            return if (it.ssh == null) Target.Shortcut(entryId, it) else Target.Shortcut(entryId, it, passwords.get(entryId), lastEntry())
+        }
         return LauncherEntry.find(applicationContext, inst, entryId)
             ?.takeIf { it.source == LauncherEntry.Source.DESKTOP }
-            ?.let { Target.Scanned(it) }
+            ?.let {
+                val fields = store?.fields(entryId)
+                Target.Scanned(it, term = fields?.term, locked = fields?.locked == true, lockAgain = fields?.lockAgain == true)
+            }
     }
 
     private fun buildForm(t: Target) {
@@ -263,17 +350,24 @@ class EntryEditorActivity : TawcActivity() {
             },
         )
         val initial = when (t) {
-            is Target.Scanned -> EntryForm.of(t.entry, chromium, Settings.graphicsBackend, t.web)
-            is Target.Shortcut -> EntryForm.of(t.fields, terminalDefault = t.id == null && !isWeb, chromium, Settings.graphicsBackend)
+            is Target.Scanned -> EntryForm.of(t.entry, chromium, Settings.graphicsBackend, t.web, t.term, t.locked, t.lockAgain)
+            is Target.Shortcut ->
+                EntryForm.of(t.fields, terminalDefault = t.id == null && !isWeb, chromium, Settings.graphicsBackend, t.secrets)
         }
         iconFile = initial.iconFile
         val pad = (16 * resources.displayMetrics.density).toInt()
 
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        // A website's form reads these too, but doesn't show them.
-        val program = if (isWeb) LinearLayout(this) else form
+        // The other forms read these too, but don't show them.
+        val program = if (isWeb || isSsh || isTerminalTile) LinearLayout(this) else form
         execField = addField(program, "exec", R.string.editor_field_exec, initial.exec, pad)
         if (isWeb) addSiteFields(form, initial.web, pad)
+        if (isSsh) {
+            val last = (t as? Target.Shortcut)?.lastEntry
+            sshFields = SshFields(this, initial.ssh, initial.secrets, last?.login, { whenUnlocked(last, it) }) { revalidate() }.also {
+                form.addView(it.view, verticalLp(MATCH_PARENT, WRAP_CONTENT))
+            }
+        }
         nameField = addField(form, "name", R.string.editor_field_name, initial.name, pad)
         addEnvSection(program, initial.env, pad)
         iconField = addIconRow(form, initial.icon, pad)
@@ -306,15 +400,18 @@ class EntryEditorActivity : TawcActivity() {
         }
         program.addView(zinkWarning, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
         refreshZinkWarning()
+        val windows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        windowBlock = windows
+        form.addView(windows, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         // Unchecked = the global setting; checking starts from it.
         pointerChoice = initial.pointer ?: Settings.pointerEmulation
         pointerOverride = addOverrideBlock(
-            form, R.string.editor_override_pointer_emulation, initial.pointer != null, pad,
+            windows, R.string.editor_override_pointer_emulation, initial.pointer != null, pad,
             pointerEmulationGroup(pointerChoice) { pointerChoice = it; revalidate() },
         )
         fullscreenChoice = initial.fullscreen
-        label(form, R.string.editor_start_fullscreen)
-        form.addView(
+        label(windows, R.string.editor_start_fullscreen)
+        windows.addView(
             startFullscreenGroup(fullscreenChoice) { fullscreenChoice = it; revalidate() },
             verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2),
         )
@@ -326,7 +423,7 @@ class EntryEditorActivity : TawcActivity() {
             isChecked = initial.keepScreenOn
             setOnCheckedChangeListener { _, _ -> revalidate() }
         }
-        form.addView(keepScreenOn, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        windows.addView(keepScreenOn, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
         keyboardAtStart = CheckBox(this).apply {
             text = SpannableStringBuilder()
                 .append(getString(R.string.editor_keyboard_at_start))
@@ -335,9 +432,9 @@ class EntryEditorActivity : TawcActivity() {
             isChecked = initial.keyboardAtStart
             setOnCheckedChangeListener { _, _ -> revalidate() }
         }
-        form.addView(keyboardAtStart, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        windows.addView(keyboardAtStart, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
         keyboardButtonChoice = initial.keyboardButton
-        keyboardButtonBlock = LinearLayout(this).apply {
+        val keyboardButton = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             label(this, R.string.editor_keyboard_button)
             addView(
@@ -345,17 +442,44 @@ class EntryEditorActivity : TawcActivity() {
                 verticalLp(MATCH_PARENT, WRAP_CONTENT),
             )
         }
-        form.addView(keyboardButtonBlock, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        windows.addView(keyboardButton, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        terminalFields = TerminalFields(this, initial.term, terminalAbove, ends = isSsh || isTerminalTile) { revalidate() }
+        terminalBlock = terminalFields.view
+        form.addView(terminalBlock, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        val lockDetail = if (isTerminalTile) R.string.lock_tile_detail_terminal else R.string.lock_tile_detail
+        lock = CheckBox(this).apply {
+            text = SpannableStringBuilder()
+                .append(getString(DistroLock.toggleLabel(this@EntryEditorActivity)))
+                .append('\n')
+                .inSpans(RelativeSizeSpan(0.85f)) { append(getString(lockDetail)) }
+            isChecked = initial.locked
+            setOnCheckedChangeListener { _, on ->
+                lockAgain.isVisible = on
+                revalidate()
+                if (on) DistroLock.prepare(this@EntryEditorActivity) { ok -> if (!ok) isChecked = false }
+            }
+        }
+        form.addView(lock, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        lockAgain = CheckBox(this).apply {
+            text = SpannableStringBuilder()
+                .append(getString(R.string.lock_again))
+                .append('\n')
+                .inSpans(RelativeSizeSpan(0.85f)) { append(getString(R.string.lock_again_detail)) }
+            isChecked = initial.lockAgain
+            isVisible = initial.locked
+            setOnCheckedChangeListener { _, _ -> revalidate() }
+        }
+        form.addView(lockAgain, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2).apply { marginStart = pad * 2 })
 
         // Its own screen, which saves by itself; a new entry has no id yet.
         val savedId = when (t) {
             is Target.Scanned -> t.entry.id
             is Target.Shortcut -> t.id
         }
-        batteryButton = tonalButton(getString(R.string.battery_title)) {
+        tonalButton(getString(R.string.battery_title)) {
             startActivity(BatteryActivity.intent(this, installId, savedId, nameField.text.toString().ifBlank { initial.name }))
-        }.takeIf { savedId != null }
-        batteryButton?.let { form.addView(it, verticalLp(WRAP_CONTENT, WRAP_CONTENT, bottomMargin = pad / 2)) }
+        }.takeIf { savedId != null }?.let { form.addView(it, verticalLp(WRAP_CONTENT, WRAP_CONTENT, bottomMargin = pad / 2)) }
 
         saveButton = primaryButton(getString(R.string.editor_save)) { save() }
         form.addView(saveButton, verticalLp(MATCH_PARENT, WRAP_CONTENT))
@@ -401,6 +525,11 @@ class EntryEditorActivity : TawcActivity() {
         keyboardAtStart = keyboardAtStart.isChecked,
         keyboardButton = keyboardButtonChoice,
         web = if (isWeb) site() else null,
+        term = terminalFields.choices,
+        ssh = sshFields?.tile,
+        secrets = sshFields?.secrets ?: SshSecrets(),
+        locked = lock.isChecked,
+        lockAgain = lock.isChecked && lockAgain.isChecked,
     )
 
     /** The website as typed; [WebApp.normalize]d on Save. */
@@ -820,18 +949,19 @@ class EntryEditorActivity : TawcActivity() {
             }
             is Target.Shortcut -> {
                 show("icon", form.hasImage)
-                nameField.hint = if (isWeb) defaultSiteName() else form.exec.trim()
+                nameField.hint = if (isWeb) defaultSiteName() else form.ssh?.defaultName ?: form.exec.trim()
                 iconField.hint = if (form.hasImage) getString(R.string.editor_icon_imported) else null
             }
         }
-        // A terminal tab always keeps the screen on (TerminalPane).
-        keepScreenOn.visibility = if (form.terminal) View.GONE else View.VISIBLE
-        // A terminal tab has its own keyboard.
-        keyboardAtStart.visibility = if (form.terminal) View.GONE else View.VISIBLE
-        keyboardButtonBlock.visibility = if (form.terminal) View.GONE else View.VISIBLE
-        batteryButton?.visibility = keyboardButtonBlock.visibility
+        windowBlock.isVisible = !form.terminal
+        terminalBlock.isVisible = form.terminal
         val envOk = validateEnv(form)
-        val runnable = target is Target.Scanned || if (isWeb) form.web?.checked() != null else form.exec.isNotBlank()
+        val runnable = when {
+            target is Target.Scanned -> true
+            isWeb -> form.web?.checked() != null
+            form.ssh != null -> form.ssh.isComplete
+            else -> form.exec.isNotBlank()
+        }
         saveButton.isEnabled = runnable && envOk
     }
 
@@ -840,8 +970,12 @@ class EntryEditorActivity : TawcActivity() {
         siteName ?: WebApp.normalize(urlField.text.toString())?.let { WebApp.nameFor(it) }
 
     /** The form to store: a website's whole addresses, its name, and the
-     *  command that starts it in a TAWC from before websites. */
+     *  command that starts it in a TAWC from before websites. The same for
+     *  an SSH connection. */
     private fun toStore(form: EntryForm): EntryForm {
+        form.ssh?.let { ssh ->
+            return form.copy(name = form.name.trim().ifEmpty { ssh.defaultName }, exec = ssh.plainCommand(), terminal = true)
+        }
         val web = form.web?.checked() ?: return form
         val browser = WebApps.browserFor(rootfs, browsers, installId, web.browser)
         return form.copy(
@@ -902,10 +1036,12 @@ class EntryEditorActivity : TawcActivity() {
                                 val id = t.id ?: store.newShortcutId(form.name.trim().ifEmpty { form.exec.trim() })
                                 saved = id
                                 store.withShortcut(id, form.shortcut(store.shortcuts[id] ?: EntryFields(), newIcon))
+                                    .let { if (form.ssh?.hasEntry == true) it.copy(lastEntry = id) else it }
                             }
                         }
                     }.also { written ->
                         if (written != null && isWeb) saved?.let(::afterSiteSaved)
+                        if (written != null && form.ssh != null) saved?.let { afterSshSaved(it, form.secrets) }
                         if (written != null && ownAddress) runCatching { WebApps.refreshPin(applicationContext, installation, scannedEntry!!.id) }
                     }
                 }
@@ -913,7 +1049,10 @@ class EntryEditorActivity : TawcActivity() {
             val written = result.getOrNull()
             if (written != null) {
                 setResult(RESULT_OK)
-                finish()
+                // Whoever locks it may still open it now.
+                if (form.locked) (saved ?: scannedEntry?.id)?.let { DistroLock.grantTile(installId, it) }
+                val ask = !form.secrets.isEmpty && withContext(Dispatchers.IO) { SyncEngine.needsPassphrase(installId) }
+                if (ask) PassphraseDialog.show(this@EntryEditorActivity) { finish() } else finish()
                 return@launch
             }
             val message = result.exceptionOrNull()?.let { getString(R.string.editor_save_failed, it.message) }
@@ -930,6 +1069,14 @@ class EntryEditorActivity : TawcActivity() {
             LauncherEntry.find(applicationContext, installation, id)
                 ?.let { WebApps.fetchMissingIcon(applicationContext, installation, it, replace = it.web?.siteIcon == true && iconOf != it.web.url to it.web.vpnUrl) }
         }
+    }
+
+    private fun afterSshSaved(id: String, secrets: SshSecrets) {
+        val ok = runCatching { launcher.passwords(installId).set(id, secrets) }
+            .onFailure { Log.w("tawc", "ssh: saving passwords failed: $it") }.isSuccess
+        SyncEngine.kick()
+        if (!ok) runOnUiThread { Toast.makeText(applicationContext, R.string.ssh_password_not_saved, Toast.LENGTH_LONG).show() }
+        runCatching { WebApps.refreshPin(applicationContext, installation, id) }
     }
 
     /** Reset (drop a scanned entry's overrides, keeping hide state) or
@@ -982,6 +1129,9 @@ class EntryEditorActivity : TawcActivity() {
 
         /** With no [EXTRA_ENTRY]: a new website instead of a command. */
         const val EXTRA_WEB = "web"
+
+        /** With no [EXTRA_ENTRY]: a new SSH connection instead of a command. */
+        const val EXTRA_SSH = "ssh"
 
         /** Icon preview edge, close to the launcher grid's icon. */
         private const val PREVIEW_DP = 48f

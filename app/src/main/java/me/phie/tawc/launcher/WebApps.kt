@@ -23,7 +23,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.battery.AppPower
 import me.phie.tawc.install.Installation
+import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.syncthing.SyncthingPage
+import me.phie.tawc.terminal.TerminalWindows
 import me.phie.tawc.zerotier.ZeroTier
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -77,17 +79,25 @@ internal object WebApps {
     fun browserOf(installId: String, id: String): String? = shown["$installId/$id"]?.browser
 
     /**
-     * The browser whose battery and display choices count for the website
-     * [id] where it has none of its own (notes/battery.md); null for any
-     * other entry. [running]: the one it was opened in, else the one it
-     * would be opened in now. Blocking.
+     * The entry whose battery and display choices count for [id] where it has
+     * none of its own (notes/battery.md): for a website its browser, for a
+     * tile that runs in a terminal the Terminal tile; null for any other.
+     * [running]: the browser it was opened in, else the one it would be
+     * opened in now. Blocking.
      */
     fun followed(context: Context, inst: Installation, id: String, running: Boolean = true): String? {
+        if (id == LauncherEntry.Builtin.TERM.id) return null
         val opened = browserOf(inst.id, id)
         if (running && opened != null) return opened
-        val web = LauncherStore(context).fields(inst.id, id)?.web
-            ?: WebApp.OWN.takeIf { SyncthingPage.installOf(inst.id, id) != null } ?: return opened
-        return browserFor(context, inst, web.browser)?.id
+        if (TerminalWindows.isOpen(inst.id, id)) return LauncherEntry.Builtin.TERM.id
+        val fields = LauncherStore(context).fields(inst.id, id)
+        val web = fields?.web ?: WebApp.OWN.takeIf { SyncthingPage.installOf(inst.id, id) != null }
+        if (web != null) return browserFor(context, inst, web.browser)?.id
+        if (!running && inst.method == TawcrootMethod.KEY) {
+            val terminal = fields?.terminal ?: LauncherEntry.find(context, inst, id)?.terminal
+            if (terminal == true) return LauncherEntry.Builtin.TERM.id
+        }
+        return opened
     }
 
     /** Whether the window of the site [id] would open differently now: a VPN

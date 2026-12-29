@@ -82,8 +82,8 @@
         android:theme="@style/Theme.Tawc"
         android:extractNativeLibs="true">
 
-        <!-- Home screen and in-app terminal (notes/android.md "Home
-             screen"). singleTask: launcher entries' command tabs and
+        <!-- Home screen, with tabs for installs (notes/android.md "Home
+             screen"). singleTask: command tabs and
              the session notification reach the one instance via
              onNewIntent. configChanges keeps rotation from rebuilding
              the terminal; adjustResize lets the IME shrink the panes. -->
@@ -127,6 +127,17 @@
             android:taskAffinity=""
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="stateHidden|adjustResize" />
+
+        <!-- One terminal window, a card of its own like CompositorActivity:
+             tawc://terminal/<id>. See notes/terminal.md. -->
+        <activity
+            android:name=".terminal.TerminalActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tawc.Terminal"
+            android:documentLaunchMode="intoExisting"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
+            android:windowSoftInputMode="adjustResize" />
 
         <service
             android:name=".compositor.CompositorService"

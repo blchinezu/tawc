@@ -48,6 +48,20 @@ class TerminalSessionsTest {
         SessionHolds.reasons.value.count { it == Reason.Terminal(id) }
 
     @Test
+    fun windowsAreNoTabs() {
+        val id = "windows"
+        val tab = populated(id, 1).single()
+        val window = session().also { TerminalSessions.add(id, it, window = true) }
+        assertEquals(listOf(tab, window), TerminalSessions.list(id))
+        assertEquals(listOf(tab), TerminalSessions.tabs(id))
+        assertFalse(window in TerminalSessions.allTabs())
+        assertEquals(2, terminalHolds(id))
+        TerminalSessions.remove(id, window)
+        assertEquals(1, terminalHolds(id))
+        TerminalSessions.removeAll(id)
+    }
+
+    @Test
     fun addAppendsInOrderWithHolds() {
         val id = "add-order"
         val s = populated(id, 3)

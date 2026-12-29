@@ -13,10 +13,11 @@ import java.util.concurrent.Executor
 
 /**
  * The Settings distro card's lock row ([Installation.locked]). Locking
- * needs a screen lock on the phone and keeps the distro open until TAWC
- * leaves the foreground; unlocking for good asks first. Writes go
- * through [store] on [executor] (single-threaded, so taps commit in
- * order), gated to READY/FAILED like the card's other rows.
+ * has the user choose a password on a device without a screen lock, and
+ * keeps the distro open until TAWC leaves the foreground; unlocking for
+ * good asks first. Writes go through [store] on [executor]
+ * (single-threaded, so taps commit in order), gated to READY/FAILED like
+ * the card's other rows.
  */
 internal fun buildLockCommitRow(
     activity: AppCompatActivity,
@@ -24,7 +25,6 @@ internal fun buildLockCommitRow(
     installation: Installation,
     executor: Executor,
 ): LinearLayout {
-    val available = DistroLock.available(activity)
     val container = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     var reverting = false
     lateinit var checkbox: CheckBox
@@ -57,13 +57,12 @@ internal fun buildLockCommitRow(
     }
 
     checkbox = CheckBox(activity).apply {
-        text = activity.getString(R.string.lock_toggle_label)
+        text = activity.getString(DistroLock.toggleLabel(activity))
         isChecked = installation.locked
-        isEnabled = available || installation.locked
         setOnCheckedChangeListener { _, checked ->
             if (reverting) return@setOnCheckedChangeListener
-            if (checked || !DistroLock.available(activity)) {
-                commit(checked)
+            if (checked) {
+                DistroLock.prepare(activity) { ok -> if (ok) commit(true) else revert(true) }
                 return@setOnCheckedChangeListener
             }
             val title = activity.getString(R.string.lock_prompt_title, DistroRegistry.displayLabel(installation))
@@ -73,7 +72,7 @@ internal fun buildLockCommitRow(
     container.addView(checkbox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     container.addView(
         TextView(activity).apply {
-            text = activity.getString(if (available) R.string.lock_toggle_description else R.string.lock_toggle_no_screen_lock)
+            text = activity.getString(R.string.lock_toggle_description)
             textSize = 12f
             alpha = 0.7f
         },

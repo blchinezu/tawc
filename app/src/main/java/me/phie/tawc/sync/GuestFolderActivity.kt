@@ -97,7 +97,7 @@ class GuestFolderActivity : TawcActivity() {
         use.isEnabled = false
         // What is in a locked distro shows once it is unlocked.
         if (!DistroLock.allows(this, inst)) {
-            list.addView(row(getString(R.string.sync_folder_unlock)) { DistroLock.runWhenUnlocked(this, inst, ::render) })
+            list.addView(row(getString(R.string.sync_folder_unlock)) { DistroLock.runWhenUnlocked(this, inst) { render() } })
             return
         }
         if (path != "/") list.addView(row("..") { go(path.trimEnd('/').substringBeforeLast('/').ifEmpty { "/" }) })

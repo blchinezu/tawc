@@ -11,8 +11,8 @@ Settings, the distro's card, Battery and display; for one app: long-press it, Ed
 | Setting | Options | Default |
 |---|---|---|
 | On screen | normal, throttled | normal |
-| In the background (after 10 s) | normal, throttled, pause | pause |
-| After X minutes in the background | no change, throttled, pause, close | close, X = 60 (30 until 1.54.2) |
+| In the background (after 10 s) | normal, throttled, pause | pause; terminals throttled |
+| After X minutes in the background | no change, throttled, pause, close | close, X = 60 (30 until 1.54.2); terminals no change |
 | Force close | on, off | off |
 | Only while on battery | on, off | off |
 | Resolution | 50% to 100% | 100% |
@@ -25,7 +25,7 @@ A distro's choice that equals the default isn't saved, so it follows a new defau
 
 Stored in `Installation.battery`/`display` and `EntryFields.battery`/`display`. A missing field means the default. Off in test mode (`Settings.batterySaving`), and only for tawcroot installs.
 
-- **Minimum refresh rate:** `DisplaySettings.minRate` in Hz. The display goes no slower for a window where little moves ([rendering.md](rendering.md) "Refresh rate"). A distro's also counts for its terminal and app list. A rate the display doesn't have (chosen on another one, or the default 24) means the next faster one. Nothing is stored for a distro on the default, so a new default reaches it; 10 Hz is a stored choice. An open window follows at once. Not shown below Android 11 and on displays with one rate.
+- **Minimum refresh rate:** `DisplaySettings.minRate` in Hz. The display goes no slower for a window where little moves ([rendering.md](rendering.md) "Refresh rate"). A distro's also counts for its terminals and app list. A rate the display doesn't have (chosen on another one, or the default 24) means the next faster one. Nothing is stored for a distro on the default, so a new default reaches it; 10 Hz is a stored choice. An open window follows at once. Not shown below Android 11 and on displays with one rate.
 - **Throttled on screen:** slow cores, nice 19, half the display's frame rate (`TawcState::frame_limits` holds every second frame callback, and the Activity asks Android for half the refresh rate, which not every device follows).
 - **Throttled in the background:** slow cores, nice 19, and running 0.3 s in every 3 s.
 - **Pause:** SIGSTOP. No CPU use at all, but no messages or notifications either.
@@ -38,13 +38,25 @@ Stored in `Installation.battery`/`display` and `EntryFields.battery`/`display`. 
 - **Left alone** (no slices, pause or close): while the microphone or a camera is in use, while sound plays (and 60 s after either; a stream that has been silent for 10 s is no sound, [audio.md](audio.md)), while a window or the screen is shared, while the app downloads or installs something. Whose call or sound it is isn't known, so it holds for every app, except those already paused: they can't be the ones. A share does wake them.
 - **Downloads and installs** are recognised by the files the app has open right before it would be paused or closed (`app_group::is_busy_file`: `*.part`, `*.crdownload`, `*.opdownload`, the locks of dpkg, apt and pacman), then again every 30 s while there is one. Uploads can't be seen this way.
 - **Apps with a sound device** (Easy Effects), recognised by the PipeWire device they offer (`SoundDevices`): slow cores and low priority only while other apps run, since pausing one stops everybody's sound. They close 60 s after the last other app. Without its window one goes on in the background (Easy Effects' service mode), so it is followed there too (`AppPower.windowless`), whoever closed the window, and ended with SIGTERM: it has nothing to ask or to lose. PipeWire is asked about every app that has its library loaded (a browser after its first screen share, too); without an answer the app counts as a device and PipeWire is asked again 30 s later. Its "no" is believed for 10 minutes, as long as the app has no new process: asking starts `pw-dump` in the distro, and a browser is paused many times a day.
-- **Never touched:** a program with a terminal in its session (so also an editor with a terminal open), Syncthing, TAWC's own services.
+- **Never touched:** a program with a terminal in its session that isn't TAWC's own (so also an editor with a terminal open), what runs in the home screen's tabs (installs, upgrades), Syncthing, TAWC's own services.
 - **Keep awake** in the notification only holds the CPU lock ([session-service.md](session-service.md)). Apps in the background are paused all the same (user decision, 2026-12-23).
 - **Timers** stand still while the device sleeps; nothing here wakes it. Idle time is elapsed real time, so an app can be due right after a wake-up: closing waits another 5 s in case the user is coming back.
 
 ## What is one app
 
 The processes of a window's session (the launch's `setsid`) plus the descendants of the window's process. Programs started by the session bus live in the bus's session, where only their own process tree counts. Overlapping groups are one app: Files and the LibreOffice it opened are paused together, and only when neither is on screen.
+
+## Terminals
+
+Since 1.74.0 a terminal window ([terminal.md](terminal.md) "Windows") is followed like a program's window, its shell being the program (`AppPower.terminalsChanged`, `Window.terminal`). Before, terminals were never touched. By default they are throttled in the background and never closed (`BatterySettings.TERMINAL`; user decision, 2026-12-29), so that connections stay up and work goes on, if slowly: stopped 2.7 s of every 3. Checked with an idle ssh and a server that drops clients after 8 s of silence: alive after 45 s throttled, gone after 45 s paused (Debian container).
+
+- **Its settings** are those of its tile, then the Terminal tile's, then for the background the default above, whatever the distro has; the rest follows the distro. So pausing chosen for the Terminal tile pauses SSH connections too, unless their tile says otherwise. The page has the text size there instead of resolution and GUI scale.
+- **Programs with windows started from a terminal** are one app with it: on screen as long as one of them is. When they are closed, the windows go first, as they may have a question, and the terminal after them.
+- **What a closed terminal left behind** (`nohup`, `setsid`) was meant to outlive it and is left alone.
+- **Order of the signals** (`app_group::parents_first`): a shell stops before its children and they go on before it. The other way round it would see its job stop and take the terminal back ("Stopped"). A signal takes a moment to work, so a program is stopped only once its shell stands still (`has_stopped`); a shell that gets no core within 250 ms, four times over, leaves the program running until the next time. Without that wait bash lost its program after 2 to 170 rounds of stop and go; with it bash, zsh and fish kept theirs for 18,000 rounds, also on a busy core (Debian container, 2026-12-29). A job the user stopped with Ctrl+Z stays stopped (`is_stopped_job`).
+- Half the refresh rate on screen doesn't apply: a terminal draws only when something changes.
+- The notification counts paused terminals and windows separately.
+- Not tested on a device yet.
 
 ## Single windows of a browser
 
@@ -126,7 +138,7 @@ Checked on the Lenovo tablet on 2026-12-27 (1.61.0): a saved 1.75 stayed after t
 - **When:** first comes the broadcast `ACTION_CLOSE_SYSTEM_DIALOGS` ("homekey", "recentapps"), which both halves of a split screen get, then `onTopResumedActivityChanged(false)`, also for another app coming up; `onPause` can be a second later, too late for what recents show meanwhile. Pulling down the notifications takes only the focus, so nothing blurs. In split screen losing the top is no reason, a tap on the other half does that.
 - **The race:** with the home key Android captures the window about 34 ms after `onTopResumedActivityChanged` and 47 ms after the broadcast (Lenovo tablet, Android 14, atrace). 1.60.0 did without the broadcast there and lost by 10 ms every time. The home gesture and recents leave more time. So since 1.60.1 `setRecentsScreenshotEnabled` is off until the cover's frame is out (Android 13 and newer): a lost race gives an empty card, never the content. On Android 10 to 12 there is no such net.
 - **The copy:** `PixelCopy` at a quarter of the size, from the SurfaceView or, for TAWC's own screen and the launch splash, from the Activity's window. Halved until a pixel is wider than 16 dp, then doubled again. The main thread waits for it, at most 100 ms; without a copy the cover is plain grey, never the content.
-- **Also counts for** windows of programs TAWC has no entry for (the distro's choice), and for TAWC's own screen while the distro is open: terminal and app list. A screen of TAWC opened above it (Settings) is what the card shows then, so nothing is covered. A locked distro keeps no picture of TAWC's own screen at all ([distro-lock.md](distro-lock.md)).
+- **Also counts for** windows of programs TAWC has no entry for (the distro's choice), for its terminal windows, and for TAWC's own screen while the distro is open. A screen of TAWC opened above it (Settings) is what the card shows then, so nothing is covered. A locked distro keeps no picture of TAWC's own screen and its terminals at all ([distro-lock.md](distro-lock.md)).
 - **Side effects:** a window also blurs behind another app's dialog, like Android's permission question. A shared window stays sharp for the others in the call: the compositor draws that picture itself.
 - The card's title gives nothing away either: since 1.64.0 it is the program's name, not the window's title.
 

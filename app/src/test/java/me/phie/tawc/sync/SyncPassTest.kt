@@ -7,6 +7,12 @@ import me.phie.tawc.launcher.EntryFields
 import me.phie.tawc.launcher.LauncherEntries
 import me.phie.tawc.launcher.LauncherMigration
 import me.phie.tawc.launcher.LauncherStore
+import me.phie.tawc.lock.LockPassword
+import me.phie.tawc.terminal.SshRoute
+import me.phie.tawc.terminal.SshSecrets
+import me.phie.tawc.terminal.SshSlot
+import me.phie.tawc.terminal.SshTile
+import me.phie.tawc.terminal.TestSeal
 import me.phie.tawc.zerotier.ZtNetwork
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +37,7 @@ class SyncPassTest {
         val shared = File(root, "sync").apply { mkdirs() }
         val rootfs = File(root, "d/rootfs").apply { mkdirs() }
         val files = SyncFiles(File(root, "d/sync"))
+        val seal = TestSeal()
         var config = SyncConfig(name + "device", on = true, folder = GuestFolder("d", "/root/Sync"), share = "Work")
         val launcher = LauncherStore(
             { File(root, it) },
@@ -39,8 +46,11 @@ class SyncPassTest {
                 override fun read(id: String) = null
                 override fun clear(id: String) {}
             },
-            { emptyMap() }, { _, _, _ -> false },
+            { emptyMap() }, { _, _, _ -> false }, seal,
         )
+        var passphrase = Passphrase(RIGHT)
+        val lock = LockPassword(File(root, "lock-password"), rounds = 1000)
+        val folder get() = SyncFolder(File(shared, config.share), config.device, passphrase, rounds = 1000)
         var networks: List<ZtNetwork>? = emptyList()
         var settings = DistroSettings()
             private set
@@ -89,8 +99,9 @@ class SyncPassTest {
             clock += 1000
             val source = Inventory.Source(rootfs, distro, "debian", listOf("file", "pipewire"), emptyList(), emptyList())
             return SyncPass(
-                "d", config, files, SyncFolder(File(shared, config.share)), launcher, name, distro, clock, networks,
+                "d", config, files, folder, launcher, name, distro, clock, networks,
                 { change -> change(settings, settingsAt).let { if (it != settings) pick(it) } },
+                passphrase, passwordRounds = 1000, lock = { theirs -> lock.newest(theirs) { true } },
             ) { known, logs -> Inventory.read(source, known, logs, null) }.run(dry).also { if (!dry) last = it }
         }
 
@@ -109,6 +120,14 @@ class SyncPassTest {
             }
             if (r.apps!!.jobs.isNotEmpty()) status()
         }
+
+        fun password(id: String, value: String?) {
+            launcher.passwords("d").set(id, SshSecrets().with(false, SshSlot.MACHINE, ssh.direct, value))
+            clock += 1000
+            launcher.passwords("d").file.setLastModified(clock)
+        }
+
+        fun password(id: String): String? = launcher.passwords("d").get(id).get(false, SshSlot.MACHINE, ssh.direct)
 
         fun entries() = launcher.load("d")!!
         fun names() = entries().shortcuts.values.map { it.name }.toSet()
@@ -131,6 +150,31 @@ class SyncPassTest {
 
     private val png = byteArrayOf(1, 2, 3, 4)
     private val png2 = byteArrayOf(5, 6)
+    private val ssh = SshTile(SshRoute("ssh me@box"))
+    private fun sshTile(name: String) = EntryFields(name = name, exec = ssh.plainCommand(), terminal = true, ssh = ssh)
+
+    /** Everything that lies in the folder: written once more, a file isn't the same. */
+    private fun Device.said() = shared.walkTopDown().filter { it.isFile }.associate { it.path to Json.hash(it.readBytes()) }
+
+    private fun Device.waiting() = last!!.shut - passphrase.replaces
+
+    /** What the user does on a device; false: the others have a different one. */
+    private fun Device.type(text: String, replace: Boolean = false): Boolean {
+        val new = passphrase.copy(text = text, replaces = emptySet())
+        val fit = Passphrase.fit(text, SyncFolder(File(shared, config.share), config.device, new, 1000).read(), files.state(launcher.file("d")), config.device)
+        if (fit.others.isNotEmpty() && !replace) return false
+        passphrase = new.copy(replaces = fit.replaces)
+        return true
+    }
+
+    /** What TAWC wrote before everything was encrypted. */
+    private fun Device.plain() {
+        val dir = File(shared, config.share)
+        folder.read().files.single { it.device == config.device }.let { File(dir, "${config.device}.json").writeText(it.toJson()) }
+        dir.walkTopDown().filter { it.name.endsWith(".tawc") }.toList().forEach { it.delete() }
+        for (icon in listOf(png, png2)) File(dir, "icons/${Json.hash(icon)}.png").run { parentFile!!.mkdirs(); writeBytes(icon) }
+    }
+
     private fun tile(name: String) = EntryFields(name = name, exec = "true")
 
     @Test
@@ -160,9 +204,250 @@ class SyncPassTest {
         assertTrue(png2.contentEquals(a.iconOf("tawc:app:site")))
         assertFalse(a.entries().isHidden("vlc") || "htop" in a.installed || a.networks!!.isNotEmpty())
         // Nothing left to do or say.
-        val before = a.shared.walkTopDown().filter { it.isFile }.associate { it.path to it.readText() }
+        val before = a.said()
         both(a, b)
-        assertEquals(before, a.shared.walkTopDown().filter { it.isFile }.associate { it.path to it.readText() })
+        assertEquals(before, a.said())
+    }
+
+    @Test
+    fun nothingCanBeReadInTheFolder() {
+        val a = Device("a")
+        val b = Device("b")
+        a.edit(png to "x") { e, f -> e.withShortcut("tawc:app:box", sshTile("Boxname").copy(iconFile = f)) }
+        a.password("tawc:app:box", "hush")
+        a.lock.set("1234", usedHere = true)
+        both(a, b)
+        assertEquals("hush", b.password("tawc:app:box"))
+        val all = a.shared.walkTopDown().filter { it.isFile }.toList()
+        assertEquals(3, all.size)
+        for (f in all) {
+            val text = f.readBytes().toString(Charsets.ISO_8859_1)
+            for (word in listOf("Boxname", "hush", "me@box", "htop", "passphrase", "tile", "{", png.toString(Charsets.ISO_8859_1))) {
+                assertFalse("$word in ${f.name}", word.length > 1 && word in text)
+            }
+            assertTrue(f.name, f.name.endsWith(".tawc"))
+            assertFalse(f.name, Json.hash(png) in f.name)
+        }
+    }
+
+    @Test
+    fun anotherPassphraseTakesNothingAway() {
+        val a = Device("a")
+        val b = Device("b")
+        a.edit { e, _ -> e.withShortcut("tawc:app:box", sshTile("Box")) }
+        a.password("tawc:app:box", "hush")
+        b.edit { e, _ -> e.withShortcut("tawc:app:own", tile("Own")) }
+        b.passphrase = Passphrase("a wrong one")
+        both(a, b)
+        assertEquals(setOf("Box"), a.names())
+        assertEquals(setOf("Own"), b.names())
+        assertEquals("hush", a.password("tawc:app:box"))
+        assertTrue(a.waiting().isNotEmpty() && b.waiting().isNotEmpty())
+        assertTrue(b.last!!.devices.isEmpty())
+
+        assertFalse(b.type("another wrong one"))
+        assertTrue(b.type(RIGHT))
+        both(b, a)
+        for (d in listOf(a, b)) {
+            assertEquals(d.name, setOf("Box", "Own"), d.names())
+            assertEquals(d.name, "hush", d.password("tawc:app:box"))
+            assertTrue(d.name, d.last!!.shut.isEmpty())
+        }
+        b.password("tawc:app:box", "other")
+        both(b, a)
+        assertEquals("other", a.password("tawc:app:box"))
+        // Taken out on one, it is gone on both.
+        a.password("tawc:app:box", null)
+        both(a, b)
+        assertNull(b.password("tawc:app:box"))
+        val before = a.said()
+        both(a, b)
+        assertEquals(before, a.said())
+    }
+
+    @Test
+    fun aNewPassphraseForAllDevices() {
+        val a = Device("a")
+        val b = Device("b")
+        a.edit { e, _ -> e.withShortcut("tawc:app:box", sshTile("Box")).withShortcut("tawc:app:two", sshTile("Two")) }
+        a.password("tawc:app:box", "one")
+        a.password("tawc:app:two", "two")
+        both(a, b)
+        assertEquals("one", b.password("tawc:app:box"))
+
+        assertFalse(b.type("the second one"))
+        assertTrue(b.type("the second one", replace = true))
+        both(b, a)
+        assertEquals(PasswordSync.State.SYNCED, b.last!!.passwords!!.state)
+        assertTrue(b.last!!.shut.isNotEmpty() && b.waiting().isEmpty())
+        assertTrue(a.waiting().isNotEmpty())
+        // Changed on both sides meanwhile: the later one counts. What wasn't changed on this side is theirs.
+        b.password("tawc:app:box", "from b")
+        b.password("tawc:app:two", "b first")
+        both(b, a)
+        a.password("tawc:app:two", "a later")
+        a.edit { e, _ -> e.withShortcut("tawc:app:new", tile("New")) }
+        both(b, a)
+        assertEquals("one", a.password("tawc:app:box"))
+        assertEquals(setOf("Box", "Two"), b.names())
+        // The right one is taken at once, though the passwords here still have the old one.
+        assertTrue(a.type("the second one"))
+        both(a, b, rounds = 3)
+        for (d in listOf(a, b)) {
+            assertEquals(d.name, "from b", d.password("tawc:app:box"))
+            assertEquals(d.name, "a later", d.password("tawc:app:two"))
+            assertEquals(d.name, setOf("Box", "Two", "New"), d.names())
+            assertTrue(d.name, d.last!!.shut.isEmpty())
+        }
+        val before = a.said()
+        both(a, b)
+        assertEquals(before, a.said())
+    }
+
+    @Test
+    fun aDeviceAloneChangesItsPassphraseWithoutAQuestion() {
+        val a = Device("a")
+        a.edit { e, _ -> e.withShortcut("tawc:app:box", sshTile("Box")) }
+        a.password("tawc:app:box", "one")
+        a.sync()
+        assertTrue(a.type("the second one"))
+        a.sync()
+        assertEquals("one", a.password("tawc:app:box"))
+        assertEquals(PasswordSync.State.SYNCED, a.last!!.passwords!!.state)
+        val b = Device("b").apply { passphrase = Passphrase("the second one") }
+        both(b, a)
+        assertEquals("one", b.password("tawc:app:box"))
+    }
+
+    @Test
+    fun devicesUpdatedOneByOneMeetAgain() {
+        val a = Device("a")
+        val b = Device("b")
+        a.edit(png to "x") { e, f -> e.withShortcut("tawc:app:x", tile("X").copy(iconFile = f)) }
+        both(a, b)
+        for (d in listOf(a, b)) d.plain()
+        carry(a, b); carry(b, a)
+        // Both changed something, and neither can see the other's new file yet.
+        a.edit { e, _ -> e.withShortcut("tawc:app:a", tile("A")) }
+        b.edit { e, _ -> e.withField("tawc:app:x", "name", "X2") }
+        for (d in listOf(a, b)) {
+            d.sync()
+            assertFalse(d.name, d.last!!.joining)
+            // All that was in there is known: none of it stays readable.
+            assertEquals(d.name, listOf(true, true), File(d.shared, "Work").walkTopDown().filter { it.isFile }.map { it.name.endsWith(".tawc") }.toList())
+        }
+        assertEquals(setOf("X", "A"), a.names())
+        both(a, b)
+        for (d in listOf(a, b)) {
+            assertEquals(d.name, setOf("X2", "A"), d.names())
+            assertTrue(d.name, png.contentEquals(d.iconOf("tawc:app:x")))
+        }
+        // They end up with one key.
+        assertEquals(1, File(a.shared, "Work").listFiles { f -> f.isFile }!!.map { ShareBox.header(it.readBytes())!!.salt }.toSet().size)
+        val before = a.said()
+        both(a, b)
+        assertEquals(before, a.said())
+    }
+
+    @Test
+    fun plainFilesAreNeverBelieved() {
+        val a = Device("a")
+        val b = Device("b")
+        a.edit { e, _ -> e.withShortcut("tawc:app:x", tile("X")) }
+        both(a, b)
+        val evil = b.folder.read().files.first { it.device == "adevice" }.let { f ->
+            f.copy(device = "evildevice", items = f.items.mapValues { (_, i) -> SyncItem(i.time + 1_000_000, "evildevice", null) } +
+                (SyncKey.TILE + "new" to f.items.entries.first { it.key.startsWith(SyncKey.TILE) }.value))
+        }
+        val before = a.entries()
+        for (name in listOf("evildevice.json", "bdevice.json", "evildevice.tawc")) File(a.shared, "Work/$name").writeText(evil.toJson())
+        val saved = File(a.shared, "Work/bdevice.tawc").readBytes()
+        both(a, b)
+        assertEquals(before, a.entries())
+        assertEquals(before, b.entries())
+        assertEquals(listOf("b"), a.last!!.devices)
+        // Something newer than what is here may be a device's that has yet to be updated.
+        assertTrue(File(a.shared, "Work/evildevice.json").exists())
+        assertTrue(saved.contentEquals(File(a.shared, "Work/bdevice.tawc").readBytes()))
+    }
+
+    @Test
+    fun changedOrSwappedFilesAreNeverBelieved() {
+        val a = Device("a")
+        val b = Device("b")
+        a.edit { e, _ -> e.withShortcut("tawc:app:x", tile("X")) }
+        a.sync()
+        val dir = File(b.shared, "Work").apply { mkdirs() }
+        val good = File(a.shared, "Work/adevice.tawc").readBytes()
+        fun seen(name: String, bytes: ByteArray): Int {
+            val f = File(dir, name).apply { writeBytes(bytes) }
+            return b.folder.read().files.size.also { f.delete() }
+        }
+        assertEquals(1, seen("adevice.tawc", good))
+        assertEquals(1, seen("adevice.sync-conflict-20261229-1.tawc", good))
+        assertEquals(0, seen("cdevice.tawc", good))
+        for (at in listOf(0, 9, 14, 30, 40, 50, good.size - 1)) {
+            assertEquals("byte $at", 0, seen("adevice.tawc", good.copyOf().also { it[at] = (it[at] + 1).toByte() }))
+        }
+        assertEquals(0, seen("adevice.tawc", good.copyOf(good.size - 1)))
+        assertEquals(0, seen("adevice.tawc", ByteArray(0)))
+        // Another distro's share, with the same passphrase.
+        b.config = b.config.copy(share = "Personal")
+        File(b.shared, "Personal").mkdirs()
+        File(b.shared, "Personal/adevice.tawc").writeBytes(good)
+        assertTrue(b.folder.read().files.isEmpty())
+    }
+
+    @Test
+    fun theLockPasswordGoesAlong() {
+        val a = Device("a")
+        val b = Device("b")
+        both(a, b)
+        assertFalse(a.lock.isSet || b.lock.isSet)
+        a.lock.set("1234", usedHere = true)
+        both(a, b)
+        assertTrue(b.lock.matches("1234"))
+        assertFalse(b.lock.matches("1235"))
+        b.lock.set("other", usedHere = false)
+        both(a, b)
+        assertTrue(a.lock.matches("other"))
+        assertFalse(a.lock.matches("1234"))
+        // Not by a mere look.
+        File(b.root, "lock-password").delete()
+        b.pass(dry = true)
+        assertFalse(b.lock.isSet)
+        b.sync()
+        assertTrue(b.lock.matches("other"))
+        val before = a.said()
+        both(a, b)
+        assertEquals(before, a.said())
+    }
+
+    @Test
+    fun passwordsGoWithTheirTile() {
+        val a = Device("a")
+        val b = Device("b")
+        val c = Device("c")
+        // Both had it before: what both have is one of the two, the same everywhere.
+        for (d in listOf(a, b)) d.edit { e, _ -> e.withShortcut("tawc:app:box", sshTile("Box")) }
+        a.password("tawc:app:box", "from a")
+        b.password("tawc:app:box", "from b")
+        both(a, b, rounds = 3)
+        assertEquals("from a", b.password("tawc:app:box"))
+        // A device without the key of its own keystore gets them again, and takes nothing away.
+        b.seal.broken = true
+        both(b, a)
+        assertEquals("from a", a.password("tawc:app:box"))
+        b.seal.broken = false
+        assertEquals("from a", b.password("tawc:app:box"))
+        // Deleted on a device that never had them.
+        carry(a, c); c.sync()
+        c.edit { e, _ -> e.withoutShortcut("tawc:app:box") }
+        c.sync(); carry(c, a)
+        both(a, b)
+        assertFalse(b.launcher.passwords("d").file.exists() || a.launcher.passwords("d").file.exists())
+        assertTrue(a.last!!.state.items.filterKeys { it.startsWith(SyncKey.PASSWORDS) }.values.all { it.deleted })
+        assertEquals(PasswordSync.State.NONE, b.last!!.passwords!!.state)
     }
 
     @Test
@@ -181,9 +466,9 @@ class SyncPassTest {
         a.pick(DistroSettings())
         both(a, b)
         assertEquals(DistroSettings(), b.settings)
-        val before = a.shared.walkTopDown().filter { it.isFile }.associate { it.path to it.readText() }
+        val before = a.said()
         both(a, b)
-        assertEquals(before, a.shared.walkTopDown().filter { it.isFile }.associate { it.path to it.readText() })
+        assertEquals(before, a.said())
     }
 
     @Test
@@ -309,13 +594,14 @@ class SyncPassTest {
         a.edit(png to "x") { e, f -> e.withShortcut("tawc:app:x", tile("X").copy(iconFile = f)) }
         a.sync(); carry(a, b)
         val icon = File(b.shared, "Work/icons").listFiles()!!.single()
-        icon.writeBytes(byteArrayOf(1))
-        File(b.shared, "Work/half.json").writeText("{\"format\": 1, \"dev")
+        val whole = icon.readBytes()
+        icon.writeBytes(whole.copyOf(50))
+        File(b.shared, "Work/halfdevice.tawc").writeBytes(File(b.shared, "Work/adevice.tawc").readBytes().copyOf(80))
         b.sync()
         assertEquals(setOf("X"), b.names())
         assertNull(b.iconOf("tawc:app:x"))
         assertTrue(b.last!!.iconsMissing)
-        icon.writeBytes(png)
+        icon.writeBytes(whole)
         b.sync(); carry(b, a); a.sync()
         assertTrue(png.contentEquals(b.iconOf("tawc:app:x")))
         assertTrue(png.contentEquals(a.iconOf("tawc:app:x")))
@@ -329,8 +615,8 @@ class SyncPassTest {
         both(a, b)
         a.edit { e, _ -> e.withShortcut("tawc:app:x", tile("X")) }
         a.sync()
-        val copy = File(b.shared, "Work/adevice.sync-conflict-20261227-1.json")
-        File(a.shared, "Work/adevice.json").copyTo(copy)
+        val copy = File(b.shared, "Work/adevice.sync-conflict-20261227-1.tawc")
+        File(a.shared, "Work/adevice.tawc").copyTo(copy)
         b.sync()
         assertEquals(setOf("X"), b.names())
         copy.copyTo(File(a.shared, "Work/${copy.name}"))
@@ -344,7 +630,7 @@ class SyncPassTest {
         val a = Device("a")
         a.edit { e, _ -> e.withShortcut("tawc:app:x", tile("X")) }
         a.sync()
-        File(a.shared, "Work/newdevice.json").writeText("{\"format\": 2}")
+        File(a.shared, "Work/newdevice.tawc").writeBytes("TAWCSYNC".toByteArray() + byteArrayOf(3, 0))
         val r = a.pass()
         assertTrue(r.tooNew)
         assertEquals(setOf("X"), a.names())
@@ -392,12 +678,16 @@ class SyncPassTest {
         a.sync()
         File(a.shared, "Other").mkdirs()
         File(a.shared, ".stfolder").mkdirs()
+        File(a.shared, "Photos").run { mkdirs(); File(this, "x.tawc").writeText("no"); File(this, "holiday.json").writeText("{}") }
+        assertEquals(listOf("Work"), SyncFolder.shares(a.shared))
+        // One that hasn't been updated yet is there to be picked as well.
+        a.plain()
         assertEquals(listOf("Work"), SyncFolder.shares(a.shared))
     }
 
     @Test
     fun onlyOldIconsNobodyUsesGo() {
-        val folder = SyncFolder(tmp.newFolder("icons"))
+        val folder = SyncFolder(tmp.newFolder("icons"), "adevice", Passphrase(RIGHT), rounds = 1000)
         val hash = Json.hash(png)
         folder.putIcon(hash) { png }
         folder.putIcon(Json.hash(png2)) { png }  // Not what it says.
@@ -411,6 +701,10 @@ class SyncPassTest {
         assertNotNull(folder.icon(hash))
         folder.dropIcons(emptySet(), now + 40L * 24 * 3600 * 1000)
         assertNull(folder.icon(hash))
+    }
+
+    private companion object {
+        const val RIGHT = "the right one"
     }
 
     // --- Reports of runs ---------------------------------------------------------

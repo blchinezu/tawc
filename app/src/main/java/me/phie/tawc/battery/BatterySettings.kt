@@ -47,6 +47,10 @@ data class BatterySettings(
         val BACKGROUND_MODES = listOf(PowerMode.NORMAL, PowerMode.THROTTLED, PowerMode.PAUSE)
         val MINUTES = 1..24 * 60
 
+        /** What terminals do unless their tile or the Terminal tile says otherwise, whatever the distro
+         *  has: connections stay and work goes on. */
+        val TERMINAL = BatterySettings(background = PowerMode.THROTTLED, after = PowerMode.NORMAL)
+
         /** Values this build can't use are dropped: the default applies. */
         fun fromJson(o: JSONObject?): BatterySettings? {
             if (o == null) return null
@@ -76,7 +80,7 @@ data class BatteryRules(
     val after: PowerMode get() = maxOf(chosenAfter, background)
 
     companion object {
-        /** [layers] from the strongest to the weakest: the app's, for a website its browser's, the distro's. */
+        /** [layers] from the strongest to the weakest: the app's, for a website its browser's, for a terminal the Terminal tile's and [BatterySettings.TERMINAL], the distro's. */
         fun of(vararg layers: BatterySettings?): BatteryRules {
             fun <T> pick(default: T, value: (BatterySettings) -> T?): T =
                 layers.firstNotNullOfOrNull { it?.let(value) } ?: default

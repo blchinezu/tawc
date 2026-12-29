@@ -67,6 +67,16 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
+    <!-- A terminal window: black up to every edge, also in light mode. -->
+    <style name="Theme.Tawc.Terminal" parent="Theme.Tawc">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+
     <!-- Compositor activity stays on the device-default theme: it draws
          its own surface and never inflates Material widgets, so pulling
          Material3 in here would just bloat the resource table for no win.

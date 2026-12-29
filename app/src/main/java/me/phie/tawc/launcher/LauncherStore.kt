@@ -12,6 +12,11 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.util.atomicWriteBytes
 import me.phie.tawc.install.util.atomicWriteText
 import me.phie.tawc.syncthing.SyncthingPage
+import me.phie.tawc.terminal.SshLogin
+import me.phie.tawc.terminal.SshPasswords
+import me.phie.tawc.terminal.SshSecrets
+import me.phie.tawc.terminal.SshTile
+import me.phie.tawc.terminal.TerminalChoices
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
@@ -55,6 +60,14 @@ data class EntryFields(
     val display: DisplaySettings? = null,
     /** A shortcut to a website; [exec] is then only what an older app runs. */
     val web: WebApp? = null,
+    /** How its terminal window looks; for the Terminal tile, all of them. */
+    val term: TerminalChoices? = null,
+    /** A shortcut to an SSH connection; [exec] is then only what an older app runs. */
+    val ssh: SshTile? = null,
+    /** Opening it asks for the fingerprint or screen lock ([me.phie.tawc.lock.DistroLock]). */
+    val locked: Boolean? = null,
+    /** With [locked]: so does coming back to its window ([me.phie.tawc.lock.LockCover]). */
+    val lockAgain: Boolean? = null,
     val hidden: Boolean? = null,
     val extra: Map<String, String> = emptyMap(),
 ) {
@@ -88,6 +101,10 @@ data class EntryFields(
             "battery" -> copy(battery = value?.let { it as? BatterySettings ?: bad(field, it) })
             "display" -> copy(display = value?.let { it as? DisplaySettings ?: bad(field, it) })
             "web" -> copy(web = value?.let { it as? WebApp ?: bad(field, it) })
+            "term" -> copy(term = value?.let { it as? TerminalChoices ?: bad(field, it) })
+            "ssh" -> copy(ssh = value?.let { it as? SshTile ?: bad(field, it) })
+            "locked" -> copy(locked = bool())
+            "lockAgain" -> copy(lockAgain = bool())
             "hidden" -> copy(hidden = bool())
             else -> throw IllegalArgumentException("unknown entry field '$field'")
         }
@@ -112,13 +129,18 @@ data class EntryFields(
         battery?.let { put("battery", it.toJson()) }
         display?.let { put("display", it.toJson()) }
         web?.let { put("web", it.toJson()) }
+        term?.let { put("term", it.toJson()) }
+        ssh?.let { put("ssh", it.toJson()) }
+        locked?.let { put("locked", it) }
+        lockAgain?.let { put("lockAgain", it) }
         hidden?.let { put("hidden", it) }
     }
 
     companion object {
         val FIELDS = listOf(
             "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "fullscreen",
-            "keepScreenOn", "keyboardAtStart", "zinkGpu", "keyboardButton", "battery", "display", "web", "hidden",
+            "keepScreenOn", "keyboardAtStart", "zinkGpu", "keyboardButton", "battery", "display", "web",
+            "term", "ssh", "locked", "lockAgain", "hidden",
         )
 
         private fun bad(field: String, value: Any?): Nothing =
@@ -148,6 +170,10 @@ data class EntryFields(
                 battery = BatterySettings.fromJson(o.optJSONObject("battery")),
                 display = DisplaySettings.fromJson(o.optJSONObject("display")),
                 web = WebApp.fromJson(o.optJSONObject("web")),
+                term = TerminalChoices.fromJson(o.optJSONObject("term")),
+                ssh = SshTile.fromJson(o.optJSONObject("ssh")),
+                locked = bool("locked"),
+                lockAgain = bool("lockAgain"),
                 hidden = bool("hidden"),
                 extra = buildMap { for (k in o.keys()) if (k !in FIELDS) put(k, jsonText(o.get(k))) },
             )
@@ -169,6 +195,8 @@ data class LauncherEntries(
     val migrated: Int = 0,
     val overrides: Map<String, EntryFields> = emptyMap(),
     val shortcuts: Map<String, EntryFields> = emptyMap(),
+    /** The SSH tile that was last saved with an entry machine ([lastEntryMachine]). */
+    val lastEntry: String? = null,
     /** Unknown top-level keys, as JSON text. */
     val extra: Map<String, String> = emptyMap(),
 ) {
@@ -200,6 +228,17 @@ data class LauncherEntries(
 
     fun withoutShortcut(id: String) = copy(shortcuts = shortcuts - id)
 
+    /** [lockedAs]: the name of its tile, if that has a lock. */
+    class LastEntry(val login: SshLogin, val lockedAs: String?)
+
+    /** The entry machine last given for an SSH tile, to start the next one from. */
+    fun lastEntryMachine(passwords: (String) -> SshSecrets): LastEntry? {
+        val tiles = shortcuts.mapNotNull { (id, f) -> f.ssh?.takeIf { it.hasEntry }?.let { id to it } }
+        val (id, tile) = tiles.firstOrNull { it.first == lastEntry } ?: tiles.firstOrNull() ?: return null
+        val login = tile.entryMachine(passwords(id)) ?: return null
+        return LastEntry(login, lockedAs = shortcuts.getValue(id).let { f -> (f.name ?: id).takeIf { f.locked == true } })
+    }
+
     /** A free `tawc:app:<slug>` id for a shortcut named [name]. */
     fun newShortcutId(name: String): String {
         val slug = Installation.slugifyLabel(name) ?: "app"
@@ -222,6 +261,7 @@ data class LauncherEntries(
         for ((k, v) in extra) put(k, JSONTokener(v).nextValue())
         put("version", version)
         put("migrated", migrated)
+        lastEntry?.let { put("lastEntry", it) }
         put("overrides", JSONObject().apply { for ((k, v) in overrides.toSortedMap()) put(k, v.toJson()) })
         put("shortcuts", JSONObject().apply { for ((k, v) in shortcuts.toSortedMap()) put(k, v.toJson()) })
     }.toString(2)
@@ -229,7 +269,7 @@ data class LauncherEntries(
     companion object {
         const val VERSION = 1
         const val SHORTCUT_PREFIX = "tawc:app:"
-        private val KEYS = setOf("version", "migrated", "overrides", "shortcuts")
+        private val KEYS = setOf("version", "migrated", "overrides", "shortcuts", "lastEntry")
 
         /** Throws [IllegalArgumentException] for a newer [version] or
          *  text that isn't a JSON object. */
@@ -251,6 +291,7 @@ data class LauncherEntries(
                 migrated = o.optInt("migrated", 0),
                 overrides = map("overrides"),
                 shortcuts = map("shortcuts"),
+                lastEntry = o.opt("lastEntry") as? String,
                 extra = buildMap {
                     for (k in o.keys()) if (k !in KEYS) put(k, EntryFields.jsonText(o.get(k)))
                 },
@@ -275,6 +316,7 @@ class LauncherStore internal constructor(
     private val legacy: LauncherMigration.Legacy,
     private val scanShadows: (rootfs: File) -> Map<String, String>,
     private val rasterize: (src: File, dst: File, px: Int) -> Boolean,
+    private val sealPasswords: SshPasswords.Seal = SshPasswords.KeystoreSeal,
 ) {
     constructor(context: Context) : this(InstallationStore(context))
 
@@ -384,7 +426,11 @@ class LauncherStore internal constructor(
         mutableWrites.value++
         val keep = entries.referencedIcons()
         iconsDir(id).listFiles()?.forEach { if (it.name !in keep) it.delete() }
+        passwords(id).retain(entries.shortcuts.filterValues { it.ssh != null }.keys)
     }
+
+    /** The passwords of [id]'s SSH tiles. */
+    fun passwords(id: String) = SshPasswords(File(installDir(id), SshPasswords.FILE), sealPasswords)
 
     /** Store [bytes] (a PNG) as `<slug>.png`, `-2`, … reusing a file
      *  with identical bytes. Returns the file name. */

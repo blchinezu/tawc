@@ -113,12 +113,12 @@ data class LauncherEntry(
      * pinned shortcut ids work unchanged.
      */
     enum class Builtin(val id: String, val nameRes: Int, val iconRes: Int, val listed: Boolean = true) {
-        /** New shell tab. */
+        /** A window with a shell; its choices count for all terminals. */
         TERM("tawc:term", R.string.builtin_term, R.drawable.ic_terminal),
         /** This distro's processes ([me.phie.tawc.tasks.TaskManagerActivity]). */
         TASKS("tawc:tasks", R.string.builtin_tasks, R.drawable.ic_task_manager),
         /**
-         * New command tab running the distro's upgrade command. No
+         * New tab on the home screen running the distro's upgrade command. No
          * longer a tile (the home `+` menu has it); kept so earlier
          * pinned shortcuts still work.
          */
@@ -136,7 +136,7 @@ data class LauncherEntry(
          */
         DEBLOATER("tawc:debloater", R.string.builtin_debloater, R.drawable.ic_debloater_app);
 
-        /** Opens a terminal tab. */
+        /** Runs in a terminal. */
         val opensTerminal: Boolean get() = this == TERM || this == UPDATE
 
         /** Starts something in the distro, which only tawcroot installs do from here. */
@@ -151,8 +151,8 @@ data class LauncherEntry(
         /** Its icon is a full-color logo, not a glyph to tint. */
         val fullColorIcon: Boolean get() = this == SYNCTHING || this == DEBLOATER
 
-        /** A website app but for its address, with choices like any other's. */
-        val editable: Boolean get() = this == SYNCTHING
+        /** Has a form: Syncthing's is a website app but for its address, Terminal's sets how terminals look. */
+        val editable: Boolean get() = this == SYNCTHING || this == TERM
 
         companion object {
             fun fromId(id: String): Builtin? = entries.firstOrNull { it.id == id }

@@ -19,6 +19,7 @@ import me.phie.tawc.syncthing.Syncthing
 import me.phie.tawc.tasks.AppUidProcfsScanner
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.terminal.TerminalSessions
+import me.phie.tawc.terminal.TerminalWindows
 import me.phie.tawc.terminal.kill
 import me.phie.tawc.zerotier.ZeroTier
 import kotlin.concurrent.thread
@@ -78,6 +79,7 @@ internal object SessionExit {
         // Shells die through the normal path: the exit closes the tab
         // (or the detached client drops the entry) and releases the hold.
         for (session in TerminalSessions.all()) session.kill()
+        TerminalWindows.closeAll(context.applicationContext)
         RemoteSession.stop()
         ZeroTier.disconnectAll(context.getString(me.phie.tawc.R.string.zt_why_exit))
         CompositorService.stop()

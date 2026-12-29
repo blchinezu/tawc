@@ -35,6 +35,7 @@ import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.terminal.TerminalSessions
+import me.phie.tawc.terminal.TerminalWindows
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -117,13 +118,15 @@ class SessionService : Service() {
 
     /**
      * Only an explicit removal (recents swipe) lands here, never a
-     * system kill. Swiping the home screen closes its terminals like
-     * closing desktop terminal windows; compositor window tasks don't.
+     * system kill. Swiping the home screen closes its tabs (installs), like
+     * closing desktop terminal windows. A terminal window's card closes that
+     * one, also when Android had already dropped its Activity.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        TerminalWindows.idOf(rootIntent)?.let(TerminalWindows::close)
         if (!isHomeTask(rootIntent)) return
-        TerminalSessions.hangUpAll()
+        TerminalSessions.hangUp(TerminalSessions.allTabs())
     }
 
     /** The default-affinity task, where MainActivity lives (compositor
@@ -402,13 +405,15 @@ class SessionService : Service() {
     private fun describe(key: String, s: SessionSummary): String {
         if (isClosing(key)) return getString(R.string.session_closing)
         val parts = ArrayList<String>()
+        val paused = me.phie.tawc.battery.AppPower.pausedWindows.value[key] ?: me.phie.tawc.battery.AppPower.Paused()
+        fun withPaused(all: String, count: Int, n: Int) =
+            n.coerceAtMost(count).let { if (it > 0) getString(R.string.session_windows_paused, all, it) else all }
         if (s.terminals > 0) {
-            parts += resources.getQuantityString(R.plurals.session_terminals, s.terminals, s.terminals)
+            parts += withPaused(resources.getQuantityString(R.plurals.session_terminals, s.terminals, s.terminals), s.terminals, paused.terminals)
         }
         if (s.windows > 0) {
             val windows = resources.getQuantityString(R.plurals.session_windows, s.windows, s.windows)
-            val paused = me.phie.tawc.battery.AppPower.pausedWindows.value[key]?.coerceAtMost(s.windows) ?: 0
-            parts += if (paused > 0) getString(R.string.session_windows_paused, windows, paused) else windows
+            parts += withPaused(windows, s.windows, paused.windows)
         }
         when (s.commands.size) {
             0 -> Unit

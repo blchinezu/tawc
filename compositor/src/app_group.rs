@@ -61,6 +61,35 @@ pub fn members(procs: &[Proc], roots: &[i32], sids: &[i32]) -> Vec<Proc> {
     procs.iter().filter(|p| set.contains(&p.pid)).copied().collect()
 }
 
+/// How many of `procs` a process descends from.
+fn depth(procs: &[Proc], pid: i32) -> usize {
+    let mut depth = 0;
+    let mut at = pid;
+    while let Some(p) = procs.iter().find(|p| p.pid == at) {
+        // Pids that changed hands during the snapshot could make a circle.
+        if depth > procs.len() {
+            break;
+        }
+        depth += 1;
+        at = p.ppid;
+    }
+    depth
+}
+
+/// `procs` with every process before its children: the order to stop them in,
+/// and backwards the one to continue them in. A shell that sees its program
+/// stop takes the terminal back and calls it a stopped job.
+pub fn parents_first(procs: Vec<Proc>) -> Vec<Proc> {
+    let mut sorted: Vec<(usize, Proc)> = procs.iter().map(|p| (depth(&procs, p.pid), *p)).collect();
+    sorted.sort_by_key(|(depth, _)| *depth);
+    sorted.into_iter().map(|(_, p)| p).collect()
+}
+
+/// A job the user stopped in a terminal (Ctrl+Z): theirs to continue.
+pub fn is_stopped_job(p: &Proc) -> bool {
+    p.state == b'T' && p.tty != 0
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Group {
     /// Pids of the windows' processes.
@@ -210,6 +239,24 @@ mod tests {
     fn a_terminal_program_is_known_by_its_shell() {
         let procs = [p(100, 1, 100, 0), p(101, 100, 101, 34817)];
         assert!(groups(&procs, &[100], &[], OWN)[0].tty);
+    }
+
+    #[test]
+    fn shells_come_before_what_they_run() {
+        // A shell (50) with an editor (20) that runs a formatter (90), listed in any order.
+        let procs = vec![p(90, 20, 50, 1), p(20, 50, 50, 1), p(50, 9, 50, 1), p(21, 50, 50, 1)];
+        let pids: Vec<i32> = parents_first(procs).iter().map(|p| p.pid).collect();
+        assert_eq!(pids, vec![50, 20, 21, 90]);
+        // Never ends, whatever /proc said.
+        assert_eq!(parents_first(vec![p(1, 2, 1, 0), p(2, 1, 1, 0)]).len(), 2);
+    }
+
+    #[test]
+    fn a_stopped_job_has_a_terminal() {
+        let stopped = |tty| Proc { state: b'T', ..p(5, 4, 4, tty) };
+        assert!(is_stopped_job(&stopped(34817)));
+        assert!(!is_stopped_job(&stopped(0)));
+        assert!(!is_stopped_job(&p(5, 4, 4, 34817)));
     }
 
     #[test]

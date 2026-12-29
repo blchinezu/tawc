@@ -1,11 +1,13 @@
 package me.phie.tawc
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.DisplayMetrics
@@ -13,6 +15,7 @@ import android.util.Log
 import android.view.Display
 import me.phie.tawc.compositor.CompositorActivity
 import me.phie.tawc.compositor.NativeBridge
+import me.phie.tawc.lock.LockCover
 import java.util.concurrent.ConcurrentHashMap
 
 /** A display, as far as the GUI scale goes. */
@@ -39,6 +42,7 @@ val Activity.shownOn: Display?
 object Screens {
     private const val TAG = "tawc"
     private var app: Context? = null
+    val context: Context? get() = app
 
     /** The display of the TAWC screen or window last used. */
     @Volatile private var used = Display.DEFAULT_DISPLAY
@@ -109,6 +113,7 @@ object Screens {
 
     fun windowGone(activityId: String) {
         windows.remove(activityId)
+        LockCover.forget(activityId)
     }
 
     /** Whether [activityId]'s window is on the display in use; always with
@@ -139,5 +144,28 @@ object Screens {
             }
         }
         context.startActivity(intent)
+    }
+
+    /** The card in the recent apps whose window was opened with [uri]. */
+    fun task(context: Context, uri: Uri): ActivityManager.AppTask? =
+        context.getSystemService(ActivityManager::class.java)?.appTasks
+            ?.firstOrNull { runCatching { it.taskInfo.baseIntent.data == uri }.getOrDefault(false) }
+
+    /** Bring the window [id], opened with [uri], to the front on the display
+     *  in use; [open] is the intent that opened it. False if it has no card.
+     *  Any thread. */
+    fun toFront(context: Context, id: String, uri: Uri, open: () -> Intent): Boolean {
+        val task = task(context, uri) ?: return false
+        if (!isHere(id)) {
+            // AppTask can't change displays; starting the document that is
+            // open does.
+            val intent = open().apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            runCatching { start(context, intent) }
+                .onSuccess { return true }
+                .onFailure { Log.w(TAG, "moving $id to the display in use: $it") }
+        }
+        return runCatching { task.moveToFront() }.isSuccess
     }
 }

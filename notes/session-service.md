@@ -20,16 +20,13 @@ reports. The registry itself never touches Android (JVM-unit-tested);
 
 | Reason | Acquired | Released |
 |---|---|---|
-| `Terminal(distroId)` | `TerminalSessions.add` (a tab opens) | `remove` / `removeAll` |
+| `Terminal(distroId)` | `TerminalSessions.add` (a terminal window or tab opens) | `remove` / `removeAll` |
 | `Command(label, distroId)` | around the process in `UserRootfsSession.startInside` (launcher headless launch, `RunCommandOp`, broker `RUNINSIDE`) | a waiter thread on process exit |
 | `Compositor(windowCount, byDistro)` | `CompositorService`, when `nativeStartCompositor` spawned a thread | `onCompositorStopped` |
 | `Remote(distroId, clients)` | `RemoteSession.start` (remote access, [remote-access.md](remote-access.md)); client count updated from the agent's status | the agent ending (Stop, TTL, failure, Exit, uninstall) |
 | `ZeroTier(networks)` | a network is wanted; each with its text and the distros linked to it | the last one disconnected |
 
-Terminal holds live in `TerminalSessions`, not the pane — sessions
-outlive it. The home screen's *pending* shell (auto-spawned, nothing
-typed yet) holds nothing on purpose: opening the app must not start a
-foreground service (notes/terminal.md "Session model"). Command holds follow the `Process`, so no caller cooperates.
+Terminal holds live in `TerminalSessions`, not the pane: sessions outlive it. An SSH window between two connections holds nothing. Command holds follow the `Process`, so no caller cooperates.
 
 ## Service
 
@@ -56,18 +53,18 @@ the spawn carries on unprotected (the next acquire retries).
 
 **Stray tail.** A `nohup`/`setsid` job outlives its tab and holds nothing. When a distro's last hold releases, the service runs `ProcessScanner.scan` off-thread, once more after 2 s, and shows what remains as "N background processes" in that distro's notification. It scans again every 15 s until none do, every 60 s while another distro is held anyway (an Exit triggers a scan at once). Only this tail state polls. The service stops when nothing is held and nothing is left in any distro.
 
-**Notifications: one per distro** (1.72.0) with something running, titled "<distro> running", text e.g. "2 terminals · 3 windows, 2 paused" ([battery.md](battery.md)), "Running: htop", "3 background processes". Tap opens that distro's home on its last pane (`MainActivity.openIntent`). Channel `tawc_session` (the old `tawc_compositor` channel is deleted), low importance, ongoing.
+**Notifications: one per distro** (1.72.0) with something running, titled "<distro> running", text e.g. "2 terminals, 1 paused · 3 windows, 2 paused" ([battery.md](battery.md)), "Running: htop", "3 background processes". Tap opens that distro's home on its last pane (`MainActivity.openIntent`). Channel `tawc_session` (the old `tawc_compositor` channel is deleted), low importance, ongoing.
 
 - `SessionSummary.of` sorts the holds by distro. ZeroTier networks show in the notifications of the running distros linked to them, or of a linked one that isn't running. A display server without windows is named by no distro and keeps the last notification up for its second.
 - "TAWC running" (`SessionSummary.OWN`) is left for what belongs to no distro: a network linked to none, a display server started by nothing known, processes of an uninstalled distro.
 - A service has one foreground notification. It is one distro's (`carrier`, id `0x5e000000` and 24 bits of the id's hash; `startForeground` takes no tag); the others are plain ones. When the carrier's distro goes, the service moves to another's. Plain ones outlive a killed process, so they are removed when the app starts.
-- Swiping the home screen's recents card hangs up its shells (`onTaskRemoved`, [terminal.md](terminal.md) "Swipe = closing the windows"); what they leave behind shows as background processes.
+- Swiping a terminal's card, or the home screen's with its tabs, hangs up the shells (`onTaskRemoved`, [terminal.md](terminal.md) "Swipe = closing the window"); what they leave behind shows as background processes.
 
 Android 14+ lets the user swipe ongoing notifications away and offers apps no way to refuse. The notification's delete intent (`ACTION_REPOST`) starts the service again, which posts it back at once, so it stays while anything runs (1.46.3). Not every device allows the swipe: the Lenovo tablet has `persist.sysui.notification.ongoing_dismissal=false`, so the repost can only be tested elsewhere (the S23).
 
 ## Exit
 
-**Closing one distro** (`DistroClose.close`; the notification's Exit, a bind change, a route-all network going away): Remote access ends, terminals hang up, programs get SIGTERM (and SIGCONT, a paused one would not see it), Syncthing its own shutdown. After at most 5 s TAWC's helpers (audio stack, session bus) are stopped by their owners, which would restart them otherwise, and `killAllInRootfs` ends the rest. The distro is marked in `DistroBusy` meanwhile, so nothing starts in it, and its notification says "Closing…" without buttons. The other distros go on.
+**Closing one distro** (`DistroClose.close`; the notification's Exit, a bind change, a route-all network going away): Remote access ends, terminals hang up and their windows close, programs get SIGTERM (and SIGCONT, a paused one would not see it), Syncthing its own shutdown. After at most 5 s TAWC's helpers (audio stack, session bus) are stopped by their owners, which would restart them otherwise, and `killAllInRootfs` ends the rest. The distro is marked in `DistroBusy` meanwhile, so nothing starts in it, and its notification says "Closing…" without buttons. The other distros go on.
 
 - Launches of that distro are told first (`LaunchRegistry.ending`), so a program ended in its first seconds doesn't come back as "exited with code 143" in a window of its own.
 - The audio stack is one for all distros ([audio.md](audio.md)): when the closed one ran it, it starts again in another distro in use.

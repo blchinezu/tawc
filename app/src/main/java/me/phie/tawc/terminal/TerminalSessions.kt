@@ -15,11 +15,12 @@ import me.phie.tawc.session.Reason
 import me.phie.tawc.session.SessionHolds
 
 /**
- * Process-wide registry of live terminal sessions: per installation id,
- * an ordered tab list. Sessions outlive the home screen's [DistroHome]
- * — activity recreation and distro switches reattach to the running
- * shells instead of spawning new ones. Which tab is selected is the
- * activity's business, not stored here.
+ * Process-wide registry of live terminal sessions, per installation id:
+ * those of terminal windows ([TerminalWindows]) and the ordered [tabs] of
+ * the home screen's [DistroHome], which runs installs and upgrades. Sessions
+ * outlive both: activity recreation and distro switches reattach to the
+ * running shells instead of spawning new ones. Which tab is selected is
+ * the activity's business, not stored here.
  *
  * Every session holds a [Reason.Terminal] in [SessionHolds], which
  * keeps the process a foreground service while any shell is alive
@@ -37,15 +38,28 @@ internal object TerminalSessions {
     /** Sessions whose tab returns to the apps tab ([add]'s `backToApps`). */
     private val backToApps = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<TerminalSession, Boolean>())
 
-    /** Live sessions for [id] in tab order (snapshot copy). */
+    /** Sessions with a window of their own. */
+    private val windows = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<TerminalSession, Boolean>())
+
+    /** Live sessions for [id], oldest first (snapshot copy). */
     @Synchronized
     fun list(id: String): List<TerminalSession> = entries[id]?.toList() ?: emptyList()
 
-    /** Append [session] as the last tab for [id]; [backToApps]: see [returnsToApps]. */
+    /** Those of [list] that are tabs of the home screen, in tab order. */
     @Synchronized
-    fun add(id: String, session: TerminalSession, backToApps: Boolean = false) {
+    fun tabs(id: String): List<TerminalSession> = list(id).filter { it !in windows }
+
+    /** Every tab of the home screen, all installs. */
+    @Synchronized
+    fun allTabs(): List<TerminalSession> = all().filter { it !in windows }
+
+    /** Append [session] for [id], as the last tab unless it has a [window];
+     *  [backToApps]: see [returnsToApps]. */
+    @Synchronized
+    fun add(id: String, session: TerminalSession, backToApps: Boolean = false, window: Boolean = false) {
         entries.getOrPut(id) { ArrayList() }.add(session)
         if (backToApps) this.backToApps.add(session)
+        if (window) windows.add(session)
         holds[session] = SessionHolds.acquire(Reason.Terminal(id))
         AudioStack.ensureForInstall(id)
         me.phie.tawc.notify.SessionBus.ensureForInstall(id)
@@ -63,6 +77,7 @@ internal object TerminalSessions {
     @Synchronized
     fun remove(id: String, session: TerminalSession) {
         backToApps.remove(session)
+        windows.remove(session)
         val sessions = entries[id] ?: return
         if (!sessions.removeIf { it === session }) return
         holds.remove(session)?.release()
@@ -76,20 +91,18 @@ internal object TerminalSessions {
         for (s in sessions) {
             holds.remove(s)?.release()
             backToApps.remove(s)
+            windows.remove(s)
         }
         return sessions
     }
 
     /**
-     * Close every terminal window (the home task was swiped away):
+     * Close [sessions] (the window or the home task was swiped away):
      * SIGHUP each shell, as a desktop terminal closing its pty does. The
      * shell passes the hangup on to its jobs, so only `nohup`/`disown`/
      * `setsid` children survive. Shells still up after [HANGUP_GRACE_MS]
      * (trapped HUP) are killed. Tabs close through the normal exit path.
      */
-    fun hangUpAll() = hangUp(all())
-
-    /** [hangUpAll] for just [sessions]. */
     fun hangUp(sessions: List<TerminalSession>) {
         for (s in sessions) s.hangUp()
         Handler(Looper.getMainLooper()).postDelayed({ for (s in sessions) s.kill() }, HANGUP_GRACE_MS)
@@ -130,6 +143,7 @@ internal class DetachedTerminalClient(private val id: String) : TerminalSessionC
     override fun onTitleChanged(changedSession: TerminalSession) {}
     override fun onSessionFinished(finishedSession: TerminalSession) {
         TerminalSessions.remove(id, finishedSession)
+        TerminalWindows.ended(finishedSession)
     }
     override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {}
     override fun onPasteTextFromClipboard(session: TerminalSession?) {}

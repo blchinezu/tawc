@@ -31,6 +31,8 @@ pub struct PendingLaunch {
     pub exited: bool,
     /// The entry's pointer emulation override; `None` = global setting.
     pub pointer_emulation: Option<Mode>,
+    /// A website: the program is its browser, which other windows share.
+    pub site: bool,
     pub window_scale: WindowScale,
     /// Hosts that had a window when it was reserved.
     others: HashSet<ActivityId>,
@@ -67,6 +69,7 @@ impl TawcState {
         host: ActivityId,
         desktop_id: String,
         pointer_emulation: Option<Mode>,
+        site: bool,
         fullscreen: bool,
         window_scale: WindowScale,
     ) -> String {
@@ -88,6 +91,7 @@ impl TawcState {
             sid: None,
             exited: false,
             pointer_emulation,
+            site,
             window_scale,
             others: self.window_metadata.keys().cloned().collect(),
             swiped_at: None,
@@ -108,7 +112,7 @@ impl TawcState {
         }
         launch.exited |= exited;
         if let Some(sid) = sid {
-            let mode = launch.pointer_emulation;
+            let mode = launch.pointer_emulation.filter(|_| !launch.site);
             self.set_session_pointer_emulation(sid, mode);
         }
     }
@@ -213,7 +217,9 @@ impl TawcState {
             return Some(launch.host);
         }
         self.launch_first_frame.insert(launch.host.clone());
-        self.set_host_pointer_emulation(&launch.host, launch.pointer_emulation);
+        if launch.site || launch.pointer_emulation.is_some() {
+            self.set_host_pointer_emulation(&launch.host, launch.pointer_emulation);
+        }
         info!("launch {} matched", launch.host);
         // Not `sync_x11_scale`: its X11 window counts as open only in a moment.
         crate::launch_matched_from_native(&launch.host);

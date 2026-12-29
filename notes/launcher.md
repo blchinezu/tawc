@@ -46,8 +46,7 @@ screen"), plus pinned shortcuts.
    shared dispatch point for every launch surface. The entry's store
    `env` is exported (`export K='V' …;`) before Exec on both paths; a
    packaged Exec's own `env` prefix still applies after it.
-   `Terminal=true`
-   entries on tawcroot installs open a new home terminal tab running
+   `Terminal=true` entries on tawcroot installs open a terminal window running
    the command instead (see notes/terminal.md "Command sessions"); proot/chroot
    terminal entries fall through to the headless path with a logcat
    warn. Everything else is a GUI launch behind a splash (see "Launch
@@ -83,7 +82,7 @@ black in dark mode, bar area and icons matching while it is up) and
 sets the recents label/icon up front. The program's first root window
 maps into **this** Activity's host — no second task, no task switch —
 and the splash fades out on that host's first frame with content.
-Terminal entries and built-ins are unchanged (terminal tabs).
+Terminal entries, SSH connections and the Terminal tile open terminal windows without a splash (notes/terminal.md "Windows").
 
 The splash's log and Relaunch panel is built at the first failure. `Launch.graphics`, `chromium` and `scale` come from files, so they are lazy and read on `LAUNCH_SCOPE`; a reader that is earlier waits.
 
@@ -198,7 +197,7 @@ done: a "Stop app" button on the timeout screen (killing the session).
 
 ## Tap on a running app
 
-A tap on a GUI entry whose app has an open window brings that window's task to the front instead of starting the program again (measured on the tablet: a second Firefox launch cost 0.64 s and left a second window in a second task). `EntryLauncher.launch(..., newWindow = false)` asks `RunningApp.hosts` (pure, `RunningAppTest`) for candidate hosts, best first, and moves the first one whose task still exists (`NativeBridge.moveActivityToFront`, `AppTask.moveToFront`); with none it launches as before. Terminal entries and built-ins are unchanged: they open a tab.
+A tap on a GUI entry whose app has an open window brings that window's task to the front instead of starting the program again (measured on the tablet: a second Firefox launch cost 0.64 s and left a second window in a second task). `EntryLauncher.launch(..., newWindow = false)` asks `RunningApp.hosts` (pure, `RunningAppTest`) for candidate hosts, best first, and moves the first one whose task still exists (`NativeBridge.moveActivityToFront`, `AppTask.moveToFront`); with none it launches as before. A terminal entry, the Terminal tile and an SSH connection do the same with their terminal window (`TerminalWindows.bringForward`).
 
 - Certain: a live `LaunchRegistry` record of the same distro and entry id (Waiting, Handoff, TimedOut, Matched, Shown). Its id is the host, so a launch still on its splash comes forward too, and a quick second tap no longer starts a second copy.
 - Likely: a `WindowRegistry` window whose `desktopId` is the entry id (a second window, a program started from a terminal). It counts for its own distro only (`OpenWindow.installId`, below); with the distro unknown, unless its host belongs to another distro's launch.
@@ -313,14 +312,14 @@ tests in `tests/integration/tests/launcher.rs`.
 `LauncherEntry.Builtin` entries are synthesized Kotlin-side
 (`builtinsFor` + `withBuiltins`, unit-tested) after the scan, not
 `.desktop` files. Ids carry a reserved `tawc:` prefix (scanned ids with
-it are dropped), so hide state (a `hidden` override) and pin ids work unchanged and the query matches them like any entry. That is the only field a built-in takes, and none has Edit, except Syncthing's (`Builtin.editable`, since 1.70.0): a website app but for its address ([syncthing.md](syncthing.md) "The tile").
+it are dropped), so hide state (a `hidden` override) and pin ids work unchanged and the query matches them like any entry. That is the only field a built-in takes, and none has Edit, except (`Builtin.editable`) Syncthing's (since 1.70.0), a website app but for its address ([syncthing.md](syncthing.md) "The tile"), and the Terminal's (since 1.74.0), whose settings all terminals follow ([terminal.md](terminal.md) "Windows").
 
 | Entry | Id | Action | Offered | Pin |
 |---|---|---|---|---|
-| Terminal | `tawc:term` | new shell tab | tawcroot | yes |
+| Terminal | `tawc:term` | its terminal window, or a new one with a shell | tawcroot | yes |
 | Task manager | `tawc:tasks` | `TaskManagerActivity` on this distro (an "All distros" switch shows the rest and leftovers) | always | no |
 | Syncthing | `tawc:syncthing` | `SyncthingActivity`: start Syncthing, open its page in a window of its own, logged in ([syncthing.md](syncthing.md)) | tawcroot, `/usr/bin/syncthing` exists | yes |
-| (Upgrade packages) | `tawc:update` | new command tab running `Distro.upgradeCommand` | not listed (`listed = false`) | old pins only |
+| (Upgrade packages) | `tawc:update` | new terminal tab on the home screen running `Distro.upgradeCommand` | not listed (`listed = false`) | old pins only |
 
 The tiles sort by name with everything else. Upgrade packages is in the home `+` menu now; the enum entry stays so pins made when it was the Update packages tile still run it. Add entry (`tawc:add-entry`) is gone from the grid (`+` menu). `EntryShortcuts.refreshBuiltinPins` relabels old pins at startup (TAWC Term became Terminal). Terminal draws `ic_terminal` white on a round black `builtin_icon_bg` tile, the same circle as `ic_terminal_fallback`, in grid and pins alike; Task manager is a bare themed `ic_task_manager`; Syncthing shows its logo as is (`fullColorIcon`), on the neutral pin background when pinned. `launcher-list` includes them with `builtin: true` (`launcher::test_builtin_entries_listed_and_hideable`).
 
@@ -359,7 +358,7 @@ The store is app-owned, so it works for every method (chroot too),
 travels with export/import (notes/installation.md "Export / import")
 and goes away on uninstall.
 
-- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `keyboardAtStart`, `zinkGpu`, `keyboardButton`, `battery` and `display` (objects, [battery.md](battery.md)), `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
+- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `keyboardAtStart`, `zinkGpu`, `keyboardButton`, `battery` and `display` (objects, [battery.md](battery.md)), `term` and `ssh` (objects, [terminal.md](terminal.md)), `locked` and `lockAgain` ([distro-lock.md](distro-lock.md) "Tiles"), `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
 - **Overrides** apply field by field over the scanned entry; the rest
   still comes from the live file, so package upgrades reach it. An
   override whose entry is gone is kept and does nothing (it comes back
@@ -369,7 +368,7 @@ and goes away on uninstall.
   they can't collide. A shortcut replaces a scanned entry with the same
   id (migrated v3 entries keep their old slug id). Exec is required;
   name defaults to Exec.
-- **Built-ins** take `hidden` only (`withField` refuses the rest); Syncthing's takes all, with a `web` object without `url`.
+- **Built-ins** take `hidden` only (`withField` refuses the rest); Syncthing's takes all, with a `web` object without `url`, and so does the Terminal's.
 - **Writes**: `LauncherStore.update(id) { store, iconFile -> … }`, a
   read-modify-write under a process-global per-install lock, atomic
   temp-file rename, never creating a slot that has no `metadata.json`.
@@ -448,6 +447,8 @@ change (manifest, like the other activities), so the form survives it.
   override for the id but hide state. `comment`, `hidden` and unknown
   fields are kept across a save.
 - **Website**: a shortcut with `web`. Same activity (`EXTRA_WEB`); its form shows addresses, browser and kiosk mode instead of the command, variables, Terminal and Graphics.
+- **SSH connection**: a shortcut with `ssh` (`EXTRA_SSH`, `SshFields`): the commands, a password for each, "Connect differently on VPN", "Through an entry machine" and "Then run", then the terminal settings. A saved password shows as dots; it can be replaced or cleared, but not looked at. A box that is ticked fills what is empty below it (`SshLogin.or`, a password only for the same command): "Connect differently on VPN" with the machine above, "Through an entry machine" with the one typed for the other way, else the one last saved in this distro (`LauncherEntries.lastEntry` names its tile). Never another distro's, which may be locked. Passwords are kept apart ([terminal.md](terminal.md) "SSH connections").
+- **Terminal** (`tawc:term`) and entries that run in a terminal have the keys bar, Android's bars and Keep screen on (`TerminalFields`); all but the Terminal tile itself start with "as the Terminal tile".
 - **Shortcut**: the same form; Command required, Name blank = Command
   (left unset in the store). Toolbar **Delete** also disables the
   entry's home-screen pin (`EntryShortcuts.disablePin`, "The entry was
@@ -455,7 +456,7 @@ change (manifest, like the other activities), so the form survives it.
   re-enables it. New shortcuts default to Terminal checked (hand-made
   entries are usually CLI programs); an existing one with no `terminal`
   field shows unchecked, as it launches.
-- Form: Command, Name, Environment variables, Icon (below), Terminal, Graphics (dropdown), Override pointer emulation (checkbox + the shared radio group; the pick is kept while unchecked, so re-checking restores it), Start fullscreen, Keep screen on, Show the keyboard at start, Keyboard button.
+- Form: Command, Name, Environment variables, Icon (below), Terminal, Graphics (dropdown), Override pointer emulation (checkbox + the shared radio group; the pick is kept while unchecked, so re-checking restores it), Start fullscreen, Keep screen on, Show the keyboard at start, Keyboard button, Lock with fingerprint or screen lock.
 - **Environment variables** edit the store `env` directly. Rows are
   `[NAME] [value] ✕` plus a "+ Add" button; fully blank rows are
   ignored. An invalid name, or a name used in two rows (the store is a

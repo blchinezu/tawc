@@ -2,6 +2,9 @@ package me.phie.tawc.launcher
 
 import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.PointerEmulation
+import me.phie.tawc.terminal.SshSecrets
+import me.phie.tawc.terminal.SshTile
+import me.phie.tawc.terminal.TerminalChoices
 
 /**
  * The entry editor's form as plain values: loaded from the entry being
@@ -35,6 +38,16 @@ internal data class EntryForm(
     val keyboardButton: KeyboardButtonMode? = null,
     /** A website instead of a command. */
     val web: WebApp? = null,
+    /** How its terminal window looks. */
+    val term: TerminalChoices? = null,
+    /** An SSH connection instead of a command. */
+    val ssh: SshTile? = null,
+    /** Its passwords, which are stored elsewhere ([me.phie.tawc.terminal.SshPasswords]). */
+    val secrets: SshSecrets = SshSecrets(),
+    /** Opening it asks for the fingerprint or screen lock. */
+    val locked: Boolean = false,
+    /** With [locked]: so does coming back to its window. */
+    val lockAgain: Boolean = false,
 ) {
     val hasImage: Boolean get() = iconFile != null || pendingIcon != null
 
@@ -63,6 +76,9 @@ internal data class EntryForm(
             zinkGpu = null,
             keyboardButton = keyboardButton?.key,
             web = web?.takeIf { it != WebApp.OWN },
+            term = term,
+            locked = locked.takeIf { it },
+            lockAgain = (locked && lockAgain).takeIf { it },
         )
     }
 
@@ -86,6 +102,10 @@ internal data class EntryForm(
             zinkGpu = null,
             keyboardButton = keyboardButton?.key,
             web = web,
+            term = term,
+            ssh = ssh,
+            locked = locked.takeIf { it },
+            lockAgain = (locked && lockAgain).takeIf { it },
         )
     }
 
@@ -107,6 +127,9 @@ internal data class EntryForm(
             chromium: Boolean = false,
             settings: GraphicsBackend? = null,
             web: WebApp? = null,
+            term: TerminalChoices? = null,
+            locked: Boolean = false,
+            lockAgain: Boolean = false,
         ) = EntryForm(
             exec = entry.exec,
             name = entry.name,
@@ -121,6 +144,9 @@ internal data class EntryForm(
             keyboardAtStart = entry.keyboardAtStart,
             keyboardButton = KeyboardButtonMode.fromKeyOrNull(entry.keyboardButton),
             web = web,
+            term = term,
+            locked = locked,
+            lockAgain = lockAgain,
         )
 
         /** The form for a shortcut's store [fields]. Terminal is
@@ -132,6 +158,7 @@ internal data class EntryForm(
             terminalDefault: Boolean,
             chromium: Boolean = false,
             settings: GraphicsBackend? = null,
+            secrets: SshSecrets = SshSecrets(),
         ) = EntryForm(
             exec = fields.exec.orEmpty(),
             name = fields.name.orEmpty(),
@@ -146,6 +173,11 @@ internal data class EntryForm(
             keyboardAtStart = fields.keyboardAtStart == true,
             keyboardButton = KeyboardButtonMode.fromKeyOrNull(fields.keyboardButton),
             web = fields.web,
+            term = fields.term,
+            ssh = fields.ssh,
+            secrets = secrets,
+            locked = fields.locked == true,
+            lockAgain = fields.lockAgain == true,
         )
 
         /** [value] as an override of [packaged]: null when blank or the same. */

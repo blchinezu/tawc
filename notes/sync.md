@@ -1,18 +1,31 @@
 # Sync between devices
 
-Keeps a distro's websites, tiles, apps, packages, repositories, ZeroTier networks and battery settings the same on every device, also changes and removals. Off by default, per distro (Settings, the distro's card, "Sync"). Code: `app/src/main/java/me/phie/tawc/sync/`.
+Keeps a distro's websites, tiles, apps, packages, repositories, ZeroTier networks, battery settings and the lock password the same on every device, also changes and removals. Off by default, per distro (Settings, the distro's card, "Sync"). Code: `app/src/main/java/me/phie/tawc/sync/`.
 
 TAWC only reads and writes a folder. Something else carries it between devices, usually Syncthing in a distro; TAWC never starts that and never polls. It looks when a file in the folder or in the distro changes (`FileObserver`), when one of its screens comes up, when a network appears while something waits, and when a program ends while something waits for that. With sync off everywhere nothing of this runs.
 
 ## Folder
 
-`<picked folder>/<share>/<device>.json` and `<share>/icons/<hash>.png`.
+`<picked folder>/<share>/<device>.tawc` and `<share>/icons/<name>.tawc`, all encrypted (below).
 
-- The picked folder is a path as a distro's programs see it (`GuestFolder`), so it can be in a bind. A bind that is read-only can't be picked; for others the picker says that Android apps can read and change it. Any distro of the device may hold it, and one folder usually serves all.
+- The picked folder is a path as a distro's programs see it (`GuestFolder`), so it can be in a bind. A bind that is read-only can't be picked; for others the picker says that Android apps can delete or damage what is there. Any distro of the device may hold it, and one folder usually serves all.
 - The share is the distro's name unless changed. Same share means the same content, also for two distros of one device.
 - One file per device, written only by that device, with every item as it knows it. So Syncthing never has two versions to choose from. Readers merge the files item by item. `.sync-conflict` copies are read like any other file; a device deletes only those of its own file.
 - Files are written under names Syncthing ignores (`.syncthing.*.tmp`) and renamed. Icons go first. An icon nobody names goes after 30 days.
-- `format` 1. A file with a higher one is left alone and the user is told to update. Item kinds a TAWC doesn't know are kept and passed on, so are packages of another kind of distro.
+- A file of a higher format (the byte in its header, or `format` in the JSON inside) is left alone and the user is told to update. Item kinds a TAWC doesn't know are kept and passed on, so are packages of another kind of distro.
+
+## Encryption
+
+Since 1.75.0 nothing in the folder is readable or believed without the passphrase, which the user types once per device (`ShareBox`, pure; `ShareBoxTest`, `SyncPassTest`). There is no way back to plain files.
+
+- **The passphrase** is one for all distros of the device, at least 8 characters, kept encrypted by Android's keystore in `files/sync-passphrase` (`Passphrase.Store`). Turning sync on asks for it first. Without one sync is paused (`Paused.NO_PASSPHRASE`): a notification, a question on the distro's home once per start of TAWC, and a button on the sync screen. Nothing is read or written meanwhile.
+- **A file** is a header in plain (`TAWCSYNC`, format 2, rounds, salt, a check of the key) and AES-256-GCM. The key comes from PBKDF2-HMAC-SHA256 with 600,000 rounds. The header, the share's name and the device's are additional data, so a file only opens as what it is: not for another device, not in another share. A conflict copy opens as its device's.
+- **Icons** have a key of their own. Their names are an HMAC of the content's hash, as the hash itself would tell which icon it is, and their IV comes from the content, so all devices write the same bytes.
+- **The salt** of a device's first file is made up there (`Passphrase.salt`). Of several in a share everybody writes with the first in order, so devices that began separately end up with one.
+- **What doesn't open** is left out and takes nothing away. A header whose check doesn't fit means another passphrase, which the sync screen says ("Encryption"); anything else is a damaged or foreign file.
+- **A new passphrase** (`Passphrase.fit`, `replaces`): when other devices have a different one the user chooses between trying again and making this the new one. Then this device writes everything anew, and the others ask for it. What changed on either side meanwhile is merged afterwards.
+- **Plain files of before 1.75** (`<device>.json`, `icons/<hash>.png`) are never taken anything from. A device deletes its own and the others' once it knows all that is in them (`SyncFolder.dropPlain`); one with something newer waits for its device. `state.json` stays, so the update isn't a first sync.
+- **Still visible** to whoever has the folder: the names of the shares (the distros' names unless changed), the device ids, sizes and times. Old plain files can live on where the carrier keeps versions (Syncthing's `.stversions`).
 
 ## Items
 
@@ -23,6 +36,9 @@ TAWC only reads and writes a folder. Something else carries it between devices, 
 | `tile:<id>` | a website or tile of the user's own |
 | `change:<entry id>` | what the user changed about another tile |
 | `zerotier` | all networks linked to the distro, in one |
+| `lock` | the lock password, as a slow hash ([distro-lock.md](distro-lock.md)) |
+| `passwords:<id>` | the saved passwords of the SSH connection `tile:<id>`, encrypted once more |
+| `passphrase` | what the passphrase for those can be checked with |
 | `settings` | the distro's own battery choices and blur in recent apps, in one (`SettingsSync`) |
 | `app:<catalog id>` | an app of Install apps, for every family |
 | `package:<distro key>:<name>` | a package the user installed |
@@ -30,9 +46,18 @@ TAWC only reads and writes a folder. Something else carries it between devices, 
 
 An icon picked from a theme goes by name, so it shows where that distro has it; pictures (a website's own, loaded ones) go as files. `exec` of a website is only a fallback: the browser is chosen at each start.
 
-Of the tiles TAWC brings itself only the hiding is synced, but all of Syncthing's settings (since 1.70.0). A tile's battery choices and blur are part of it. A website follows its browser's and those the distro's, so with all three synced it is treated the same everywhere. The settings item came after the others (1.69.6): a distro without a trace of it puts both sides together, as in a first sync. The battery page loads again when sync changed something (`SyncEngine.changes`), as a pick saves all its choices.
+Of the tiles TAWC brings itself only the hiding is synced, but all of Syncthing's settings (since 1.70.0) and the Terminal's (since 1.74.0). A tile's battery choices, blur and lock are part of it, as is everything else in its form (`TileSyncTest.everySettingOfATileIsSyncedButWhatFitsOneScreen` fails for a new field that isn't). A synced change of the pointer emulation or keyboard button reaches open windows too. A website follows its browser's and those the distro's, so with all three synced it is treated the same everywhere. The settings item came after the others (1.69.6): a distro without a trace of it puts both sides together, as in a first sync. The battery page loads again when sync changed something (`SyncEngine.changes`), as a pick saves all its choices.
 
-What stays on the device: scaling, resolution, refresh rate, pins on Android's home screen (a pinned tile's picture follows), logins, the ZeroTier identity and what is connected.
+What stays on the device: scaling, resolution, text size, refresh rate, everything app-wide but the lock password (also the pointer emulation of tiles without a choice), the distro's own lock, ando, binds and mirror, the default browser, SSH keys, pins on Android's home screen (a pinned tile's picture follows), logins, the ZeroTier identity and what is connected.
+
+## Passwords
+
+The passwords of SSH connections ([terminal.md](terminal.md) "SSH connections"), since 1.74.0. They are encrypted with the passphrase once more inside the file, so that `state.json` on the device doesn't have them in plain (`PasswordSync`, pure; `SyncPassTest`).
+
+- **Encryption:** as for the files, with the item's key as additional data, so one tile's box doesn't open as another's. The `passphrase` item has the salt, the rounds and a check text; the first device with a password makes it, and a new passphrase replaces it.
+- **Encrypted with another passphrase,** they are passed on and wait; the tiles sync all the same.
+- **What changed here** shows in an HMAC of the passwords with a key made up on the device (`Passphrase.own`), so `state.json` says nothing about them and a new passphrase isn't a change of every password.
+- Passwords this device can't read any more (a keystore that lost its key) are taken from the folder again and never count as deleted. Those of a deleted tile are deleted with it.
 
 ## State
 
@@ -76,4 +101,4 @@ The networks linked to a distro are one item, so replacing one happens in one st
 
 ## Not tested on a device
 
-The `settings` item (1.69.6, unit tests only), roaming (mobile data was tested with a Wi-Fi marked as metered; changing that mark by adb ends wireless debugging), the notice with the node ID (needs a network that refuses the device), and an Arch distro. The scripts are tested for both families in throwaway systems, everything else in `SyncPassTest` and with two Debian distros on one tablet.
+The `settings` item (1.69.6, unit tests only), SSH connections and their passwords (1.74.0, unit tests only), the encryption, the update from plain files and the lock password (1.75.0, unit tests only), roaming (mobile data was tested with a Wi-Fi marked as metered; changing that mark by adb ends wireless debugging), the notice with the node ID (needs a network that refuses the device), and an Arch distro. The scripts are tested for both families in throwaway systems, everything else in `SyncPassTest` and with two Debian distros on one tablet.

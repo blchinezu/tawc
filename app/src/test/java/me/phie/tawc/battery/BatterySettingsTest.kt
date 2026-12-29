@@ -53,6 +53,23 @@ class BatterySettingsTest {
     }
 
     @Test
+    fun terminalsAreThrottledAndStayOpenWhateverTheDistroHas() {
+        fun rules(tile: BatterySettings?, terminal: BatterySettings?, distro: BatterySettings?) =
+            BatteryRules.of(tile, terminal, BatterySettings.TERMINAL, distro)
+        for (distro in listOf(null, BatterySettings(background = PowerMode.NORMAL), BatterySettings(afterMinutes = 5, after = PowerMode.PAUSE))) {
+            val r = rules(null, null, distro)
+            assertEquals(PowerMode.THROTTLED, r.background)
+            // No change.
+            assertEquals(PowerMode.THROTTLED, r.after)
+        }
+        val pause = BatterySettings(background = PowerMode.PAUSE, after = PowerMode.CLOSE)
+        assertEquals(PowerMode.PAUSE, rules(null, pause, null).background)
+        assertEquals(PowerMode.CLOSE, rules(pause, null, null).after)
+        // The rest is the distro's.
+        assertEquals(true, rules(null, null, BatterySettings(onlyOnBattery = true)).onlyOnBattery)
+    }
+
+    @Test
     fun aWebsiteFollowsItsBrowserBeforeTheDistro() {
         val distro = BatterySettings(background = PowerMode.NORMAL, forceClose = true)
         val zen = BatterySettings(background = PowerMode.PAUSE, afterMinutes = 30)

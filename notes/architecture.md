@@ -149,7 +149,7 @@ explicitly, and an idle one stops.
   `CompositorService.ensureActivation` (asset extraction + `TAWC_*` env +
   `nativeStartActivation`), which every spawn path calls first
   (`TawcApplication` startup thread, `UserRootfsSession.startInside`,
-  `TerminalPane.spawnSession`) so the sockets are listening before any
+  `TerminalPane.spawn`) so the sockets are listening before any
   guest exists and extraction never sits in the connect→accept gap. No
   `.lock` file: one process, one holder.
 - While no compositor thread exists the holder thread `poll()`s both sockets

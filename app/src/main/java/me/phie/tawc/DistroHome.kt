@@ -20,7 +20,9 @@ import me.phie.tawc.ui.paneTopRowHeightPx
 /**
  * A READY distro's home: the [TerminalTabBar] over either the apps tab
  * ([AppsPane]) or the terminal ([TerminalPane], tawcroot only — other
- * methods get just the title). Owns which tab is selected (in memory only; the
+ * methods get just the title), which runs installs and upgrades; other
+ * terminals are windows of their own ([me.phie.tawc.terminal.TerminalWindows]).
+ * Owns which tab is selected (in memory only; the
  * activity carries it across recreation) and the terminal tab policy
  * (notes/terminal.md "Lifecycle"):
  *
@@ -79,7 +81,6 @@ internal class DistroHome(
             onAppsSelected = { selectApps() }
             onTabSelected = { selectTerminal(it) }
             onTabCloseClicked = { closeTab(it) }
-            onNewTabClicked = { openTerminal() }
             onDrawerClicked = { host.openDrawer() }
         }
         view.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, activity.paneTopRowHeightPx()))
@@ -105,7 +106,7 @@ internal class DistroHome(
         bar.setSelected(TerminalTabBar.APPS)
     }
 
-    private fun sessions(): List<TerminalSession> = TerminalSessions.list(installId)
+    private fun sessions(): List<TerminalSession> = TerminalSessions.tabs(installId)
 
     /** An icon at the end of the top row (settings, remote access, info). */
     fun addAction(icon: Int, description: CharSequence, onClick: () -> Unit): android.widget.ImageButton =
@@ -157,7 +158,7 @@ internal class DistroHome(
         return true
     }
 
-    /** New tab running [command] (null: a plain shell), selected. */
+    /** New tab running [command] (null: a plain shell, for tests), selected. */
     fun openTerminal(command: TerminalPane.CommandTab? = null) {
         val pane = terminal ?: return
         if (!me.phie.tawc.zerotier.ZeroTier.isReady(installId)) {

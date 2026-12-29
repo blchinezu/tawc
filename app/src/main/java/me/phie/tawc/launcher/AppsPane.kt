@@ -352,11 +352,15 @@ internal class AppsPane(
         emptyView.visibility = View.VISIBLE
     }
 
+    /** The editor for a new SSH connection. */
+    fun addSsh() = openEditor(null, ssh = true)
+
     /** The editor for [entry], or a new shortcut when null. */
-    private fun openEditor(entry: LauncherEntry?, web: Boolean = entry?.web != null) {
+    private fun openEditor(entry: LauncherEntry?, web: Boolean = entry?.web != null, ssh: Boolean = false) {
         val i = Intent(activity, EntryEditorActivity::class.java)
             .putExtra(EntryEditorActivity.EXTRA_ID, installation.id)
             .putExtra(EntryEditorActivity.EXTRA_WEB, web)
+            .putExtra(EntryEditorActivity.EXTRA_SSH, ssh)
         if (entry != null) i.putExtra(EntryEditorActivity.EXTRA_ENTRY, entry.id)
         host.openEditor(i)
     }
@@ -376,7 +380,10 @@ internal class AppsPane(
         return listOfNotNull(
             // A tap brings a running app's window forward; this starts it again.
             EntryAction(activity.getString(R.string.launcher_action_new_window)) { launchEntry(entry, newWindow = true) }
-                .takeIf { builtin == null && !entry.terminal && entry.web == null && EntryLauncher.isRunning(installation.id, entry.id) },
+                .takeIf {
+                    (builtin == null || builtin == LauncherEntry.Builtin.TERM) && entry.web == null &&
+                        EntryLauncher.isRunning(installation.id, entry.id)
+                },
             EntryAction(activity.getString(R.string.web_open_in_browser)) { launchEntry(entry, inBrowser = true) }
                 .takeIf { entry.web != null || builtin == LauncherEntry.Builtin.SYNCTHING },
             EntryAction(activity.getString(R.string.launcher_action_add_home)) { pinEntry(entry) }
@@ -392,7 +399,7 @@ internal class AppsPane(
                     }
                 else -> EntryAction(activity.getString(R.string.launcher_action_set_browser)) { setDefaultBrowser(entry) }
             },
-            // Scanned entries and Syncthing's get field overrides, shortcuts
+            // Scanned entries, Syncthing's and Terminal's get field overrides, shortcuts
             // are edited whole; all live in the LauncherStore.
             EntryAction(activity.getString(R.string.launcher_action_edit)) { openEditor(entry) }
                 .takeIf { builtin == null || builtin.editable },

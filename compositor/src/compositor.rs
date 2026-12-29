@@ -646,7 +646,7 @@ impl TawcState {
     /// the `PointerHandle`, dropping focus and any live grab. Call this
     /// after changing either reason; it acts only on the 0↔1 transition.
     pub fn sync_pointer_capability(&mut self) {
-        let wanted = self.mouse_attached || self.pointer_emulation.wants_pointer();
+        let wanted = self.mouse_attached || self.pointer_emulation.modes.want_pointer();
         let present = self.seat.get_pointer().is_some();
         if wanted == present {
             return;

@@ -8,6 +8,7 @@ import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.session.Reason
 import me.phie.tawc.session.SessionExit
 import me.phie.tawc.session.SessionHolds
+import me.phie.tawc.session.SessionService
 import me.phie.tawc.session.SessionWake
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit

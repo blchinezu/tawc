@@ -11,11 +11,12 @@
 //! - `Full`: no `wl_touch` at all. A tap clicks, a drag holds the left
 //!   button, a long press without moving right-clicks.
 //!
-//! The global setting applies unless the window's launch carried an
-//! override (the launcher editor's "Override pointer emulation"). Overrides
-//! attach to the launched program's session id, so every window of its
-//! process tree gets one, and to its matched launch host, which covers
-//! handoffs to an already-running instance and X11 windows.
+//! The global setting applies unless the window's entry has an override
+//! (the launcher editor's "Override pointer emulation"). It attaches to the
+//! host: at the launch, which covers handoffs to an already-running instance
+//! and X11 windows, and from Kotlin, which knows the window's entry and
+//! edits of it. Windows no entry is known for get that of the launched
+//! program's session, so every window of its process tree has one.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -28,33 +29,8 @@ use smithay::utils::{Logical, Point};
 
 use crate::compositor::TawcState;
 use crate::host::ActivityId;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mode {
-    None,
-    Hover,
-    Full,
-}
-
-impl Mode {
-    /// The JNI encoding, shared with Kotlin's `PointerEmulation.ordinal`.
-    pub fn from_index(i: i32) -> Option<Mode> {
-        match i {
-            0 => Some(Mode::None),
-            1 => Some(Mode::Hover),
-            2 => Some(Mode::Full),
-            _ => None,
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Mode::None => "none",
-            Mode::Hover => "hover",
-            Mode::Full => "full",
-        }
-    }
-}
+pub use crate::pointer_mode::Mode;
+use crate::pointer_mode::Modes;
 
 /// What one touch slot is doing, fixed at down.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -106,11 +82,7 @@ pub struct FingerDrag {
 }
 
 pub struct State {
-    pub global: Mode,
-    /// Launch overrides by the launched program's session id.
-    sessions: HashMap<i32, Mode>,
-    /// Launch overrides by matched launch host.
-    hosts: HashMap<ActivityId, Mode>,
+    pub modes: Modes,
     pub gestures: HashMap<i32, Gesture>,
     pub full: Option<FullGesture>,
     pub hold: Option<Hold>,
@@ -124,9 +96,7 @@ pub struct State {
 impl State {
     pub fn new(global: Mode) -> Self {
         Self {
-            global,
-            sessions: HashMap::new(),
-            hosts: HashMap::new(),
+            modes: Modes { global, ..Default::default() },
             gestures: HashMap::new(),
             full: None,
             hold: None,
@@ -134,13 +104,6 @@ impl State {
             last_touch: None,
             touch_downs: 0,
         }
-    }
-
-    /// Whether any window may want the pointer.
-    pub fn wants_pointer(&self) -> bool {
-        self.global != Mode::None
-            || self.sessions.values().any(|m| *m != Mode::None)
-            || self.hosts.values().any(|m| *m != Mode::None)
     }
 
     /// Slot the hover pointer follows, if any.
@@ -154,10 +117,10 @@ impl State {
 
 impl TawcState {
     pub fn set_pointer_emulation(&mut self, mode: Mode) {
-        if self.pointer_emulation.global == mode {
+        if self.pointer_emulation.modes.global == mode {
             return;
         }
-        self.pointer_emulation.global = mode;
+        self.pointer_emulation.modes.global = mode;
         self.sync_pointer_capability();
         info!("pointer emulation: {}", mode.name());
     }
@@ -167,32 +130,29 @@ impl TawcState {
     /// inherit a dead program's override.
     pub fn set_session_pointer_emulation(&mut self, sid: i32, mode: Option<Mode>) {
         match mode {
-            Some(mode) => self.pointer_emulation.sessions.insert(sid, mode),
-            None => self.pointer_emulation.sessions.remove(&sid),
+            Some(mode) => self.pointer_emulation.modes.sessions.insert(sid, mode),
+            None => self.pointer_emulation.modes.sessions.remove(&sid),
         };
         self.sync_pointer_capability();
     }
 
+    /// The window on `host` gets `mode`, or the global setting when `None`,
+    /// whatever its program was launched with.
     pub fn set_host_pointer_emulation(&mut self, host: &ActivityId, mode: Option<Mode>) {
-        match mode {
-            Some(mode) => self.pointer_emulation.hosts.insert(host.clone(), mode),
-            None => self.pointer_emulation.hosts.remove(host),
-        };
+        self.pointer_emulation.modes.hosts.insert(host.clone(), mode);
+        self.sync_pointer_capability();
+    }
+
+    pub fn forget_host_pointer_emulation(&mut self, host: &ActivityId) {
+        self.pointer_emulation.modes.hosts.remove(host);
         self.sync_pointer_capability();
     }
 
     /// Mode for a touch landing on `surface`, shown on `host`.
     pub fn pointer_emulation_for(&self, surface: &WlSurface, host: &ActivityId) -> Mode {
-        let state = &self.pointer_emulation;
-        if !state.sessions.is_empty() {
-            let sid = surface
-                .client()
-                .and_then(|c| c.get_credentials(&self.display_handle).ok())
-                .and_then(|cred| crate::launch::session_of(cred.pid));
-            if let Some(mode) = sid.and_then(|sid| state.sessions.get(&sid)) {
-                return *mode;
-            }
-        }
-        state.hosts.get(host).copied().unwrap_or(state.global)
+        self.pointer_emulation.modes.of(host, || {
+            let client = surface.client()?;
+            crate::launch::session_of(client.get_credentials(&self.display_handle).ok()?.pid)
+        })
     }
 }

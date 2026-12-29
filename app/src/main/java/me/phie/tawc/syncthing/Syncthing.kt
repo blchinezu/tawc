@@ -14,6 +14,7 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.MethodRunHelper
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.launcher.LauncherEntry
 import me.phie.tawc.lock.DistroLock
 import me.phie.tawc.session.SessionHolds
 import me.phie.tawc.tasks.GuestServices
@@ -280,7 +281,7 @@ object Syncthing {
     }.isSuccess
 
     /**
-     * A locked distro's GUI session ends after [LOCKED_SESSION_S] unused,
+     * The GUI session of a locked distro, or a locked tile, ends after [LOCKED_SESSION_S] unused,
      * so a browser left logged in doesn't outlast the lock for long. Back
      * to the default once it isn't locked (only if TAWC set the short one).
      */
@@ -288,7 +289,7 @@ object Syncthing {
         val xml = runCatching { cfg.readText() }.getOrNull() ?: return
         val current = SyncthingConfig.sessionSeconds(xml) ?: return
         val want = when {
-            DistroLock.guards(app, inst) -> LOCKED_SESSION_S
+            inst.locked || DistroLock.tileLock(app, inst.id, LauncherEntry.Builtin.SYNCTHING.id) != null -> LOCKED_SESSION_S
             current == LOCKED_SESSION_S -> SyncthingConfig.DEFAULT_SESSION_S
             else -> current
         }

@@ -31,6 +31,7 @@ import me.phie.tawc.R
 import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.Settings
 import me.phie.tawc.compositor.CompositorService
+import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.keepsScreenOn
@@ -39,8 +40,8 @@ import java.io.IOException
 import java.lang.ref.WeakReference
 
 /**
- * The home screen's terminal surface: interactive shells into one
- * installed rootfs, built on termux's vendored
+ * A terminal surface, for a [TerminalActivity] or the home screen's tabs:
+ * interactive shells into one installed rootfs, built on termux's vendored
  * terminal-emulator/terminal-view modules (Apache-2.0; see
  * settings.gradle.kts). The termux JNI forks the pty pair and execs
  * tawcroot as the pty child ([TawcrootMethod.ptyShellExec]), so the
@@ -52,9 +53,9 @@ import java.lang.ref.WeakReference
  *
  * One [TerminalView] shows whichever session [show] was last given
  * (termux-app's own multi-session pattern — background sessions keep a
- * stale pty size until shown). Tabs, selection and the close policy
- * belong to [DistroHome]; this class spawns sessions, is their client
- * while attached, and reports exits and title changes to [host].
+ * stale pty size until shown). Which one that is and what closes is up to
+ * [host]; this class spawns sessions, is their client while attached, and
+ * reports exits and title changes.
  *
  * tawcroot-only: chroot spawns via su and proot is dev-only.
  */
@@ -69,7 +70,17 @@ internal class TerminalPane(
         /** [session]'s shell exited. */
         fun onSessionExited(session: TerminalSession)
         /** Some session's title changed (settled); relabel tabs. */
-        fun onTitlesChanged()
+        fun onTitlesChanged() {}
+        /** [session]'s program wrote something. */
+        fun onOutput(session: TerminalSession) {}
+        /** The user is about to press a key in it. */
+        fun onInput(session: TerminalSession) {}
+        /** Its title is another one right now. */
+        fun onTitle(session: TerminalSession) {}
+        /** Its shell was started. */
+        fun onStarted(session: TerminalSession) {}
+        /** Enter, in a session that ended but is still shown. */
+        fun onEnterAfterExit(session: TerminalSession) = onSessionExited(session)
     }
 
     private val store = InstallationStore(activity)
@@ -80,6 +91,31 @@ internal class TerminalPane(
     @Volatile private var activeSession: TerminalSession? = null
     private var fontSizePx = fontSizePx()
     @Volatile private var detached = false
+
+    /** Those this pane is the client of. */
+    private val driven = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<TerminalSession, Boolean>())
+
+    /** The row of keys below the terminal. */
+    var keysBar = true
+        set(value) {
+            field = value
+            extraKeysView.visibility = if (value) View.VISIBLE else View.GONE
+        }
+
+    /** The screen stays on while the window is visible, not just while something happens. */
+    var keepScreenOn = false
+        set(value) {
+            if (field == value) return
+            field = value
+            activity.window.keepsScreenOn = value
+        }
+
+    /** Multiplies the text size; null: as in TAWC's settings. */
+    var textScale: Float? = null
+        set(value) {
+            field = value
+            applyTextSize()
+        }
 
     /** Black column: terminal, extra keys. */
     val view: LinearLayout
@@ -122,41 +158,70 @@ internal class TerminalPane(
         val extraKeysHeightPx = (rowHeightPx * extraKeysInfo.matrix.size + 0.5f).toInt()
         view.addView(extraKeysView, LinearLayout.LayoutParams(MATCH_PARENT, extraKeysHeightPx))
         extraKeysView.reload(extraKeysInfo, rowHeightPx)
-        current = WeakReference(this)
+        panes += WeakReference(this)
     }
 
-    /** Become the client of [sessions] (already-running tabs). */
+    /** Become the client of [sessions] (already running). */
     fun adopt(sessions: List<TerminalSession>) {
-        for (s in sessions) s.updateTerminalSessionClient(this)
+        for (s in sessions) {
+            driven += s
+            s.updateTerminalSessionClient(this)
+        }
     }
 
     /**
-     * Stop driving [distroId]'s sessions. They keep running under a
+     * Stop driving the sessions. They keep running under a
      * [DetachedTerminalClient].
      */
     fun detach() {
         if (detached) return
         detached = true
-        if (current?.get() === this) current = null
+        panes.removeAll { it.get().let { pane -> pane == null || pane === this } }
         view.removeCallbacks(relabel)
         view.removeCallbacks(endScreenHold)
         // Nobody else ends it now.
         activity.window.keepsScreenOn = false
-        for (s in TerminalSessions.list(distroId)) {
-            s.updateTerminalSessionClient(DetachedTerminalClient(distroId))
-        }
+        for (s in driven) s.updateTerminalSessionClient(DetachedTerminalClient(distroId))
+        driven.clear()
         activeSession = null
     }
 
     fun onResume() {
         // Terminal scale may have changed in settings.
-        val size = fontSizePx()
-        if (size != fontSizePx) {
-            fontSizePx = size
-            terminalView.setTextSize(size)
-        }
+        applyTextSize()
         screenUpdated()
     }
+
+    private fun applyTextSize() {
+        val size = fontSizePx()
+        if (size == fontSizePx) return
+        fontSizePx = size
+        terminalView.setTextSize(size)
+    }
+
+    /** Write [text] on [session]'s screen, as if its program had. */
+    fun print(session: TerminalSession, text: String) {
+        val bytes = text.toByteArray()
+        session.emulator?.append(bytes, bytes.size)
+        if (session === activeSession) screenUpdated()
+    }
+
+    /** How the terminal takes what is typed: in [wholeLines] or key by key, and whether it shows it ([echo]). */
+    class LineMode(val wholeLines: Boolean, val echo: Boolean)
+
+    /** Null when there is none any more. */
+    fun lineMode(session: TerminalSession): LineMode? {
+        if (!session.isRunning || session.pid <= 0) return null
+        val fd = runCatching { MASTER_FD.getInt(session) }.getOrNull() ?: return null
+        val mode = NativeBridge.nativeTtyMode(fd).takeIf { it >= 0 } ?: return null
+        return LineMode(wholeLines = mode and 1 != 0, echo = mode and 2 != 0)
+    }
+
+    /** The line with the cursor, with the rows it was wrapped from. */
+    fun cursorLine(session: TerminalSession): String = session.emulator?.let(ScreenLines::atCursor).orEmpty()
+
+    /** Up to [count] lines over that one, from the top. */
+    fun linesAbove(session: TerminalSession, count: Int): List<String> = session.emulator?.let { ScreenLines.above(it, count) }.orEmpty()
 
     /** Show [session] and pop the keyboard. */
     fun show(session: TerminalSession) {
@@ -171,6 +236,11 @@ internal class TerminalPane(
     /** No tab shown (the apps tab is selected). */
     fun hide() {
         activeSession = null
+    }
+
+    /** The terminal takes keys again. */
+    fun focus() {
+        if (activeSession != null) showSoftKeyboard()
     }
 
     private fun showSoftKeyboard() {
@@ -202,8 +272,8 @@ internal class TerminalPane(
      *
      * [CommandTab.exec] (a launcher entry's Exec line) runs wrapped in
      * the hold-open trailer so its output survives exit until a
-     * keypress; [CommandTab.label] names the tab until an OSC title
-     * arrives ([labelFor]).
+     * keypress, unless it isn't to be [CommandTab.held]; [CommandTab.label]
+     * names the tab until an OSC title arrives ([labelFor]).
      */
     fun spawn(command: CommandTab?): TerminalSession? {
         // GUI programs typed into the shell start the compositor by
@@ -214,7 +284,7 @@ internal class TerminalPane(
             method.ptyShellExec(
                 store.rootfsDir(distroId).absolutePath,
                 graphics = command?.graphics,
-                command = command?.exec?.let { "$it$HOLD_OPEN_TRAILER" },
+                command = command?.exec?.let { if (command.held) "$it$HOLD_OPEN_TRAILER" else it },
             )
         } catch (e: IOException) {
             Toast.makeText(activity, e.message, Toast.LENGTH_LONG).show()
@@ -227,7 +297,10 @@ internal class TerminalPane(
             exec.hostEnv.toTypedArray(),
             TRANSCRIPT_ROWS,
             this,
-        ).also { it.mSessionName = command?.label }
+        ).also {
+            it.mSessionName = command?.label
+            driven += it
+        }
     }
 
     fun labelFor(session: TerminalSession, index: Int): CharSequence {
@@ -250,7 +323,7 @@ internal class TerminalPane(
         val sp = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP, DEFAULT_FONT_SIZE_SP, activity.resources.displayMetrics,
         )
-        return (sp * Settings.terminalScale).toInt().coerceAtLeast(1)
+        return (sp * (textScale ?: Settings.terminalScale)).toInt().coerceAtLeast(1)
     }
 
     // ---- TerminalViewClient --------------------------------------------
@@ -279,12 +352,15 @@ internal class TerminalPane(
     override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
         if (!e.isSystem) holdScreen()
         if (keyCode == KeyEvent.KEYCODE_ENTER && !session.isRunning) {
-            // Enter on a dead tab closes it (only reachable in the
-            // race window before onSessionFinished lands).
-            host.onSessionExited(session)
+            // For a tab only reachable in the race window before
+            // onSessionFinished lands: closes it.
+            host.onEnterAfterExit(session)
             return true
         }
-        if (!e.isSystem && !KeyEvent.isModifierKey(keyCode)) snapToBottom()
+        if (!e.isSystem && !KeyEvent.isModifierKey(keyCode)) {
+            snapToBottom()
+            host.onInput(session)
+        }
         return false
     }
 
@@ -310,18 +386,24 @@ internal class TerminalPane(
         // The keyboard's text comes past the window's events.
         activity.onUserInteraction()
         snapToBottom()
+        if (codePoint == '\r'.code && !session.isRunning) {
+            host.onEnterAfterExit(session)
+            return true
+        }
+        host.onInput(session)
         return false
     }
 
     override fun onEmulatorSet() {}
 
     // ---- TerminalSessionClient -----------------------------------------
-    // The pane is the sole client for its distro's live sessions; each
-    // callback carries the changed session, so display callbacks act
+    // The pane is the sole client of its sessions; each callback carries
+    // the changed session, so display callbacks act
     // only for the shown tab while background sessions keep
     // accumulating transcript via their pty reader threads.
 
     override fun onTextChanged(changedSession: TerminalSession) {
+        host.onOutput(changedSession)
         if (changedSession !== activeSession) return
         holdScreen()
         screenUpdated()
@@ -346,7 +428,7 @@ internal class TerminalPane(
     private val endScreenHold = object : Runnable {
         override fun run() {
             val left = screenHold.left(SystemClock.uptimeMillis())
-            if (left > 0) view.postDelayed(this, left) else activity.window.keepsScreenOn = false
+            if (left > 0) view.postDelayed(this, left) else activity.window.keepsScreenOn = keepScreenOn
         }
     }
 
@@ -381,6 +463,7 @@ internal class TerminalPane(
     // and the two may land in separate output chunks; relabelling on
     // each would flash the long one. Settle first.
     override fun onTitleChanged(changedSession: TerminalSession) {
+        host.onTitle(changedSession)
         view.removeCallbacks(relabel)
         view.postDelayed(relabel, TITLE_SETTLE_MS)
     }
@@ -388,6 +471,7 @@ internal class TerminalPane(
     private val relabel = Runnable { if (!detached) host.onTitlesChanged() }
 
     override fun onSessionFinished(finishedSession: TerminalSession) {
+        driven -= finishedSession
         if (finishedSession === activeSession) activeSession = null
         host.onSessionExited(finishedSession)
     }
@@ -414,7 +498,7 @@ internal class TerminalPane(
 
     override fun onTerminalCursorStateChange(state: Boolean) {}
 
-    override fun setTerminalShellPid(session: TerminalSession, pid: Int) {}
+    override fun setTerminalShellPid(session: TerminalSession, pid: Int) = host.onStarted(session)
 
     override fun getTerminalCursorStyle(): Int? = TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE
 
@@ -444,7 +528,7 @@ internal class TerminalPane(
         Log.e(tag ?: TAG, "", e)
     }
 
-    /** What a new tab runs: [exec] (a launcher entry's Exec line), or
+    /** What a new terminal runs: [exec] (a launcher entry's Exec line), or
      *  a plain shell when null; [label] names it; [graphics] is the
      *  entry's override (null = the global setting). */
     data class CommandTab(
@@ -456,6 +540,8 @@ internal class TerminalPane(
         /** Started from the apps tab (Install apps, Uninstall, Upgrade
          *  packages): going away selects the apps tab, never closes the app. */
         val backToApps: Boolean = false,
+        /** Its last output stays until a key is pressed. */
+        val held: Boolean = true,
     )
 
     /** [Companion.focusedTty] for this pane. */
@@ -470,16 +556,20 @@ internal class TerminalPane(
     }
 
     companion object {
-        /** The attached pane, for [focusedTty]. */
-        @Volatile private var current: WeakReference<TerminalPane>? = null
+        /** The attached panes, for [focusedTty]. */
+        private val panes = java.util.concurrent.CopyOnWriteArrayList<WeakReference<TerminalPane>>()
 
         /**
-         * `tty_nr` of the shell the user is looking at: the attached
-         * pane's selected tab, while its window has Android focus. 0 for
-         * none. Any thread — the compositor gates `wl-paste` on it
-         * (notes/clipboard.md).
+         * `tty_nr` of the shell the user is looking at: the one shown in
+         * the window with Android focus. 0 for none. Any thread: the
+         * compositor gates `wl-paste` on it (notes/clipboard.md).
          */
-        fun focusedTty(): Int = current?.get()?.focusedTty() ?: 0
+        fun focusedTty(): Int = panes.firstNotNullOfOrNull { it.get()?.focusedTty()?.takeIf { tty -> tty != 0 } } ?: 0
+
+        /** The pty master, which termux's class keeps to itself. */
+        private val MASTER_FD by lazy {
+            TerminalSession::class.java.getDeclaredField("mTerminalFileDescriptor").apply { isAccessible = true }
+        }
 
         /**
          * Appended to every command tab before spawn: the session would

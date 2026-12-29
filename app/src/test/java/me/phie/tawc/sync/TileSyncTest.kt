@@ -2,9 +2,13 @@ package me.phie.tawc.sync
 
 import me.phie.tawc.battery.BatterySettings
 import me.phie.tawc.battery.DisplaySettings
+import me.phie.tawc.battery.PowerMode
 import me.phie.tawc.launcher.EntryFields
 import me.phie.tawc.launcher.LauncherEntries
 import me.phie.tawc.launcher.WebApp
+import me.phie.tawc.terminal.SshRoute
+import me.phie.tawc.terminal.SshTile
+import me.phie.tawc.terminal.TerminalChoices
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -88,6 +92,41 @@ class TileSyncTest {
         settle(a, b)
         assertEquals(listOf("Code"), b.names())
         assertNull(b.store.overrides["zen"])
+    }
+
+    /** A new field of a tile lands here: it is synced unless this test says why not. */
+    @Test
+    fun everySettingOfATileIsSyncedButWhatFitsOneScreen() {
+        val f = Folder()
+        val a = Device("aaaaaa", f)
+        val b = Device("bbbbbb", f)
+        val all = mapOf(
+            "name" to "Site", "comment" to "c", "exec" to "zen https://a.example", "terminal" to false, "icon" to "web",
+            "iconFile" to a.icon("cat"), "env" to mapOf("A" to "b"), "graphics" to "cpu", "pointer" to "full", "fullscreen" to "on",
+            "keepScreenOn" to true, "keyboardAtStart" to true, "zinkGpu" to true, "keyboardButton" to "always",
+            "battery" to BatterySettings(afterMinutes = 5),
+            "display" to DisplaySettings(80, 1.75f, 2f, 60, true, 1.5f),
+            "web" to WebApp("https://a.example", vpnUrl = "https://b.example", browser = "zen", kiosk = true, siteIcon = true, reload = true),
+            "term" to TerminalChoices(hideBars = true), "ssh" to SshTile(SshRoute("ssh box")), "locked" to true, "lockAgain" to true, "hidden" to true,
+        )
+        assertEquals(EntryFields.FIELDS.toSet(), all.keys)
+        val full = all.entries.fold(EntryFields()) { e, (k, v) -> e.with(k, v) }
+        settle(a, b)
+        a.edit { it.withShortcut("tawc:app:s", full).withOverride("zen", full) }
+        settle(a, b)
+        val there = full.copy(display = DisplaySettings(blurRecents = true))
+        assertEquals(there, b.store.shortcuts["tawc:app:s"])
+        assertEquals(there, b.store.overrides["zen"])
+
+        // Each by itself, both ways, for a tile both have.
+        for (k in all.keys - "display" - "name" - "exec") {
+            b.edit { it.withField("tawc:app:s", k, null) }
+            settle(b, a)
+            assertEquals(k, b.store.shortcuts["tawc:app:s"], a.store.shortcuts["tawc:app:s"]?.copy(display = there.display))
+            a.edit { it.withField("tawc:app:s", k, all[k]) }
+            settle(a, b)
+            assertEquals(k, there, b.store.shortcuts["tawc:app:s"])
+        }
     }
 
     @Test
@@ -248,9 +287,9 @@ class TileSyncTest {
         val a = Device("aaaaaa", f)
         a.joined = true
         val bad = SyncItem(5, "bbbbbb", """{"fields":{"exec":"rm","hidden":true,"iconFile":"../x"}}""")
-        f.files["bbbbbb"] = mapOf("change:tawc:term" to bad)
+        f.files["bbbbbb"] = mapOf("change:tawc:tasks" to bad)
         a.sync()
-        assertEquals(EntryFields(hidden = true), a.store.overrides["tawc:term"])
+        assertEquals(EntryFields(hidden = true), a.store.overrides["tawc:tasks"])
         assertEquals(emptyList<String>(), a.sync().sent)
     }
 
@@ -270,6 +309,28 @@ class TileSyncTest {
         a.sync()
         b.sync()
         assertNull(b.store.overrides["tawc:syncthing"])
+        assertEquals(emptyList<String>(), b.sync().sent)
+    }
+
+    @Test
+    fun howTerminalsLookIsSyncedButNotTheirTextSize() {
+        val f = Folder()
+        val a = Device("aaaaaa", f)
+        val b = Device("bbbbbb", f)
+        a.joined = true
+        b.joined = true
+        val battery = BatterySettings(background = PowerMode.THROTTLED)
+        b.edit { it.withOverride("tawc:term", EntryFields(display = DisplaySettings(textScale = 1.5f))) }
+        a.edit { it.withOverride("tawc:term", EntryFields(battery = battery, display = DisplaySettings(textScale = 0.8f), term = TerminalChoices(keysBar = false))) }
+        val ssh = SshTile(SshRoute("ssh me@box"), SshRoute("ssh box", entry = "ssh me@home"), "screen -dr")
+        a.edit { it.withShortcut("tawc:app:box", EntryFields(name = "Box", exec = ssh.plainCommand(), terminal = true, battery = battery, ssh = ssh)) }
+        a.sync()
+        b.sync()
+        assertEquals(
+            EntryFields(battery = battery, display = DisplaySettings(textScale = 1.5f), term = TerminalChoices(keysBar = false)),
+            b.store.overrides["tawc:term"],
+        )
+        assertEquals(a.store.shortcuts["tawc:app:box"], b.store.shortcuts["tawc:app:box"])
         assertEquals(emptyList<String>(), b.sync().sent)
     }
 

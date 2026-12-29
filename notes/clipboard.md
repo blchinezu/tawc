@@ -107,8 +107,8 @@ through `SelectionHandler::allow_data_control_read`, a hook added to the
 smithay fork in `selection/offer.rs`: `clipboard::allow_data_control_read`
 takes the client's pid (SO_PEERCRED), reads `tty_nr` from
 `/proc/<pid>/stat`, and allows the read only if it equals
-reverse-JNI `NativeBridge.focusedTerminalTty()` — the pty of the home
-terminal's selected tab while its window has Android focus
+reverse-JNI `NativeBridge.focusedTerminalTty()`: the pty of the terminal
+in the window with Android focus, a terminal window or the home's selected tab
 (`TerminalPane.focusedTty`, 0 otherwise). Refused reads close the fd
 (empty paste) before any Android fetch. Writes (`wl-copy`) are never
 gated; the new selection takes the normal `new_selection` → eager

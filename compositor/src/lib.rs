@@ -29,6 +29,7 @@ mod gl_import;
 mod host;
 mod hold_drag;
 mod pointer_emulation;
+mod pointer_mode;
 mod pointer_capture;
 mod pointer_focus;
 mod protocol;
@@ -704,6 +705,15 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeHeldMemor
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeTtyMode(
+    _env: JNIEnv,
+    _class: JClass,
+    fd: jint,
+) -> jint {
+    app_control::tty_mode(fd)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativePagesBusy(
     mut env: JNIEnv,
     _class: JClass,
@@ -825,6 +835,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeReserveLa
     launch_id: JString,
     desktop_id: JString,
     pointer_emulation: jint,
+    site: jboolean,
     fullscreen: jboolean,
     gui_scale: f32,
     resolution: f32,
@@ -838,6 +849,7 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeReserveLa
         launch_id,
         desktop_id,
         pointer_emulation,
+        site: site != 0,
         fullscreen: fullscreen != 0,
         window_scale: window_scale(gui_scale, resolution),
         response: tx,
@@ -1431,6 +1443,19 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetPointe
     if let Some(mode) = pointer_emulation::Mode::from_index(mode) {
         host::send_surface_event(SurfaceEvent::PointerEmulationChanged { mode });
     }
+}
+
+/// For one Activity's window; a negative `mode` is the global setting.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetWindowPointerEmulation(
+    mut env: JNIEnv,
+    _class: JClass,
+    activity_id: JString,
+    mode: jint,
+) {
+    let activity_id = jstring_to_id(&mut env, activity_id);
+    let mode = pointer_emulation::Mode::from_index(mode);
+    host::send_surface_event(SurfaceEvent::WindowPointerEmulation { activity_id, mode });
 }
 
 #[unsafe(no_mangle)]

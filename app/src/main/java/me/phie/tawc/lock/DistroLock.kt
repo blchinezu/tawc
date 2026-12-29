@@ -14,10 +14,15 @@ import android.util.Log
 import me.phie.tawc.R
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
+import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.launcher.LaunchRegistry
+import me.phie.tawc.launcher.LauncherEntry
+import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.launcher.RunningApp
+import me.phie.tawc.syncthing.SyncthingPage
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.terminal.TerminalSessions
+import me.phie.tawc.terminal.TerminalWindows
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -27,9 +32,12 @@ import java.util.concurrent.ConcurrentHashMap
  * unless something of it already runs.
  *
  * Unlocking lasts while TAWC stays in the foreground ([grants]); once it
- * leaves, only a running program keeps a distro open. Without a screen
- * lock on the phone nothing can be asked, so a locked distro opens
- * freely; removing the screen lock takes the credential anyway.
+ * leaves, only a running program keeps a distro open. A device without a
+ * screen lock asks for TAWC's own [LockPassword] instead.
+ *
+ * A tile can have a lock of its own ([Tile]), with the distro open or not:
+ * it asks unless that tile is unlocked or something of it is up, or, if
+ * the user wants that, each time its window comes back ([LockCover]).
  *
  * UI entry points wrap their start in [runWhenUnlocked], as with
  * [me.phie.tawc.zerotier.ZtGate]; the home screen shows its own locked
@@ -38,20 +46,52 @@ import java.util.concurrent.ConcurrentHashMap
 object DistroLock {
     private const val TAG = "tawc"
 
+    /** A tile, which may have a lock of its own ([me.phie.tawc.launcher.EntryFields.locked]). */
+    class Tile(val id: String, val name: String)
+
+    /** When a locked tile asks. */
+    enum class TileLock {
+        /** Unless something of it is up. */
+        AT_START,
+        /** Also when its window comes back on the screen. */
+        EACH_TIME,
+    }
+
+    /** Distro ids, and tiles by [keyOf]. */
     private val grants = ConcurrentHashMap.newKeySet<String>()
     private val pending = HashMap<Int, () -> Unit>()
     private var nextToken = 1
 
     /** Android has a screen lock to ask for. */
-    fun available(context: Context): Boolean =
+    fun hasScreenLock(context: Context): Boolean =
         context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
-    /** [inst] asks before it opens. */
-    fun guards(context: Context, inst: Installation): Boolean = inst.locked && available(context)
+    /** The lock of the tile [tileId] of [installId]; null: it doesn't ask. Reads a file. */
+    fun tileLock(context: Context, installId: String, tileId: String): TileLock? {
+        val fields = LauncherStore(context).fields(installId, tileId)?.takeIf { it.locked == true } ?: return null
+        return if (fields.lockAgain == true) TileLock.EACH_TIME else TileLock.AT_START
+    }
 
     /** Unlocked until TAWC leaves the foreground. */
     fun grant(id: String) {
         grants += id
+    }
+
+    fun grantTile(installId: String, tileId: String) {
+        grants += keyOf(installId, tileId)
+    }
+
+    fun isUnlocked(key: String): Boolean = key in grants
+
+    /** The last window of a tile that asks each time left the screen. */
+    fun revokeTile(key: String) {
+        grants -= key
+    }
+
+    /** Syncthing's page can be in another distro than its tile. */
+    fun keyOf(installId: String, tileId: String): String {
+        val owner = SyncthingPage.installOf(installId, tileId) ?: return "$installId/$tileId"
+        return "$owner/${LauncherEntry.Builtin.SYNCTHING.id}"
     }
 
     fun revokeAll() = grants.clear()
@@ -66,8 +106,25 @@ object DistroLock {
             NativeBridge.openWindows().any { it.installId == id } ||
             LaunchRegistry.all().any { it.installId == id && RunningApp.isLive(it.state.value) }
 
-    /** Whether [inst] may open without asking right now (see [isOpenNow]). */
-    fun allows(context: Context, inst: Installation): Boolean = !guards(context, inst) || isOpenNow(inst.id)
+    /** The tile may open without asking right now. A terminal window whose
+     *  program or connection ended doesn't keep it open. */
+    fun allowsTile(context: Context, installId: String, tileId: String): Boolean =
+        isUnlocked(keyOf(installId, tileId)) || when (tileLock(context, installId, tileId)) {
+            null -> true
+            TileLock.AT_START -> isTileUp(installId, tileId)
+            // Unlocked for as long as a window of it is on the screen.
+            TileLock.EACH_TIME -> false
+        }
+
+    private fun isTileUp(installId: String, tileId: String): Boolean =
+        TerminalWindows.of(installId, tileId).any { it.session?.isRunning == true } ||
+            EntryLauncher.hasWindow(installId, tileId) ||
+            SyncthingPage.installOf(installId, tileId)?.let(SyncthingPage::isOpen) == true
+
+    /** Whether [inst], and in it [tile], may open without asking right now (see [isOpenNow]). */
+    fun allows(context: Context, inst: Installation, tile: Tile? = null): Boolean =
+        (!inst.locked || isOpenNow(inst.id)) &&
+            (tile == null || allowsTile(context, inst.id, tile.id))
 
     /**
      * Any program of [inst] runs, also ones started from a shell that
@@ -81,18 +138,19 @@ object DistroLock {
     }
 
     /**
-     * Runs [action] now when [inst] may open ([allows]); otherwise opens
-     * [UnlockActivity], which runs it once a running program or the
-     * user unlocks it, and drops it if they don't. Main thread.
+     * Runs [action] now when [inst], and in it [tile], may open
+     * ([allows]); otherwise opens [UnlockActivity], which runs it once a
+     * running program or the user unlocks it, and drops it if they don't.
+     * Both locks take one answer. Main thread.
      */
-    fun runWhenUnlocked(context: Context, inst: Installation, action: () -> Unit) {
-        if (allows(context, inst)) {
+    fun runWhenUnlocked(context: Context, inst: Installation, tile: Tile? = null, action: () -> Unit) {
+        if (allows(context, inst, tile)) {
             action()
             return
         }
         val token = nextToken++
         pending[token] = action
-        val intent = UnlockActivity.intent(context, inst.id, token)
+        val intent = UnlockActivity.intent(context, inst.id, tile, token)
         if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         me.phie.tawc.Screens.start(context, intent)
     }
@@ -101,11 +159,38 @@ object DistroLock {
     internal fun take(token: Int): (() -> Unit)? = pending.remove(token)
 
     /**
-     * Android's prompt over [activity]: a strong biometric (fingerprint),
-     * or the PIN, pattern or password. [onResult] runs once, on the main
-     * thread; false for a cancel or an error.
+     * Asks over [activity] for what opens locks on this device. [onResult]
+     * runs once, on the main thread; false for a cancel or an error.
      */
     fun authenticate(activity: Activity, title: CharSequence, onResult: (Boolean) -> Unit) {
+        val password = LockPassword(activity)
+        if (hasScreenLock(activity)) {
+            // Set up since then: whoever did it may not be the one who locked something.
+            if (password.usedHere) LockPasswordDialog.ask(activity, title, onResult) else androidsPrompt(activity, title, onResult)
+            return
+        }
+        if (password.isSet) {
+            password.setUsedHere(true)
+            LockPasswordDialog.ask(activity, title, onResult)
+        } else {
+            // Locked on another device, or here while there was a screen lock.
+            LockPasswordDialog.choose(activity, onResult)
+        }
+    }
+
+    /** Before something is locked: a device without a screen lock needs a password for it. [ready] as in [authenticate]. */
+    fun prepare(activity: Activity, ready: (Boolean) -> Unit) {
+        if (hasScreenLock(activity) || LockPassword(activity).isSet) ready(true) else LockPasswordDialog.choose(activity, ready)
+    }
+
+    /** "Lock with ...". */
+    fun toggleLabel(context: Context): Int = if (hasScreenLock(context)) R.string.lock_toggle_label else R.string.lock_toggle_label_password
+
+    /**
+     * Android's prompt: a strong biometric (fingerprint), or the PIN,
+     * pattern or password.
+     */
+    private fun androidsPrompt(activity: Activity, title: CharSequence, onResult: (Boolean) -> Unit) {
         var done = false
         fun finish(ok: Boolean) {
             if (done) return

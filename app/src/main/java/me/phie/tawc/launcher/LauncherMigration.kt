@@ -115,8 +115,8 @@ internal object LauncherMigration {
             runCatching { out = out.withField(id, field, value) }
         }
         for (id in f.hidden) set(id, "hidden", true)
-        for ((id, key) in f.graphics) set(id, "graphics", key)
-        for ((id, key) in f.pointer) set(id, "pointer", key)
+        for ((id, key) in f.graphics) if (LauncherEntry.Builtin.fromId(id) == null) set(id, "graphics", key)
+        for ((id, key) in f.pointer) if (LauncherEntry.Builtin.fromId(id) == null) set(id, "pointer", key)
         return out
     }
 

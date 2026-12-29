@@ -11,7 +11,7 @@ import org.junit.Test
 class DisplaySettingsTest {
     @Test
     fun roundTrip() {
-        val all = DisplaySettings(resolution = 70, guiScale = 1.25f, externalGuiScale = 1f, minRate = 30, blurRecents = false)
+        val all = DisplaySettings(resolution = 70, guiScale = 1.25f, externalGuiScale = 1f, minRate = 30, blurRecents = false, textScale = 1.3f)
         assertEquals(all, DisplaySettings.fromJson(JSONObject(all.toJson().toString())))
         val automatic = DisplaySettings(guiScale = AUTOMATIC, externalGuiScale = AUTOMATIC)
         assertEquals(automatic, DisplaySettings.fromJson(JSONObject(automatic.toJson().toString())))
@@ -34,6 +34,8 @@ class DisplaySettingsTest {
         assertEquals(WindowScale(gui = 3f, resolution = 0.5f), WindowScale.of(null, distro))
         assertEquals(WindowScale(gui = 3f, resolution = 1f), WindowScale.of(DisplaySettings(resolution = 100), distro))
         assertEquals(WindowScale(gui = 1.5f, resolution = 0.5f), WindowScale.of(DisplaySettings(guiScale = 1.5f), distro))
+        assertEquals(1.3f, WindowScale.of(null, DisplaySettings(textScale = 1.3f)).text)
+        assertNull(WindowScale.DEFAULT.text)
         // Automatic is a choice, too.
         assertEquals(AUTOMATIC, WindowScale.of(DisplaySettings(guiScale = AUTOMATIC), distro).gui)
         val fast = DisplaySettings(minRate = 60)

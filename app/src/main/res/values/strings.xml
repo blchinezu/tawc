@@ -348,9 +348,10 @@
     <string name="editor_keep_screen_on_detail">While this app is on screen</string>
     <!-- Battery saving (battery/BatteryActivity.kt) -->
     <string name="battery_title">Battery and display</string>
-    <string name="battery_intro_distro">For every app of %1$s. An app can have its own choices: long-press it, Edit, Battery and display.</string>
+    <string name="battery_intro_distro">For every app of %1$s. An app can have its own choices: long-press it, Edit, Battery and display. What terminals do in the background is chosen there for the Terminal tile.</string>
     <string name="battery_intro_app">Only for %1$s. What isn\'t chosen here follows its distro.</string>
     <string name="battery_intro_browser">For %1$s and the websites that open in it. What isn\'t chosen here follows its distro.</string>
+    <string name="battery_intro_terminal">For %1$s and everything that runs in a terminal, like SSH connections. Those can have their own choices: long-press one, Edit, Battery and display. What isn\'t chosen here follows its distro.</string>
     <string name="battery_intro_web">Only for %1$s. What isn\'t chosen here follows %2$s.</string>
     <string name="battery_foreground">On screen</string>
     <string name="battery_background">In the background, from 10 seconds after you leave</string>
@@ -382,26 +383,45 @@
         <item quantity="one">%1$d minute</item>
         <item quantity="other">%1$d minutes</item>
     </plurals>
-    <string name="battery_left_alone">Apps are left alone during a call, while sound plays, while the screen is shared, and while they download or install something. Terminals and Syncthing are never touched.</string>
+    <string name="battery_left_alone">Apps are left alone during a call, while sound plays, while the screen is shared, and while they download or install something. Syncthing and terminal programs of the distro\'s own are never touched.</string>
+    <string name="battery_terminal_detail">Left alone while something in it downloads or installs. Programs with windows started from a terminal count together with it. In the background terminals are throttled and stay open unless you choose otherwise: connections stay up and work goes on, but slowly. Choose Normal for work that is to go on at full speed. While a terminal is paused nothing arrives, and the other side of an SSH connection may end it.</string>
     <string name="display_resolution">Resolution: %1$s</string>
     <string name="display_percent">%1$d%%</string>
     <string name="display_resolution_detail">Fewer pixels to draw: saves battery, looks softer, keeps the size of everything. Always 100% on an external display. X11 apps get it when they start; those open together share the resolution of the first one.</string>
     <string name="display_min_rate">Minimum refresh rate: %1$s</string>
     <string name="display_hz">%1$d Hz</string>
     <string name="display_min_rate_detail">How slow the display may get while little or nothing moves. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
-    <string name="display_min_rate_detail_distro">How slow the display may get while little or nothing moves, also in the terminal and the app list. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
+    <string name="display_min_rate_detail_distro">How slow the display may get while little or nothing moves, also in the app list. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
     <string name="display_gui_scale_detail">How large everything in the app is. Some apps only pick up a change after a restart. The external display is a monitor or TV, for example with DeX: one value for all of them.</string>
     <string name="display_blur_recents">Blur in recent apps</string>
     <string name="display_blur_recents_on_detail">The cards only show a blurred picture</string>
     <string name="display_blur_recents_off_detail">The cards show the window as you left it</string>
+    <!-- 1.0 is the normal size. -->
+    <string name="display_text_scale">Text size: %1$s</string>
     <string name="display_blur_recents_detail">The window blurs as soon as you leave it. The card of one you already left changes the next time you leave it.</string>
-    <string name="display_blur_recents_detail_distro">A window blurs as soon as you leave it; TAWC\'s own, with the terminal and the app list, does too while this distro is open. The card of one you already left changes the next time you leave it.</string>
+    <string name="display_blur_recents_detail_distro">A window blurs as soon as you leave it; TAWC\'s own, with the app list, does too while this distro is open. The card of one you already left changes the next time you leave it.</string>
     <string name="display_app_wide">Same as in Settings (%1$s)</string>
     <string name="battery_save_failed">Can\'t be changed while the distro is busy.</string>
     <string name="lock_toggle_label">Lock with fingerprint or screen lock</string>
+    <string name="lock_toggle_label_password">Lock with a password</string>
+    <string name="lock_password_title">Lock password</string>
+    <string name="lock_password_detail">Locked distros and tiles ask for it on a device without a fingerprint or screen lock. Sync brings it to your other devices. TAWC can\'t show or recover it.</string>
+    <string name="lock_password_set">Set or change password</string>
+    <string name="lock_password_hint">Password</string>
+    <string name="lock_password_repeat">Password again</string>
+    <string name="lock_password_short">At least %1$d characters</string>
+    <string name="lock_password_differs">Not the same</string>
+    <string name="lock_password_wrong">Wrong password</string>
+    <string name="lock_password_wait">Too many tries. Wait %1$d s.</string>
+    <string name="lock_password_failed">Couldn\'t save the password</string>
+    <string name="lock_password_once">This device has a screen lock now. TAWC asks for that instead once you typed the password here.</string>
     <string name="lock_toggle_description">Opening this distro or one of its apps asks first, unless something from it is already running.</string>
-    <string name="lock_toggle_no_screen_lock">Needs a screen lock: set one in Android\'s settings first.</string>
     <string name="lock_toggle_failed">The lock can\'t be changed while the distro is busy.</string>
+    <string name="lock_tile_detail">Opening it asks first, unless it is already open. Editing it always asks.</string>
+    <string name="lock_tile_detail_terminal">Opening it asks first, unless it is already open. Editing it always asks. SSH connections and other terminal programs have their own lock.</string>
+    <string name="lock_again">Also ask when coming back to it</string>
+    <string name="lock_again_detail">Each time its window was off the screen: behind another window, in the background, or with the screen off.</string>
+    <string name="lock_cover">Locked. Tap to unlock.</string>
     <string name="lock_prompt_title">Unlock %1$s</string>
     <string name="lock_prompt_subtitle">Locked in TAWC</string>
     <string name="lock_pane_message">This distro is locked.</string>
@@ -579,8 +599,42 @@
     <string name="import_space_warning">Only %1$s free; this distro needs about %2$s.</string>
 
     <string name="terminal_tab_home">Term %1$d</string>
-    <string name="terminal_new_tab">New tab</string>
     <string name="terminal_close_tab">Close tab</string>
+    <string name="term_keys_bar_show">Show the keys below the terminal</string>
+    <string name="term_hide_bars">Hide Android\'s bars</string>
+    <string name="term_keys_bar">Keys below the terminal</string>
+    <string name="term_android_bars">Android\'s bars</string>
+    <string name="term_keep_open">Keep the window open when it ends</string>
+    <string name="term_at_end">When it ends</string>
+    <string name="term_stays">Window stays open</string>
+    <string name="term_closes">Window closes</string>
+    <string name="term_ended">[Ended. Enter closes the window.]</string>
+    <string name="term_shown">Shown</string>
+    <string name="term_hidden">Hidden</string>
+    <!-- What the Terminal tile has chosen. -->
+    <string name="term_default">Terminal default (%1$s)</string>
+    <string name="ssh_title_new">New SSH connection</string>
+    <string name="ssh_title_edit">Edit SSH connection</string>
+    <string name="ssh_command">SSH command</string>
+    <string name="ssh_command_hint" translatable="false">ssh me@box</string>
+    <string name="ssh_password">Password</string>
+    <string name="ssh_password_detail">TAWC types it when ssh asks. Leave it empty when a key logs you in, or to type it yourself.</string>
+    <string name="ssh_password_not_saved">Couldn\'t save the passwords</string>
+    <string name="ssh_through">Through an entry machine</string>
+    <string name="ssh_through_detail">Connects to that one first and runs the SSH command above there</string>
+    <string name="ssh_entry_command">SSH command to the entry machine</string>
+    <string name="ssh_entry_hint" translatable="false">ssh me@home.example.com</string>
+    <string name="ssh_on_vpn">Connect differently on a VPN</string>
+    <string name="ssh_on_vpn_detail">While this distro is on a VPN: one of its ZeroTier networks or another app\'s</string>
+    <string name="ssh_run">Then run</string>
+    <string name="ssh_run_hint" translatable="false">screen -dr</string>
+    <string name="ssh_run_detail">On that machine, right after the login. When it ends, or after Ctrl+C, you are at the machine\'s shell.</string>
+    <string name="ssh_missing_title">SSH isn\'t installed</string>
+    <string name="ssh_missing">This distro has no ssh program yet. Install it now? TAWC connects right after.</string>
+    <string name="ssh_missing_install">Install</string>
+    <string name="ssh_missing_unknown">This distro has no ssh program. Install OpenSSH in it first.</string>
+    <string name="ssh_typed">[The entry machine didn\'t take the SSH command along with the login. Typing it there.]</string>
+    <string name="ssh_ended">[Connection ended. Enter connects again.]</string>
 
     <string name="task_manager_empty">No Linux processes running.</string>
     <string name="task_manager_all_distros">All distros</string>
@@ -986,7 +1040,7 @@
     <string name="sync_title">Sync</string>
     <string name="sync_channel">Sync</string>
     <string name="sync_switch">Sync %1$s</string>
-    <string name="sync_intro">Keeps websites, tiles, apps, packages, repositories, ZeroTier networks and battery settings the same on every device that shares this folder, also what you change or remove. Something else has to carry the folder between devices, for example Syncthing.</string>
+    <string name="sync_intro">Keeps websites, tiles, apps, packages, repositories, ZeroTier networks, battery settings and the lock password the same on every device that shares this folder, also what you change or remove. Everything in it is encrypted. Something else has to carry the folder between devices, for example Syncthing.</string>
     <string name="sync_folder_title">Sync folder</string>
     <string name="sync_folder_none">None chosen yet</string>
     <string name="sync_folder_in">%1$s in %2$s</string>
@@ -995,7 +1049,7 @@
     <string name="sync_folder_new">New folder</string>
     <string name="sync_folder_new_failed">Couldn\'t make that folder.</string>
     <string name="sync_folder_unlock">Unlock this distro to see its folders</string>
-    <string name="sync_folder_bind">This folder is Android\'s: other Android apps with file access can read and change what is synced.</string>
+    <string name="sync_folder_bind">This folder is Android\'s: other Android apps with file access can\'t read what is synced, but can delete or damage it.</string>
     <string name="sync_share_title">Name in the folder</string>
     <string name="sync_share_detail">Distros with the same name in the folder are kept the same. Choose another distro\'s name to follow it.</string>
     <string name="sync_share_change">Change name</string>
@@ -1005,6 +1059,22 @@
     <string name="sync_installs_ask">Ask first</string>
     <string name="sync_mobile_setting">Install over mobile data</string>
     <string name="sync_mobile_setting_detail">For every distro on this device. Otherwise TAWC asks each time, and it always asks while roaming.</string>
+    <string name="sync_passphrase_card">Encryption</string>
+    <string name="sync_passphrase_yes">Everything in the sync folder is encrypted with your passphrase.</string>
+    <string name="sync_passphrase_no">Another device has a different passphrase, so nothing from it arrives here. Type the same one on both.</string>
+    <string name="sync_passphrase_not_yet">Another device still has the old passphrase, so nothing from it arrives here. Type the new one there.</string>
+    <string name="sync_passphrase_set">Type passphrase</string>
+    <string name="sync_passphrase_change">Change passphrase</string>
+    <string name="sync_passphrase_title">Sync passphrase</string>
+    <string name="sync_passphrase_detail">Everything in the sync folder is encrypted with it. Use the same one on all your devices. TAWC can\'t show or recover it.</string>
+    <string name="sync_passphrase_hint">Passphrase</string>
+    <string name="sync_passphrase_short">At least %1$d characters</string>
+    <string name="sync_passphrase_other_title">Not the same passphrase</string>
+    <string name="sync_passphrase_other">Your other devices use a different one. Try again, or make this the new one: the others then ask for it.</string>
+    <string name="sync_passphrase_try_again">Try again</string>
+    <string name="sync_passphrase_replace">Make it the new one</string>
+    <string name="sync_passphrase_failed">Couldn\'t save the passphrase</string>
+    <string name="sync_passphrase_later">Not now</string>
     <string name="sync_per_device">Stays on each device: scaling, resolution, refresh rate, icons on Android\'s home screen, logins and which ZeroTier networks are connected. A new device has to be allowed in each ZeroTier network once.</string>
     <string name="sync_state_title">State</string>
     <string name="sync_state_starting">Starting&#8230;</string>
@@ -1015,6 +1085,7 @@
     <string name="sync_state_networks">The ZeroTier networks change once nothing runs in this distro.</string>
     <string name="sync_state_done">Everything is up to date (%1$s).</string>
     <string name="sync_paused_title">Sync of %1$s is paused</string>
+    <string name="sync_paused_passphrase">Everything in the sync folder is encrypted now, which needs a passphrase: the same one on all your devices. Nothing was removed.</string>
     <string name="sync_paused_distro">The distro with the sync folder is gone. Nothing was removed. Choose another folder to go on.</string>
     <string name="sync_paused_folder">The sync folder isn\'t there. Nothing was removed.</string>
     <string name="sync_paused_access">The sync folder is Android\'s and TAWC has no file access any more. Nothing was removed.</string>

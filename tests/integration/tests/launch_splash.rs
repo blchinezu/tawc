@@ -199,6 +199,18 @@ fn test_entry_without_pointer_override_uses_global() {
     assert_eq!(touch_emulation_on(&launch), "hover");
 }
 
+/// An edit reaches the open window, also one that sync brought.
+#[test]
+fn test_pointer_override_edit_reaches_the_open_window() {
+    let mut fx = Fixture::new();
+    fx.plant("tawc-splash-ptredit", &format!("exec {WAYLAND_APP} render-pattern"));
+    let launch = fx.launch("tawc-splash-ptredit", None);
+    assert_eq!(touch_emulation_on(&launch), "hover");
+    assert_broker_ok(adb::set_entry_pointer("tawc-splash-ptredit", "full").expect("set-entry-pointer"), "set-entry-pointer");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(touch_emulation_on(&launch), "full");
+}
+
 /// X11 windows all belong to Xwayland's client, so the override follows
 /// the matched launch host.
 #[test]

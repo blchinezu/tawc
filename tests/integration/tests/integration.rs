@@ -21,6 +21,7 @@ mod settings;
 mod tawcroot;
 mod tawcroot_dac;
 mod tawcroot_prodenv;
+mod terminal_windows;
 mod text_input;
 mod uninstall_wipe;
 mod touch_input;
