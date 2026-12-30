@@ -2302,6 +2302,11 @@ fn handle_surface_event(
         SurfaceEvent::WindowPointerEmulation { activity_id, mode } => {
             data.set_host_pointer_emulation(&activity_id, mode);
         }
+        SurfaceEvent::SetFullscreen { activity_id, fullscreen } => {
+            data.set_host_fullscreen(&activity_id, fullscreen);
+            crate::set_activity_fullscreen_from_native(&activity_id, fullscreen);
+            data.needs_render = true;
+        }
         SurfaceEvent::MaxFrameRate { activity_id, mhz } => {
             if mhz > 0 {
                 let interval_ns = 1_000_000_000_000 / mhz as i64;

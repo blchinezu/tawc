@@ -4,9 +4,9 @@ import kotlin.math.floor
 
 /**
  * A chosen GUI scale is a number of screen pixels per Wayland logical pixel,
- * or [AUTOMATIC]; the one with keyboard and mouse a number or [OFF]. Null
+ * or [AUTOMATIC]; the one with keyboard and mouse can also be [OFF]. Null
  * where nothing is chosen: the next level decides (app, distro, Settings,
- * then automatic or off). See notes/battery.md "Which GUI scale".
+ * then automatic). See notes/battery.md "Which GUI scale".
  */
 object GuiScale {
     const val AUTOMATIC = 0f
@@ -44,17 +44,25 @@ object GuiScale {
     fun resolve(automatic: Float?, vararg choices: Float?): Float? =
         (choices.firstOrNull { it != null } ?: AUTOMATIC).takeIf { it != AUTOMATIC } ?: automatic
 
-    /** The scale with keyboard and mouse, by the first of [choices]; null
-     *  if that is off. */
-    fun withKeyboardAndMouse(vararg choices: Float?): Float? = choices.firstOrNull { it != null }?.takeIf { it != OFF }
+    /** The scale with keyboard and mouse, by the first of [choices]; [usual]
+     *  is the one without them. */
+    fun withKeyboardAndMouse(usual: Float, vararg choices: Float?): Float =
+        when (val choice = choices.firstOrNull { it != null } ?: AUTOMATIC) {
+            AUTOMATIC -> stepBelow(usual)
+            OFF -> usual
+            else -> choice
+        }
+
+    /** What is automatic with keyboard and mouse. */
+    fun stepBelow(usual: Float): Float = Settings.snapOutputScale(usual - Settings.OUTPUT_SCALE_STEP)
 
     fun toJson(choice: Float): Any = WORDS[choice] ?: choice.toDouble()
 
-    /** Null for what this build can't use. [word] is the choice that isn't
-     *  a number: [AUTOMATIC] or [OFF]. */
-    fun fromJson(value: Any?, word: Float = AUTOMATIC): Float? = when (value) {
-        WORDS[word] -> word
-        is Number -> value.toFloat().takeIf { it in Settings.MIN_OUTPUT_SCALE..Settings.MAX_OUTPUT_SCALE }?.let(Settings::snapOutputScale)
+    /** Null for what this build can't use. [canBeOff]: [OFF] is a choice, too. */
+    fun fromJson(value: Any?, canBeOff: Boolean = false): Float? = when {
+        value == WORDS[AUTOMATIC] -> AUTOMATIC
+        canBeOff && value == WORDS[OFF] -> OFF
+        value is Number -> value.toFloat().takeIf { it in Settings.MIN_OUTPUT_SCALE..Settings.MAX_OUTPUT_SCALE }?.let(Settings::snapOutputScale)
         else -> null
     }
 }

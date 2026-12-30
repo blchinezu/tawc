@@ -27,6 +27,7 @@ object Settings {
     private const val KEY_GUI_SCALE = "gui_scale"
     private const val KEY_EXTERNAL_GUI_SCALE = "gui_scale_external"
     private const val KEY_DESK_GUI_SCALE = "gui_scale_keyboard_mouse"
+    private const val KEY_DESK_FULLSCREEN = "fullscreen_keyboard_mouse"
     private const val KEY_OUTPUT_REFRESH_MHZ = "output_refresh_mhz"
     private const val KEY_TERMINAL_SCALE = "terminal_scale"
     private const val KEY_KEYBOARD_BUTTON_OPACITY = "keyboard_button_opacity"
@@ -80,6 +81,7 @@ object Settings {
         var guiScale: Float?
         var externalGuiScale: Float?
         var deskGuiScale: Float?
+        var deskFullscreen: DeskFullscreen
         var outputRefreshMhz: Int
         var terminalScale: Float
         var keyboardButtonOpacity: Int
@@ -149,8 +151,13 @@ object Settings {
             get() = scale(KEY_EXTERNAL_GUI_SCALE)
             set(value) = setScale(KEY_EXTERNAL_GUI_SCALE, value)
         override var deskGuiScale: Float?
-            get() = scale(KEY_DESK_GUI_SCALE)
+            get() = if (prefs.getFloat(KEY_DESK_GUI_SCALE, 0f) == GuiScale.OFF) GuiScale.OFF else scale(KEY_DESK_GUI_SCALE)
             set(value) = setScale(KEY_DESK_GUI_SCALE, value)
+        override var deskFullscreen: DeskFullscreen
+            get() = DeskFullscreen.fromKeyOrNull(prefs.getString(KEY_DESK_FULLSCREEN, null)) ?: DeskFullscreen.DEFAULT
+            set(value) {
+                prefs.edit { putString(KEY_DESK_FULLSCREEN, value.key) }
+            }
         override var outputRefreshMhz: Int
             get() = prefs.getInt(KEY_OUTPUT_REFRESH_MHZ, 0)
             set(value) {
@@ -315,7 +322,9 @@ object Settings {
         // Fixed: tests expect the same sizes on every device.
         @Volatile override var guiScale: Float? = DEFAULT_OUTPUT_SCALE
         @Volatile override var externalGuiScale: Float? = null
-        @Volatile override var deskGuiScale: Float? = null
+        // Off, too: they may have a keyboard and mouse.
+        @Volatile override var deskGuiScale: Float? = GuiScale.OFF
+        @Volatile override var deskFullscreen: DeskFullscreen = DeskFullscreen.OFF
         @Volatile override var outputRefreshMhz: Int = 0
         @Volatile override var terminalScale: Float = DEFAULT_TERMINAL_SCALE
             set(value) { field = snapTerminalScale(value) }
@@ -416,18 +425,27 @@ object Settings {
         get() = requireStore().externalGuiScale
         set(value) { requireStore().externalGuiScale = value?.let(::snapOutputScale) }
 
-    /** The one of the main screen while a [KeyboardAndMouse] are connected;
-     *  null: off, as without them. */
+    /** The one of the main screen while a [KeyboardAndMouse] are connected,
+     *  or [GuiScale.OFF]: as without them. Null: automatic, one step smaller. */
     var deskGuiScale: Float?
         get() = requireStore().deskGuiScale
-        set(value) { requireStore().deskGuiScale = value?.let(::snapOutputScale) }
+        set(value) { requireStore().deskGuiScale = value?.let { if (it == GuiScale.OFF) it else snapOutputScale(it) } }
+
+    /** Whether windows fill the screen while they are connected, unless a
+     *  distro or app has its own. */
+    var deskFullscreen: DeskFullscreen
+        get() = requireStore().deskFullscreen
+        set(value) { requireStore().deskFullscreen = value }
 
     fun guiScaleFor(screen: Screen): Float? = if (screen.external) externalGuiScale else guiScale
 
     /** The app-wide GUI scale of the main screen, which the compositor knows
      *  for every window without one of its own. */
     val outputScale: Float
-        get() = deskGuiScale?.takeIf { KeyboardAndMouse.connected.value } ?: guiScale ?: Screens.main().automatic
+        get() {
+            val usual = guiScale ?: Screens.main().automatic
+            return if (KeyboardAndMouse.connected.value) GuiScale.withKeyboardAndMouse(usual, deskGuiScale) else usual
+        }
 
     /**
      * Display refresh rate (mHz) a `CompositorActivity` last resolved; 0

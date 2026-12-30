@@ -172,7 +172,8 @@ class EntryEditorActivity : TawcActivity() {
     private var iconFile: String? = null
     private var pendingIcon: IconImport.Result? = null
 
-    /** The radio pick, meaningful while the override box is checked. */
+    /** The radio pick, meaningful while the override box is checked. A
+     *  website has no box: it starts from its own default, not from Settings. */
     private var pointerChoice: PointerEmulation = PointerEmulation.DEFAULT
 
     /** Null: a normal window. */
@@ -410,10 +411,15 @@ class EntryEditorActivity : TawcActivity() {
         form.addView(windows, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         // Unchecked = the global setting; checking starts from it.
         pointerChoice = initial.pointer ?: Settings.pointerEmulation
-        pointerOverride = addOverrideBlock(
-            windows, R.string.editor_override_pointer_emulation, initial.pointer != null, pad,
-            pointerEmulationGroup(pointerChoice) { pointerChoice = it; revalidate() },
-        )
+        val pointers = pointerEmulationGroup(pointerChoice) { pointerChoice = it; revalidate() }
+        if (isWeb) {
+            label(windows, R.string.settings_pointer_emulation)
+            windows.addView(pointers, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        } else {
+            pointerOverride = addOverrideBlock(
+                windows, R.string.editor_override_pointer_emulation, initial.pointer != null, pad, pointers,
+            )
+        }
         fullscreenChoice = initial.fullscreen
         label(windows, R.string.editor_start_fullscreen)
         windows.addView(
@@ -544,7 +550,7 @@ class EntryEditorActivity : TawcActivity() {
         env = envFields.map { (k, v) -> k.text.toString().trim() to v.text.toString() }
             .filter { (k, v) -> k.isNotEmpty() || v.isNotEmpty() },
         graphics = graphicsDropdown.value,
-        pointer = pointerChoice.takeIf { pointerOverride.isChecked },
+        pointer = pointerChoice.takeIf { isWeb || pointerOverride.isChecked },
         fullscreen = fullscreenChoice,
         keepScreenOn = keepScreenOn.isChecked,
         keyboardAtStart = keyboardAtStart.isChecked,

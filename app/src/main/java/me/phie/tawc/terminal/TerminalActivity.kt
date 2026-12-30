@@ -2,9 +2,11 @@ package me.phie.tawc.terminal
 
 import android.app.ActivityManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -23,6 +25,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.phie.tawc.DeskFullscreen
+import me.phie.tawc.KeyboardAndMouse
 import me.phie.tawc.R
 import me.phie.tawc.RecentsBlur
 import me.phie.tawc.Screens
@@ -58,6 +62,8 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
     private var closes = false
     private var loaded = false
     private var look = TerminalLook()
+    private var scale = WindowScale.DEFAULT
+    private var barsHidden = false
 
     private var connecting = false
 
@@ -99,7 +105,7 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(
-                if (look.hideBars) WindowInsetsCompat.Type.displayCutout()
+                if (barsHidden) WindowInsetsCompat.Type.displayCutout()
                 else WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
             val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
@@ -132,15 +138,16 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
     /** The settings, and edits made while it is open; the first of them start the shell. */
     private fun follow() {
         val before = LauncherStore.writes.value
+        lifecycleScope.launch { KeyboardAndMouse.connected.collect { barsChanged() } }
         lifecycleScope.launch {
             combine(LauncherStore.writes, WindowScale.changes) { writes, _ -> writes }.collectLatest { writes ->
                 val new = withContext(Dispatchers.IO) { load() }
                 look = new.look
+                scale = new.scale
                 pane.keysBar = look.keysBar
                 pane.keepScreenOn = look.keepScreenOn
                 terminal.keepOpen = look.keepOpen
                 pane.textScale = new.scale.text
-                hideBars(look.hideBars)
                 displayRate.minRate = new.scale.minRate
                 recentsBlur.enabled = new.scale.blurRecents
                 // As for the home of a locked distro.
@@ -149,8 +156,10 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
                     if (new.lock != DistroLock.TileLock.EACH_TIME) null
                     else LockCover.Guard(terminal.installId, DistroLock.Tile(terminal.entryId, terminal.name)),
                 )
-                if (!loaded) {
-                    loaded = true
+                val first = !loaded
+                loaded = true
+                barsChanged()
+                if (first) {
                     // A connection that ended is made again when Android had to rebuild the window.
                     if (terminal.session == null && terminal.ended == null) start()
                 }
@@ -174,10 +183,14 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
         (found as? EntryLauncher.Found.Entry)?.entry?.let { describe(it.name, it.iconPath) }
     }
 
-    private fun hideBars(hide: Boolean) {
+    /** Android's bars are hidden if the tile says so, or while a keyboard and
+     *  mouse are connected (notes/battery.md "Fullscreen with keyboard and mouse"). */
+    private fun barsChanged() {
+        if (!loaded) return
+        barsHidden = look.hideBars || scale.deskFullscreenOn(Screens.of(this), fills = !isInMultiWindowMode) != DeskFullscreen.OFF
         WindowCompat.getInsetsController(window, root).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (hide) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+            if (barsHidden) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
         }
         ViewCompat.requestApplyInsets(root)
     }
@@ -192,6 +205,17 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
             @Suppress("DEPRECATION")
             setTaskDescription(ActivityManager.TaskDescription(name, icon))
         }
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        barsChanged()
+    }
+
+    /** Hovering, scrolling: that a mouse is one. */
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        KeyboardAndMouse.moved(event)
+        return super.dispatchGenericMotionEvent(event)
     }
 
     // --- What runs in it ---
@@ -397,6 +421,7 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
         super.onResume()
         if (!::terminal.isInitialized) return
         Screens.windowOn(terminal.id, this)
+        barsChanged()
         pane.onResume()
         connectAgain()
     }

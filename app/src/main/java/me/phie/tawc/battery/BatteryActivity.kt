@@ -37,6 +37,7 @@ import me.phie.tawc.ui.ChoiceDropdown
 import me.phie.tawc.ui.ChoiceDropdown.Item
 import me.phie.tawc.ui.GuiScaleSlider
 import me.phie.tawc.ui.buildChildScreen
+import me.phie.tawc.ui.deskFullscreenItems
 import me.phie.tawc.ui.verticalLp
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -212,6 +213,11 @@ class BatteryActivity : TawcActivity() {
         text(getString(if (isTerminal) R.string.battery_terminal_detail else R.string.battery_left_alone))
 
         if (isTerminal) textSize() else sizes()
+        dropdown(
+            R.string.desk_fullscreen, deskFullscreenItems(),
+            display.deskFullscreen, displayDefaults.deskFullscreen ?: Settings.deskFullscreen, ::followedScale, always = true,
+        ) { saveDisplay(display.copy(deskFullscreen = it)) }
+        text(getString(if (isTerminal) R.string.desk_fullscreen_detail_terminal else R.string.desk_fullscreen_detail))
         minRate()
         dropdown(
             R.string.display_blur_recents, onOff(R.string.display_blur_recents_on_detail, R.string.display_blur_recents_off_detail),
@@ -257,6 +263,7 @@ class BatteryActivity : TawcActivity() {
     private fun followed(value: String): String =
         browser?.let { getString(R.string.battery_default_browser, it, value) } ?: getString(R.string.battery_default, value)
 
+    /** The same for what Settings has a choice of, too. */
     private fun followedScale(value: String): String =
         if (entryId == null) getString(R.string.display_app_wide, value) else followed(value)
 
@@ -264,7 +271,7 @@ class BatteryActivity : TawcActivity() {
     private fun guiScale(title: Int, chosen: Float?, above: () -> Float?, screen: () -> Screen?, change: (Float?) -> DisplaySettings) {
         val automatic = { screen()?.automatic }
         val inherited = GuiScaleSlider.Inherited(::followedScale) { GuiScale.resolve(automatic(), above()) }
-        add(GuiScaleSlider(this, title, chosen, inherited, GuiScaleSlider.Rule.automatic(automatic)) { saveDisplay(change(it)) })
+        add(GuiScaleSlider(this, title, chosen, inherited, listOf(GuiScaleSlider.Rule.automatic(automatic))) { saveDisplay(change(it)) })
     }
 
     /** The one with keyboard and mouse. */
@@ -273,12 +280,12 @@ class BatteryActivity : TawcActivity() {
             val automatic = Screens.main().automatic
             GuiScale.resolve(automatic, display.guiScale, displayDefaults.gui, Settings.guiScale) ?: automatic
         }
-        val above = { GuiScale.withKeyboardAndMouse(displayDefaults.deskGui, Settings.deskGuiScale) }
+        val above = { displayDefaults.deskGui ?: Settings.deskGuiScale }
         val inherited = GuiScaleSlider.Inherited(
-            { value -> followedScale(if (above() == null) getString(R.string.gui_scale_off) else value) },
-            { above() ?: usual() },
+            { value -> followedScale(if (above() == GuiScale.OFF) getString(R.string.gui_scale_off) else value) },
+            { GuiScale.withKeyboardAndMouse(usual(), above()) },
         )
-        return GuiScaleSlider(this, R.string.gui_scale_desk, display.deskGuiScale, inherited, GuiScaleSlider.Rule.off(usual)) {
+        return GuiScaleSlider(this, R.string.gui_scale_desk, display.deskGuiScale, inherited, GuiScaleSlider.Rule.desk(usual)) {
             saveDisplay(display.copy(deskGuiScale = it))
         }.also(::add)
     }
@@ -390,8 +397,11 @@ class BatteryActivity : TawcActivity() {
         default: T,
         /** The name of the item without a choice, from that of [default]. */
         follow: (String) -> String = ::followed,
+        /** A distro has that item too: there is a choice above its own. */
+        always: Boolean = false,
         pick: (T?) -> Unit,
     ) {
+        val follows = always || entryId != null
         val pad = (16 * resources.displayMetrics.density).toInt()
         form.addView(
             TextView(this).apply {
@@ -401,14 +411,14 @@ class BatteryActivity : TawcActivity() {
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT),
         )
         val all = ArrayList<Item<T?>>()
-        if (entryId != null) {
+        if (follows) {
             val name = items.firstOrNull { it.value == default }?.name.orEmpty()
             all += Item(null, follow(name))
         }
         for (i in items) all += Item(i.value, i.name, i.detail)
-        val dropdown = ChoiceDropdown<T?>(this, all, chosen ?: default.takeIf { entryId == null }) {
+        val dropdown = ChoiceDropdown<T?>(this, all, chosen ?: default.takeUnless { follows }) {
             // A distro's default is no choice: it follows a new one.
-            pick(it.takeUnless { entryId == null && it == default })
+            pick(it.takeUnless { !follows && it == default })
         }
         form.addView(dropdown.view, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad))
     }

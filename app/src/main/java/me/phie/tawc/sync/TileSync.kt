@@ -207,12 +207,10 @@ class TileSync(
         fun icons(items: Map<String, SyncItem>): Set<String> = items
             .filterKeys(::handles).values.mapNotNull { (it.json()?.opt("icon") as? String)?.ifEmpty { null } }.toSet()
 
-        /** Scales, resolution and refresh rate fit one screen, so they stay on the device. */
-        private fun synced(d: DisplaySettings?): DisplaySettings? =
-            DisplaySettings(blurRecents = d?.blurRecents).takeUnless { it.isEmpty }
+        private fun synced(d: DisplaySettings?): DisplaySettings? = d?.synced?.takeUnless { it.isEmpty }
 
         private fun withDeviceOnly(theirs: DisplaySettings?, here: DisplaySettings?): DisplaySettings? =
-            (here ?: DisplaySettings()).copy(blurRecents = theirs?.blurRecents).takeUnless { it.isEmpty }
+            (here ?: DisplaySettings()).withSynced(theirs).takeUnless { it.isEmpty }
 
         private fun deviceOnly(f: EntryFields) = EntryFields(display = withDeviceOnly(null, f.display))
 

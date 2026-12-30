@@ -60,10 +60,7 @@ GdkWindow allocation contains the hit point.
 ## Pointer Emulation
 
 What touchscreen input does to `wl_pointer`: `compositor/src/pointer_emulation.rs`
-(state, launch overrides) and the `touch_*`/`hover_*`/`full_*` functions in
-`event_loop.rs`. A Settings radio group picks the global mode; the
-launcher entry editor's "Override pointer emulation" sets one per entry
-(the `pointer` field in the launcher store, notes/launcher.md).
+(state, launch overrides) and the `touch_*`/`hover_*`/`full_*` functions in `event_loop.rs`. A Settings radio group picks the global mode; the launcher entry editor's "Override pointer emulation" sets one per entry (the `pointer` field in the launcher store, notes/launcher.md). A website has None unless its entry says otherwise.
 
 | Mode | `wl_touch` | `wl_pointer` |
 |---|---|---|
@@ -100,7 +97,7 @@ One `Full` gesture at a time; extra fingers on a `Full` window are dropped.
 
 - The host's comes from the launch first (`nativeReserveLaunchHost`, applied by `take_launch`), which covers handoffs to a running instance and X11 (whose client is Xwayland), then from `CompositorActivity.followPointerEmulation`, which knows the window's entry and follows edits while it is open, also those that sync brings.
 - The session's covers every window of the launched process tree that no entry is known for. `update_launch` records it, but not for a website: its process is the browser, which has other windows. Until 1.74.5 the session came first, so one website's override held for every window of the browser it had started, and the others' own did nothing.
-- A website without an override gets the global mode, not its browser's.
+- A website without a choice gets None (`WebApps.pointerEmulation`, since 1.80.0; before, the global mode), never its browser's.
 
 Host entries go with `ActivityDestroyed`; session entries are overwritten when a new launch reuses the id. `query-state` reports `pointer_emulation` (global), `last_touch_emulation` and `touch_downs`.
 

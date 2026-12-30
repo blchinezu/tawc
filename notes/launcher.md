@@ -293,11 +293,7 @@ field never takes focus on its own (the pane's column soaks up the
 window's initial focus): only a tap or a printable hardware key with
 nothing focused puts it there. Enter launches the top match; ✕ (shown
 with a query), Back or a launch clears it and drops the IME. The home `+` menu (notes/android.md) has **"Show hidden (N)"** (N counts hidden ids that match actual entries; omitted when N is 0; "Stop showing hidden" while on) **"Add entry"** (the editor, for a new shortcut) and **"Add website"** ("Websites as apps"), through `AppsPane.showingHidden`, `addEntry` and `addWebsite`. Show-hidden is transient per-pane state, not persisted.
-With it on, hidden entries render dimmed (alpha 0.5) in their normal
-sort position and launch normally on tap. With it off, a search whose
-only app matches are hidden shows those (dimmed) instead of nothing.
-If every entry is hidden,
-the empty-list message appends a "(N hidden)" hint.
+With it on, hidden entries render dimmed (alpha 0.5) in their normal sort position and launch normally on tap. With it off, a search finds them too (since 1.80.0; before, only when nothing else matched): dimmed, after all others, so Enter starts one that shows if there is any. If every entry is hidden, the empty-list message appends a "(N hidden)" hint.
 
 Debug broker actions (notes/exec-broker.md): `launcher-list` returns
 the post-filter list as JSON (optionally including hidden entries with
@@ -494,6 +490,8 @@ The launch hands it to the compositor with `nativeReserveLaunchHost`,
 which applies it to the launched session and launch host — see
 notes/input.md ("Pointer emulation"). GUI launches with a splash only;
 terminal entries and launches without a reserved host get the global mode.
+
+**Websites** (Syncthing's page, too) have the radio group without the checkbox: their default is None, whatever Settings says (`WebApp.POINTER`, since 1.80.0; before, the global mode). It also reaches those saved without a choice. Browsers know touch, and a pointer that follows the finger only triggers hover effects.
 
 ### Start fullscreen
 

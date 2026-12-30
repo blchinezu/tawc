@@ -1,5 +1,6 @@
 package me.phie.tawc.battery
 
+import me.phie.tawc.DeskFullscreen
 import me.phie.tawc.GuiScale.AUTOMATIC
 import me.phie.tawc.GuiScale.OFF
 import me.phie.tawc.Screen
@@ -12,14 +13,14 @@ import org.junit.Test
 class DisplaySettingsTest {
     @Test
     fun roundTrip() {
-        val all = DisplaySettings(resolution = 70, guiScale = 1.25f, externalGuiScale = 1f, deskGuiScale = 1.5f, minRate = 30, blurRecents = false, textScale = 1.3f)
+        val all = DisplaySettings(resolution = 70, guiScale = 1.25f, externalGuiScale = 1f, deskGuiScale = 1.5f, minRate = 30, blurRecents = false, textScale = 1.3f, deskFullscreen = DeskFullscreen.BARS)
         assertEquals(all, DisplaySettings.fromJson(JSONObject(all.toJson().toString())))
-        val automatic = DisplaySettings(guiScale = AUTOMATIC, externalGuiScale = AUTOMATIC)
+        val automatic = DisplaySettings(guiScale = AUTOMATIC, externalGuiScale = AUTOMATIC, deskGuiScale = AUTOMATIC)
         assertEquals(automatic, DisplaySettings.fromJson(JSONObject(automatic.toJson().toString())))
         val off = DisplaySettings(deskGuiScale = OFF)
         assertEquals(off, DisplaySettings.fromJson(JSONObject(off.toJson().toString())))
         // Each word only where it means something.
-        assertNull(DisplaySettings.fromJson(JSONObject("""{"guiScale":"off","externalGuiScale":"off","deskGuiScale":"auto"}""")))
+        assertNull(DisplaySettings.fromJson(JSONObject("""{"guiScale":"off","externalGuiScale":"off","deskFullscreen":"auto"}""")))
     }
 
     @Test
@@ -83,9 +84,11 @@ class DisplaySettingsTest {
         val touch = Screen(external = false, automatic = 1.75f)
         val desk = touch.copy(desk = true)
         val nothing = WindowScale.DEFAULT
-        // Off by default.
-        assertEquals(1.75f, nothing.guiOn(desk, null, null))
-        assertEquals(2f, WindowScale(gui = 2f).guiOn(desk, null, null))
+        // By default one step smaller than what the window has without them.
+        assertEquals(1.5f, nothing.guiOn(desk, null, null))
+        assertEquals(1.75f, WindowScale(gui = 2f).guiOn(desk, null, null))
+        assertEquals(2.25f, nothing.guiOn(desk, 2.5f, null))
+        assertEquals(1.75f, nothing.guiOn(desk, null, OFF))
         // The app's, its browser's, the distro's, the one in Settings.
         assertEquals(1.25f, nothing.guiOn(desk, null, 1.25f))
         assertEquals(1.25f, WindowScale(gui = 2f).guiOn(desk, null, 1.25f))
@@ -103,10 +106,27 @@ class DisplaySettingsTest {
 
         // The compositor has the app-wide one, not that it is off here.
         assertEquals(0f, nothing.ownGuiOn(desk, null, 1.25f))
+        assertEquals(0f, nothing.ownGuiOn(desk, null, null))
+        assertEquals(1.5f, WindowScale(deskGui = AUTOMATIC).ownGuiOn(desk, null, OFF))
         assertEquals(1.75f, WindowScale(deskGui = OFF).ownGuiOn(desk, null, 1.25f))
         assertEquals(0f, WindowScale(deskGui = OFF).ownGuiOn(touch, null, 1.25f))
         assertEquals(1.5f, WindowScale(deskGui = 1.5f).ownGuiOn(desk, null, null))
         assertEquals(1.25f, WindowScale(gui = 2f).ownGuiOn(desk, null, 1.25f))
+    }
+
+    @Test
+    fun aKeyboardAndMouseFillTheMainScreen() {
+        val touch = Screen(external = false, automatic = 1.75f)
+        val desk = touch.copy(desk = true)
+        val distro = DisplaySettings(deskFullscreen = DeskFullscreen.BARS)
+        val here = WindowScale.of(null, null, distro)
+        assertEquals(DeskFullscreen.BARS, here.deskFullscreenOn(desk, fills = true))
+        assertEquals(DeskFullscreen.OFF, WindowScale.of(DisplaySettings(deskFullscreen = DeskFullscreen.OFF), null, distro).deskFullscreenOn(desk, fills = true))
+        // Not in half a screen, without them, or on a monitor.
+        assertEquals(DeskFullscreen.OFF, here.deskFullscreenOn(desk, fills = false))
+        assertEquals(DeskFullscreen.OFF, here.deskFullscreenOn(touch, fills = true))
+        assertEquals(DeskFullscreen.OFF, here.deskFullscreenOn(Screen(external = true, automatic = 1f), fills = true))
+        assertEquals(DeskFullscreen.APP, DeskFullscreen.DEFAULT)
     }
 
     @Test

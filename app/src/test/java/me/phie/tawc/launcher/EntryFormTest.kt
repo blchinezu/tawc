@@ -1,5 +1,6 @@
 package me.phie.tawc.launcher
 
+import me.phie.tawc.PointerEmulation
 import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.battery.BatterySettings
 import me.phie.tawc.terminal.SshRoute
@@ -62,6 +63,7 @@ class EntryFormTest {
         )
         val f = EntryForm.of(tile, web = WebApp.OWN)
         assertEquals(EntryFields(), f.overrides(tile, EntryFields()))
+        assertEquals("hover", f.copy(pointer = PointerEmulation.HOVER).overrides(tile, EntryFields()).pointer)
         val web = WebApp("", browser = "firefox", reload = true)
         val changed = f.copy(name = "Files", web = web, keepScreenOn = true).overrides(tile, EntryFields(hidden = true))
         assertEquals(EntryFields(name = "Files", web = web, keepScreenOn = true, hidden = true), changed)
@@ -72,6 +74,16 @@ class EntryFormTest {
         assertEquals(setOf("name", "web", "keepScreenOn"), edited.overridden)
         assertEquals(changed, EntryForm.of(edited, web = web).overrides(edited, changed))
         assertNull(EntryForm.of(edited, web = web).copy(name = "Syncthing").overrides(edited, changed).name)
+    }
+
+    @Test
+    fun aWebsiteStartsWithoutPointerEmulation() {
+        val site = EntryFields(name = "Site", web = WebApp("https://a.example"))
+        val f = EntryForm.of(site, terminalDefault = false)
+        assertEquals(PointerEmulation.NONE, f.pointer)
+        assertEquals("none", f.shortcut(site).pointer)
+        assertEquals(PointerEmulation.FULL, EntryForm.of(site.copy(pointer = "full"), terminalDefault = false).pointer)
+        assertNull(EntryForm.of(EntryFields(exec = "x"), terminalDefault = false).pointer)
     }
 
     @Test

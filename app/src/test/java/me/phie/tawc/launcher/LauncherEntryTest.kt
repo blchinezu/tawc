@@ -102,14 +102,19 @@ class LauncherEntryTest {
     }
 
     @Test
-    fun searchFallsBackToHiddenWhenNothingElseMatches() {
+    fun searchFindsHiddenAfterTheOthers() {
         val entries = LauncherEntry.withBuiltins(
-            listOf(entry("firefox", "Firefox"), entry("fireworks", "Fireworks")), builtins,
+            listOf(entry("firefox", "Firefox"), entry("fireworks", "Fireworks"), entry("wf", "WireFire")), builtins,
         )
         val hidden = setOf("firefox")
         assertEquals(
-            listOf("fireworks"),
+            listOf("fireworks", "wf", "firefox"),
             LauncherEntry.filter(hide(entries, hidden), showHidden = false, query = "fire").map { it.id },
+        )
+        // In their usual place while all are shown.
+        assertEquals(
+            listOf("firefox", "fireworks", "wf"),
+            LauncherEntry.filter(hide(entries, hidden), showHidden = true, query = "fire").map { it.id },
         )
         assertEquals(
             listOf("firefox"),

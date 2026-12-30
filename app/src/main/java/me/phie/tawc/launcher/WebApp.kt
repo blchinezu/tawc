@@ -1,5 +1,6 @@
 package me.phie.tawc.launcher
 
+import me.phie.tawc.PointerEmulation
 import me.phie.tawc.install.Sh
 import org.json.JSONObject
 import java.io.File
@@ -47,6 +48,10 @@ data class WebApp(
     companion object {
         /** What the form for a new website starts with. */
         val NEW = WebApp(url = "", kiosk = true)
+
+        /** What touch does without a choice, whatever Settings says:
+         *  browsers know touch, and a pointer that follows it hovers. */
+        val POINTER = PointerEmulation.NONE
 
         /** Syncthing's page, as long as its tile isn't edited. */
         val OWN = NEW

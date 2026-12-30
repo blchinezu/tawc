@@ -1,5 +1,6 @@
 package me.phie.tawc.sync
 
+import me.phie.tawc.DeskFullscreen
 import me.phie.tawc.battery.BatterySettings
 import me.phie.tawc.battery.DisplaySettings
 import me.phie.tawc.install.Installation
@@ -61,12 +62,15 @@ class SettingsSyncTest {
     @Test
     fun whatFitsOneScreenStays() {
         val inst = Installation.corruptMarker("d", null).copy(
-            battery = BatterySettings(afterMinutes = 1), display = DisplaySettings(guiScale = 1.75f, minRate = 60, blurRecents = true),
+            battery = BatterySettings(afterMinutes = 1), display = DisplaySettings(guiScale = 1.75f, minRate = 60, blurRecents = true, deskFullscreen = DeskFullscreen.OFF),
         )
         val new = minutes(30).into(inst)
         assertEquals(BatterySettings(afterMinutes = 30), new.battery)
         assertEquals(DisplaySettings(guiScale = 1.75f, minRate = 60), new.display)
         assertEquals(minutes(30), DistroSettings.of(new))
         assertNull(DistroSettings().into(inst.copy(display = DisplaySettings(blurRecents = true))).display)
+        val bars = DistroSettings(deskFullscreen = DeskFullscreen.BARS)
+        assertEquals(bars, DistroSettings.fromJson(bars.toJson()))
+        assertEquals(DisplaySettings(guiScale = 1.75f, minRate = 60, deskFullscreen = DeskFullscreen.BARS), bars.into(inst).display)
     }
 }

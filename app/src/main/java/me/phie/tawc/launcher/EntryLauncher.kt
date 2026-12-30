@@ -675,9 +675,9 @@ object EntryLauncher {
      */
     fun graphicsFor(entry: LauncherEntry): GraphicsBackend? = GraphicsBackend.fromKeyOrNull(entry.graphics)
 
-    /** [entry]'s pointer emulation override, or null for the global setting. */
+    /** [entry]'s pointer emulation, or null for the global setting. */
     fun pointerEmulationFor(entry: LauncherEntry): PointerEmulation? =
-        PointerEmulation.fromKeyOrNull(entry.pointer)
+        PointerEmulation.fromKeyOrNull(entry.pointer) ?: WebApp.POINTER.takeIf { entry.web != null }
 
     /** How [entry]'s window starts, or null for a normal window. */
     fun startFullscreenFor(entry: LauncherEntry): StartFullscreen? =

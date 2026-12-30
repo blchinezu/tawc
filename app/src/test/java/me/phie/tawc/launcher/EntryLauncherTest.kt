@@ -1,5 +1,6 @@
 package me.phie.tawc.launcher
 
+import me.phie.tawc.PointerEmulation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -204,6 +205,9 @@ class EntryLauncherTest {
         val e = LauncherEntry("x", "x", "", "x", false, "", graphics = "cpu", pointer = "nonsense")
         assertEquals("cpu", EntryLauncher.graphicsFor(e)?.key)
         assertNull(EntryLauncher.pointerEmulationFor(e))
+        val site = e.copy(web = WebApp("https://a.example"))
+        assertEquals(PointerEmulation.NONE, EntryLauncher.pointerEmulationFor(site))
+        assertEquals(PointerEmulation.HOVER, EntryLauncher.pointerEmulationFor(site.copy(pointer = "hover")))
         assertNull(EntryLauncher.graphicsFor(e.copy(graphics = null)))
         // Vulkan is a route, not a backend: the Settings driver.
         assertNull(EntryLauncher.graphicsFor(e.copy(graphics = "vulkan")))

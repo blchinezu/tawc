@@ -18,8 +18,9 @@ Settings, the distro's card, Battery and display; for one app: long-press it, Ed
 | Resolution | 50% to 100% | 100% |
 | Minimum refresh rate (since 1.58.0) | the display's rates | 24 Hz (since 1.58.2, before its slowest) |
 | GUI scale, main screen | automatic, 0.5 to 4.0 | the app-wide one in Settings |
-| GUI scale, main screen with keyboard and mouse (since 1.78.0) | off, 0.5 to 4.0 | the app-wide one in Settings, which is off |
+| GUI scale, main screen with keyboard and mouse (since 1.78.0) | one step smaller, off, 0.5 to 4.0 | the app-wide one in Settings, which is one step smaller (off until 1.79.1) |
 | GUI scale, external display (since 1.61.0) | automatic, 0.5 to 4.0 | the app-wide one in Settings |
+| Fullscreen with keyboard and mouse (since 1.80.0) | off, hide Android bars, like F11 | the app-wide one in Settings, which is like F11 |
 | Blur in recent apps (since 1.60.0) | on, off | off |
 
 A distro's choice that equals the default isn't saved, so it follows a new default. Before 1.54.4 it was: a distro's saved 30 minutes without the `picked` mark counts as the default (`Installation.fromJson`). An app's own 30 minutes stay, there "Default" is a separate item.
@@ -125,7 +126,7 @@ There is one for the main screen, one for it with keyboard and mouse (below) and
 
 The monitors' densities are what Android 16 computes from the size they report; Samsung's DeX may use a fixed 160. On the S23 in DeX the size on the monitor is right (the user, 2026-12-27); which density DeX gives was not read.
 
-**With keyboard and mouse** (since 1.78.0, `deskGuiScale`): a third scale for the main screen, used while a keyboard and a mouse or touchpad are connected, both, as things can be smaller for a mouse than for a finger. The same levels and the same slider, but instead of Automatic there is Off (`GuiScale.OFF`, saved as `"off"`; in the app-wide settings the key is just missing): then the usual one of the main screen stays. Off is the default, and a choice of its own below a level where it is on. It counts by itself like the other two: with one chosen in Settings, an app with its own usual scale takes the one from Settings too, unless it has one of its own here or Off. External displays keep theirs. Terminals have no GUI scale, so nothing changes there.
+**With keyboard and mouse** (since 1.78.0, `deskGuiScale`): a third scale for the main screen, used while a keyboard and a mouse or touchpad are connected, both, as things can be smaller for a mouse than for a finger. The same levels and the same slider, but Automatic is one step (0.25) below the window's usual one on the main screen (`GuiScale.stepBelow`): 1.5 for 1.75, and 2.25 for an app with 2.5 of its own. That is the default since 1.80.0, also for existing installs without a choice; before it was off. Off (`GuiScale.OFF`, saved as `"off"`, -1 in the app-wide settings) keeps the usual one, and is a choice of its own at every level. A number counts by itself like the other two: with one chosen in Settings, an app with its own usual scale takes the one from Settings too, unless it has a choice of its own here. External displays keep theirs. Terminals have no GUI scale, so nothing changes there.
 
 - `KeyboardAndMouse` watches Android's input devices, from the first time a window or a saved choice asks. The keyboard has to be one with letters, and not a cover folded back (`hardKeyboardHidden`).
 - Many keyboards say they have a mouse and have none. So a mouse in the same device as a keyboard, or in one of the same vendor and product, counts only once its pointer has moved in a program's window (`realMice`, `moved`; remembered by the device's descriptor in `Settings.provenMice`), and so does one that isn't external. A touchpad that reports its fingers (`SOURCE_TOUCHPAD`) counts at once. In 1.78.0 the claim was enough: a Microsoft Designer keyboard alone changed the scale on the tablet, which has no mouse of its own in its device list (seen on 2026-12-25).
@@ -139,6 +140,23 @@ The monitors' densities are what Android 16 computes from the size they report; 
 - `WindowScale` keeps the choices; `CompositorActivity` works out the scale for the display it is on, and again when that changes. The compositor gets a finished number, or 0 for the app-wide one of the main screen, which it knows (`nativeSetOutputScale`). That one is sent again whenever a window or a launch starts, as it may have changed with Android's display size.
 - An app-wide scale saved before 1.61.0 stays, but 2.0 becomes automatic (`Settings.chosenBefore`). Those of distros and apps stay and count for the main screen.
 - In test mode the app-wide scale is a fixed 2.0.
+
+### Fullscreen with keyboard and mouse
+
+Since 1.80.0 (`DeskFullscreen`, `DisplaySettings.deskFullscreen`, app-wide `Settings.deskFullscreen`): while a keyboard and a mouse or touchpad are connected, as above, windows use all of the main screen. The first choice counts: the app's, for a website its browser's, the distro's, the one in Settings. Unlike the scales it is synced, as a tile's Start fullscreen is.
+
+- **Off:** they change nothing.
+- **Hide Android bars:** the status and navigation bars are hidden for the window; a swipe from the edge shows them for a moment.
+- **Like F11** (the default): the program is put into its own fullscreen mode as well (`nativeSetFullscreen`, the xdg Fullscreen state, as with a tile's "Like F11"). F11 or Back leaves that mode, but Android's bars stay hidden. It comes back when a keyboard and mouse connect again, not before. X11 programs aren't told, for them it is the same as hiding the bars.
+
+Only windows that fill the main screen: in a split screen or pop-up window Android shows its bars anyway, and a program without its toolbars in half a screen is of no use. External displays keep their taskbar. A tile's Start fullscreen counts as well: a window it put into fullscreen stays there when the keyboard or mouse goes. So does one the program put there itself (a film).
+
+- `CompositorActivity.followDesk` asks after every change of the input devices, the display, the split screen and the choices. What it made of a window (`DeskFullscreen.Window`) is kept by activityId, since Android recreates the Activity when a keyboard comes or goes.
+- The wish is sent before the Surface is registered, so a new window's first configure already has it. For a window whose program isn't known yet, the choices of the program's last window are used, else the app-wide one; a program with a choice of its own may change once at the start.
+- Terminal windows only hide the bars (`TerminalActivity.barsChanged`). TAWC's own screens keep them.
+- Off in test mode. Unit tests: `DeskFullscreenTest`, `DisplaySettingsTest`. Confirmed in use by the user (2026-12-31).
+
+### Checks
 
 Checked on the Lenovo tablet on 2026-12-27 (1.61.0): a saved 1.75 stayed after the update; sliders and checkboxes at all three levels, each change seen by an open GTK 4 window; Android's display size from 272 to 320 and back changed Settings, a Wayland window (1.75, 2.0, 1.75) and Xwayland's dpi (168, 192) at once.
 

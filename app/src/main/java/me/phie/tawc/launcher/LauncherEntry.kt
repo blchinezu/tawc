@@ -255,9 +255,9 @@ data class LauncherEntry(
 
         /**
          * Hidden-state + search filtering, the pure core of the launcher's
-         * list state. [hidden] entries are dropped unless [showHidden], or
-         * a query matches only hidden apps (so searching a hidden app
-         * still finds it). [query] is a case-insensitive substring match
+         * list state. [hidden] entries are dropped unless [showHidden]; a
+         * search finds them too, after the others, so Enter still starts
+         * one that shows. [query] is a case-insensitive substring match
          * against name + id + comment; name-prefix matches sort first (so
          * typing "fire" surfaces Firefox above "WireFire"), everything
          * else keeps the scanner's name order.
@@ -269,12 +269,9 @@ data class LauncherEntry(
         ): List<LauncherEntry> {
             val q = query.trim().lowercase()
             val all = if (q.isEmpty()) entries else match(entries, q)
-            val unhidden = all.filter { !it.hidden }
-            return when {
-                showHidden -> all
-                q.isNotEmpty() && unhidden.isEmpty() -> all
-                else -> unhidden
-            }
+            if (showHidden) return all
+            val (hidden, unhidden) = all.partition { it.hidden }
+            return if (q.isEmpty()) unhidden else unhidden + hidden
         }
 
         private fun match(visible: List<LauncherEntry>, q: String): List<LauncherEntry> {

@@ -59,11 +59,19 @@ class GuiScaleTest {
     }
 
     @Test
-    fun keyboardAndMouseCanBeOffAtAnyLevel() {
-        assertNull(GuiScale.withKeyboardAndMouse(null, null))
-        assertEquals(1.25f, GuiScale.withKeyboardAndMouse(null, 1.25f))
-        assertEquals(1f, GuiScale.withKeyboardAndMouse(1f, 1.25f))
-        assertNull(GuiScale.withKeyboardAndMouse(GuiScale.OFF, 1.25f))
+    fun withKeyboardAndMouseItIsOneStepSmaller() {
+        assertEquals(1.5f, GuiScale.withKeyboardAndMouse(1.75f, null, null))
+        assertEquals(1.75f, GuiScale.withKeyboardAndMouse(2f))
+        assertEquals(Settings.MIN_OUTPUT_SCALE, GuiScale.withKeyboardAndMouse(Settings.MIN_OUTPUT_SCALE))
+    }
+
+    @Test
+    fun keyboardAndMouseCanBeChosenOrOffAtAnyLevel() {
+        assertEquals(1.25f, GuiScale.withKeyboardAndMouse(1.75f, null, 1.25f))
+        assertEquals(1f, GuiScale.withKeyboardAndMouse(1.75f, 1f, 1.25f))
+        assertEquals(1.75f, GuiScale.withKeyboardAndMouse(1.75f, GuiScale.OFF, 1.25f))
+        assertEquals(1.5f, GuiScale.withKeyboardAndMouse(1.75f, GuiScale.AUTOMATIC, 1.25f))
+        assertEquals(1.75f, GuiScale.withKeyboardAndMouse(1.75f, null, GuiScale.OFF))
     }
 
     @Test

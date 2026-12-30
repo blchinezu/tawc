@@ -127,6 +127,7 @@
     <string name="settings_terminal_scale">Terminal scale: %1$s</string>
     <string name="gui_scale_main">GUI scale, main screen: %1$s</string>
     <string name="gui_scale_desk">GUI scale, main screen with keyboard and mouse: %1$s</string>
+    <string name="gui_scale_desk_automatic">One step smaller than without them (%1$s)</string>
     <string name="gui_scale_desk_off">Off, as without them (%1$s)</string>
     <string name="gui_scale_off">off</string>
     <string name="gui_scale_external">GUI scale, external display: %1$s</string>
@@ -334,6 +335,12 @@
     <string name="editor_graphics">Graphics</string>
     <string name="editor_graphics_zink_no_mesa">This distro has no Mesa EGL, so the program starts with the driver from Settings instead</string>
     <string name="editor_override_pointer_emulation">Override pointer emulation</string>
+    <string name="desk_fullscreen">Fullscreen with keyboard and mouse</string>
+    <string name="desk_fullscreen_off_detail">A keyboard and mouse change nothing</string>
+    <string name="desk_fullscreen_app_detail">The app\'s own fullscreen mode too; F11 or Back leaves it</string>
+    <string name="settings_desk_fullscreen_detail">Apps hide Android\'s bars while a keyboard and a mouse or touchpad are connected, both. To see the bars, swipe from the edge. Not in a split screen or on an external display. Terminals only hide the bars.</string>
+    <string name="desk_fullscreen_detail">While a keyboard and a mouse or touchpad are connected, both. Not in a split screen or on an external display.</string>
+    <string name="desk_fullscreen_detail_terminal">While a keyboard and a mouse or touchpad are connected, both. Not in a split screen or on an external display. A terminal only hides the bars.</string>
     <string name="editor_start_fullscreen">Start fullscreen</string>
     <string name="start_fullscreen_off">Off</string>
     <string name="start_fullscreen_off_detail">A normal window, with Android\'s bars</string>

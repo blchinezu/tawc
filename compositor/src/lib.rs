@@ -1492,6 +1492,17 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetWindow
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeSetFullscreen(
+    mut env: JNIEnv,
+    _class: JClass,
+    activity_id: JString,
+    fullscreen: jboolean,
+) -> jboolean {
+    let activity_id = jstring_to_id(&mut env, activity_id);
+    host::send_surface_event(SurfaceEvent::SetFullscreen { activity_id, fullscreen: fullscreen != 0 }) as jboolean
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeCloseAllClientsForTest(
     _env: JNIEnv,
     _class: JClass,

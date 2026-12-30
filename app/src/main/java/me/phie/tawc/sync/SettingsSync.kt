@@ -1,28 +1,37 @@
 package me.phie.tawc.sync
 
+import me.phie.tawc.DeskFullscreen
 import me.phie.tawc.battery.BatterySettings
 import me.phie.tawc.battery.DisplaySettings
 import me.phie.tawc.install.Installation
 import org.json.JSONObject
 
 /** What is the same on every device of a distro's own choices for its apps. */
-data class DistroSettings(val battery: BatterySettings? = null, val blurRecents: Boolean? = null) {
+data class DistroSettings(
+    val battery: BatterySettings? = null,
+    val blurRecents: Boolean? = null,
+    val deskFullscreen: DeskFullscreen? = null,
+) {
     fun toJson(): JSONObject = JSONObject().apply {
         battery?.let { put("battery", it.toJson()) }
         blurRecents?.let { put("blurRecents", it) }
+        deskFullscreen?.let { put("deskFullscreen", it.key) }
     }
 
-    /** [inst] with these; scales, resolution and refresh rate stay the device's. */
+    /** [inst] with these; the rest of [DisplaySettings] stays the device's. */
     fun into(inst: Installation): Installation = inst.copy(
         battery = battery,
-        display = (inst.display ?: DisplaySettings()).copy(blurRecents = blurRecents).takeUnless { it.isEmpty },
+        display = (inst.display ?: DisplaySettings())
+            .withSynced(DisplaySettings(blurRecents = blurRecents, deskFullscreen = deskFullscreen)).takeUnless { it.isEmpty },
     )
 
     companion object {
-        fun of(inst: Installation) = DistroSettings(inst.battery?.takeUnless { it.isEmpty }, inst.display?.blurRecents)
+        fun of(inst: Installation) =
+            DistroSettings(inst.battery?.takeUnless { it.isEmpty }, inst.display?.blurRecents, inst.display?.deskFullscreen)
 
         fun fromJson(o: JSONObject?) = DistroSettings(
             BatterySettings.fromJson(o?.optJSONObject("battery")), o?.opt("blurRecents") as? Boolean,
+            DeskFullscreen.fromKeyOrNull(o?.opt("deskFullscreen") as? String),
         )
     }
 }

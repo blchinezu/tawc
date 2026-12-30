@@ -258,6 +258,9 @@ pub enum SurfaceEvent {
     MaxFrameRate { activity_id: ActivityId, mhz: i32 },
     /// What touch does in this host's window; `None`: the global setting.
     WindowPointerEmulation { activity_id: ActivityId, mode: Option<crate::pointer_emulation::Mode> },
+    /// Android's side puts the host's window into fullscreen or out of it,
+    /// also before the host is registered.
+    SetFullscreen { activity_id: ActivityId, fullscreen: bool },
     /// The rates in mHz the host's display can take.
     DisplayRates { activity_id: ActivityId, rates: Vec<i32> },
     /// Ask the host's windows to close, keeping the host.

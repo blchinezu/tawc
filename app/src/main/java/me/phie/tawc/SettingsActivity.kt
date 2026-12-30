@@ -39,9 +39,11 @@ import me.phie.tawc.install.buildMirrorRegionRow
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.licenses.LicensesActivity
 import me.phie.tawc.session.Capture
+import me.phie.tawc.ui.ChoiceDropdown
 import me.phie.tawc.ui.GuiScaleSlider
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.choiceGroup
+import me.phie.tawc.ui.deskFullscreenItems
 import me.phie.tawc.ui.graphicsBackendGroup
 import me.phie.tawc.ui.pointerEmulationGroup
 import me.phie.tawc.ui.tawcCard
@@ -747,23 +749,36 @@ class SettingsActivity : TawcActivity() {
             clipToPadding = false
             addView(buildTerminalScaleSlider(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             val usual = { Settings.guiScale ?: Screens.main().automatic }
-            val desk = guiScaleSlider(R.string.gui_scale_desk, Settings.deskGuiScale, GuiScaleSlider.Rule.off(usual)) {
+            val desk = guiScaleSlider(R.string.gui_scale_desk, Settings.deskGuiScale, GuiScaleSlider.Rule.desk(usual)) {
                 Settings.deskGuiScale = it
                 guiScaleChanged()
             }
-            addView(guiScaleSlider(R.string.gui_scale_main, Settings.guiScale, GuiScaleSlider.Rule.automatic { Screens.main().automatic }) {
+            addView(guiScaleSlider(R.string.gui_scale_main, Settings.guiScale, listOf(GuiScaleSlider.Rule.automatic { Screens.main().automatic })) {
                 Settings.guiScale = it
                 guiScaleChanged()
                 desk.show()
             }.view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(desk.view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(guiScaleSlider(R.string.gui_scale_external, Settings.externalGuiScale, GuiScaleSlider.Rule.automatic { Screens.external()?.automatic }) {
+            addView(guiScaleSlider(R.string.gui_scale_external, Settings.externalGuiScale, listOf(GuiScaleSlider.Rule.automatic { Screens.external()?.automatic })) {
                 Settings.externalGuiScale = it
                 guiScaleChanged()
             }.view, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = cardPad / 2))
             addView(TextView(this@SettingsActivity).apply {
                 textSize = 14f
                 text = getString(R.string.settings_gui_scale_detail)
+            }, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = cardPad))
+            addView(TextView(this@SettingsActivity).apply {
+                textSize = 16f
+                setTypeface(typeface, Typeface.BOLD)
+                text = getString(R.string.desk_fullscreen)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(ChoiceDropdown(this@SettingsActivity, deskFullscreenItems(), Settings.deskFullscreen) {
+                Settings.deskFullscreen = it
+                WindowScale.changes.update { changes -> changes + 1 }
+            }.view, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = cardPad / 2))
+            addView(TextView(this@SettingsActivity).apply {
+                textSize = 14f
+                text = getString(R.string.settings_desk_fullscreen_detail)
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         card.addView(column)
@@ -777,10 +792,10 @@ class SettingsActivity : TawcActivity() {
         WindowScale.changes.update { it + 1 }
     }
 
-    /** [onPick] gets null for automatic and off, as [Settings] has them. */
-    private fun guiScaleSlider(title: Int, chosen: Float?, rule: GuiScaleSlider.Rule, onPick: (Float?) -> Unit): GuiScaleSlider =
-        GuiScaleSlider(this, title, chosen ?: rule.choice, null, rule) { choice ->
-            onPick(choice.takeUnless { it == rule.choice })
+    /** The first of [rules] is the default: for that [onPick] gets null, as [Settings] has it. */
+    private fun guiScaleSlider(title: Int, chosen: Float?, rules: List<GuiScaleSlider.Rule>, onPick: (Float?) -> Unit): GuiScaleSlider =
+        GuiScaleSlider(this, title, chosen ?: rules.first().choice, null, rules) { choice ->
+            onPick(choice.takeUnless { it == rules.first().choice })
         }.apply {
             label.textSize = 16f
             label.setTypeface(label.typeface, Typeface.BOLD)

@@ -1,5 +1,6 @@
 package me.phie.tawc.sync
 
+import me.phie.tawc.DeskFullscreen
 import me.phie.tawc.battery.BatterySettings
 import me.phie.tawc.battery.DisplaySettings
 import me.phie.tawc.battery.PowerMode
@@ -105,7 +106,7 @@ class TileSyncTest {
             "iconFile" to a.icon("cat"), "env" to mapOf("A" to "b"), "graphics" to "cpu", "pointer" to "full", "fullscreen" to "on",
             "keepScreenOn" to true, "keyboardAtStart" to true, "zinkGpu" to true, "keyboardButton" to "always",
             "battery" to BatterySettings(afterMinutes = 5),
-            "display" to DisplaySettings(80, 1.75f, 2f, 1.25f, 60, true, 1.5f),
+            "display" to DisplaySettings(80, 1.75f, 2f, 1.25f, 60, true, 1.5f, DeskFullscreen.BARS),
             "web" to WebApp("https://a.example", vpnUrl = "https://b.example", browser = "zen", kiosk = true, siteIcon = true, reload = true),
             "term" to TerminalChoices(hideBars = true), "ssh" to SshTile(SshRoute("ssh box")), "locked" to true, "lockAgain" to true, "hidden" to true,
         )
@@ -114,7 +115,7 @@ class TileSyncTest {
         settle(a, b)
         a.edit { it.withShortcut("tawc:app:s", full).withOverride("zen", full) }
         settle(a, b)
-        val there = full.copy(display = DisplaySettings(blurRecents = true))
+        val there = full.copy(display = DisplaySettings(blurRecents = true, deskFullscreen = DeskFullscreen.BARS))
         assertEquals(there, b.store.shortcuts["tawc:app:s"])
         assertEquals(there, b.store.overrides["zen"])
 

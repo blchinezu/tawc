@@ -29,6 +29,7 @@ internal data class EntryForm(
     val env: List<Pair<String, String>> = emptyList(),
     /** The Graphics choice, or null for Default ([GraphicsChoice]). */
     val graphics: GraphicsChoice? = null,
+    /** Null: as in Settings; a website always has one ([WebApp.POINTER]). */
     val pointer: PointerEmulation? = null,
     /** Null: a normal window. */
     val fullscreen: StartFullscreen? = null,
@@ -68,7 +69,7 @@ internal data class EntryForm(
             iconFile = image,
             env = envMap(),
             graphics = graphics?.key,
-            pointer = pointer?.key,
+            pointer = pointer?.takeUnless { web != null && it == WebApp.POINTER }?.key,
             fullscreen = fullscreen?.key,
             keepScreenOn = keepScreenOn.takeIf { it },
             keyboardAtStart = keyboardAtStart.takeIf { it },
@@ -138,7 +139,7 @@ internal data class EntryForm(
             terminal = entry.terminal,
             env = entry.env.toList(),
             graphics = GraphicsChoice.of(entry.graphics, entry.zinkGpu, chromium, settings),
-            pointer = PointerEmulation.fromKeyOrNull(entry.pointer),
+            pointer = pointer(entry.pointer, web),
             fullscreen = StartFullscreen.fromKeyOrNull(entry.fullscreen),
             keepScreenOn = entry.keepScreenOn,
             keyboardAtStart = entry.keyboardAtStart,
@@ -167,7 +168,7 @@ internal data class EntryForm(
             terminal = fields.terminal ?: terminalDefault,
             env = fields.env.orEmpty().toList(),
             graphics = GraphicsChoice.of(fields.graphics, fields.zinkGpu, chromium, settings),
-            pointer = PointerEmulation.fromKeyOrNull(fields.pointer),
+            pointer = pointer(fields.pointer, fields.web),
             fullscreen = StartFullscreen.fromKeyOrNull(fields.fullscreen),
             keepScreenOn = fields.keepScreenOn == true,
             keyboardAtStart = fields.keyboardAtStart == true,
@@ -179,6 +180,9 @@ internal data class EntryForm(
             locked = fields.locked == true,
             lockAgain = fields.lockAgain == true,
         )
+
+        private fun pointer(key: String?, web: WebApp?): PointerEmulation? =
+            PointerEmulation.fromKeyOrNull(key) ?: WebApp.POINTER.takeIf { web != null }
 
         /** [value] as an override of [packaged]: null when blank or the same. */
         private fun textOverride(value: String, packaged: String): String? =

@@ -471,6 +471,10 @@ object NativeBridge {
     /** The same for the window of [activityId] only; -1: as the app-wide one. */
     external fun nativeSetWindowPointerEmulation(activityId: String, mode: Int)
 
+    /** Put [activityId]'s window into fullscreen or out of it; it comes back
+     *  through [setActivityFullscreen]. False if no compositor runs. */
+    external fun nativeSetFullscreen(activityId: String, fullscreen: Boolean): Boolean
+
     /** Test hook: ask every attached Wayland/XWayland client window to close. */
     external fun nativeCloseAllClientsForTest(): Int
 
@@ -824,8 +828,8 @@ object NativeBridge {
 
     /** A launch's splash task starts fullscreen; the compositor learns it
      *  from [nativeReserveLaunchHost]. */
-    fun presetActivityFullscreen(activityId: String) {
-        synchronized(fullscreenByActivity) { fullscreenByActivity[activityId] = true }
+    fun presetActivityFullscreen(activityId: String, fullscreen: Boolean = true) {
+        synchronized(fullscreenByActivity) { fullscreenByActivity[activityId] = fullscreen }
     }
 
     @JvmStatic

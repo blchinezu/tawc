@@ -50,8 +50,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.phie.tawc.DeskFullscreen
 import me.phie.tawc.KeyboardAndMouse
-import me.phie.tawc.PointerEmulation
 import me.phie.tawc.RecentsBlur
 import me.phie.tawc.RefreshRate
 import me.phie.tawc.Screen
@@ -153,6 +153,10 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     /** The launch's entry hides Android's bars ([StartFullscreen.BARS]),
      *  whatever the compositor's fullscreen state. */
     private var hideBars = false
+    /** What a keyboard and mouse make of it. */
+    private lateinit var desk: DeskFullscreen.Window
+    /** The compositor didn't run yet when [setFullscreen] told it. */
+    private var fullscreenOwed = false
     private val metadataScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var taskMetadataVersion = 0
     /** Name and icon file Android's recent apps have for this window. */
@@ -246,7 +250,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         Screens.windowOn(activityId, this)
         // Android's display size may have changed, which recreates windows.
         NativeBridge.nativeSetOutputScale(Settings.outputScale)
-        (scales[activityId] ?: launch?.scale)?.let {
+        (scales[activityId] ?: launch?.scale ?: scaleOfApp())?.let {
             scale = it
             recentsBlur.enabled = it.blurRecents
         }
@@ -293,7 +297,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         surfaceView.setOnCapturedPointerListener { _, event -> dispatchCapturedPointer(event) }
         hideBars = launch?.fullscreen == StartFullscreen.BARS
         keyboardGate.showAtStart = launch?.keyboardAtStart == true || (launch == null && GlobalShortcuts.raisesKeyboard())
-        applyCompositorFullscreen(NativeBridge.fullscreenForActivity(activityId))
+        desk = desks.getOrPut(activityId) { DeskFullscreen.Window() }
+        compositorFullscreen = NativeBridge.fullscreenForActivity(activityId)
+        followDesk()
+        if (!NativeBridge.nativeIsCompositorRunning()) fullscreenOwed = compositorFullscreen
+        applyCompositorFullscreen(compositorFullscreen)
         registerBackCallback()
         getSystemService(DisplayManager::class.java)
             .registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
@@ -351,16 +359,19 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         metadataScope.launch {
             combine(windowApp, LauncherStore.writes) { app, _ -> app }.collectLatest { app ->
                 if (app == null) return@collectLatest
-                val fields = withContext(Dispatchers.IO) { LauncherStore(applicationContext).fields(app.first, app.second) }
-                val mode = PointerEmulation.fromKeyOrNull(fields?.pointer)
-                own = own || mode != null || fields?.web != null
+                val mode = withContext(Dispatchers.IO) { WebApps.pointerEmulation(applicationContext, app.first, app.second) }
+                own = own || mode != null
                 if (own) NativeBridge.nativeSetWindowPointerEmulation(activityId, mode?.ordinal ?: -1)
             }
         }
     }
 
-    /** The resolution, GUI scale and slowest display rate follow the window's program and edits
-     *  made while it runs. */
+    /** Of a further window of a program whose first one is known, or null. */
+    private fun scaleOfApp(): WindowScale? =
+        NativeBridge.openWindows().firstOrNull { it.activityId == activityId }?.let { appScales[it.installId to it.desktopId] }
+
+    /** The resolution, GUI scale, slowest display rate and what a keyboard and mouse do follow the
+     *  window's program and edits made while it runs. */
     private fun followScale() {
         metadataScope.launch { KeyboardAndMouse.connected.collect { checkScreen() } }
         metadataScope.launch {
@@ -370,9 +381,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                     val old = scale
                     scale = new
                     scales[activityId] = new
+                    appScales[app] = new
                     if (new.minRate != old.minRate) frameRateChanged()
                 }
-                // Without a known app still the app-wide one of its display.
+                // Without a known app still the app-wide ones.
+                followDesk()
                 applyScale()
             }
         }
@@ -398,10 +411,35 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private fun checkScreen() {
         Screens.windowOn(activityId, this)
         val now = Screens.of(this)
-        if (now == screen) return
+        val changed = now != screen
         screen = now
+        followDesk()
+        if (!changed) return
         applyScale()
         frameRateChanged()
+    }
+
+    /** A keyboard and mouse came or went, the window got the screen to itself
+     *  or shares it now, or there is another choice for this (notes/battery.md
+     *  "Fullscreen with keyboard and mouse"). */
+    private fun followDesk() {
+        val before = desk.mode
+        val fullscreen = desk.change(scale.deskFullscreenOn(screen, fills = !isInMultiWindowMode), compositorFullscreen)
+        if (desk.mode == before) return
+        fullscreen?.let(::setFullscreen)
+        if (initialized) applyCompositorFullscreen(compositorFullscreen)
+    }
+
+    /** For the program too, as if it had asked. */
+    private fun setFullscreen(fullscreen: Boolean) {
+        compositorFullscreen = fullscreen
+        NativeBridge.presetActivityFullscreen(activityId, fullscreen)
+        fullscreenOwed = !NativeBridge.nativeSetFullscreen(activityId, fullscreen)
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        if (initialized) followDesk()
     }
 
     /** Unlike the rest of [scale], the distro's choice counts for a program
@@ -634,6 +672,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             // instance; its surfaceCreated rebinds the host.
             if (!isChangingConfigurations) {
                 scales.remove(activityId)
+                desks.remove(activityId)
                 Screens.windowGone(activityId)
                 NativeBridge.setHalfFrameRate(activityId, false)
                 NativeBridge.clearActivityImeState(activityId)
@@ -727,6 +766,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             return
         }
         surfaceAwaitsCompositor = false
+        // First, so that the program's window starts that way.
+        if (fullscreenOwed) setFullscreen(compositorFullscreen)
         // Use the SurfaceFrame for the registration size — the holder
         // already knows the buffer geometry. The compositor falls back
         // to ANativeWindow_get{Width,Height} if these come in as 0.
@@ -1046,9 +1087,14 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    /** With a keyboard and mouse also while the program isn't in its own
+     *  fullscreen mode, or has left it. */
+    private val barsHidden get() = compositorFullscreen || hideBars || desk.mode != DeskFullscreen.OFF
+
     private fun applyCompositorFullscreen(fullscreen: Boolean) {
         compositorFullscreen = fullscreen
-        val immersive = fullscreen || hideBars
+        desk.isNow(fullscreen)
+        val immersive = barsHidden
         if (immersive) {
             window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
         } else {
@@ -1068,7 +1114,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun systemInsets(insets: WindowInsetsCompat): Insets =
-        if (compositorFullscreen || hideBars) {
+        if (barsHidden) {
             Insets.NONE
         } else {
             insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -1838,6 +1884,12 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         /** [scale] by activityId, for the next instance of a recreated one.
          *  Main thread only. */
         private val scales = HashMap<String, WindowScale>()
+
+        /** The same for [desk]. */
+        private val desks = HashMap<String, DeskFullscreen.Window>()
+
+        /** The last [scale] of each program (install id, entry id). Main thread only. */
+        private val appScales = HashMap<Pair<String, String>, WindowScale>()
 
         /** A new task for the window [activityId]. For a launcher tap that is
          *  the launch's id: first the splash, then the program's first window
