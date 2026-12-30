@@ -4,14 +4,18 @@ import kotlin.math.floor
 
 /**
  * A chosen GUI scale is a number of screen pixels per Wayland logical pixel,
- * or [AUTOMATIC]. Null where nothing is chosen: the next level decides
- * (app, distro, Settings, then automatic). See notes/battery.md "GUI scale".
+ * or [AUTOMATIC]; the one with keyboard and mouse a number or [OFF]. Null
+ * where nothing is chosen: the next level decides (app, distro, Settings,
+ * then automatic or off). See notes/battery.md "Which GUI scale".
  */
 object GuiScale {
     const val AUTOMATIC = 0f
 
-    /** How it is saved in a distro's and an app's choices. */
-    private const val AUTOMATIC_JSON = "auto"
+    /** A keyboard and mouse change nothing. */
+    const val OFF = -1f
+
+    /** How they are saved in a distro's and an app's choices. */
+    private val WORDS = mapOf(AUTOMATIC to "auto", OFF to "off")
 
     /** Android's density of a display that shows things at their plain size. */
     private const val PLAIN_DENSITY = 160f
@@ -40,11 +44,16 @@ object GuiScale {
     fun resolve(automatic: Float?, vararg choices: Float?): Float? =
         (choices.firstOrNull { it != null } ?: AUTOMATIC).takeIf { it != AUTOMATIC } ?: automatic
 
-    fun toJson(choice: Float): Any = if (choice == AUTOMATIC) AUTOMATIC_JSON else choice.toDouble()
+    /** The scale with keyboard and mouse, by the first of [choices]; null
+     *  if that is off. */
+    fun withKeyboardAndMouse(vararg choices: Float?): Float? = choices.firstOrNull { it != null }?.takeIf { it != OFF }
 
-    /** Null for what this build can't use. */
-    fun fromJson(value: Any?): Float? = when (value) {
-        AUTOMATIC_JSON -> AUTOMATIC
+    fun toJson(choice: Float): Any = WORDS[choice] ?: choice.toDouble()
+
+    /** Null for what this build can't use. [word] is the choice that isn't
+     *  a number: [AUTOMATIC] or [OFF]. */
+    fun fromJson(value: Any?, word: Float = AUTOMATIC): Float? = when (value) {
+        WORDS[word] -> word
         is Number -> value.toFloat().takeIf { it in Settings.MIN_OUTPUT_SCALE..Settings.MAX_OUTPUT_SCALE }?.let(Settings::snapOutputScale)
         else -> null
     }

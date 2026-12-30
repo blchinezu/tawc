@@ -18,6 +18,7 @@ Settings, the distro's card, Battery and display; for one app: long-press it, Ed
 | Resolution | 50% to 100% | 100% |
 | Minimum refresh rate (since 1.58.0) | the display's rates | 24 Hz (since 1.58.2, before its slowest) |
 | GUI scale, main screen | automatic, 0.5 to 4.0 | the app-wide one in Settings |
+| GUI scale, main screen with keyboard and mouse (since 1.78.0) | off, 0.5 to 4.0 | the app-wide one in Settings, which is off |
 | GUI scale, external display (since 1.61.0) | automatic, 0.5 to 4.0 | the app-wide one in Settings |
 | Blur in recent apps (since 1.60.0) | on, off | off |
 
@@ -111,7 +112,7 @@ Each host has its own scale (`scale::WindowScale`). The Activity gives its Surfa
 
 ### Which GUI scale
 
-There is one for the main screen and one for every other display together (`Screen.external`), each with its own slider in Settings, in a distro's and in an app's Battery and display. For each kind of display on its own the first choice counts: the app's, its distro's, the one in Settings, then automatic. A choice is a number or automatic (`GuiScale.AUTOMATIC`, saved as `"auto"`; in the app-wide settings the key is just missing), so an app can be automatic below a distro with a fixed scale. `GuiScaleSlider` shows it: a checkbox for Automatic and, for a distro or app, one for the level above, each with the scale it stands for.
+There is one for the main screen, one for it with keyboard and mouse (below) and one for every other display together (`Screen.external`), each with its own slider in Settings, in a distro's and in an app's Battery and display. For each kind of display on its own the first choice counts: the app's, its distro's, the one in Settings, then automatic. A choice is a number or automatic (`GuiScale.AUTOMATIC`, saved as `"auto"`; in the app-wide settings the key is just missing), so an app can be automatic below a distro with a fixed scale. `GuiScaleSlider` shows it: a checkbox for Automatic and, for a distro or app, one for the level above, each with the scale it stands for.
 
 **Automatic** (since 1.61.0, `GuiScale.automatic`): Android's density / 160 in steps of 0.25, which makes things as large as in Android's own apps and follows Android's display size setting. It is held back so that the display's short side keeps 540 logical pixels (Zen needs 450), and an external display never goes below 1. Until 1.60.6 the default was a fixed 2.0: far too large on a monitor, and on a tablet too.
 
@@ -123,6 +124,16 @@ There is one for the main screen and one for every other display together (`Scre
 | Monitor, 27" 3840x2160 | 223 | 1.5 |
 
 The monitors' densities are what Android 16 computes from the size they report; Samsung's DeX may use a fixed 160. On the S23 in DeX the size on the monitor is right (the user, 2026-12-27); which density DeX gives was not read.
+
+**With keyboard and mouse** (since 1.78.0, `deskGuiScale`): a third scale for the main screen, used while a keyboard and a mouse or touchpad are connected, both, as things can be smaller for a mouse than for a finger. The same levels and the same slider, but instead of Automatic there is Off (`GuiScale.OFF`, saved as `"off"`; in the app-wide settings the key is just missing): then the usual one of the main screen stays. Off is the default, and a choice of its own below a level where it is on. It counts by itself like the other two: with one chosen in Settings, an app with its own usual scale takes the one from Settings too, unless it has one of its own here or Off. External displays keep theirs. Terminals have no GUI scale, so nothing changes there.
+
+- `KeyboardAndMouse` watches Android's input devices, from the first time a window or a saved choice asks. The keyboard has to be one with letters, and not a cover folded back (`hardKeyboardHidden`).
+- Many keyboards say they have a mouse and have none. So a mouse in the same device as a keyboard, or in one of the same vendor and product, counts only once its pointer has moved in a program's window (`realMice`, `moved`; remembered by the device's descriptor in `Settings.provenMice`), and so does one that isn't external. A touchpad that reports its fingers (`SOURCE_TOUCHPAD`) counts at once. In 1.78.0 the claim was enough: a Microsoft Designer keyboard alone changed the scale on the tablet, which has no mouse of its own in its device list (seen on 2026-12-25).
+- The other way around isn't checked: a wireless mouse whose receiver reports a keyboard as well is enough alone, from its first movement on.
+- A mouse held by a program (pointer lock, games) is reported as `SOURCE_MOUSE_RELATIVE`, a touchpad maybe without its mouse side: both still count.
+- Connecting counts at once, disconnecting after 1.5 s, so a short dropout doesn't resize every program twice.
+- The result is in `Screen.desk`: open windows follow it like a change of display, and `Settings.outputScale` for those without a choice of their own is sent again.
+- On the tablet (the user, 2026-12-30, 1.78.0): with both connected open windows change, without the keyboard they change back, and a Bluetooth mouse alone changes nothing. With 1.78.1 the keyboard alone changes nothing either (the user, same day). Unit tests: `DisplaySettingsTest`, `GuiScaleTest`.
 
 - `Screens` reads the density of the display itself, not of the window: One UI gives small windows another one (321 instead of 360 on the S23).
 - `WindowScale` keeps the choices; `CompositorActivity` works out the scale for the display it is on, and again when that changes. The compositor gets a finished number, or 0 for the app-wide one of the main screen, which it knows (`nativeSetOutputScale`). That one is sent again whenever a window or a launch starts, as it may have changed with Android's display size.

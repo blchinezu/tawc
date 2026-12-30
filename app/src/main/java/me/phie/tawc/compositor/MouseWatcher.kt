@@ -5,6 +5,7 @@ import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
 import android.view.InputDevice
+import me.phie.tawc.KeyboardAndMouse
 
 /**
  * Tracks whether Android has any mouse-class `InputDevice` attached and
@@ -14,9 +15,8 @@ import android.view.InputDevice
  * `wl_pointer` (the other is pointer emulation); the
  * compositor owns the capability itself. See notes/input.md.
  *
- * Touchpads that drive a cursor report `SOURCE_MOUSE` as well, which is what
- * we want — they produce pointer events, not touch. A pen counts too while
- * [me.phie.tawc.Settings.penAsMouse] is on.
+ * Touchpads count, too: they produce pointer events, not touch. So does a pen
+ * while [me.phie.tawc.Settings.penAsMouse] is on.
  */
 class MouseWatcher(context: Context) : InputManager.InputDeviceListener {
     private val inputManager = context.getSystemService(InputManager::class.java)
@@ -55,7 +55,7 @@ class MouseWatcher(context: Context) : InputManager.InputDeviceListener {
         return im.inputDeviceIds.any { id ->
             val device = im.getInputDevice(id) ?: return@any false
             !device.isVirtual && (
-                device.supportsSource(InputDevice.SOURCE_MOUSE) ||
+                KeyboardAndMouse.isMouse(device.sources) ||
                     (pen && device.supportsSource(InputDevice.SOURCE_STYLUS))
                 )
         }

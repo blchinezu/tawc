@@ -746,14 +746,21 @@ class SettingsActivity : TawcActivity() {
             setPadding(cardPad, cardPad, cardPad, cardPad)
             clipToPadding = false
             addView(buildTerminalScaleSlider(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(guiScaleSlider(R.string.gui_scale_main, Settings.guiScale, { Screens.main().automatic }) {
+            val usual = { Settings.guiScale ?: Screens.main().automatic }
+            val desk = guiScaleSlider(R.string.gui_scale_desk, Settings.deskGuiScale, GuiScaleSlider.Rule.off(usual)) {
+                Settings.deskGuiScale = it
+                guiScaleChanged()
+            }
+            addView(guiScaleSlider(R.string.gui_scale_main, Settings.guiScale, GuiScaleSlider.Rule.automatic { Screens.main().automatic }) {
                 Settings.guiScale = it
-                NativeBridge.nativeSetOutputScale(Settings.outputScale)
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(guiScaleSlider(R.string.gui_scale_external, Settings.externalGuiScale, { Screens.external()?.automatic }) {
+                guiScaleChanged()
+                desk.show()
+            }.view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(desk.view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(guiScaleSlider(R.string.gui_scale_external, Settings.externalGuiScale, GuiScaleSlider.Rule.automatic { Screens.external()?.automatic }) {
                 Settings.externalGuiScale = it
-                WindowScale.changes.update { n -> n + 1 }
-            }, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = cardPad / 2))
+                guiScaleChanged()
+            }.view, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = cardPad / 2))
             addView(TextView(this@SettingsActivity).apply {
                 textSize = 14f
                 text = getString(R.string.settings_gui_scale_detail)
@@ -763,14 +770,21 @@ class SettingsActivity : TawcActivity() {
         return card
     }
 
-    /** [onPick] gets null for automatic, as [Settings] has it. */
-    private fun guiScaleSlider(title: Int, chosen: Float?, automatic: () -> Float?, onPick: (Float?) -> Unit): android.view.View =
-        GuiScaleSlider(this, title, chosen ?: GuiScale.AUTOMATIC, null, automatic) { choice ->
-            onPick(choice.takeUnless { it == GuiScale.AUTOMATIC })
+    /** The compositor has the main screen's; the windows with a choice of
+     *  their own work out what it comes to with the app-wide ones. */
+    private fun guiScaleChanged() {
+        NativeBridge.nativeSetOutputScale(Settings.outputScale)
+        WindowScale.changes.update { it + 1 }
+    }
+
+    /** [onPick] gets null for automatic and off, as [Settings] has them. */
+    private fun guiScaleSlider(title: Int, chosen: Float?, rule: GuiScaleSlider.Rule, onPick: (Float?) -> Unit): GuiScaleSlider =
+        GuiScaleSlider(this, title, chosen ?: rule.choice, null, rule) { choice ->
+            onPick(choice.takeUnless { it == rule.choice })
         }.apply {
             label.textSize = 16f
             label.setTypeface(label.typeface, Typeface.BOLD)
-        }.view
+        }
 
     /** Applied by the terminal pane on resume. */
     private fun buildTerminalScaleSlider(): android.view.View = buildScaleSlider(

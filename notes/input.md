@@ -185,7 +185,7 @@ mouse hardware and pointer emulation other than None somewhere (global or a
 launch override). Neither may touch the seat
 directly — smithay's `Seat::add_pointer` on a seat that already has a pointer
 *replaces* the `PointerHandle`, dropping focus and any live grab. The owner
-acts only on the 0<->1 transition. Mouse presence comes from Android: `MouseWatcher` enumerates `InputDevice`s, filters to `SOURCE_MOUSE` (and `SOURCE_STYLUS` while the pen is a mouse; Settings calls `MouseWatcher.refresh()` when that changes), and follows `InputManager.InputDeviceListener`, sending the aggregate over the surface-event channel so it is ordered with focus changes like hardware keys.
+acts only on the 0<->1 transition. Mouse presence comes from Android: `MouseWatcher` enumerates `InputDevice`s, filters to `SOURCE_MOUSE` or, while a program holds the pointer, `SOURCE_MOUSE_RELATIVE` (and `SOURCE_STYLUS` while the pen is a mouse; Settings calls `MouseWatcher.refresh()` when that changes), and follows `InputManager.InputDeviceListener`, sending the aggregate over the surface-event channel so it is ordered with focus changes like hardware keys.
 
 With emulation at its default the capability is on regardless, so the
 owner only changes observable behaviour with emulation off. Capability

@@ -24,6 +24,8 @@ data class DisplaySettings(
     val guiScale: Float? = null,
     /** On any other display. */
     val externalGuiScale: Float? = null,
+    /** On the main screen with keyboard and mouse; a scale or [GuiScale.OFF]. */
+    val deskGuiScale: Float? = null,
     /** In Hz: the display doesn't get slower for a still window. */
     val minRate: Int? = null,
     /** In Android's recent apps ([me.phie.tawc.RecentsBlur]). */
@@ -37,6 +39,7 @@ data class DisplaySettings(
         resolution?.let { put("resolution", it) }
         guiScale?.let { put("guiScale", GuiScale.toJson(it)) }
         externalGuiScale?.let { put("externalGuiScale", GuiScale.toJson(it)) }
+        deskGuiScale?.let { put("deskGuiScale", GuiScale.toJson(it)) }
         minRate?.let { put("minRate", it) }
         blurRecents?.let { put("blurRecents", it) }
         textScale?.let { put("textScale", Settings.formatTerminalScale(it).toDouble()) }
@@ -55,6 +58,7 @@ data class DisplaySettings(
                 resolution = (o.opt("resolution") as? Number)?.toInt()?.takeIf { it in RESOLUTIONS.first()..RESOLUTIONS.last() },
                 guiScale = GuiScale.fromJson(o.opt("guiScale")),
                 externalGuiScale = GuiScale.fromJson(o.opt("externalGuiScale")),
+                deskGuiScale = GuiScale.fromJson(o.opt("deskGuiScale"), GuiScale.OFF),
                 // Another device may have made it: any plausible one will do.
                 minRate = (o.opt("minRate") as? Number)?.toInt()?.takeIf { it in 1..RefreshRate.MAX_HZ },
                 blurRecents = o.opt("blurRecents") as? Boolean,
@@ -70,6 +74,7 @@ data class WindowScale(
     /** As in [DisplaySettings]; null is the app-wide one. */
     val gui: Float? = null,
     val externalGui: Float? = null,
+    val deskGui: Float? = null,
     /** Pixels drawn per screen pixel; Android scales the picture up. */
     val resolution: Float = 1f,
     /** In Hz. */
@@ -79,13 +84,25 @@ data class WindowScale(
     val text: Float? = null,
 ) {
     /** Screen pixels per Wayland logical pixel on [screen]. */
-    fun guiOn(screen: Screen, appWide: Float? = Settings.guiScaleFor(screen)): Float =
-        GuiScale.resolve(screen.automatic, choiceOn(screen), appWide) ?: screen.automatic
+    fun guiOn(
+        screen: Screen,
+        appWide: Float? = Settings.guiScaleFor(screen),
+        appWideDesk: Float? = if (screen.desk) Settings.deskGuiScale else null,
+    ): Float {
+        if (screen.desk) GuiScale.withKeyboardAndMouse(deskGui, appWideDesk)?.let { return it }
+        return GuiScale.resolve(screen.automatic, choiceOn(screen), appWide) ?: screen.automatic
+    }
 
     /** The same for the compositor: 0 is the app-wide one of the main
      *  screen, which it has ([Settings.outputScale]). */
-    fun ownGuiOn(screen: Screen, appWide: Float? = Settings.guiScaleFor(screen)): Float =
-        if (!screen.external && gui == null) 0f else guiOn(screen, appWide)
+    fun ownGuiOn(
+        screen: Screen,
+        appWide: Float? = Settings.guiScaleFor(screen),
+        appWideDesk: Float? = if (screen.desk) Settings.deskGuiScale else null,
+    ): Float {
+        val follows = !screen.external && gui == null && (!screen.desk || deskGui == null)
+        return if (follows) 0f else guiOn(screen, appWide, appWideDesk)
+    }
 
     private fun choiceOn(screen: Screen): Float? = if (screen.external) externalGui else gui
 
@@ -102,6 +119,7 @@ data class WindowScale(
         fun of(vararg layers: DisplaySettings?): WindowScale = WindowScale(
             gui = layers.firstNotNullOfOrNull { it?.guiScale },
             externalGui = layers.firstNotNullOfOrNull { it?.externalGuiScale },
+            deskGui = layers.firstNotNullOfOrNull { it?.deskGuiScale },
             resolution = layers.firstNotNullOfOrNull { it?.resolution }?.let { it / 100f } ?: DEFAULT.resolution,
             minRate = layers.firstNotNullOfOrNull { it?.minRate } ?: DEFAULT.minRate,
             blurRecents = layers.firstNotNullOfOrNull { it?.blurRecents } ?: DEFAULT.blurRecents,

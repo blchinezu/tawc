@@ -59,6 +59,8 @@ class BatteryActivity : TawcActivity() {
     private var display = DisplaySettings()
     private var displayDefaults = WindowScale.DEFAULT
     private lateinit var form: LinearLayout
+    /** Shows what the main screen's comes to, too. */
+    private var deskScale: GuiScaleSlider? = null
     private var distro = ""
     /** The name of what the entry follows: a website's browser, a terminal's Terminal tile. */
     private var browser: String? = null
@@ -148,6 +150,7 @@ class BatteryActivity : TawcActivity() {
 
     private fun build() {
         form.removeAllViews()
+        deskScale = null
         val name = intent.getStringExtra(EXTRA_NAME).orEmpty()
         text(
             when {
@@ -242,6 +245,7 @@ class BatteryActivity : TawcActivity() {
         guiScale(R.string.gui_scale_main, display.guiScale, { displayDefaults.gui ?: Settings.guiScale }, { Screens.main() }) {
             display.copy(guiScale = it)
         }
+        deskScale = deskScale()
         guiScale(
             R.string.gui_scale_external, display.externalGuiScale,
             { displayDefaults.externalGui ?: Settings.externalGuiScale }, { Screens.external() },
@@ -253,13 +257,33 @@ class BatteryActivity : TawcActivity() {
     private fun followed(value: String): String =
         browser?.let { getString(R.string.battery_default_browser, it, value) } ?: getString(R.string.battery_default, value)
 
+    private fun followedScale(value: String): String =
+        if (entryId == null) getString(R.string.display_app_wide, value) else followed(value)
+
     /** [above]: what applies without a choice here. */
     private fun guiScale(title: Int, chosen: Float?, above: () -> Float?, screen: () -> Screen?, change: (Float?) -> DisplaySettings) {
-        val follow = { value: String -> if (entryId == null) getString(R.string.display_app_wide, value) else followed(value) }
         val automatic = { screen()?.automatic }
-        val slider = GuiScaleSlider(
-            this, title, chosen, GuiScaleSlider.Inherited(follow) { GuiScale.resolve(automatic(), above()) }, automatic,
-        ) { saveDisplay(change(it)) }
+        val inherited = GuiScaleSlider.Inherited(::followedScale) { GuiScale.resolve(automatic(), above()) }
+        add(GuiScaleSlider(this, title, chosen, inherited, GuiScaleSlider.Rule.automatic(automatic)) { saveDisplay(change(it)) })
+    }
+
+    /** The one with keyboard and mouse. */
+    private fun deskScale(): GuiScaleSlider {
+        val usual = {
+            val automatic = Screens.main().automatic
+            GuiScale.resolve(automatic, display.guiScale, displayDefaults.gui, Settings.guiScale) ?: automatic
+        }
+        val above = { GuiScale.withKeyboardAndMouse(displayDefaults.deskGui, Settings.deskGuiScale) }
+        val inherited = GuiScaleSlider.Inherited(
+            { value -> followedScale(if (above() == null) getString(R.string.gui_scale_off) else value) },
+            { above() ?: usual() },
+        )
+        return GuiScaleSlider(this, R.string.gui_scale_desk, display.deskGuiScale, inherited, GuiScaleSlider.Rule.off(usual)) {
+            saveDisplay(display.copy(deskGuiScale = it))
+        }.also(::add)
+    }
+
+    private fun add(slider: GuiScaleSlider) {
         slider.label.textSize = 14f
         form.addView(slider.view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
@@ -398,6 +422,7 @@ class BatteryActivity : TawcActivity() {
     private fun saveDisplay(new: DisplaySettings) {
         if (new == display) return
         display = new
+        deskScale?.show()
         val stored = new.takeUnless { it.isEmpty }
         store("display", stored, { it.copy(display = stored) }) { WindowScale.changes.update { it + 1 } }
     }

@@ -26,6 +26,7 @@ object Settings {
     private const val KEY_OLD_OUTPUT_SCALE = "output_scale"
     private const val KEY_GUI_SCALE = "gui_scale"
     private const val KEY_EXTERNAL_GUI_SCALE = "gui_scale_external"
+    private const val KEY_DESK_GUI_SCALE = "gui_scale_keyboard_mouse"
     private const val KEY_OUTPUT_REFRESH_MHZ = "output_refresh_mhz"
     private const val KEY_TERMINAL_SCALE = "terminal_scale"
     private const val KEY_KEYBOARD_BUTTON_OPACITY = "keyboard_button_opacity"
@@ -54,6 +55,7 @@ object Settings {
     private const val KEY_SYNC_OVER_MOBILE = "sync_over_mobile"
     private const val KEY_APPEARANCE = "appearance"
     private const val KEY_APP_PICKER_PENDING = "app_picker_pending"
+    private const val KEY_PROVEN_MICE = "proven_mice"
 
     const val MIN_OUTPUT_SCALE = 0.5f
     const val MAX_OUTPUT_SCALE = 4.0f
@@ -77,6 +79,7 @@ object Settings {
         var tintBuffersByType: Boolean
         var guiScale: Float?
         var externalGuiScale: Float?
+        var deskGuiScale: Float?
         var outputRefreshMhz: Int
         var terminalScale: Float
         var keyboardButtonOpacity: Int
@@ -102,6 +105,7 @@ object Settings {
         var syncOverMobile: Boolean
         var appearance: Appearance
         var appPickerPending: Set<String>
+        var provenMice: Set<String>
         val sessionBus: Boolean
         val batterySaving: Boolean
     }
@@ -144,6 +148,9 @@ object Settings {
         override var externalGuiScale: Float?
             get() = scale(KEY_EXTERNAL_GUI_SCALE)
             set(value) = setScale(KEY_EXTERNAL_GUI_SCALE, value)
+        override var deskGuiScale: Float?
+            get() = scale(KEY_DESK_GUI_SCALE)
+            set(value) = setScale(KEY_DESK_GUI_SCALE, value)
         override var outputRefreshMhz: Int
             get() = prefs.getInt(KEY_OUTPUT_REFRESH_MHZ, 0)
             set(value) {
@@ -292,6 +299,11 @@ object Settings {
             set(value) {
                 prefs.edit { putStringSet(KEY_APP_PICKER_PENDING, value) }
             }
+        override var provenMice: Set<String>
+            get() = prefs.getStringSet(KEY_PROVEN_MICE, null)?.toSet() ?: emptySet()
+            set(value) {
+                prefs.edit { putStringSet(KEY_PROVEN_MICE, value) }
+            }
 
         override val sessionBus: Boolean get() = true
         override val batterySaving: Boolean get() = true
@@ -303,6 +315,7 @@ object Settings {
         // Fixed: tests expect the same sizes on every device.
         @Volatile override var guiScale: Float? = DEFAULT_OUTPUT_SCALE
         @Volatile override var externalGuiScale: Float? = null
+        @Volatile override var deskGuiScale: Float? = null
         @Volatile override var outputRefreshMhz: Int = 0
         @Volatile override var terminalScale: Float = DEFAULT_TERMINAL_SCALE
             set(value) { field = snapTerminalScale(value) }
@@ -335,6 +348,7 @@ object Settings {
         override var appPickerPending: Set<String>
             get() = emptySet()
             set(@Suppress("UNUSED_PARAMETER") value) {}
+        @Volatile override var provenMice: Set<String> = emptySet()
         // Off in tests, until one asks for it: an extra guest process
         // process-count tests would trip over.
         @Volatile override var sessionBus: Boolean = false
@@ -402,12 +416,18 @@ object Settings {
         get() = requireStore().externalGuiScale
         set(value) { requireStore().externalGuiScale = value?.let(::snapOutputScale) }
 
+    /** The one of the main screen while a [KeyboardAndMouse] are connected;
+     *  null: off, as without them. */
+    var deskGuiScale: Float?
+        get() = requireStore().deskGuiScale
+        set(value) { requireStore().deskGuiScale = value?.let(::snapOutputScale) }
+
     fun guiScaleFor(screen: Screen): Float? = if (screen.external) externalGuiScale else guiScale
 
     /** The app-wide GUI scale of the main screen, which the compositor knows
      *  for every window without one of its own. */
     val outputScale: Float
-        get() = guiScale ?: Screens.main().automatic
+        get() = deskGuiScale?.takeIf { KeyboardAndMouse.connected.value } ?: guiScale ?: Screens.main().automatic
 
     /**
      * Display refresh rate (mHz) a `CompositorActivity` last resolved; 0
@@ -553,6 +573,11 @@ object Settings {
     var appPickerPending: Set<String>
         get() = requireStore().appPickerPending
         set(value) { requireStore().appPickerPending = value }
+
+    /** Descriptors of input devices with a keyboard whose mouse is real ([KeyboardAndMouse]). */
+    var provenMice: Set<String>
+        get() = requireStore().provenMice
+        set(value) { requireStore().provenMice = value }
 
     /**
      * Run a session bus per distro (notifications, the appearance

@@ -43,6 +43,7 @@ class TawcApplication : Application() {
     /** Android's dark mode or accent changed: Linux apps follow (notes/appearance.md). */
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        KeyboardAndMouse.configurationChanged()
         val key = uiConfigKey(newConfig)
         if (key == lastUiConfig) return
         lastUiConfig = key

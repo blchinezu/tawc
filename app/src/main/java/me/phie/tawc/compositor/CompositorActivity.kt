@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.phie.tawc.KeyboardAndMouse
 import me.phie.tawc.PointerEmulation
 import me.phie.tawc.RecentsBlur
 import me.phie.tawc.RefreshRate
@@ -361,6 +362,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     /** The resolution, GUI scale and slowest display rate follow the window's program and edits
      *  made while it runs. */
     private fun followScale() {
+        metadataScope.launch { KeyboardAndMouse.connected.collect { checkScreen() } }
         metadataScope.launch {
             combine(windowApp, LauncherStore.writes, WindowScale.changes) { app, _, _ -> app }.collectLatest { app ->
                 if (app != null) {
@@ -390,8 +392,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    /** Another display, or this one at another density. Mostly Android
-     *  recreates the Activity for it, but not for one just like the last. */
+    /** Another display, or this one at another density or with a keyboard and
+     *  mouse now. Mostly Android recreates the Activity for the display, but
+     *  not for one just like the last. */
     private fun checkScreen() {
         Screens.windowOn(activityId, this)
         val now = Screens.of(this)
@@ -1392,6 +1395,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      * leaves come from the compositor on focus loss / surface destroy.
      */
     private fun dispatchPointerToCompositor(event: MotionEvent): Boolean {
+        KeyboardAndMouse.moved(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 // A click takes back a mouse given up with Ctrl+Alt.

@@ -126,11 +126,14 @@
     <string name="settings_pen_as_mouse_detail">Hovering moves the pointer and shows tooltips, the tip clicks, the side button with the tip right-clicks. Off: the pen works like a finger.</string>
     <string name="settings_terminal_scale">Terminal scale: %1$s</string>
     <string name="gui_scale_main">GUI scale, main screen: %1$s</string>
+    <string name="gui_scale_desk">GUI scale, main screen with keyboard and mouse: %1$s</string>
+    <string name="gui_scale_desk_off">Off, as without them (%1$s)</string>
+    <string name="gui_scale_off">off</string>
     <string name="gui_scale_external">GUI scale, external display: %1$s</string>
     <string name="gui_scale_automatic">Automatic</string>
     <string name="gui_scale_automatic_is">Automatic (%1$s)</string>
     <string name="gui_scale_automatic_no_display">Automatic (no display connected)</string>
-    <string name="settings_gui_scale_detail">How large Linux apps are drawn. Automatic follows the display size set in Android. The external display is a monitor or TV, for example with DeX: one value for all of them.</string>
+    <string name="settings_gui_scale_detail">How large Linux apps are drawn. Automatic follows the display size set in Android. The one with keyboard and mouse is used while a keyboard and a mouse or touchpad are connected, both. The external display is a monitor or TV, for example with DeX: one value for all of them.</string>
     <string name="settings_about">About</string>
     <string name="settings_about_detail">%1$s v%2$s</string>
     <string name="settings_about_licenses">Licenses</string>
@@ -392,7 +395,7 @@
     <string name="display_hz">%1$d Hz</string>
     <string name="display_min_rate_detail">How slow the display may get while little or nothing moves. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
     <string name="display_min_rate_detail_distro">How slow the display may get while little or nothing moves, also in the app list. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
-    <string name="display_gui_scale_detail">How large everything in the app is. Some apps only pick up a change after a restart. The external display is a monitor or TV, for example with DeX: one value for all of them.</string>
+    <string name="display_gui_scale_detail">How large everything in the app is. Some apps only pick up a change after a restart. The one with keyboard and mouse is used while a keyboard and a mouse or touchpad are connected, both. The external display is a monitor or TV, for example with DeX: one value for all of them.</string>
     <string name="display_blur_recents">Blur in recent apps</string>
     <string name="display_blur_recents_on_detail">The cards only show a blurred picture</string>
     <string name="display_blur_recents_off_detail">The cards show the window as you left it</string>

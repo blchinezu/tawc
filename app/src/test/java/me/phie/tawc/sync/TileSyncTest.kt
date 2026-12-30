@@ -105,7 +105,7 @@ class TileSyncTest {
             "iconFile" to a.icon("cat"), "env" to mapOf("A" to "b"), "graphics" to "cpu", "pointer" to "full", "fullscreen" to "on",
             "keepScreenOn" to true, "keyboardAtStart" to true, "zinkGpu" to true, "keyboardButton" to "always",
             "battery" to BatterySettings(afterMinutes = 5),
-            "display" to DisplaySettings(80, 1.75f, 2f, 60, true, 1.5f),
+            "display" to DisplaySettings(80, 1.75f, 2f, 1.25f, 60, true, 1.5f),
             "web" to WebApp("https://a.example", vpnUrl = "https://b.example", browser = "zen", kiosk = true, siteIcon = true, reload = true),
             "term" to TerminalChoices(hideBars = true), "ssh" to SshTile(SshRoute("ssh box")), "locked" to true, "lockAgain" to true, "hidden" to true,
         )
@@ -135,14 +135,14 @@ class TileSyncTest {
         val a = Device("aaaaaa", f)
         val b = Device("bbbbbb", f)
         settle(a, b)
-        a.edit { it.withOverride("zen", EntryFields(name = "Z", display = DisplaySettings(guiScale = 1.75f, minRate = 60, blurRecents = true))) }
+        a.edit { it.withOverride("zen", EntryFields(name = "Z", display = DisplaySettings(guiScale = 1.75f, deskGuiScale = 1.25f, minRate = 60, blurRecents = true))) }
         b.edit { it.withOverride("vlc", EntryFields(display = DisplaySettings(resolution = 80))) }
         settle(a, b)
         assertEquals(EntryFields(name = "Z", display = DisplaySettings(blurRecents = true)), b.store.overrides["zen"])
         assertNull(a.store.overrides["vlc"])
         b.edit { it.withField("zen", "display", DisplaySettings(guiScale = 2f, blurRecents = true)) }
         settle(b, a)
-        assertEquals(DisplaySettings(guiScale = 1.75f, minRate = 60, blurRecents = true), a.store.overrides["zen"]?.display)
+        assertEquals(DisplaySettings(guiScale = 1.75f, deskGuiScale = 1.25f, minRate = 60, blurRecents = true), a.store.overrides["zen"]?.display)
         // Setting the entry back elsewhere leaves this device's own scale.
         a.edit { it.withOverride("zen", EntryFields()) }
         settle(a, b)

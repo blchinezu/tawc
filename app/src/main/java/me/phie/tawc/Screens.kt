@@ -25,6 +25,8 @@ data class Screen(
     val external: Boolean,
     /** What [GuiScale.AUTOMATIC] is there. */
     val automatic: Float,
+    /** The main screen while a [KeyboardAndMouse] are connected. */
+    val desk: Boolean = false,
 )
 
 /** The display an Activity is on. */
@@ -89,7 +91,7 @@ object Screens {
         display.getRealMetrics(metrics)
         val external = display.displayId != Display.DEFAULT_DISPLAY
         val shortSide = minOf(metrics.widthPixels, metrics.heightPixels)
-        return Screen(external, GuiScale.automatic(metrics.densityDpi, shortSide, external))
+        return Screen(external, GuiScale.automatic(metrics.densityDpi, shortSide, external), !external && KeyboardAndMouse.connected.value)
     }
 
     private fun of(displayId: Int): Screen? = manager?.getDisplay(displayId)?.let(::screen)

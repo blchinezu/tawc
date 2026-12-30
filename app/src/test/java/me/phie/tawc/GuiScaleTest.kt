@@ -1,7 +1,10 @@
 package me.phie.tawc
 
+import android.view.InputDevice
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GuiScaleTest {
@@ -53,6 +56,46 @@ class GuiScaleTest {
         // No monitor: a chosen scale is known, an automatic one isn't.
         assertEquals(2f, GuiScale.resolve(null, null, 2f))
         assertNull(GuiScale.resolve(null, GuiScale.AUTOMATIC, 2f))
+    }
+
+    @Test
+    fun keyboardAndMouseCanBeOffAtAnyLevel() {
+        assertNull(GuiScale.withKeyboardAndMouse(null, null))
+        assertEquals(1.25f, GuiScale.withKeyboardAndMouse(null, 1.25f))
+        assertEquals(1f, GuiScale.withKeyboardAndMouse(1f, 1.25f))
+        assertNull(GuiScale.withKeyboardAndMouse(GuiScale.OFF, 1.25f))
+    }
+
+    @Test
+    fun aMouseHeldByAGameIsStillOne() {
+        assertTrue(KeyboardAndMouse.isMouse(InputDevice.SOURCE_MOUSE))
+        assertTrue(KeyboardAndMouse.isMouse(InputDevice.SOURCE_MOUSE or InputDevice.SOURCE_TOUCHPAD or InputDevice.SOURCE_KEYBOARD))
+        assertTrue(KeyboardAndMouse.isMouse(InputDevice.SOURCE_MOUSE_RELATIVE))
+        for (other in listOf(InputDevice.SOURCE_KEYBOARD, InputDevice.SOURCE_TOUCHSCREEN, InputDevice.SOURCE_STYLUS, InputDevice.SOURCE_GAMEPAD, InputDevice.SOURCE_JOYSTICK, InputDevice.SOURCE_TRACKBALL)) {
+            assertFalse(KeyboardAndMouse.isMouse(other))
+        }
+    }
+
+    @Test
+    fun aKeyboardThatOnlyClaimsAMouseHasNone() {
+        val keys = InputDevice.SOURCE_KEYBOARD
+        val mouse = InputDevice.SOURCE_MOUSE
+        fun real(vararg devices: KeyboardAndMouse.Input) =
+            KeyboardAndMouse.realMice(devices.filter { KeyboardAndMouse.isMouse(it.sources) }, devices.toList())
+
+        val keyboard = KeyboardAndMouse.Input(1, keys or mouse, letters = true, external = true, model = 1 to 1)
+        val realMouse = KeyboardAndMouse.Input(2, keys or mouse, letters = false, external = true, model = 2 to 2)
+        assertEquals(emptySet<Int>(), real(keyboard))
+        assertEquals(setOf(2), real(realMouse))
+        assertEquals(setOf(2), real(keyboard, realMouse))
+        // The same as two devices, as from a USB receiver.
+        val keysOnly = KeyboardAndMouse.Input(3, keys, letters = true, external = true, model = 3 to 3)
+        assertEquals(emptySet<Int>(), real(keysOnly, KeyboardAndMouse.Input(4, mouse, letters = false, external = true, model = 3 to 3)))
+        assertEquals(setOf(4), real(keysOnly, KeyboardAndMouse.Input(4, mouse, letters = false, external = true, model = 3 to 3, proven = true)))
+        // A keyboard cover's touchpad, and something built in.
+        val touchpad = mouse or InputDevice.SOURCE_TOUCHPAD
+        assertEquals(setOf(5), real(KeyboardAndMouse.Input(5, keys or touchpad, letters = true, external = false, model = 5 to 5)))
+        assertEquals(emptySet<Int>(), real(KeyboardAndMouse.Input(6, mouse, letters = false, external = false, model = 0 to 0)))
     }
 
     @Test
