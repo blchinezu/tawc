@@ -90,7 +90,7 @@ internal class ScreenCastPortal(
     private val grants = HashMap<String, Grant>()
     /** By object path. */
     private val sessions = HashMap<String, Session>()
-    private var counter = 0
+    private val calls = PortalCalls(conn)
 
     val properties: Map<String, Variant> = mapOf(
         "version" to Variant("u", VERSION),
@@ -104,29 +104,19 @@ internal class ScreenCastPortal(
             "SelectSources" -> selectSources(msg)
             "Start" -> start(msg)
             "OpenPipeWireRemote" -> openPipeWireRemote(msg)
-            else -> conn.error(msg, ERR_UNKNOWN_METHOD, "no method $IFACE.${msg.member}")
+            else -> conn.error(msg, PortalCalls.ERR_UNKNOWN_METHOD, "no method $IFACE.${msg.member}")
         }
     }
 
     /** A call on a path below the portal's; false if it isn't one of ours. */
     fun onObject(msg: DBusMessage): Boolean {
         val path = msg.path ?: return false
-        if (!path.startsWith(SESSION_PATH) && !path.startsWith(REQUEST_PATH)) return false
-        val isSession = path.startsWith(SESSION_PATH)
-        val known = synchronized(lock) {
-            if (isSession) sessions[path]?.sender == msg.sender
-            else sessions.values.any { it.request == path && it.sender == msg.sender }
+        val isSession = synchronized(lock) {
+            if (sessions[path]?.sender == msg.sender) true
+            else if (sessions.values.any { it.request == path && it.sender == msg.sender }) false
+            else return false
         }
-        when {
-            !known -> conn.error(msg, ERR_UNKNOWN_OBJECT, "no object $path")
-            msg.member == "Close" && (msg.iface ?: SESSION) in setOf(SESSION, REQUEST) -> {
-                if (isSession) close(path, tell = false) else cancelRequest(path)
-                conn.reply(msg)
-            }
-            msg.iface == PROPERTIES && msg.member == "GetAll" ->
-                conn.reply(msg, "a{sv}", listOf(if (isSession) mapOf("version" to Variant("u", 1L)) else emptyMap()))
-            else -> conn.error(msg, ERR_UNKNOWN_METHOD, "no method ${msg.iface}.${msg.member}")
-        }
+        calls.onObject(msg) { if (isSession) close(path, tell = false) else cancelRequest(path) }
         return true
     }
 
@@ -148,23 +138,23 @@ internal class ScreenCastPortal(
 
     private fun createSession(msg: DBusMessage) {
         if (msg.signature != "a{sv}") throw DBusException("CreateSession takes a{sv}")
-        val sender = sender(msg)
-        val options = options(msg.body[0])
-        val session = objectPath(SESSION_PATH, sender, options["session_handle_token"])
-        val request = objectPath(REQUEST_PATH, sender, options["handle_token"])
+        val sender = calls.sender(msg)
+        val options = calls.options(msg.body[0])
+        val session = calls.session(sender, options)
+        val request = calls.request(sender, options)
         synchronized(lock) {
             if (session in sessions) throw DBusException("the session exists")
             sessions[session] = Session(sender)
         }
         conn.reply(msg, "o", listOf(request))
-        respond(sender, request, SUCCESS, mapOf("session_handle" to Variant("s", session)))
+        calls.respond(sender, request, PortalCalls.SUCCESS, mapOf("session_handle" to Variant("s", session)))
     }
 
     private fun selectSources(msg: DBusMessage) {
         if (msg.signature != "oa{sv}") throw DBusException("SelectSources takes oa{sv}")
-        val sender = sender(msg)
-        val options = options(msg.body[1])
-        val request = objectPath(REQUEST_PATH, sender, options["handle_token"])
+        val sender = calls.sender(msg)
+        val options = calls.options(msg.body[1])
+        val request = calls.request(sender, options)
         synchronized(lock) {
             val s = session(msg.body[0] as String, sender)
             if (s.sourcesSelected) throw DBusException("sources are already selected")
@@ -175,14 +165,14 @@ internal class ScreenCastPortal(
             if (s.types == 0L) throw DBusException("no such source type")
         }
         conn.reply(msg, "o", listOf(request))
-        respond(sender, request, SUCCESS, emptyMap())
+        calls.respond(sender, request, PortalCalls.SUCCESS)
     }
 
     private fun start(msg: DBusMessage) {
         if (msg.signature != "osa{sv}") throw DBusException("Start takes osa{sv}")
-        val sender = sender(msg)
+        val sender = calls.sender(msg)
         val path = msg.body[0] as String
-        val request = objectPath(REQUEST_PATH, sender, options(msg.body[2])["handle_token"])
+        val request = calls.request(sender, calls.options(msg.body[2]))
         val session = synchronized(lock) {
             val s = session(path, sender)
             if (!s.sourcesSelected) throw DBusException("no sources selected")
@@ -192,14 +182,8 @@ internal class ScreenCastPortal(
             s
         }
         conn.reply(msg, "o", listOf(request))
-        val pid = runCatching {
-            (conn.call(
-                DBusConnection.BUS, DBusConnection.BUS_PATH, DBusConnection.BUS,
-                "GetConnectionUnixProcessID", "s", listOf(sender),
-            )[0] as Long).toInt()
-        }.getOrDefault(0)
         val pending = source.ask(
-            pid,
+            calls.pidOf(sender),
             session.types,
             session.key,
             answer = { answered(path, session, request, it) },
@@ -228,8 +212,8 @@ internal class ScreenCastPortal(
             return
         }
         if (share == null) {
-            val code = if (answer is ScreenShareSource.Answer.Cancelled) CANCELLED else OTHER
-            respond(session.sender, request, code, emptyMap())
+            val code = if (answer is ScreenShareSource.Answer.Cancelled) PortalCalls.CANCELLED else PortalCalls.OTHER
+            calls.respond(session.sender, request, code)
             return
         }
         val stream = listOf(
@@ -246,7 +230,7 @@ internal class ScreenCastPortal(
             results["restore_token"] = Variant("s", token)
             results["persist_mode"] = Variant("u", PERSIST_WHILE_RUNNING)
         }
-        respond(session.sender, request, SUCCESS, results)
+        calls.respond(session.sender, request, PortalCalls.SUCCESS, results)
     }
 
     /** What [token] stands for, once. Call with [lock] held. */
@@ -259,12 +243,12 @@ internal class ScreenCastPortal(
 
     private fun openPipeWireRemote(msg: DBusMessage) {
         if (msg.signature != "oa{sv}") throw DBusException("OpenPipeWireRemote takes oa{sv}")
-        val share = synchronized(lock) { session(msg.body[0] as String, sender(msg)).share }
+        val share = synchronized(lock) { session(msg.body[0] as String, calls.sender(msg)).share }
             ?: throw DBusException("nothing is shared")
         val remote = try {
             share.openPipeWire()
         } catch (e: Exception) {
-            conn.error(msg, ERR_FAILED, "no connection to PipeWire: ${e.message}")
+            conn.error(msg, PortalCalls.ERR_FAILED, "no connection to PipeWire: ${e.message}")
             return
         }
         try {
@@ -287,7 +271,7 @@ internal class ScreenCastPortal(
         } ?: return
         s.pending?.cancel()
         s.share?.stop(mayResume)
-        if (tell) runCatching { conn.signal(path, SESSION, "Closed", "a{sv}", listOf(emptyMap<String, Variant>()), s.sender) }
+        if (tell) calls.closed(s.sender, path)
     }
 
     private fun cancelRequest(request: String) {
@@ -299,37 +283,12 @@ internal class ScreenCastPortal(
         pending?.cancel()
     }
 
-    private fun respond(sender: String, request: String, code: Long, results: Map<String, Variant>) {
-        runCatching { conn.signal(request, REQUEST, "Response", "ua{sv}", listOf(code, results), sender) }
-    }
-
     /** Call with [lock] held. */
     private fun session(path: String, sender: String): Session =
         sessions[path]?.takeIf { it.sender == sender } ?: throw DBusException("no session $path")
 
-    private fun sender(msg: DBusMessage): String = msg.sender ?: throw DBusException("no sender")
-
-    private fun options(v: Any?): Map<String, Any?> =
-        (v as Map<*, *>).entries.associate { (k, value) -> k as String to (value as Variant).value }
-
-    /** `<base>/<sender>/<token>`, which apps work out for themselves. */
-    private fun objectPath(base: String, sender: String, token: Any?): String {
-        val t = token as? String ?: synchronized(lock) { "tawc${++counter}" }
-        if (!TOKEN.matches(t)) throw DBusException("bad token")
-        return base + sender.removePrefix(":").replace('.', '_') + "/" + t
-    }
-
     companion object {
         const val IFACE = "org.freedesktop.portal.ScreenCast"
-        private const val SESSION = "org.freedesktop.portal.Session"
-        private const val REQUEST = "org.freedesktop.portal.Request"
-        private const val SESSION_PATH = "${SettingsPortal.PATH}/session/"
-        private const val REQUEST_PATH = "${SettingsPortal.PATH}/request/"
-        private const val PROPERTIES = "org.freedesktop.DBus.Properties"
-        private const val ERR_UNKNOWN_METHOD = "org.freedesktop.DBus.Error.UnknownMethod"
-        private const val ERR_UNKNOWN_OBJECT = "org.freedesktop.DBus.Error.UnknownObject"
-        private const val ERR_FAILED = "org.freedesktop.portal.Error.Failed"
-
         private const val VERSION = 4L
         /** `persist_mode` 1: until the app quits, the longest TAWC gives. */
         private const val PERSIST_WHILE_RUNNING = 1L
@@ -338,10 +297,6 @@ internal class ScreenCastPortal(
         /** How long a restore token outlives its share. */
         const val GRACE_MS = 10_000L
         private const val CURSOR_HIDDEN = 1L
-        private const val SUCCESS = 0L
-        private const val CANCELLED = 1L
-        private const val OTHER = 2L
-        private val TOKEN = Regex("[A-Za-z0-9_]{1,255}")
 
         val INTROSPECTION = """
               <interface name="$IFACE">

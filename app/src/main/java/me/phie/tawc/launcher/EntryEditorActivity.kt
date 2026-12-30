@@ -50,7 +50,12 @@ import me.phie.tawc.battery.BatteryActivity
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
+import me.phie.tawc.keepass.KeePassActivity
+import me.phie.tawc.keepass.KeePassXc
 import me.phie.tawc.lock.DistroLock
+import me.phie.tawc.shortcuts.GlobalShortcuts
+import me.phie.tawc.shortcuts.KeysStore
+import me.phie.tawc.shortcuts.ProgramKeysActivity
 import me.phie.tawc.sync.PassphraseDialog
 import me.phie.tawc.sync.SyncEngine
 import me.phie.tawc.terminal.SshFields
@@ -480,6 +485,26 @@ class EntryEditorActivity : TawcActivity() {
         tonalButton(getString(R.string.battery_title)) {
             startActivity(BatteryActivity.intent(this, installId, savedId, nameField.text.toString().ifBlank { initial.name }))
         }.takeIf { savedId != null }?.let { form.addView(it, verticalLp(WRAP_CONTENT, WRAP_CONTENT, bottomMargin = pad / 2)) }
+
+        if (savedId != null && !isWeb && KeePassXc.runs(initial.exec)) {
+            form.addView(
+                tonalButton(getString(KeePassActivity.titleFor(this, installId))) { startActivity(KeePassActivity.intent(this, installId)) },
+                verticalLp(WRAP_CONTENT, WRAP_CONTENT, bottomMargin = pad / 2),
+            )
+        }
+
+        // What it asked for through the desktop portal (notes/shortcuts.md).
+        val command = EntryLauncher.execArgv0(DesktopEntryFile.splitExec(initial.exec).command)
+            ?.substringAfterLast('/')?.take(GlobalShortcuts.NAME_LENGTH)
+        val allowed = command?.let { KeysStore.of(this, installId).load().of(it) }
+        if (allowed != null && !isWeb && (allowed.shortcuts.isNotEmpty() || allowed.types)) {
+            form.addView(
+                tonalButton(getString(R.string.shortcut_edit)) {
+                    startActivity(ProgramKeysActivity.edit(this, installId, allowed.name, nameField.text.toString().ifBlank { initial.name }))
+                },
+                verticalLp(WRAP_CONTENT, WRAP_CONTENT, bottomMargin = pad / 2),
+            )
+        }
 
         saveButton = primaryButton(getString(R.string.editor_save)) { save() }
         form.addView(saveButton, verticalLp(MATCH_PARENT, WRAP_CONTENT))

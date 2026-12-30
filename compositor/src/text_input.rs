@@ -885,6 +885,23 @@ impl TextInputState {
         self.sync_keyboard_target(focused_activity_id);
     }
 
+    /// Give `ch` to the text field that takes the keyboard's text. False if
+    /// there is none.
+    pub fn commit_char(&mut self, ch: char) -> bool {
+        let Some(target) = &self.target else { return false };
+        let takes = self.instances.iter().any(|ti| {
+            ti.serves(target) && self.instance_state.get(&ti.id()).is_some_and(|inst| inst.enabled)
+        });
+        if takes {
+            self.handle_android_event(TextInputEvent::CommitString {
+                text: ch.to_string(),
+                delete_before: 0,
+                delete_after: 0,
+            });
+        }
+        takes
+    }
+
     // --- Android IME event handling ---
 
     /// Handle an incoming text input event from Android and send protocol

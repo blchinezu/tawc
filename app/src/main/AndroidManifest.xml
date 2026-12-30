@@ -317,6 +317,11 @@
             android:label="@string/battery_title" />
 
         <activity
+            android:name=".keepass.KeePassActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity
             android:name=".licenses.LicensesActivity"
             android:exported="false"
             android:label="@string/title_licenses" />
@@ -426,6 +431,16 @@
             android:exported="false"
             android:theme="@style/Theme.Tawc.DialogHost"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
+
+        <!-- Asks for the keys of a program's shortcuts, or whether it may
+             type into other windows (notes/shortcuts.md). -->
+        <activity
+            android:name=".shortcuts.ProgramKeysActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 

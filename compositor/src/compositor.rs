@@ -330,6 +330,8 @@ pub struct TawcState {
     /// seat. Releases must be honored even if Android Activity foreground
     /// bookkeeping changes between key-down and key-up.
     pub hardware_keys_down: HashSet<(ActivityId, u32)>,
+    /// Modifiers and keys by code that a program typing into a window holds down.
+    pub typed_keys_down: HashSet<u32>,
 
     /// Number of connected Wayland clients. Shared with ClientState instances
     /// so they can increment/decrement from ClientData callbacks.
@@ -563,6 +565,7 @@ impl TawcState {
             surface_count: 0,
             idle_since: None,
             hardware_keys_down: HashSet::new(),
+            typed_keys_down: HashSet::new(),
             client_count: Arc::new(AtomicU32::new(0)),
             client_ids: Arc::new(Mutex::new(Vec::new())),
             toplevels_changed: false,
@@ -1719,6 +1722,15 @@ impl XdgShellHandler for TawcState {
     fn client_pong(&mut self, client: ShellClient) {
         if self.focused_shell_client() == Some(client) && self.text_input_state.focus_reply.pong() {
             self.ping_focused();
+        }
+    }
+
+    /// Its task goes to the back, as with Android's Home. Only for what the
+    /// user is in: a program may also do it as it loses the focus.
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        let host = self.desktop.host_for_surface(surface.wl_surface());
+        if let Some(host) = host.filter(|host| self.desktop.foreground_host() == Some(host)) {
+            crate::minimize_activity_from_native(&host);
         }
     }
 

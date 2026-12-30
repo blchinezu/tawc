@@ -2,6 +2,7 @@ package me.phie.tawc.compositor
 
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import me.phie.tawc.shortcuts.KeyCombo
 
 /**
  * Text as key presses, for the keyboard button's key mode
@@ -14,6 +15,13 @@ import android.view.KeyEvent
  */
 internal object KeyPresses {
     private val map: KeyCharacterMap by lazy { KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD) }
+
+    /** The key that types [codePoint], with its Shift; null if none does. */
+    fun comboOf(codePoint: Int): KeyCombo? {
+        if (codePoint !in 0x20..0x7e) return null
+        return map.getEvents(charArrayOf(codePoint.toChar()))
+            ?.lastOrNull { it.action == KeyEvent.ACTION_DOWN && !KeyEvent.isModifierKey(it.keyCode) }?.let(KeyCombo::of)
+    }
 
     fun type(text: CharSequence) {
         for (ch in text) {

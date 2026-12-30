@@ -59,10 +59,15 @@ import me.phie.tawc.Settings
 import me.phie.tawc.panelMhz
 import me.phie.tawc.preferDisplayRate
 import me.phie.tawc.ratesMhz
+import me.phie.tawc.shortcuts.GlobalShortcuts
+import me.phie.tawc.shortcuts.KeyCombo
+import me.phie.tawc.shortcuts.ShortcutKeys
+import me.phie.tawc.shortcuts.WindowTarget
 import me.phie.tawc.shownOn
 import me.phie.tawc.battery.WindowScale
 import me.phie.tawc.gamepad.Gamepads
 import me.phie.tawc.keepsScreenOn
+import me.phie.tawc.keepass.KeePassWindow
 import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.launcher.IconLoader
 import me.phie.tawc.launcher.Launch
@@ -170,7 +175,11 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     /** The splash and its log are in the Activity's own window. */
     private val recentsBlur = RecentsBlur(this, { rootView }, { surfaceView.takeIf { launchSplash?.active != true } })
 
+    /** Those of other programs ([GlobalShortcuts]). */
+    private val shortcutKeys = ShortcutKeys { windowDistro.value.takeIf { it.isNotEmpty() }?.let { WindowTarget(activityId, it) } }
+
     private lateinit var lockCover: LockCover
+    private lateinit var keePass: KeePassWindow
 
     /** The floating keyboard button ([KeyboardButton]) and the program's
      *  setting for it (Edit program; null is automatic). */
@@ -267,7 +276,8 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         keyboardButton = KeyboardButton(this, rootView) { onKeyboardButtonTap() }
         keyboardButton.physicalKeyboard = physicalKeyboardConnected()
         setContentView(rootView)
-        lockCover = LockCover(this, activityId, lifted = ::lockLifted)
+        lockCover = LockCover(this, activityId, databasesOf = { keePass.savedIn }, lifted = ::lockLifted)
+        keePass = KeePassWindow(this, activityId) { lockCover.isUp }
         surfaceView.holder.addCallback(this)
         surfaceView.isFocusable = true
         surfaceView.isFocusableInTouchMode = true
@@ -281,7 +291,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         applyPenHandwriting()
         surfaceView.setOnCapturedPointerListener { _, event -> dispatchCapturedPointer(event) }
         hideBars = launch?.fullscreen == StartFullscreen.BARS
-        keyboardGate.showAtStart = launch?.keyboardAtStart == true
+        keyboardGate.showAtStart = launch?.keyboardAtStart == true || (launch == null && GlobalShortcuts.raisesKeyboard())
         applyCompositorFullscreen(NativeBridge.fullscreenForActivity(activityId))
         registerBackCallback()
         getSystemService(DisplayManager::class.java)
@@ -424,6 +434,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         surfaceView.requestFocus()
         if (captureWanted && !captureReleasedByUser && hasWindowFocus()) surfaceView.requestPointerCapture()
         NativeBridge.replayPendingKeyboardForActivity(activityId, this)
+        keePass.check()
     }
 
     /** Give the Surface [scale]'s share of the view's pixels. */
@@ -552,6 +563,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         launch.attached = true
         openedFor = launch.installId to launch.desktopId
         launch.taskId = taskId
+        if (launch.databases && launch.state.value == LaunchState.Waiting) keePass.starts(launch.installId)
         applyTaskDescription(launch.name, launch.iconPath)
         val splash = LaunchSplash(this, rootView, launch, close = ::close) { graphics ->
             EntryLauncher.relaunch(applicationContext, launch, graphics)
@@ -992,6 +1004,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         // to; else what the window itself says.
         val launched = launchId?.let { LaunchRegistry.get(it) }
         windowDistro.value = launched?.installId ?: window.installId
+        keePass.follow(windowDistro.value, window)
         val app = launched?.let { it.installId to it.desktopId }
             ?: (window.installId to window.desktopId).takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() }
         if (app != windowApp.value) editedLook = null
@@ -1197,7 +1210,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             outAttrs.inputType = inputType
             outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or
                 EditorInfo.IME_ACTION_NONE or extraFlags
-            return TawcInputConnection(this) { NativeBridge.inKeyMode(activityId) }
+            return TawcInputConnection(this, { NativeBridge.inKeyMode(activityId) }) { shortcutKeys.press(KeyCombo.of(it), soft = true) }
         }
 
         private fun dispatchHardwareKeyToCompositor(event: KeyEvent): Boolean {
@@ -1205,6 +1218,13 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
                 KeyEvent.ACTION_DOWN -> true
                 KeyEvent.ACTION_UP -> false
                 else -> return false
+            }
+            if (shortcutKeys.onKey(event)) {
+                // Alt alone, pressed and released, opens the menu of many programs.
+                if (pressed && event.repeatCount == 0 && !event.isCtrlPressed && (event.isAltPressed || event.isMetaPressed)) {
+                    for (down in listOf(true, false)) NativeBridge.nativeOnHardwareKeyEvent(activityId, KeyEvent.KEYCODE_CTRL_LEFT, down, 0)
+                }
+                return true
             }
             return NativeBridge.nativeOnHardwareKeyEvent(
                 activityId,

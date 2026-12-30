@@ -138,6 +138,8 @@ class Launch internal constructor(
     val screen: Screen = Screens.main(),
     /** A website: what runs is its browser, which has other windows too. */
     val site: Boolean = false,
+    /** It starts KeePassXC, whose window asks for saved databases ([me.phie.tawc.keepass.KeePassWindow]). */
+    val databases: Boolean = false,
 ) {
     // Read from files, so [EntryLauncher] has them read off the main
     // thread; whoever needs one before that is done waits for it.
@@ -266,11 +268,12 @@ object LaunchRegistry {
         scale: Lazy<WindowScale> = lazyOf(WindowScale.DEFAULT),
         screen: Screen = Screens.main(),
         site: Boolean = false,
+        databases: Boolean = false,
     ): Launch {
         val id = "launch-%016x".format(Random.nextLong())
         val launch = Launch(
             id, installId, desktopId, name, iconPath, terminal, graphics, chromium, timeoutMs, pointerEmulation,
-            fullscreen, link, keyboardAtStart, scale, screen, site,
+            fullscreen, link, keyboardAtStart, scale, screen, site, databases,
         )
         launches[id] = launch
         scope.launch { schedule(launch, LaunchState.Waiting) }

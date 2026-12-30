@@ -97,7 +97,11 @@ class TawcInputConnection(
     /** The keyboard button raised the keyboard and no text field takes it:
      *  text goes out as key presses ([KeyPresses]). */
     private val keyMode: () -> Boolean = { false },
+    /** Whether a key is another program's shortcut, which has it now. */
+    private val shortcut: (KeyEvent) -> Boolean = { false },
 ) : BaseInputConnection(targetView, true) {
+
+    private val loneModifier = LoneModifier()
 
     /** Key mode's word being composed, sent as keys once it is final. */
     private var keyModeComposing = ""
@@ -469,8 +473,16 @@ class TawcInputConnection(
     }
 
     override fun sendKeyEvent(event: KeyEvent): Boolean {
+        if (KeyEvent.isModifierKey(event.keyCode)) {
+            // Pressed along with the next key ([emitModifiedKey]).
+            if (event.action == KeyEvent.ACTION_DOWN) loneModifier.down(event.keyCode)
+            else if (loneModifier.up(event.keyCode)) NativeBridge.nativeSendKeyEvent(event.keyCode)
+            return true
+        }
         // Only handle key-down events to avoid double-processing
         if (event.action != KeyEvent.ACTION_DOWN) return true
+        loneModifier.other()
+        if (shortcut(event)) return true
 
         if (event.isCtrlPressed || event.isAltPressed || event.isShiftPressed) {
             emitModifiedKey(event)
@@ -621,5 +633,4 @@ class TawcInputConnection(
         }
         return true
     }
-
 }

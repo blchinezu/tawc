@@ -21,7 +21,8 @@ For devices without a screen lock (`KeyguardManager.isDeviceSecure`), since 1.75
 - **Synced** by every distro with sync on, encrypted as everything there ([sync.md](sync.md)); the newest counts on all devices. A device with a screen lock keeps it and passes it on, and goes on asking for the screen lock.
 - **Something locked but no password known**, because a lock came by sync or the screen lock was removed: the first opening has the user choose one. There is nothing to check against until then.
 - **A screen lock set up later** takes over only after the password was given once more (`usedHere`): anybody holding an open device could set one up.
-- **Wrong tries**: from the fifth on, each costs 30 s (`LockTries`), counted while TAWC's process lives.
+- **Hidden while typed**, as every password in TAWC: they all use `ui/PasswordEdit`, which starts with dots each time it is shown and again after TAWC was left. Never set up a password field by hand: `isSingleLine` after the input type shows the text, which it did in the lock password and the sync passphrase up to 1.76.2.
+- **Wrong tries**: from the fifth on, each costs 30 s (`LockTries`), counted while TAWC's process lives. With passwords of KeePassXC databases behind it, the fifth in a row deletes those ([keepassxc.md](keepassxc.md)), and it needs at least 8 characters.
 
 ## Tiles
 
@@ -53,7 +54,7 @@ Recents keeps no picture of MainActivity while the open distro is locked (`setRe
 
 ## The prompt
 
-`DistroLock.authenticate` picks between the password's dialog (`LockPasswordDialog`, over any activity) and Android's: the framework `BiometricPrompt` (no AndroidX dependency) with `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` on Android 11 and newer, `setDeviceCredentialAllowed(true)` on 10. Weak biometrics (most face unlock) don't count. Starts from outside the home go through `DistroLock.runWhenUnlocked` and `UnlockActivity` (transparent, `taskAffinity=""` so a home screen icon doesn't bring TAWC's home forward), like the ZeroTier start gate (`ZtGate`). A cancel drops the start.
+`DistroLock.authenticate` picks between the password's dialog (`LockPasswordDialog`, over any activity) and Android's: the framework `BiometricPrompt` (no AndroidX dependency) with `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` on Android 11 and newer, `setDeviceCredentialAllowed(true)` on 10. Weak biometrics (most face unlock) don't count. Starts from outside the home go through `DistroLock.runWhenUnlocked` and `UnlockActivity` (transparent, `taskAffinity=""` so a home screen icon doesn't bring TAWC's home forward), like the ZeroTier start gate (`ZtGate`). A cancel drops the start. For a KeePassXC with saved passwords the prompt takes only the fingerprint at first, since that opens its databases too ([keepassxc.md](keepassxc.md)).
 
 ## Not covered
 

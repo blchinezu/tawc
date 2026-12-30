@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import me.phie.tawc.Screens
 import me.phie.tawc.launcher.LaunchEvent
 import me.phie.tawc.launcher.LaunchRegistry
+import me.phie.tawc.shortcuts.GlobalShortcuts
+import me.phie.tawc.shortcuts.Typing
 import me.phie.tawc.terminal.TerminalPane
 import java.lang.ref.WeakReference
 
@@ -378,6 +380,14 @@ object NativeBridge {
         repeatCount: Int,
     ): Boolean
 
+    /** One side of a key that another program types into [activityId]'s
+     *  window; [symbol]: [key] is a keysym, else a Linux key code. Answers
+     *  typed_key.rs's `Typed`, -1 without a compositor. Blocking. */
+    external fun nativeTypeKey(activityId: String, key: Int, symbol: Boolean, pressed: Boolean): Int
+
+    /** The character of a keysym, or 0. */
+    external fun nativeKeysymChar(keysym: Int): Int
+
     // --- Text input: Android InputConnection → Compositor ---
     //
     // These are the JNI primitives the production [TawcInputConnection]
@@ -697,6 +707,18 @@ object NativeBridge {
 
     fun openWindowsFlow(): StateFlow<List<OpenWindow>>? = serviceRef?.get()?.openWindows
 
+    /** The Activity that shows a window, if there is one. Main thread. */
+    fun activityOf(activityId: String): CompositorActivity? = serviceRef?.get()?.getActivity(activityId)
+
+    /** Called from native: the program minimized the window the user is in. */
+    @JvmStatic
+    fun minimizeActivity(activityId: String) {
+        mainHandler.post {
+            val ctx = appContext ?: return@post
+            if (!GlobalShortcuts.minimized(ctx, activityId)) activityOf(activityId)?.moveTaskToBack(true)
+        }
+    }
+
     /** Called from native: a window that was listed never gets an Activity. */
     @JvmStatic
     fun forgetWindow(activityId: String) {
@@ -719,6 +741,7 @@ object NativeBridge {
                 }
                 return@post
             }
+            val window = openWindows().firstOrNull { it.activityId == activityId }
             service.removeWindow(activityId)
             val activity = service.getActivity(activityId)
             if (activity == null) {
@@ -731,6 +754,7 @@ object NativeBridge {
                 pendingFinishActivities.remove(activityId)
             }
             activity.finishFromCompositor()
+            if (window != null) appContext?.let { Typing.windowGone(it, window) }
         }
     }
 

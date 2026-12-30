@@ -36,7 +36,9 @@ class UnlockActivity : AppCompatActivity() {
             finishWith(false, null)
             return
         }
-        val asked = intent.getStringExtra(EXTRA_TILE)?.let { DistroLock.Tile(it, intent.getStringExtra(EXTRA_TILE_NAME).orEmpty()) }
+        val asked = intent.getStringExtra(EXTRA_TILE)?.let {
+            DistroLock.Tile(it, intent.getStringExtra(EXTRA_TILE_NAME).orEmpty(), intent.getBooleanExtra(EXTRA_DATABASES, false))
+        }
         lifecycleScope.launch {
             val tile = asked?.takeIf { !DistroLock.allowsTile(applicationContext, inst.id, it.id) }
             if (tile == null && withContext(Dispatchers.IO) { DistroLock.hasPrograms(applicationContext, inst) }) {
@@ -44,7 +46,9 @@ class UnlockActivity : AppCompatActivity() {
                 return@launch
             }
             val title = getString(R.string.lock_prompt_title, tile?.name ?: DistroRegistry.displayLabel(inst))
-            DistroLock.authenticate(this@UnlockActivity, title) { ok -> finishWith(ok, inst.id, tile) }
+            DistroLock.authenticate(this@UnlockActivity, title, databasesOf = inst.id.takeIf { asked?.databases == true }) { ok ->
+                finishWith(ok, inst.id, tile)
+            }
         }
     }
 
@@ -72,6 +76,7 @@ class UnlockActivity : AppCompatActivity() {
         private const val EXTRA_ID = "id"
         private const val EXTRA_TILE = "tile"
         private const val EXTRA_TILE_NAME = "tileName"
+        private const val EXTRA_DATABASES = "databases"
         private const val EXTRA_TOKEN = "token"
 
         fun intent(context: Context, installId: String, tile: DistroLock.Tile?, token: Int): Intent =
@@ -79,6 +84,7 @@ class UnlockActivity : AppCompatActivity() {
                 .putExtra(EXTRA_ID, installId)
                 .putExtra(EXTRA_TILE, tile?.id)
                 .putExtra(EXTRA_TILE_NAME, tile?.name)
+                .putExtra(EXTRA_DATABASES, tile?.databases == true)
                 .putExtra(EXTRA_TOKEN, token)
     }
 }

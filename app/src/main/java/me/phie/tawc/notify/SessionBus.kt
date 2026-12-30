@@ -18,6 +18,8 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.MethodRunHelper
 import me.phie.tawc.session.SessionHolds
 import me.phie.tawc.share.ScreenShares
+import me.phie.tawc.shortcuts.GlobalShortcuts
+import me.phie.tawc.shortcuts.Typing
 import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessScanner
 import java.io.File
@@ -33,8 +35,10 @@ import kotlin.concurrent.thread
  * `dbus-daemon` with TAWC's config at guest `/tmp/bus`, where
  * [me.phie.tawc.install.RootfsEnv] points `DBUS_SESSION_BUS_ADDRESS`,
  * and TAWC's [NotificationServer] (when Linux notifications are on),
- * [SettingsPortal] (notes/appearance.md) and [ScreenCastPortal]
- * (notes/screen-sharing.md) connected to it from the app side. It runs whatever the notification setting, except in test mode
+ * [SettingsPortal] (notes/appearance.md), [ScreenCastPortal]
+ * (notes/screen-sharing.md), [GlobalShortcutsPortal] and
+ * [RemoteDesktopPortal] (notes/shortcuts.md) connected to it from the app
+ * side. It runs whatever the notification setting, except in test mode
  * ([Settings.sessionBus]).
  *
  * [ensure] starts it before a program starts (waiting for it off the
@@ -184,6 +188,12 @@ internal object SessionBus {
         }
     }
 
+    /** A connection of its own to [distroId]'s bus, for calls that may take long; the caller closes it. Null while there is no bus. Blocking. */
+    fun connect(distroId: String): DBusConnection? {
+        val bus = buses[distroId]?.takeIf { it.server?.isOpen == true } ?: return null
+        return runCatching { open(File(bus.rootfs, SOCKET).path) }.getOrNull()
+    }
+
     /** Linux notifications were turned on or off: take or drop the name. Async. */
     fun notificationsChanged(on: Boolean) {
         if (!::app.isInitialized) return
@@ -305,7 +315,9 @@ internal object SessionBus {
                     conn = open(socket.path)
                     conn.onError = { Log.w(TAG, "dbus: ${bus.distroId}: ${it.message}") }
                     val screenCast = ScreenCastPortal(conn, ScreenShares.forDistro(bus.distroId, bus.rootfs))
-                    val portal = SettingsPortal(conn, screenCast) { LinuxAppearance.portalValues(app) }
+                    val shortcuts = GlobalShortcutsPortal(conn, GlobalShortcuts.keeper(app, bus.distroId))
+                    val remote = RemoteDesktopPortal(conn, Typing(app, bus.distroId))
+                    val portal = SettingsPortal(conn, screenCast, shortcuts, remote) { LinuxAppearance.portalValues(app) }
                     val ibus = IbusPortal(conn)
                     val screenSaver = ScreenSaver(conn) { NativeBridge.setKeepScreenOnPids(bus.distroId, it) }
                     val media = MediaPlayers(
@@ -315,7 +327,13 @@ internal object SessionBus {
                     val server = NotificationServer(
                         conn, LinuxNotifications.sinkFor(bus.distroId, bus.generation), BuildConfig.VERSION_NAME,
                         { ibus.handle(it) || portal.handle(it) || screenSaver.handle(it) },
-                        { screenCast.senderGone(it); ibus.senderGone(it); screenSaver.senderGone(it) },
+                        {
+                            screenCast.senderGone(it)
+                            shortcuts.senderGone(it)
+                            remote.senderGone(it)
+                            ibus.senderGone(it)
+                            screenSaver.senderGone(it)
+                        },
                         media::onSignal,
                     )
                     if (!server.register(ownName = Settings.linuxNotifications)) {
@@ -327,6 +345,8 @@ internal object SessionBus {
                     if (!screenSaver.register()) Log.w(TAG, "dbus: another screen saver runs in ${bus.distroId}")
                     conn.onClosed = {
                         screenCast.closeAll()
+                        shortcuts.closeAll()
+                        remote.closeAll()
                         ibus.close()
                         media.close()
                         screenSaver.close()

@@ -295,6 +295,13 @@ pub enum SurfaceEvent {
         pressed: bool,
         repeat_count: u32,
     },
+    /// A key that another program types into this host's window (typed_key.rs).
+    TypeKey {
+        activity_id: ActivityId,
+        key: crate::typed_key::TypedKey,
+        pressed: bool,
+        response: mpsc::Sender<crate::typed_key::Typed>,
+    },
     /// Reserve a host for a launcher tap; answers the activation token.
     ReserveLaunch {
         launch_id: ActivityId,

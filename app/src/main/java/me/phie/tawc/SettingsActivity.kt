@@ -237,10 +237,11 @@ class SettingsActivity : TawcActivity() {
             })
             addView(
                 tonalButton(getString(R.string.lock_password_set)) {
-                    fun choose() = LockPasswordDialog.choose(this@SettingsActivity) {}
+                    var old: String? = null
+                    fun choose() = LockPasswordDialog.choose(this@SettingsActivity, old = old) {}
                     // Nobody else's to set or change, also from another device. Without any lock there is nothing to ask for yet.
                     if (!password.isSet && !DistroLock.hasScreenLock(this@SettingsActivity)) choose()
-                    else DistroLock.authenticate(this@SettingsActivity, getString(R.string.lock_password_title)) { ok -> if (ok) choose() }
+                    else DistroLock.authenticate(this@SettingsActivity, getString(R.string.lock_password_title), typed = { old = it }) { ok -> if (ok) choose() }
                 },
                 LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = pad / 2 },
             )

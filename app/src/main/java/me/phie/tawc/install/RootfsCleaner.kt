@@ -1,5 +1,7 @@
 package me.phie.tawc.install
 
+import me.phie.tawc.keepass.KeePassStore
+import me.phie.tawc.shortcuts.KeysStore
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.terminal.SshPasswords
 import java.io.File
@@ -177,7 +179,7 @@ object RootfsCleaner {
                 for (f in listOf("netpolicy", "netpolicy.tmp", "netpolicy-direct", "netpolicy-direct.tmp")) {
                     appendLine("rm -f ${Sh.quote("$installPath/$f")}")
                 }
-                for (f in listOf(SshPasswords.FILE, "${SshPasswords.FILE}.tmp")) appendLine("rm -f ${Sh.quote("$installPath/$f")}")
+                for (f in listOf(SshPasswords.FILE, "${SshPasswords.FILE}.tmp", KeePassStore.FILE, "${KeePassStore.FILE}.tmp", KeysStore.FILE, "${KeysStore.FILE}.tmp")) appendLine("rm -f ${Sh.quote("$installPath/$f")}")
                 appendLine("rm -f ${Sh.quote("$installPath/metadata.json.tmp")}")
                 appendLine("rm -f ${Sh.quote("$installPath/metadata.json")}")
                 appendLine("rmdir ${Sh.quote(installPath)}")

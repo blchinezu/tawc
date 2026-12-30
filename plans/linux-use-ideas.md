@@ -13,7 +13,7 @@ The user already replaced Android's browser and Syncthing with Linux versions an
 ## Replacing Android apps
 
 - **PDF and handwriting:** Xournal++ with the S Pen, `pdfarranger` for pages. No pen pressure until `zwp_tablet_v2` is done ([input.md](../notes/input.md)).
-- **Passwords:** KeePassXC (in Install apps) with its database in Syncthing. No autofill in Android apps.
+- **Passwords:** KeePassXC (in Install apps) with its database in Syncthing, opened with the fingerprint, and its Auto-Type in the windows of its distro ([keepassxc.md](../notes/keepassxc.md)). No autofill in Android apps.
 - **Email:** Thunderbird. New mail alerts need "normal" in the background and no closing ([battery.md](../notes/battery.md)), which costs battery.
 - **Photos:** digiKam, darktable; better suited to the tablet.
 - **Notes:** Obsidian's arm64 AppImage, unpacked, since AppImages normally need FUSE.

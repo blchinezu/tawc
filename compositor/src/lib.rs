@@ -68,6 +68,7 @@ mod share_frame;
 mod text_input;
 mod text_offset;
 mod text_wish;
+mod typed_key;
 mod x11_text_input;
 mod vsync;
 mod pacing;
@@ -1227,6 +1228,38 @@ pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeOnHardwar
     1
 }
 
+/// One side of a key that another program types into this window
+/// (typed_key.rs): `symbol` says whether `key` is a keysym or an evdev
+/// code. Answers [`typed_key::Typed`], or -1 without a compositor.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeTypeKey(
+    mut env: JNIEnv,
+    _class: JClass,
+    activity_id: JString,
+    key: jint,
+    symbol: jboolean,
+    pressed: jboolean,
+) -> jint {
+    use typed_key::TypedKey;
+    let activity_id = jstring_to_id(&mut env, activity_id);
+    let key = if symbol != 0 { TypedKey::Symbol(key as u32) } else { TypedKey::Code(key as u32) };
+    let (tx, rx) = mpsc::channel();
+    if !host::send_surface_event(SurfaceEvent::TypeKey { activity_id, key, pressed: pressed != 0, response: tx }) {
+        return -1;
+    }
+    rx.recv_timeout(Duration::from_secs(2)).map_or(-1, |typed| typed as jint)
+}
+
+/// The character of a keysym, or 0.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_me_phie_tawc_compositor_NativeBridge_nativeKeysymChar(
+    _env: JNIEnv,
+    _class: JClass,
+    keysym: jint,
+) -> jint {
+    smithay::input::keyboard::Keysym::new(keysym as u32).key_char().map_or(0, |c| c as jint)
+}
+
 // ---------------------------------------------------------------------------
 // JNI: Text input events from Android InputConnection
 // ---------------------------------------------------------------------------
@@ -1907,6 +1940,11 @@ fn call_native_bridge_string(method: &str, arg: &str) {
         env.call_static_method(class, method, "(Ljava/lang/String;)V", &[(&jstr).into()])?;
         Ok(())
     });
+}
+
+/// Reverse-JNI: the program minimized its window.
+pub fn minimize_activity_from_native(activity_id: &str) {
+    call_native_bridge_string("minimizeActivity", activity_id);
 }
 
 /// Reverse-JNI: a window that was listed never gets an Activity.

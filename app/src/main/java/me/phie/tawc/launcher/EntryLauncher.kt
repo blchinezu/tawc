@@ -146,7 +146,7 @@ object EntryLauncher {
             return null
         }
         // A locked distro or tile asks first, unless something of it runs (notes/distro-lock.md).
-        val tile = me.phie.tawc.lock.DistroLock.Tile(entry.id, entry.name.ifEmpty { entry.id })
+        val tile = me.phie.tawc.lock.DistroLock.Tile(entry.id, entry.name.ifEmpty { entry.id }, opensDatabases(entry))
         if (!me.phie.tawc.lock.DistroLock.allows(appContext, inst, tile)) {
             me.phie.tawc.lock.DistroLock.runWhenUnlocked(appContext, inst, tile) {
                 launch(appContext, inst, entry, newWindow, link, login, inBrowser)
@@ -398,6 +398,10 @@ object EntryLauncher {
         }
     }
 
+    /** Its window can ask for KeePassXC's saved databases (notes/keepassxc.md). */
+    private fun opensDatabases(entry: LauncherEntry) =
+        entry.builtin == null && entry.web == null && !entry.terminal && me.phie.tawc.keepass.KeePassXc.runs(entry.exec)
+
     /** GUI launch behind a splash; returns its [Launch] (for the dev broker). */
     internal fun launchGui(
         appContext: Context,
@@ -426,7 +430,7 @@ object EntryLauncher {
         val launch = LaunchRegistry.create(
             installId, entry.id, name, entry.iconPath, entry.terminal,
             lazy { choiceFor(entry, chromium.value) }, chromium,
-            timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart, scale, screen, site,
+            timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart, scale, screen, site, opensDatabases(entry),
         )
         // The splash starts fullscreen too; the compositor hears it from
         // the reservation, before the window can map.

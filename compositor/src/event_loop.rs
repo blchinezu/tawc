@@ -15,7 +15,7 @@ use smithay::reexports::wayland_server::Resource;
 use smithay::backend::input::{Axis, AxisSource, ButtonState, KeyState, TouchSlot};
 use smithay::desktop::{PopupManager, Window, WindowSurfaceType};
 use smithay::desktop::PopupUngrabStrategy;
-use smithay::input::keyboard::{FilterResult, Keycode};
+use smithay::input::keyboard::{FilterResult, Keycode, Keysym};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, MotionEvent as PointerMotionEvent,
 };
@@ -39,6 +39,7 @@ use crate::input::{PointerAxisSource, PointerEvent, TouchEvent};
 use crate::pacing::{self, DrawCost, Motion, TouchWait};
 use crate::scale::OutputScale;
 use crate::text_input::TextInputEvent;
+use crate::typed_key::{Typed, TypedKey};
 use crate::vsync::VsyncEvent;
 use crate::clipboard::ClipboardEvent;
 
@@ -848,6 +849,54 @@ fn handle_hardware_key(
     if data.hardware_keys_down.remove(&key) {
         send_keyboard_key_state(data, evdev_keycode, false);
     }
+}
+
+/// A key from another program. One that gives something goes down and up at
+/// once: the release is a call of its own, and if that came late the window
+/// would repeat the key, in a password too.
+fn type_key(data: &mut TawcState, activity_id: &ActivityId, key: TypedKey, pressed: bool) -> Typed {
+    let held = match key {
+        TypedKey::Code(code) => Some(code),
+        TypedKey::Symbol(keysym) => crate::typed_key::modifier(keysym),
+    };
+    if let Some(code) = held {
+        // Released wherever the focus is now, or it would stay down.
+        if !pressed {
+            if data.typed_keys_down.remove(&code) {
+                send_keyboard_key_state(data, code, false);
+            }
+            return Typed::Done;
+        }
+        if !host_can_receive_hardware_key(data, activity_id) {
+            return Typed::NotInFront;
+        }
+        if data.typed_keys_down.insert(code) {
+            send_keyboard_key_state(data, code, true);
+        }
+        return Typed::Done;
+    }
+    let TypedKey::Symbol(keysym) = key else { return Typed::NoKey };
+    if !pressed {
+        return Typed::Done;
+    }
+    if !host_can_receive_hardware_key(data, activity_id) {
+        return Typed::NotInFront;
+    }
+    let modifiers = data.seat.get_keyboard().map(|k| k.modifier_state()).unwrap_or_default();
+    if let Some((code, shift)) = crate::typed_key::key_for(keysym, modifiers.shift, modifiers.caps_lock) {
+        if let Some(shift) = shift {
+            send_keyboard_key_state(data, shift, true);
+        }
+        send_keyboard_key_press(data, code);
+        if let Some(shift) = shift {
+            send_keyboard_key_state(data, shift, false);
+        }
+        return Typed::Done;
+    }
+    let Some(ch) = Keysym::new(keysym).key_char().filter(|c| !c.is_control()) else {
+        return Typed::NoKey;
+    };
+    if data.text_input_state.commit_char(ch) { Typed::Done } else { Typed::NoTextField }
 }
 
 fn dismiss_topmost_grabbing_popup(data: &mut TawcState, activity_id: &ActivityId) -> bool {
@@ -2334,6 +2383,10 @@ fn handle_surface_event(
         SurfaceEvent::HardwareKey { activity_id, evdev_keycode, pressed, repeat_count } => {
             wake_displays(data);
             handle_hardware_key(data, &activity_id, evdev_keycode, pressed, repeat_count);
+        }
+        SurfaceEvent::TypeKey { activity_id, key, pressed, response } => {
+            wake_displays(data);
+            let _ = response.send(type_key(data, &activity_id, key, pressed));
         }
         SurfaceEvent::ReserveLaunch { launch_id, desktop_id, pointer_emulation, site, fullscreen, window_scale, response } => {
             let _ = response.send(data.reserve_launch(launch_id, desktop_id, pointer_emulation, site, fullscreen, window_scale));

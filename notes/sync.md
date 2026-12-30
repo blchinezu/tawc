@@ -48,7 +48,7 @@ An icon picked from a theme goes by name, so it shows where that distro has it; 
 
 Of the tiles TAWC brings itself only the hiding is synced, but all of Syncthing's settings (since 1.70.0) and the Terminal's (since 1.74.0). A tile's battery choices, blur and lock are part of it, as is everything else in its form (`TileSyncTest.everySettingOfATileIsSyncedButWhatFitsOneScreen` fails for a new field that isn't). A synced change of the pointer emulation or keyboard button reaches open windows too. A website follows its browser's and those the distro's, so with all three synced it is treated the same everywhere. The settings item came after the others (1.69.6): a distro without a trace of it puts both sides together, as in a first sync. The battery page loads again when sync changed something (`SyncEngine.changes`), as a pick saves all its choices.
 
-What stays on the device: scaling, resolution, text size, refresh rate, everything app-wide but the lock password (also the pointer emulation of tiles without a choice), the distro's own lock, ando, binds and mirror, the default browser, SSH keys, pins on Android's home screen (a pinned tile's picture follows), logins, the ZeroTier identity and what is connected.
+What stays on the device: scaling, resolution, text size, refresh rate, everything app-wide but the lock password (also the pointer emulation of tiles without a choice), the distro's own lock, ando, binds and mirror, the default browser, SSH keys, the passwords of KeePassXC's databases ([keepassxc.md](keepassxc.md)), pins on Android's home screen (a pinned tile's picture follows), logins, the ZeroTier identity and what is connected.
 
 ## Passwords
 

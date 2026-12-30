@@ -2,7 +2,6 @@ package me.phie.tawc.terminal
 
 import android.content.Context
 import android.text.InputType
-import android.text.method.PasswordTransformationMethod
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -13,9 +12,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
-import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import me.phie.tawc.R
+import me.phie.tawc.ui.PasswordEdit
 import me.phie.tawc.ui.verticalLp
 
 /**
@@ -173,9 +172,7 @@ internal class SshFields(
             // Not for the password manager: ssh asks for it, not a website.
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
-        private val edit = TextInputEditText(context).apply {
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        private val edit = PasswordEdit(context).apply {
             minHeight = (48 * resources.displayMetrics.density).toInt()
         }
         var saved = !value.isNullOrEmpty()
@@ -200,7 +197,7 @@ internal class SshFields(
 
         fun set(login: SshLogin) {
             // Also where the empty field was just made readable.
-            if (login.saved) edit.transformationMethod = PasswordTransformationMethod.getInstance()
+            edit.hide()
             edit.setText(login.password)
             saved = login.saved
         }

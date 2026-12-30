@@ -412,6 +412,8 @@
     <string name="lock_password_short">At least %1$d characters</string>
     <string name="lock_password_differs">Not the same</string>
     <string name="lock_password_wrong">Wrong password</string>
+    <string name="lock_password_wrong_left">Wrong password. After %1$d more, TAWC deletes the saved KeePassXC passwords.</string>
+    <string name="lock_password_wrong_gone">Wrong password. TAWC deleted the saved KeePassXC passwords.</string>
     <string name="lock_password_wait">Too many tries. Wait %1$d s.</string>
     <string name="lock_password_failed">Couldn\'t save the password</string>
     <string name="lock_password_once">This device has a screen lock now. TAWC asks for that instead once you typed the password here.</string>
@@ -426,6 +428,58 @@
     <string name="lock_prompt_subtitle">Locked in TAWC</string>
     <string name="lock_pane_message">This distro is locked.</string>
     <string name="lock_unlock">Unlock</string>
+
+    <!-- KeePassXC's databases (notes/keepassxc.md) -->
+    <string name="keepass_title_fingerprint">Open with fingerprint</string>
+    <string name="keepass_title_password">Open with the lock password</string>
+    <string name="keepass_intro_fingerprint">One touch opens these databases when you open KeePassXC, and when you come back to it and it is locked. Only the fingerprint works, not the PIN.</string>
+    <string name="keepass_intro_password">Your lock password opens these databases when you open KeePassXC, and when you come back to it and it is locked. After %1$d wrong tries in a row, TAWC deletes the passwords saved here.</string>
+    <string name="keepass_intro_stays">The passwords are encrypted and stay on this device: sync and exports leave them out.</string>
+    <string name="keepass_lost_fingerprints">A fingerprint was added or removed on this device, so the saved passwords can\'t be read any more. Enter them again.</string>
+    <string name="keepass_lost_password">The lock password was changed, so the saved passwords can\'t be read any more. Enter them again.</string>
+    <string name="keepass_lost_tries">There were %1$d wrong tries in a row, so TAWC deleted the saved passwords. Enter them again.</string>
+    <string name="keepass_none">KeePassXC knows no databases here yet. Open yours in it once, then come back.</string>
+    <string name="keepass_key_file">Key file: %1$s</string>
+    <string name="keepass_saved">Password saved</string>
+    <string name="keepass_not_saved">No password saved: it asks as usual</string>
+    <string name="keepass_refused">KeePassXC no longer takes the saved password</string>
+    <string name="keepass_enter">Enter password</string>
+    <string name="keepass_change">Change password</string>
+    <string name="keepass_with_key_file">It opens with the key file %1$s. Leave the password empty if it has none.</string>
+    <string name="keepass_wrong">KeePassXC can\'t open it with this</string>
+    <string name="keepass_no_file">The database isn\'t there now</string>
+    <string name="keepass_no_key_file">The key file isn\'t there now</string>
+    <string name="keepass_unchecked">TAWC couldn\'t check this password. KeePassXC shows whether it opens the database.</string>
+    <string name="keepass_save_failed">Couldn\'t save the password</string>
+    <string name="keepass_lock_new">KeePassXC\'s passwords need a lock password on a device without a fingerprint. Locked distros and tiles ask for it too, and sync brings it to your other devices. TAWC can\'t show or recover it.</string>
+    <string name="keepass_lock_longer">Your lock password is too short to guard KeePassXC\'s passwords. Choose a longer one. Sync brings it to your other devices.</string>
+    <string name="keepass_prompt_title">Open KeePassXC databases</string>
+    <string name="keepass_type">Type password</string>
+    <string name="keepass_other_way">Other ways</string>
+    <string name="keepass_gone">The saved KeePassXC passwords can\'t be read any more. Enter them again in its tile.</string>
+    <string name="keepass_keystore">Android\'s key store doesn\'t answer now. Try again later.</string>
+    <!-- %1$s: the program -->
+    <string name="shortcut_title">Shortcut of %1$s</string>
+    <!-- %1$s: the distro -->
+    <string name="shortcut_intro">Works in every window of %1$s, also in its terminals. The window you press it in doesn\'t get these keys.</string>
+    <string name="shortcut_press">Press the keys, with Ctrl, Alt or Super</string>
+    <string name="shortcut_taken">%1$s has these keys now, and loses them</string>
+    <string name="shortcut_remove">Remove the keys</string>
+    <string name="shortcut_edit">Shortcut in other windows</string>
+    <string name="shortcut_program_gone">KeePassXC isn\'t installed in this distro any more, so its shortcut was removed.</string>
+    <string name="type_question_title">Let %1$s type?</string>
+    <!-- %1$s: the program, %2$s: the distro -->
+    <string name="type_question">%1$s wants to type into the other windows of %2$s, as for a password. You can change this in the settings of its tile.</string>
+    <string name="type_allow">Allow</string>
+    <string name="type_deny">Don\'t allow</string>
+    <string name="type_allowed">May type into other windows</string>
+    <!-- Shown by the Linux program that types -->
+    <string name="type_not_allowed">TAWC isn\'t allowed to type for this program.</string>
+    <string name="type_no_window">There is no other window of this distro to type into.</string>
+    <string name="type_not_in_front">The window isn\'t in front any more, so TAWC stopped typing.</string>
+    <string name="type_no_key">TAWC has no key for this.</string>
+    <string name="type_no_text_field">This character isn\'t on a US keyboard, and the window takes no text now.</string>
+    <string name="keepass_refused_toast">KeePassXC no longer takes the saved password of %1$s. Change it in its tile.</string>
     <string name="editor_keyboard_at_start">Show the keyboard at start</string>
     <string name="editor_keyboard_at_start_detail">When the app starts with a text field selected, the keyboard opens without a tap</string>
     <string name="editor_field_env">Environment variables</string>

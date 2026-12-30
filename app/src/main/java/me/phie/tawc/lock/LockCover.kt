@@ -31,6 +31,8 @@ internal class LockCover(
     private val windowId: String,
     /** There is something to hide. */
     private val hasContent: () -> Boolean = { true },
+    /** The distro whose KeePassXC passwords the answer opens too, if this is a window for them. */
+    private val databasesOf: () -> String? = { null },
     /** The window can take the focus again. */
     private val lifted: () -> Unit,
 ) : Application.ActivityLifecycleCallbacks {
@@ -106,7 +108,7 @@ internal class LockCover(
         // Android's PIN screen left without an answer: not the same question again at once.
         if (byItself && SystemClock.elapsedRealtime() - refusedAt < REFUSED_MS) return
         asking = true
-        DistroLock.authenticate(activity, activity.getString(R.string.lock_prompt_title, guard.tile.name)) { ok ->
+        DistroLock.authenticate(activity, activity.getString(R.string.lock_prompt_title, guard.tile.name), databasesOf()) { ok ->
             asking = false
             if (ok) {
                 DistroLock.grantTile(guard.installId, guard.tile.id)

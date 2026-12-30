@@ -14,6 +14,8 @@ import android.util.Log
 import me.phie.tawc.R
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.Installation
+import me.phie.tawc.keepass.KeePassStore
+import me.phie.tawc.keepass.KeePassUnlock
 import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.LauncherEntry
@@ -47,7 +49,12 @@ object DistroLock {
     private const val TAG = "tawc"
 
     /** A tile, which may have a lock of its own ([me.phie.tawc.launcher.EntryFields.locked]). */
-    class Tile(val id: String, val name: String)
+    class Tile(
+        val id: String,
+        val name: String,
+        /** It starts KeePassXC, whose saved passwords one answer opens too ([KeePassUnlock]). */
+        val databases: Boolean = false,
+    )
 
     /** When a locked tile asks. */
     enum class TileLock {
@@ -94,7 +101,10 @@ object DistroLock {
         return "$owner/${LauncherEntry.Builtin.SYNCTHING.id}"
     }
 
-    fun revokeAll() = grants.clear()
+    fun revokeAll() {
+        grants.clear()
+        KeePassUnlock.forget()
+    }
 
     /**
      * Unlocked, or a terminal, window or launch of it is up: what TAWC
@@ -160,27 +170,58 @@ object DistroLock {
 
     /**
      * Asks over [activity] for what opens locks on this device. [onResult]
-     * runs once, on the main thread; false for a cancel or an error.
+     * runs once, on the main thread; false for a cancel or an error. With
+     * [databasesOf], a distro, the answer also opens KeePassXC's saved
+     * passwords there, for its next window. [typed] gets the lock password
+     * if that was it.
      */
-    fun authenticate(activity: Activity, title: CharSequence, onResult: (Boolean) -> Unit) {
+    fun authenticate(
+        activity: Activity,
+        title: CharSequence,
+        databasesOf: String? = null,
+        typed: (String) -> Unit = {},
+        onResult: (Boolean) -> Unit,
+    ) {
+        if (databasesOf != null && KeePassStore.of(activity, databasesOf).load()?.isUsable == true) {
+            // Without them, or with the PIN, which doesn't open them.
+            fun without(ok: Boolean) {
+                if (ok) KeePassUnlock.hold(KeePassUnlock.Held(databasesOf, null))
+                onResult(ok)
+            }
+            KeePassUnlock.ask(activity, databasesOf, title, R.string.keepass_other_way) { answer ->
+                when (answer) {
+                    is KeePassUnlock.Answer.Open -> {
+                        KeePassUnlock.hold(KeePassUnlock.Held(databasesOf, answer.opened))
+                        onResult(true)
+                    }
+                    is KeePassUnlock.Answer.Other -> if (answer.unlocked) without(true) else authenticate(activity, title, null, typed, ::without)
+                    KeePassUnlock.Answer.Cancelled -> onResult(false)
+                }
+            }
+            return
+        }
         val password = LockPassword(activity)
+        val done = { text: String? ->
+            text?.let(typed)
+            onResult(text != null)
+        }
         if (hasScreenLock(activity)) {
             // Set up since then: whoever did it may not be the one who locked something.
-            if (password.usedHere) LockPasswordDialog.ask(activity, title, onResult) else androidsPrompt(activity, title, onResult)
+            if (password.usedHere) LockPasswordDialog.askText(activity, title, done) else androidsPrompt(activity, title, onResult)
             return
         }
         if (password.isSet) {
             password.setUsedHere(true)
-            LockPasswordDialog.ask(activity, title, onResult)
+            LockPasswordDialog.askText(activity, title, done)
         } else {
             // Locked on another device, or here while there was a screen lock.
-            LockPasswordDialog.choose(activity, onResult)
+            LockPasswordDialog.choose(activity, done = done)
         }
     }
 
     /** Before something is locked: a device without a screen lock needs a password for it. [ready] as in [authenticate]. */
     fun prepare(activity: Activity, ready: (Boolean) -> Unit) {
-        if (hasScreenLock(activity) || LockPassword(activity).isSet) ready(true) else LockPasswordDialog.choose(activity, ready)
+        if (hasScreenLock(activity) || LockPassword(activity).isSet) ready(true) else LockPasswordDialog.choose(activity) { ready(it != null) }
     }
 
     /** "Lock with ...". */

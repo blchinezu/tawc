@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -22,6 +23,7 @@ import com.termux.shared.termux.extrakeys.ExtraKeysInfo
 import com.termux.shared.termux.extrakeys.ExtraKeysView
 import com.termux.shared.termux.extrakeys.SpecialButton
 import com.termux.shared.termux.terminal.io.TerminalExtraKeys
+import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
@@ -31,10 +33,13 @@ import me.phie.tawc.R
 import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.Settings
 import me.phie.tawc.compositor.CompositorService
+import me.phie.tawc.compositor.KeyPresses
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.keepsScreenOn
+import me.phie.tawc.shortcuts.ShortcutKeys
+import me.phie.tawc.shortcuts.TerminalTarget
 import java.io.File
 import java.io.IOException
 import java.lang.ref.WeakReference
@@ -92,6 +97,18 @@ internal class TerminalPane(
     private var fontSizePx = fontSizePx()
     @Volatile private var detached = false
 
+    /** Uptime at which it last got the keyboard. */
+    @Volatile var usedAt = 0L
+        private set
+
+    /** Those of other programs ([me.phie.tawc.shortcuts.GlobalShortcuts]). */
+    private val shortcutKeys = ShortcutKeys { activeSession?.let { TerminalTarget(it, distroId) } }
+    /** Alt and Shift of the key being pressed, from the keyboard or the extra keys. */
+    private var altDown = false
+    private var shiftDown = false
+    /** The key is another program's ([type]). */
+    private var typing = false
+
     /** Those this pane is the client of. */
     private val driven = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<TerminalSession, Boolean>())
 
@@ -139,6 +156,7 @@ internal class TerminalPane(
             isFocusableInTouchMode = true
             // Out of touch mode the highlight greys the black terminal.
             defaultFocusHighlightEnabled = false
+            viewTreeObserver.addOnWindowFocusChangeListener { focused -> if (focused) usedAt = SystemClock.uptimeMillis() }
         }
         view.addView(terminalView, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
@@ -351,6 +369,9 @@ internal class TerminalPane(
     // System keys (Back, volume) and bare modifiers write nothing.
     override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
         if (!e.isSystem) holdScreen()
+        altDown = e.isAltPressed
+        shiftDown = e.isShiftPressed
+        if (shortcutKeys.onKey(e)) return true
         if (keyCode == KeyEvent.KEYCODE_ENTER && !session.isRunning) {
             // For a tab only reachable in the race window before
             // onSessionFinished lands: closes it.
@@ -364,7 +385,7 @@ internal class TerminalPane(
         return false
     }
 
-    override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean = false
+    override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean = shortcutKeys.onKey(e)
 
     override fun onLongPress(event: MotionEvent): Boolean = false
 
@@ -375,14 +396,23 @@ internal class TerminalPane(
 
     override fun readControlKey(): Boolean = readSpecialButton(SpecialButton.CTRL)
 
-    override fun readAltKey(): Boolean = readSpecialButton(SpecialButton.ALT)
+    override fun readAltKey(): Boolean = readSpecialButton(SpecialButton.ALT).also { altDown = altDown || it }
 
-    override fun readShiftKey(): Boolean = readSpecialButton(SpecialButton.SHIFT)
+    override fun readShiftKey(): Boolean = readSpecialButton(SpecialButton.SHIFT).also { shiftDown = shiftDown || it }
 
     override fun readFnKey(): Boolean = readSpecialButton(SpecialButton.FN)
 
     override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
         holdScreen()
+        val alt = altDown
+        val shift = shiftDown
+        altDown = false
+        shiftDown = false
+        // The extra keys' Ctrl and Alt with a key of the on-screen keyboard.
+        if (!typing && (ctrlDown || alt)) {
+            val combo = KeyPresses.comboOf(codePoint)?.let { it.copy(ctrl = ctrlDown, alt = alt, shift = it.shift || shift) }
+            if (combo != null && shortcutKeys.press(combo, soft = true)) return true
+        }
         // The keyboard's text comes past the window's events.
         activity.onUserInteraction()
         snapToBottom()
@@ -393,6 +423,30 @@ internal class TerminalPane(
         host.onInput(session)
         return false
     }
+
+    /** A key that another program types: the character [codePoint], or else the key [keyCode]. */
+    fun type(codePoint: Int, keyCode: Int, ctrl: Boolean, alt: Boolean, shift: Boolean) {
+        val session = activeSession ?: return
+        if (keyCode != 0) {
+            snapToBottom()
+            host.onInput(session)
+            val mods = (if (ctrl) KeyHandler.KEYMOD_CTRL else 0) or (if (alt) KeyHandler.KEYMOD_ALT else 0) or
+                (if (shift) KeyHandler.KEYMOD_SHIFT else 0)
+            terminalView.handleKeyCode(keyCode, mods)
+            return
+        }
+        typing = true
+        try {
+            terminalView.inputCodePoint(KeyCharacterMap.VIRTUAL_KEYBOARD, if (shift) Character.toUpperCase(codePoint) else codePoint, ctrl, alt)
+        } finally {
+            typing = false
+        }
+    }
+
+    /** It has the keyboard. Any thread. */
+    val isFocused: Boolean get() = !detached && activeSession != null && terminalView.hasWindowFocus()
+
+    val hostActivity: AppCompatActivity get() = activity
 
     override fun onEmulatorSet() {}
 
@@ -556,6 +610,14 @@ internal class TerminalPane(
     }
 
     companion object {
+        /** The pane that shows [session]. Any thread. */
+        fun showing(session: TerminalSession): TerminalPane? =
+            panes.firstNotNullOfOrNull { ref -> ref.get()?.takeIf { !it.detached && it.activeSession === session } }
+
+        /** The sessions of [installId] that are shown in a window. Any thread. */
+        fun shown(installId: String): List<TerminalSession> =
+            panes.mapNotNull { ref -> ref.get()?.takeIf { !it.detached && it.distroId == installId }?.activeSession }.filter { it.isRunning }
+
         /** The attached panes, for [focusedTty]. */
         private val panes = java.util.concurrent.CopyOnWriteArrayList<WeakReference<TerminalPane>>()
 

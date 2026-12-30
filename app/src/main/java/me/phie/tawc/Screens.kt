@@ -15,6 +15,7 @@ import android.util.Log
 import android.view.Display
 import me.phie.tawc.compositor.CompositorActivity
 import me.phie.tawc.compositor.NativeBridge
+import me.phie.tawc.keepass.KeePassWindow
 import me.phie.tawc.lock.LockCover
 import java.util.concurrent.ConcurrentHashMap
 
@@ -114,6 +115,7 @@ object Screens {
     fun windowGone(activityId: String) {
         windows.remove(activityId)
         LockCover.forget(activityId)
+        KeePassWindow.forget(activityId)
     }
 
     /** Whether [activityId]'s window is on the display in use; always with

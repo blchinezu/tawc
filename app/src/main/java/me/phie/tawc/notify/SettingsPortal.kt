@@ -5,9 +5,9 @@ package me.phie.tawc.notify
  * session bus (notes/appearance.md). TAWC owns
  * `org.freedesktop.portal.Desktop` so libadwaita, GTK, Firefox,
  * Chromium and Qt find the light / dark preference and accent colour
- * there. The only other interface is [screenCast]'s; calls to the rest
- * fail at once, which those toolkits treat as "no portal" (file dialogs
- * fall back to their own).
+ * there. The only other interfaces are those of [screenCast], [shortcuts]
+ * and [remote]; calls to the rest fail at once, which those toolkits treat
+ * as "no portal" (file dialogs fall back to their own).
  *
  * Shares the bus connection with [NotificationServer], which hands
  * calls for [PATH] here ([handle]). [values] is read on every call;
@@ -16,6 +16,8 @@ package me.phie.tawc.notify
 internal class SettingsPortal(
     private val conn: DBusConnection,
     private val screenCast: ScreenCastPortal? = null,
+    private val shortcuts: GlobalShortcutsPortal? = null,
+    private val remote: RemoteDesktopPortal? = null,
     private val values: () -> Map<String, Map<String, Variant>>,
 ) {
     private val lock = Any()
@@ -47,9 +49,12 @@ internal class SettingsPortal(
     /** Handle [msg] if it is for the portal; false leaves it to the caller. */
     fun handle(msg: DBusMessage): Boolean {
         if (msg.type != DBusMessage.METHOD_CALL) return false
-        if (msg.path != PATH) return screenCast?.onObject(msg) ?: false
+        if (msg.path != PATH && !onObject(msg.path)) return false
         try {
-            dispatch(msg)
+            if (msg.path == PATH) dispatch(msg)
+            else if (screenCast?.onObject(msg) != true && shortcuts?.onObject(msg) != true && remote?.onObject(msg) != true) {
+                conn.error(msg, PortalCalls.ERR_UNKNOWN_OBJECT, "no object ${msg.path}")
+            }
         } catch (e: DBusException) {
             conn.error(msg, ERR_INVALID_ARGS, e.message ?: "invalid arguments")
         } catch (e: RuntimeException) {
@@ -58,6 +63,10 @@ internal class SettingsPortal(
         return true
     }
 
+    /** A session's or a request's path, of whichever interface. */
+    private fun onObject(path: String?): Boolean =
+        path != null && (path.startsWith(PortalCalls.SESSION_PATH) || path.startsWith(PortalCalls.REQUEST_PATH))
+
     private fun dispatch(msg: DBusMessage) {
         when (msg.iface) {
             PEER -> if (msg.member == "Ping") conn.reply(msg) else unknownMethod(msg)
@@ -65,6 +74,8 @@ internal class SettingsPortal(
             PROPERTIES -> properties(msg)
             IFACE, null -> settings(msg)
             ScreenCastPortal.IFACE -> screenCast?.call(msg) ?: unknownInterface(msg, msg.iface)
+            GlobalShortcutsPortal.IFACE -> shortcuts?.call(msg) ?: unknownInterface(msg, msg.iface)
+            RemoteDesktopPortal.IFACE -> remote?.call(msg) ?: unknownInterface(msg, msg.iface)
             else -> unknownInterface(msg, msg.iface)
         }
     }
@@ -98,6 +109,8 @@ internal class SettingsPortal(
         val all = when (iface) {
             IFACE -> mapOf("version" to VERSION)
             ScreenCastPortal.IFACE -> screenCast?.properties
+            GlobalShortcutsPortal.IFACE -> shortcuts?.properties
+            RemoteDesktopPortal.IFACE -> remote?.properties
             else -> null
         } ?: return unknownInterface(msg, iface)
         when (msg.member) {
@@ -146,6 +159,8 @@ internal class SettingsPortal(
                 <property name="version" type="u" access="read"/>
               </interface>
 ${ScreenCastPortal.INTROSPECTION}
+${GlobalShortcutsPortal.INTROSPECTION}
+${RemoteDesktopPortal.INTROSPECTION}
             </node>
         """.trimIndent()
 

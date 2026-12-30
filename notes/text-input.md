@@ -97,7 +97,7 @@ together when the SDK changes.
 | `replaceText(start, end, text, pos, attr)` | text mutation | Requires an in-bounds range containing the wire cursor; emits atomic delete plus `commit_string(text)`. Non-representable ranges return `false` before base mutation. |
 | `setSelection(start, end)` | local cursor | Rejected (`false`) unless the requested selection already matches the Editable selection. text-input-v3 cannot move the client cursor, so TAWC must not accept mirror-only cursor movement. |
 | `performEditorAction(action)` | non-text action | Emits Enter as a `wl_keyboard` key. |
-| `sendKeyEvent(event)` | non-text action | Key-down events become `wl_keyboard` key events; key-up events return `true` and are ignored to avoid double processing. |
+| `sendKeyEvent(event)` | non-text action | Key-down events become `wl_keyboard` key events; key-up events return `true` and are ignored to avoid double processing. Modifiers are the exception: one goes out as a tap at its key-up, and only if no other key came in between (`LoneModifier`). Shortcuts of other programs are taken out first ([shortcuts.md](shortcuts.md)). |
 | `performContextMenuAction(id)` | editor command | Rejected (`false`). Cut/copy/paste/select-all would otherwise be mirror-only or incomplete. |
 | `performPrivateCommand(action, data)` | private command | Rejected (`false`). No TAWC command namespace. |
 | `performSpellCheck()` | IME command | Rejected (`false`). Spellcheck is an IME/editor service, not representable in text-input-v3. |

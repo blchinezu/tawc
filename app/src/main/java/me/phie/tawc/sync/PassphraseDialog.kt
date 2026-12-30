@@ -1,7 +1,6 @@
 package me.phie.tawc.sync
 
 import android.content.DialogInterface
-import android.text.InputType
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -10,9 +9,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import me.phie.tawc.R
+import me.phie.tawc.ui.PasswordEdit
 
 /** Asks for the passphrase that everything in the sync folder is encrypted with ([ShareBox]). */
 object PassphraseDialog {
@@ -24,11 +23,7 @@ object PassphraseDialog {
             endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
-        val field = TextInputEditText(layout.context).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            isSingleLine = true
-            setText(typed)
-        }
+        val field = PasswordEdit(layout.context).apply { setText(typed) }
         layout.addView(field)
         val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.sync_passphrase_title)

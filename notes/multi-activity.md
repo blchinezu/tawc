@@ -531,6 +531,7 @@ Add to `tests/integration/`:
 - **`xdg_toplevel.close` handshake.** v1: send close on Activity destroy
   and don't wait. If we observe ugly UX (toplevels hanging visibly
   after the card is gone), revisit with a "close pending" timeout.
+- **`xdg_toplevel.set_minimized`** from the window in front sends its task to the back, or brings the window used before to the front if its program types into it ([shortcuts.md](shortcuts.md)).
 - **Recents card content.** Done: [task-icons-window-index.md](task-icons-window-index.md).
 
 ## Original implementation phases
