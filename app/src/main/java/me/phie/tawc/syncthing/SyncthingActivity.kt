@@ -98,7 +98,10 @@ class SyncthingActivity : AppCompatActivity() {
             val page = withContext(Dispatchers.IO) { SyncthingPage.target(applicationContext, inst, gui, started) { pageUrl(gui) } }
             if (page != null) {
                 val inBrowser = intent.getBooleanExtra(EXTRA_IN_BROWSER, false)
-                EntryLauncher.launch(applicationContext, page.inst, page.entry, login = page.login, inBrowser = inBrowser)?.join()
+                val beside = intent.getBooleanExtra(EXTRA_BESIDE, false)
+                EntryLauncher.launch(
+                    applicationContext, page.inst, page.entry, login = page.login, inBrowser = inBrowser, beside = beside,
+                )?.join()
             } else if (!openInAndroid(withContext(Dispatchers.IO) { pageUrl(gui) })) {
                 LaunchErrorActivity.start(this@SyncthingActivity, getString(R.string.syncthing_failed_title), getString(R.string.syncthing_no_browser))
             }
@@ -152,6 +155,7 @@ class SyncthingActivity : AppCompatActivity() {
         private const val EXTRA_INSTALL_ID = "installId"
         private const val EXTRA_GATED = "gated"
         private const val EXTRA_IN_BROWSER = "inBrowser"
+        private const val EXTRA_BESIDE = "beside"
 
         /** Open [installId]'s Syncthing through the tile's gates; null: the running one (or ask). */
         fun intent(context: Context, installId: String?): Intent =
@@ -159,8 +163,9 @@ class SyncthingActivity : AppCompatActivity() {
                 if (installId != null) putExtra(EXTRA_INSTALL_ID, installId)
             }
 
-        /** After the gates ([EntryLauncher.launch]). [inBrowser]: as a page of the browser's normal window. */
-        internal fun gatedIntent(context: Context, installId: String, inBrowser: Boolean): Intent =
-            intent(context, installId).putExtra(EXTRA_GATED, true).putExtra(EXTRA_IN_BROWSER, inBrowser)
+        /** After the gates; [inBrowser] and [beside] as in [EntryLauncher.launch]. */
+        internal fun gatedIntent(context: Context, installId: String, inBrowser: Boolean, beside: Boolean): Intent =
+            intent(context, installId).putExtra(EXTRA_GATED, true)
+                .putExtra(EXTRA_IN_BROWSER, inBrowser).putExtra(EXTRA_BESIDE, beside)
     }
 }

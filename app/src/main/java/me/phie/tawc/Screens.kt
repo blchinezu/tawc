@@ -10,6 +10,8 @@ import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
@@ -61,10 +63,13 @@ object Screens {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 if (activity !is TawcActivity && activity !is CompositorActivity) used(activity)
             }
-            override fun onActivityStarted(activity: Activity) {}
-            override fun onActivityResumed(activity: Activity) = NativeBridge.openMissing(activity)
-            override fun onActivityPaused(activity: Activity) {}
-            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivityStarted(activity: Activity) = SplitScreen.started(activity)
+            override fun onActivityResumed(activity: Activity) {
+                SplitScreen.resumed(activity)
+                NativeBridge.openMissing(activity)
+            }
+            override fun onActivityPaused(activity: Activity) = SplitScreen.paused(activity)
+            override fun onActivityStopped(activity: Activity) = SplitScreen.stopped(activity)
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) {}
         })
@@ -78,6 +83,7 @@ object Screens {
 
     /** The user is at [activity]'s display. */
     fun used(activity: Activity) {
+        SplitScreen.used(activity)
         used = activity.shownOn?.displayId ?: return
     }
 
@@ -134,9 +140,23 @@ object Screens {
 
     /**
      * Start [intent] on the display in use. Without this Android would leave
-     * a task that exists where it is, and guess for a new one.
+     * a task that exists where it is, and guess for a new one. In a split
+     * screen it opens in the half in use, or [beside] TAWC's home
+     * ([SplitScreen]).
      */
-    fun start(context: Context, intent: Intent) {
+    fun start(context: Context, intent: Intent, beside: Boolean = false) {
+        if (beside) return SplitScreen.startBeside(context, intent)
+        val half = if (context is Activity) null else SplitScreen.half()
+        when {
+            half == null -> startFrom(context, intent)
+            Looper.myLooper() == Looper.getMainLooper() -> startFrom(half, intent)
+            else -> Handler(Looper.getMainLooper()).post {
+                runCatching { startFrom(half, intent) }.onFailure { Log.w(TAG, "start in a split screen: $it") }
+            }
+        }
+    }
+
+    private fun startFrom(context: Context, intent: Intent) {
         val display = target()
         if (display != null) {
             try {
@@ -155,20 +175,21 @@ object Screens {
         context.getSystemService(ActivityManager::class.java)?.appTasks
             ?.firstOrNull { runCatching { it.taskInfo.baseIntent.data == uri }.getOrDefault(false) }
 
-    /** Bring the window [id], opened with [uri], to the front on the display
-     *  in use; [open] is the intent that opened it. False if it has no card.
-     *  Any thread. */
-    fun toFront(context: Context, id: String, uri: Uri, open: () -> Intent): Boolean {
+    /** Bring the window [id], opened with [uri], to the front where [start]
+     *  would open it; [open] is the intent that opened it. False if it has
+     *  no card. Any thread. */
+    fun toFront(context: Context, id: String, uri: Uri, beside: Boolean = false, open: () -> Intent): Boolean {
         val task = task(context, uri) ?: return false
-        if (!isHere(id)) {
-            // AppTask can't change displays; starting the document that is
-            // open does.
+        val intoHalf = (beside || SplitScreen.half() != null) && !SplitScreen.isShown(uri)
+        if (!isHere(id) || intoHalf) {
+            // AppTask can't change displays, and leaves a split screen;
+            // starting the document that is open does it right.
             val intent = open().apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
-            runCatching { start(context, intent) }
+            runCatching { start(context, intent, beside) }
                 .onSuccess { return true }
-                .onFailure { Log.w(TAG, "moving $id to the display in use: $it") }
+                .onFailure { Log.w(TAG, "moving $id to where the user is: $it") }
         }
         return runCatching { task.moveToFront() }.isSuccess
     }

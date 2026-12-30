@@ -672,6 +672,20 @@ Split screen and pop-up view resize a `CompositorActivity` while another window 
 
 `configChanges` includes `smallestScreenSize|screenLayout` so multi-window resizes don't recreate the Activity. Other configuration changes still do (dark mode, density, locale, hardware keyboard). `onDestroy` with `isChangingConfigurations` skips `nativeOnActivityDestroyed`, IME state clearing and `removeWindow`: reporting the Activity as destroyed would send `xdg_toplevel.close` and drop the host. The new instance gets the same `activityId` from the same Intent and rebinds the retained host from `surfaceCreated` (`Register` on an existing host).
 
+### Split screen
+
+Since 1.79.0 (`SplitScreen`, called by `Screens.start` and `Screens.toFront`). Android's split screen menu pairs apps by package (AOSP's `SplitScreenController.samePackage`), and every window here is TAWC's, so it can't put two of them side by side. TAWC does that itself, by the rules of `TaskDisplayArea.getLaunchRootTask` (read in Android 14's and 16's source):
+
+- **The half in use:** a new task opens in the half of the Activity that starts it. Started from the application context it has none and covers both halves, which is what happened before. So `Screens.start` starts from the TAWC screen or window last used when that is one half: tiles, splashes, a program's further windows, prompts.
+- **Beside the home:** "Open in split screen" in a tile's long-press menu starts the window from `MainActivity` with `FLAG_ACTIVITY_LAUNCH_ADJACENT`, which opens a split screen from the full screen since Android 12L. The home keeps the other half, and the next tile tapped there opens over it. With a split screen open the entry reads "Open in the other half". It is not offered on a monitor or in a pop-up view.
+- **Windows already open** come over like to another display (below): the same document started again without `MULTIPLE_TASK`. `AppTask.moveToFront` would leave the split screen; it is still used for a window that is on the screen.
+- **Prompts first:** Android gives the first half to what is in front. A start beside the home that had to ask (lock, ZeroTier, Syncthing) waits until the home is resumed, at most 2 s, then opens normally.
+- **What a half is:** `mWindowingMode=multi-window` in the text of the Activity's `Configuration`; Android has no public call for it. Pop-up views and DeX windows are `freeform`, and what they open comes up as before. The size doesn't tell: on the Lenovo tablet the taskbar takes 56 pixels off both halves (1273x1480 of 2560x1536), so 1.79.0, which wanted one full side, took them for floating windows and opened tiles over both.
+- `MainActivity` takes `smallestScreenSize|screenLayout` itself, so it isn't rebuilt when the split screen opens. Android tells it that it lost the front before it tells it about the split screen, so "Blur in recent apps" uncovers it again (`RecentsBlur.stillShown`).
+- `PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI` on `MainActivity` lets the menus of Android 15 and newer offer TAWC beside one of its own windows. They then open the home. Samsung may want more: Chromium's manifest says it looks for `singleInstancePerTask` when dragging.
+
+Works on the Lenovo tablet (Android 14) and the S23 (Android 17, One UI 9) with 1.79.1 (2026-12-31, the user's test). Not reported one by one: starts that ask first, a program's second window, the split screen menu of Android 15 and newer.
+
 ### More than one display
 
 Since 1.61.0 (DeX, a monitor). `Screens` keeps the display the user is at: that of the TAWC screen or window last touched or brought to the front, or of the see-through screen a home screen icon, link or notification comes in through. What they open comes up there: new windows, splashes, terminals and dialogs started without an Activity go through `Screens.start`, which adds `ActivityOptions.setLaunchDisplayId`. With one display it adds nothing.

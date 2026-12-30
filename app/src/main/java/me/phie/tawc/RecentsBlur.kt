@@ -91,6 +91,11 @@ internal class RecentsBlur(
         if (yes) uncover() else if (!activity.isInMultiWindowMode) cover()
     }
 
+    /** The window became a half of a split screen, so it wasn't left. */
+    fun stillShown() {
+        if (resumed) uncover()
+    }
+
     /** The first sign of all, for home and the recent apps. Also reaches the
      *  half of a split screen that isn't in front. */
     private val leaving = object : BroadcastReceiver() {

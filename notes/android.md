@@ -123,7 +123,7 @@ the compositor or install packages.
 
 ## Home screen
 
-Opening the app lands in the open distro's app list. `MainActivity` (`singleTask`, `configChanges` for rotation, `adjustResize`) hosts exactly one pane for the one open distro, plus a `+` FAB. Panes are plain view controllers, no Fragments; each supplies its own 48dp top row (`paneTopRowHeightPx`), so there is no toolbar.
+Opening the app lands in the open distro's app list. `MainActivity` (`singleTask`, `configChanges` for rotation and split screen, `adjustResize`) hosts exactly one pane for the one open distro, plus a `+` FAB. Panes are plain view controllers, no Fragments; each supplies its own 48dp top row (`paneTopRowHeightPx`), so there is no toolbar.
 
 | Pane | When | Top row |
 |---|---|---|

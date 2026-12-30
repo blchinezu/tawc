@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.SplitScreen
 import me.phie.tawc.debloat.DebloatLink
 import me.phie.tawc.syncthing.Syncthing
 import me.phie.tawc.apps.AppCatalog
@@ -384,6 +385,13 @@ internal class AppsPane(
                     (builtin == null || builtin == LauncherEntry.Builtin.TERM) && entry.web == null &&
                         EntryLauncher.isRunning(installation.id, entry.id)
                 },
+            // Android's own split screen menu pairs apps, and all windows here are TAWC's.
+            SplitScreen.offer(activity)
+                ?.takeIf { builtin == null || builtin == LauncherEntry.Builtin.TERM || builtin == LauncherEntry.Builtin.SYNCTHING }
+                ?.let {
+                    val label = if (it == SplitScreen.Offer.ENTER) R.string.launcher_action_split else R.string.launcher_action_other_half
+                    EntryAction(activity.getString(label)) { launchEntry(entry, beside = true) }
+                },
             EntryAction(activity.getString(R.string.web_open_in_browser)) { launchEntry(entry, inBrowser = true) }
                 .takeIf { entry.web != null || builtin == LauncherEntry.Builtin.SYNCTHING },
             EntryAction(activity.getString(R.string.launcher_action_add_home)) { pinEntry(entry) }
@@ -623,6 +631,8 @@ internal class AppsPane(
             cell.root.alpha = if (entry.hidden) 0.5f else 1f
             cell.root.setOnClickListener { launchEntry(entry) }
             cell.root.setOnLongClickListener { showEntryMenu(entry); true }
+            // A mouse's right button, a pen's button.
+            cell.root.setOnContextClickListener { showEntryMenu(entry); true }
             val builtin = entry.builtin
             cell.icon.background = null
             cell.icon.imageTintList = null
@@ -665,12 +675,12 @@ internal class AppsPane(
      * the app's window (or the terminal) comes forward, and this pane
      * is what the user returns to.
      */
-    private fun launchEntry(entry: LauncherEntry, newWindow: Boolean = false, inBrowser: Boolean = false) {
+    private fun launchEntry(entry: LauncherEntry, newWindow: Boolean = false, inBrowser: Boolean = false, beside: Boolean = false) {
         val now = SystemClock.uptimeMillis()
         if (now - lastLaunchMs < LAUNCH_DEBOUNCE_MS) return
         lastLaunchMs = now
         clearSearch()
-        EntryLauncher.launch(activity.applicationContext, installation, entry, newWindow, inBrowser = inBrowser)
+        EntryLauncher.launch(activity.applicationContext, installation, entry, newWindow, inBrowser = inBrowser, beside = beside)
     }
 
     internal companion object {

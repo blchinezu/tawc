@@ -695,10 +695,10 @@ object NativeBridge {
         }
     }
 
-    /** Bring [activityId]'s task to the front, on the display in use
-     *  ([Screens]). False if it has none. Any thread. */
-    fun moveActivityToFront(context: Context, activityId: String): Boolean =
-        Screens.toFront(context, activityId, "tawc://activity/$activityId".toUri()) {
+    /** Bring [activityId]'s task to the front where the user is, or [beside]
+     *  TAWC's home ([Screens.toFront]). False if it has none. Any thread. */
+    fun moveActivityToFront(context: Context, activityId: String, beside: Boolean = false): Boolean =
+        Screens.toFront(context, activityId, "tawc://activity/$activityId".toUri(), beside) {
             CompositorActivity.windowIntent(context, activityId)
         }
 

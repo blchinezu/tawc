@@ -279,6 +279,8 @@
     <string name="launcher_menu_show_hidden">Show hidden (%1$d)</string>
     <string name="launcher_menu_hide_hidden">Stop showing hidden</string>
     <string name="launcher_action_new_window">New window</string>
+    <string name="launcher_action_split">Open in split screen</string>
+    <string name="launcher_action_other_half">Open in the other half</string>
     <string name="launcher_action_set_browser">Set as default browser</string>
     <string name="launcher_action_unset_browser">Remove as default browser</string>
     <string name="browser_set">Links from Android now open in %1$s.</string>

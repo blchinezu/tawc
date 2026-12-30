@@ -87,9 +87,10 @@ internal object TerminalWindows {
     @Synchronized
     fun all(): List<TerminalWindow> = open.values.toList()
 
-    fun open(context: Context, window: TerminalWindow) {
+    /** [beside]: in the other half of a split screen ([me.phie.tawc.SplitScreen]). */
+    fun open(context: Context, window: TerminalWindow, beside: Boolean = false) {
         synchronized(this) { open[window.id] = window }
-        Screens.start(context, intent(context, window))
+        Screens.start(context, intent(context, window), beside)
     }
 
     /** The window that [intent]'s card was in an earlier process; null when what ran in it is gone for good. */
@@ -109,13 +110,13 @@ internal object TerminalWindows {
     fun newId(): String = UUID.randomUUID().toString()
 
     /** The last used window of a tile, one on the display in use before others. False if it has none. */
-    fun bringForward(context: Context, installId: String, entryId: String): Boolean {
+    fun bringForward(context: Context, installId: String, entryId: String, beside: Boolean = false): Boolean {
         val window = of(installId, entryId).sortedByDescending { Screens.isHere(it.id) }.firstOrNull() ?: return false
         // One that ended with its output kept is looked at first.
         window.connectAgain = window.session == null && window.ended == null
-        if (!Screens.toFront(context, window.id, uri(window.id)) { intent(context, window) }) {
+        if (!Screens.toFront(context, window.id, uri(window.id), beside) { intent(context, window) }) {
             // Android dropped its card, but what runs in it goes on.
-            Screens.start(context, intent(context, window))
+            Screens.start(context, intent(context, window), beside)
         }
         return true
     }

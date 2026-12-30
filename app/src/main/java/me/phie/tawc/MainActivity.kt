@@ -223,6 +223,12 @@ class MainActivity : TawcActivity() {
         }
     }
 
+    /** Left for a window that turns out to open beside it ([SplitScreen]). */
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        if (isInMultiWindowMode) recentsBlur.stillShown()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         (pane as? Pane.Home)?.let { outState.putInt(STATE_TAB, it.home.selectedIndex) }

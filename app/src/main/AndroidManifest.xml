@@ -85,14 +85,19 @@
         <!-- Home screen, with tabs for installs (notes/android.md "Home
              screen"). singleTask: command tabs and
              the session notification reach the one instance via
-             onNewIntent. configChanges keeps rotation from rebuilding
-             the terminal; adjustResize lets the IME shrink the panes. -->
+             onNewIntent. configChanges keeps rotation and split screen
+             from rebuilding the terminal; adjustResize lets the IME shrink
+             the panes. The property (Android 15) lets the split screen menu
+             offer TAWC beside one of its own windows. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
+            <property
+                android:name="android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI"
+                android:value="true" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
