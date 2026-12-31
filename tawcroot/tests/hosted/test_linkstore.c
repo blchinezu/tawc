@@ -1725,6 +1725,30 @@ ls_test(linkstore_tmpfile_open_error_shape)
 	test_true(store_tmp_entries() <= 0);
 }
 
+/* No rename leads from the store to another mount: refused at the open,
+ * where programs fall back to a named file, not at the publish. */
+ls_test(linkstore_tmpfile_other_mount)
+{
+	test_int_eq(tawcroot_path_add_bind("/proc", "/proc", 0), 0);
+	test_int_eq(th_sys(TAWC_SYS_openat, AT_FDCWD, "/proc",
+			   O_TMPFILE | O_RDWR, 0600, 0, 0), TAWC_EOPNOTSUPP);
+	test_int_eq(th_sys(TAWC_SYS_openat, AT_FDCWD, "/proc/self",
+			   O_TMPFILE | O_RDWR, 0600, 0, 0), TAWC_EOPNOTSUPP);
+	test_true(store_tmp_entries() <= 0);
+
+	/* A bind on the store's own mount works like the rootfs. */
+	(void)th_add_bind(v, "/usr/share/tawc");
+	long fd = th_sys(TAWC_SYS_openat, AT_FDCWD, "/usr/share/tawc",
+			 O_TMPFILE | O_RDWR, 0600, 0, 0);
+	test_true(fd >= 0);
+	test_true(write((int)fd, "bind\n", 5) == 5);
+	test_int_eq(th_sys(TAWC_SYS_linkat, fd, "", AT_FDCWD,
+			   "/usr/share/tawc/out", AT_EMPTY_PATH, 0), 0);
+	test_int_eq(close((int)fd), 0);
+	check_content(test_ctx, "/usr/share/tawc/out", "bind\n");
+	test_int_eq(store_tmp_entries(), 0);
+}
+
 /* As on a filesystem without leases. */
 static bool no_lease_hook(long nr, const long args[6], long *ret)
 {

@@ -103,6 +103,7 @@ An exec hands a READY store's four directory fds on (`tawcroot_linkstore_adopt`,
   `renameat2(NOREPLACE)` (linkat's EEXIST for free; the still-open fd
   keeps referencing the inode at its new home). No store → passthrough
   (scratch works; publish degrades to EXDEV).
+- **In a bind on another mount** (shared storage) that rename can't work, so the open itself fails with `EOPNOTSUPP`, as on a filesystem without `O_TMPFILE`, and programs use a named temporary file in the same folder. Until 2.1.2 the open worked and the publish failed: KeePassXC, and whatever else saves with Qt's `QSaveFile`, couldn't save there ("Invalid cross-device link"). A bind on the store's own mount is emulated like the rootfs.
 - **Cleanup** (`tawcroot_linkstore_tmp_sweep`): on Linux a nameless file ends with its last fd, here it has a name and would stay, invisible inside the distro but counted in its size. A read lease (`F_SETLEASE`, `F_RDLCK`) is granted only while nobody has the file open for writing, which every such file is from its creation, so a file that gets one is a leftover and goes. Swept at a top-level session start and before a new nameless file is created (per process at most every 10 s). Files of running programs stay, however old; one that only a mapping holds may go, which the mapping doesn't notice. Where a filesystem has no leases: older than 7 days. Until 1.71.15 that age was the only rule, and only at a session start.
 
 ## linkat source detection (ordering matters)

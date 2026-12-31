@@ -114,8 +114,9 @@ int tawcroot_link_host_path_tmp(const char *path, char *name,
  * rename-based emulation needs a name, so the file is created at
  * tmp/<ino>. (dfd, dsuf) is the guest's directory operand, only probed
  * for the kernel's ENOENT/ENOTDIR; `flags` lack the O_TMPFILE bits.
- * An fd, -errno, or -EAGAIN: no store, the caller opens a plain
- * O_TMPFILE (a later publish gets EXDEV). */
+ * An fd, -errno (EOPNOTSUPP: the directory is on another mount than
+ * the store), or -EAGAIN: no store, the caller opens a plain O_TMPFILE
+ * (a later publish gets EXDEV). */
 long tawcroot_link_tmpfile_open(int dfd, const char *dsuf, int flags,
 				int mode);
 

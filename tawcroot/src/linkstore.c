@@ -1132,6 +1132,13 @@ long tawcroot_link_tmpfile_open(int dfd, const char *dsuf, int flags,
 
 	if (store_ensure() < 0 || g_tmp_fd < 0) return TAWC_EAGAIN;
 
+	/* A bind on another mount (shared storage) is out of reach of the
+	 * publishing rename. Say so now, when programs still switch to a
+	 * named file. The kernel compares the mounts first; "." as the
+	 * source can't be renamed (EBUSY). */
+	if (xrename(g_tmp_fd, ".", dfd, dsuf, 0) == TAWC_EXDEV)
+		return TAWC_EOPNOTSUPP;
+
 	/* What others left behind; a long session would collect it. */
 	long now = clock_sec(CLOCK_MONOTONIC);
 	if (now - __atomic_load_n(&g_tmp_swept, __ATOMIC_RELAXED) >= TMP_SWEEP_S) {
