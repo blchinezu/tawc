@@ -1,8 +1,13 @@
 package me.phie.tawc.debloat
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 
 class ShellWireTest {
     @Test
@@ -17,6 +22,41 @@ class ShellWireTest {
         assertEquals(ShellWire.Reply(3, "two lines"), ShellWire.parse(ShellWire.reply(3, "two\n\tlines ")))
         assertEquals(ShellWire.Reply(3, "failed"), ShellWire.parse(ShellWire.reply(3, "")))
         assertNull(ShellWire.parse("connected to 127.0.0.1:40000"))
+    }
+
+    @Test
+    fun repliesWithAValue() {
+        assertEquals(ShellWire.Reply(5, null, "1234"), ShellWire.parse(ShellWire.reply(5, null, "1234")))
+        assertEquals(ShellWire.Reply(5, null, ""), ShellWire.parse("TAWC\t5\tok"))
+    }
+
+    @Test
+    fun aFilesBytesAfterItsLine() {
+        val bytes = byteArrayOf(10, 0, 13, 10, -1, 9)
+        val input = ByteArrayInputStream("a\tb\n".toByteArray() + bytes + "next\n".toByteArray())
+        assertEquals("a\tb", ShellWire.line(input))
+        val out = ByteArrayOutputStream()
+        assertTrue(ShellWire.pass(input, bytes.size.toLong(), out))
+        assertArrayEquals(bytes, out.toByteArray())
+        assertEquals("next", ShellWire.line(input))
+        assertNull(ShellWire.line(input))
+        assertFalse(ShellWire.pass(input, 1, null))
+    }
+
+    @Test
+    fun bytesNobodyTakesAreReadAllTheSame() {
+        val input = ByteArrayInputStream(ByteArray(200_000) + "next\n".toByteArray())
+        val broken = object : java.io.OutputStream() {
+            override fun write(b: Int) = throw java.io.IOException("Broken pipe")
+        }
+        assertTrue(ShellWire.pass(input, 200_000, broken))
+        assertEquals("next", ShellWire.line(input))
+    }
+
+    @Test
+    fun theSessionAndroidMade() {
+        assertEquals("1834", ShellWire.session("Success: created install session [1834]\n"))
+        assertNull(ShellWire.session("Error: nope"))
     }
 
     @Test

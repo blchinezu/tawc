@@ -20,9 +20,9 @@ object GuestPaths {
     /**
      * Follows [path] in [rootfs] as the guest does, through links and
      * [binds]. The folder needn't exist. Null for a path that can't hold
-     * anything lasting.
+     * anything lasting, unless that doesn't matter ([lasting]).
      */
-    fun resolve(rootfs: File, binds: List<ExternalBind>, path: String): Place? {
+    fun resolve(rootfs: File, binds: List<ExternalBind>, path: String, lasting: Boolean = true): Place? {
         var rest = ArrayDeque(parts(path) ?: return null)
         var guest = ""
         var host = rootfs
@@ -44,7 +44,7 @@ object GuestPaths {
                 host = rootfs
                 continue
             }
-            if (guest.isEmpty() && b == null && part in NOT_KEPT) return null
+            if (lasting && guest.isEmpty() && b == null && part in NOT_KEPT) return null
             guest = nextGuest
             host = next
             if (b != null) bind = b

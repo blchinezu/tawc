@@ -86,19 +86,8 @@ internal object DistroClose {
     private fun closeNow(context: Context, inst: Installation): Boolean {
         val rootfs = InstallationStore(context).rootfsDir(inst.id).absolutePath
         if (RemoteSession.state.value.distroId == inst.id) RemoteSession.stopNow()
-        LaunchRegistry.ending(inst.id)
-        // A shell ignores SIGTERM; its tab closes the normal way. An SSH
-        // connection's window would stay to make it again.
-        TerminalWindows.closeAll(context, inst.id)
-        TerminalSessions.hangUp(TerminalSessions.list(inst.id))
-        for (p in programs(context, inst)) {
-            signal(p, OsConstants.SIGTERM)
-            // A paused one (battery/AppPower.kt) gets it only once it goes on.
-            signal(p, OsConstants.SIGCONT)
-        }
-        Syncthing.stopForTeardown(inst.id)
-        val until = System.currentTimeMillis() + GRACE_MS
-        while (System.currentTimeMillis() < until && programs(context, inst).isNotEmpty()) Thread.sleep(LOOK_MS)
+        askToEnd(context, inst)
+        await(context, listOf(inst))
         // Last, and by their owners, which would start them again.
         val hadAudio = AudioStack.stopFor(rootfs)
         runCatching { SessionBus.forget(inst.id)?.get(GRACE_MS, TimeUnit.MILLISECONDS) }
@@ -113,6 +102,34 @@ internal object DistroClose {
         val left = processes(context, inst)
         Log.i(TAG, "closed ${inst.id}" + if (left.isEmpty()) "" else ", but ${left.map { it.displayCommand }} stayed")
         return left.isEmpty()
+    }
+
+    /**
+     * Android is about to end TAWC with everything in it: programs get the
+     * time to save what they have. TAWC's helpers stay.
+     */
+    fun endPrograms(context: Context, installs: List<Installation>) {
+        for (inst in installs) askToEnd(context, inst)
+        await(context, installs)
+    }
+
+    private fun askToEnd(context: Context, inst: Installation) {
+        LaunchRegistry.ending(inst.id)
+        // A shell ignores SIGTERM; its tab closes the normal way. An SSH
+        // connection's window would stay to make it again.
+        TerminalWindows.closeAll(context, inst.id)
+        TerminalSessions.hangUp(TerminalSessions.list(inst.id))
+        for (p in programs(context, inst)) {
+            signal(p, OsConstants.SIGTERM)
+            // A paused one (battery/AppPower.kt) gets it only once it goes on.
+            signal(p, OsConstants.SIGCONT)
+        }
+        Syncthing.stopForTeardown(inst.id)
+    }
+
+    private fun await(context: Context, installs: List<Installation>) {
+        val until = System.currentTimeMillis() + GRACE_MS
+        while (System.currentTimeMillis() < until && installs.any { programs(context, it).isNotEmpty() }) Thread.sleep(LOOK_MS)
     }
 
     /** Whether nothing at all runs in [inst], TAWC's helpers included. */

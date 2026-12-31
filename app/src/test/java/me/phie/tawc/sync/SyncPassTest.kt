@@ -668,6 +668,7 @@ class SyncPassTest {
         assertNull(at("/root/loop"))
         assertNull(at("root"))
         for (p in listOf("/proc/1", "/tmp/x", "/run", "/dev/shm")) assertNull(p, at(p))
+        assertEquals(File(rootfs, "tmp/x"), GuestPaths.resolve(rootfs, listOf(bind), "/tmp/x", lasting = false)!!.dir)
         assertEquals(GuestPaths.Place(File(android, "a"), bind), at("/root/Downloads/a"))
         assertNull(at("/root/Sync")!!.bind)
     }

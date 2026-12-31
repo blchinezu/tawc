@@ -230,6 +230,7 @@ Apps, "+", **Website** (since 1.62.0): a tile that opens a website in a browser 
 
 - **Choice** per type, from the scan's `categories` and `mimeTypes`: an app made to open it (`Viewer`, `Player`; `FileManager` for folders) before others, browsers last, then by name. A line is written only where an app is made for the type, or a browser competes with one that isn't a browser. Web pages and links get none: the browser's own settings and the user's choice decide.
 - **When**: after every scan of the tiles (`LauncherEntry.list`, `find`). `AppLists` watches the distro's `applications` folders and rescans a second after a `.desktop` file changed, so an `apt install` in a terminal counts at once (while TAWC's Apps exist, also in the background). Files notices the change while running.
+- **Android's apps** (`.apk` and bundles) always go to TAWC's Android Installer ([apk-install.md](apk-install.md)), also where an archive manager claims them.
 - **Whose**: the first line marks the file as TAWC's; without it the file stays as it is. A default the user sets (`~/.config/mimeapps.list`, "Always use for this file type") wins over it.
 
 `xdg-open` (the terminal, Electron apps) follows the same list, but only knows a file's type with the `file` package; without it every file goes to the browser. `xdg-open` itself is the `xdg-utils` package. Both are base packages (`file` on Debian since 1.27.3, `xdg-utils` on Debian and Arch since 1.27.4; Arch has `file`), and the app installer adds them to older distros. A type no app claims still goes to the browser.

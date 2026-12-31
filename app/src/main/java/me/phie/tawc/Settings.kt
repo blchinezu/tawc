@@ -55,6 +55,8 @@ object Settings {
     private const val KEY_LINUX_NOTIFICATIONS = "linux_notifications"
     private const val KEY_KEEP_LINUX_NOTIFICATIONS = "keep_linux_notifications"
     private const val KEY_SYNC_OVER_MOBILE = "sync_over_mobile"
+    private const val KEY_CHECK_FOR_UPDATES = "check_for_updates"
+    private const val KEY_SKIP_INSTALL_CHECK = "skip_install_check"
     private const val KEY_APPEARANCE = "appearance"
     private const val KEY_DARK_IS_BLACK = "dark_is_black"
     private const val KEY_EVERYWHERE = "everywhere"
@@ -108,6 +110,8 @@ object Settings {
         var linuxNotifications: Boolean
         var keepLinuxNotifications: Boolean
         var syncOverMobile: Boolean
+        var checkForUpdates: Boolean
+        var skipInstallCheck: Boolean
         var appearance: Appearance
         var darkIsBlack: Boolean
         var everywhere: Everywhere
@@ -294,6 +298,18 @@ object Settings {
                 prefs.edit { putBoolean(KEY_SYNC_OVER_MOBILE, value) }
             }
 
+        override var checkForUpdates: Boolean
+            get() = prefs.getBoolean(KEY_CHECK_FOR_UPDATES, true)
+            set(value) {
+                prefs.edit { putBoolean(KEY_CHECK_FOR_UPDATES, value) }
+            }
+
+        override var skipInstallCheck: Boolean
+            get() = prefs.getBoolean(KEY_SKIP_INSTALL_CHECK, true)
+            set(value) {
+                prefs.edit { putBoolean(KEY_SKIP_INSTALL_CHECK, value) }
+            }
+
         override var keepLinuxNotifications: Boolean
             get() = prefs.getBoolean(KEY_KEEP_LINUX_NOTIFICATIONS, false)
             set(value) {
@@ -371,6 +387,9 @@ object Settings {
         @Volatile override var linuxNotifications: Boolean = false
         @Volatile override var keepLinuxNotifications: Boolean = false
         @Volatile override var syncOverMobile: Boolean = false
+        // Off in tests: it asks GitHub.
+        @Volatile override var checkForUpdates: Boolean = false
+        @Volatile override var skipInstallCheck: Boolean = true
         @Volatile override var appearance: Appearance = Appearance.FOLLOW
         @Volatile override var darkIsBlack: Boolean = false
         @Volatile override var everywhere: Everywhere = Everywhere()
@@ -597,6 +616,16 @@ object Settings {
     var syncOverMobile: Boolean
         get() = requireStore().syncOverMobile
         set(value) { requireStore().syncOverMobile = value }
+
+    /** Ask GitHub for a newer TAWC when its home opens (notes/apk-install.md). */
+    var checkForUpdates: Boolean
+        get() = requireStore().checkForUpdates
+        set(value) { requireStore().checkForUpdates = value }
+
+    /** Google's Play Protect doesn't look at the apps TAWC installs (notes/apk-install.md). */
+    var skipInstallCheck: Boolean
+        get() = requireStore().skipInstallCheck
+        set(value) { requireStore().skipInstallCheck = value }
 
     /** Keep Linux notifications after their distro stops; a tap restarts the app. */
     var keepLinuxNotifications: Boolean

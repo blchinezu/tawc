@@ -16,6 +16,8 @@ import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcSession
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -26,7 +28,7 @@ import kotlin.concurrent.thread
  * `adb` over Android's Wireless debugging, to this device itself, with
  * [ShellHelper] at the other end. Made when something is to be changed,
  * closed when its screen is left; wireless debugging goes off with it if
- * TAWC switched it on.
+ * TAWC switched it on. Apps are installed over it too (notes/apk-install.md).
  *
  * All calls block; one at a time.
  */
@@ -41,9 +43,16 @@ object DebloatLink {
     private const val SWITCHED_ON = "switched_on"
     private const val KEEPS_PAIRINGS = "keeps_pairings"
 
+    /** What Android's check of installs was, while TAWC has it off. */
+    private const val CHECK_WAS = "check_was"
+    private const val CHECK = "verifier_verify_adb_installs"
+
     private const val HELLO_MS = 25_000L
     private const val PAIR_MS = 30_000L
     private const val ANSWER_MS = 120_000L
+
+    /** Android compiles large apps as it installs them. */
+    private const val INSTALL_MS = 900_000L
 
     /** Android doesn't know this distro's key: pair (again). */
     class PairingNeeded : Exception()
@@ -53,8 +62,13 @@ object DebloatLink {
 
     class Problem(@StringRes val text: Int, val detail: String = "") : Exception(detail)
 
+    /** A file for the other end. */
+    class Part(val name: String, val size: Long, val open: () -> InputStream)
+
     private lateinit var app: Context
     private val lock = Any()
+
+    @Volatile
     private var session: Session? = null
     private var scriptsReady = false
 
@@ -79,7 +93,10 @@ object DebloatLink {
     /** After a TAWC that ended with the connection open; also once no distro has a key any more. */
     fun tidyUp() {
         synchronized(lock) {
-            if (session == null) switchOff()
+            if (session == null) {
+                checkBack()
+                switchOff()
+            }
             if (prefs.getBoolean(KEEPS_PAIRINGS, false) && InstallationStore(app).list().none { hasKey(it.id) }) letPairingsEnd()
         }
     }
@@ -111,6 +128,9 @@ object DebloatLink {
                 throw Problem(R.string.debloater_no_connection, log)
             }
             session = s
+            prefs.getString(CHECK_WAS, null)?.let { was ->
+                if (s.ask("check-back", was) == null) prefs.edit().remove(CHECK_WAS).commit()
+            }
             if (!WirelessDebugging.canSwitch(app)) {
                 s.ask("grant", app.packageName)?.let { Log.w(TAG, "debloater: may not switch wireless debugging: $it") }
             }
@@ -154,6 +174,67 @@ object DebloatLink {
         s.ask(if (action == AppAction.UNINSTALL && app.system) "uninstall-system" else action.verb, app.pkg)
     }
 
+    /**
+     * Installs [parts], one app, over an open connection. Null when Android
+     * did it, else its reason. [skipCheck]: Google doesn't look at it.
+     * [self]: it is TAWC, which ends with this and is opened again.
+     * [onSent] counts the bytes, [onLast] comes before Android starts. What
+     * isn't finished is dropped with the connection.
+     */
+    fun install(parts: List<Part>, skipCheck: Boolean, self: Boolean, onSent: (Long) -> Unit, onLast: () -> Unit): String? = synchronized(lock) {
+        val s = session?.takeIf { it.alive() } ?: throw Problem(R.string.debloater_no_connection)
+        val made = s.request("create", parts.sumOf { it.size }.toString())
+        if (made.error != null) return made.error
+        var before = 0L
+        for (part in parts) {
+            s.give("write", made.value, part) { onSent(before + it) }?.let { return it }
+            before += part.size
+        }
+        onLast()
+        if (skipCheck) checkOff(s)
+        try {
+            if (self) s.request("commit-self", "${made.value}:${app.packageName}", INSTALL_MS).error
+            else s.request("commit", made.value, INSTALL_MS).error
+        } finally {
+            if (skipCheck && s.alive()) {
+                val was = prefs.getString(CHECK_WAS, null)
+                if (was == null || s.ask("check-back", was) == null) prefs.edit().remove(CHECK_WAS).commit()
+            }
+        }
+    }
+
+    /** The extra files of the installed [pkg] to where Android has them. */
+    fun copyObb(pkg: String, files: List<Part>, onSent: (Long) -> Unit): String? = synchronized(lock) {
+        val s = session?.takeIf { it.alive() } ?: throw Problem(R.string.debloater_no_connection)
+        var before = 0L
+        for (f in files) {
+            s.give("obb", pkg, f) { onSent(before + it) }?.let { return it }
+            before += f.size
+        }
+        null
+    }
+
+    /** Ends what [install] or [connect] is at, from another thread. */
+    fun breakOff() {
+        session?.kill()
+    }
+
+    /** When TAWC ends now, the helper puts it back; when that is gone too, [checkBack]. */
+    private fun checkOff(s: Session) {
+        val r = s.request("check-off", "x")
+        if (r.error != null) Log.w(TAG, "install: Google's check stays on: ${r.error}")
+        if (r.value.isNotEmpty() && r.value != "0") prefs.edit().putString(CHECK_WAS, r.value).commit()
+    }
+
+    /** After a TAWC that ended during an install, without a connection. */
+    private fun checkBack() {
+        val was = prefs.getString(CHECK_WAS, null) ?: return
+        if (!WirelessDebugging.canSwitch(app)) return
+        runCatching { android.provider.Settings.Global.putString(app.contentResolver, CHECK, was.takeIf { it != "null" }) }
+            .onSuccess { prefs.edit().remove(CHECK_WAS).commit() }
+            .onFailure { Log.w(TAG, "install: Google's check stays off", it) }
+    }
+
     /** Bring TAWC's [task] to the front over the connection. */
     fun front(task: Int) {
         synchronized(lock) { session?.ask("front", task.toString())?.let { Log.w(TAG, "debloater: not to front: $it") } }
@@ -179,6 +260,7 @@ object DebloatLink {
     fun close() {
         synchronized(lock) {
             endSession()
+            checkBack()
             switchOff()
         }
     }
@@ -277,11 +359,39 @@ object DebloatLink {
             }
         }
 
-        fun ask(verb: String, target: String): String? {
-            val r = ShellWire.Request(++lastId, verb, Process.myUid() / 100_000, target)
+        private fun new(verb: String, target: String) = ShellWire.Request(++lastId, verb, Process.myUid() / 100_000, target)
+
+        fun ask(verb: String, target: String): String? = request(verb, target).error
+
+        fun request(verb: String, target: String, timeoutMs: Long = ANSWER_MS): ShellWire.Reply {
+            val r = new(verb, target)
             send(r.line())
-            val reply = answer(r.id, ANSWER_MS) ?: throw Problem(R.string.debloater_connection_lost, logTail())
-            return reply.error
+            return answer(r.id, timeoutMs) ?: throw Problem(R.string.debloater_connection_lost, logTail())
+        }
+
+        /** [part] for [to]; its bytes follow the request. */
+        fun give(verb: String, to: String, part: Part, onSent: (Long) -> Unit): String? {
+            val r = new(verb, "$to:${part.size}:${part.name}")
+            send(r.line())
+            try {
+                part.open().use { from ->
+                    val buffer = ByteArray(64 * 1024)
+                    var sent = 0L
+                    while (sent < part.size) {
+                        val n = from.read(buffer, 0, minOf(part.size - sent, buffer.size.toLong()).toInt())
+                        if (n < 0) throw IOException("${part.name} ended early")
+                        proc.outputStream.write(buffer, 0, n)
+                        sent += n
+                        onSent(sent)
+                    }
+                    proc.outputStream.flush()
+                }
+            } catch (e: IOException) {
+                // The other end waits for the rest: only its end helps.
+                kill()
+                throw Problem(R.string.debloater_connection_lost, listOf(logTail(), e.message.orEmpty()).filter { it.isNotBlank() }.joinToString("\n"))
+            }
+            return (answer(r.id, ANSWER_MS) ?: throw Problem(R.string.debloater_connection_lost, logTail())).error
         }
 
         fun waitEnd(ms: Long): Boolean = proc.waitFor(ms, TimeUnit.MILLISECONDS)
@@ -291,6 +401,11 @@ object DebloatLink {
             runCatching { proc.outputStream.close() }
             val sid = ProcSession.of(pid) ?: pid
             if (waitEnd(2_000) && ProcSession.pids(sid).isEmpty()) return
+            kill(sid)
+        }
+
+        /** The helper sees its input end, whatever it is at. */
+        fun kill(sid: Int = ProcSession.of(pid) ?: pid) {
             for (p in ProcSession.pids(sid)) ProcSession.signal(p, OsConstants.SIGKILL)
         }
     }

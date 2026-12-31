@@ -85,6 +85,20 @@ class FileDefaultsTest {
         assertFalse(list.exists())
     }
 
+    @Test fun `Android's apps go to TAWC`() {
+        val rootfs = tmp.newFolder()
+        File(rootfs, "etc").mkdir()
+        val list = File(rootfs, FileDefaults.FILE)
+        val roller = app("org.gnome.FileRoller", "GTK;Utility;Archiving", "application/zip;application/vnd.android.package-archive")
+        FileDefaults.apply(rootfs, listOf(loupe, roller))
+        assertFalse("android" in list.readText())
+        File(rootfs, "usr/local/share/applications").mkdirs()
+        File(rootfs, "usr/local/share/applications/me.phie.tawc.ApkInstaller.desktop").writeText("[Desktop Entry]\n")
+        assertTrue(FileDefaults.apply(rootfs, listOf(loupe, roller)))
+        assertTrue("application/vnd.android.package-archive=me.phie.tawc.ApkInstaller.desktop\n" in list.readText())
+        assertTrue("application/x-android-app-bundle=me.phie.tawc.ApkInstaller.desktop\n" in list.readText())
+    }
+
     @Test fun `a list that isn't ours stays`() {
         val rootfs = tmp.newFolder()
         val list = File(rootfs, FileDefaults.FILE)

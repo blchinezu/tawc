@@ -38,6 +38,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [keepassxc.md](keepassxc.md) - KeePassXC's databases open with the fingerprint or the lock password: when it asks, how they are handed over and kept. Its global Auto-Type.
 - [shortcuts.md](shortcuts.md) - key combinations of Linux programs that work in other windows, and programs that type into them: the GlobalShortcuts and RemoteDesktop portals.
 - [debloater.md](debloater.md) - Android Debloater: the list, the adb connection to the device itself, pairing, Wireless debugging, ratings.
+- [apk-install.md](apk-install.md) - Installing Android apps over adb: "Open with", from Files in a distro, bundles, Google's check; TAWC's own update check.
 - [sync.md](sync.md) - Tiles, apps, packages, repositories and ZeroTier networks kept the same between devices through a folder: format, merging, background installs.
 - [multi-activity.md](multi-activity.md) - one-Android-task-per-window design and implementation notes; more than one display (DeX).
 - [task-icons-window-index.md](task-icons-window-index.md) - task recents icons/labels and Kotlin open-window metadata mirror.

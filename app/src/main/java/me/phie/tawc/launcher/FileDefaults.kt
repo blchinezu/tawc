@@ -1,5 +1,6 @@
 package me.phie.tawc.launcher
 
+import me.phie.tawc.apk.ApkOpenerFiles
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -11,7 +12,8 @@ import java.nio.file.attribute.PosixFilePermissions
  * files"). A desktop ships such a list; a bare distro has none, and then
  * the app last picked under "Open With" wins, else the first by name:
  * Firefox before Image Viewer. This writes the system-wide list from the
- * installed apps. What the user sets as default wins over it.
+ * installed apps. What the user sets as default wins over it. Android's
+ * apps go to TAWC ([ApkOpenerFiles]).
  */
 internal object FileDefaults {
     /** In the rootfs. */
@@ -80,7 +82,7 @@ internal object FileDefaults {
         } else {
             null
         }
-        val defaults = defaults(entries)
+        val defaults = defaults(entries) + ApkOpenerFiles.defaults(rootfs)
         if (defaults.isEmpty()) return old != null && Files.deleteIfExists(list)
         val new = content(defaults)
         if (new == old) return false

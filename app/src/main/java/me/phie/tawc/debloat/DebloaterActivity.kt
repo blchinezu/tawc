@@ -1,16 +1,13 @@
 package me.phie.tawc.debloat
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.text.InputType
 import android.util.Log
 import android.util.LruCache
 import android.view.Gravity
@@ -20,7 +17,6 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.InputMethodManager
 import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -29,7 +25,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -90,8 +85,7 @@ class DebloaterActivity : TawcActivity() {
 
     /** What waits for the connection to be set up. */
     private var pending: Pair<AppAction, List<String>>? = null
-    private var setup: AlertDialog? = null
-    private var setupBody: LinearLayout? = null
+    private lateinit var setup: AdbSetup
     private var visible = false
 
     private val log by lazy { DebloatLog.of(this) }
@@ -99,11 +93,11 @@ class DebloaterActivity : TawcActivity() {
     /** Apps of the user's own, removed one after the other by Android. */
     private val toRemove = ArrayDeque<String>()
     private val androidRemoves = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { removeNext() }
-    private val mayNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { startPairing() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         inst = intent.getStringExtra(EXTRA_ID)?.let { InstallationStore(this).load(it) } ?: return finish()
+        setup = AdbSetup(this, { inst }, cancelled = { pending = null }, ready = ::goOn)
         savedInstanceState?.let { s ->
             s.getStringArrayList(STATE_SELECTED)?.let(selected::addAll)
             filter = AppFilter.entries.getOrElse(s.getInt(STATE_FILTER)) { AppFilter.ALL }
@@ -171,7 +165,6 @@ class DebloaterActivity : TawcActivity() {
 
         busy(R.string.debloater_loading)
         lifecycleScope.launch { firstLoad() }
-        lifecycleScope.launch { Pairing.state.collect(::onPairing) }
         // An app removed or updated elsewhere while this is open.
         lifecycleScope.launch { PackageChanges.of(this@DebloaterActivity).collect { if (job?.isActive != true) refresh(it) } }
     }
@@ -186,8 +179,6 @@ class DebloaterActivity : TawcActivity() {
         super.onStart()
         visible = true
         list.removeCallbacks(closeLink)
-        // Back from Android's page with nothing left to do there.
-        if (setup?.isShowing == true) fillSetup()
     }
 
     override fun onStop() {
@@ -201,15 +192,12 @@ class DebloaterActivity : TawcActivity() {
         super.onDestroy()
         if (isFinishing && ::list.isInitialized) {
             list.removeCallbacks(closeLink)
-            Pairing.stop()
             closeNow()
         }
     }
 
     private val closeLink = Runnable {
-        val pairing = Pairing.state.value
-        val pairs = pairing != Pairing.State.Off && pairing != Pairing.State.Done && pairing != Pairing.State.Broken
-        if (!visible && !pairs && job?.isActive != true) closeNow()
+        if (!visible && !Pairing.isGoingOn && job?.isActive != true) closeNow()
     }
 
     private fun closeNow() {
@@ -557,7 +545,7 @@ class DebloaterActivity : TawcActivity() {
             null -> Unit
             is DebloatLink.PairingNeeded, is DebloatLink.SwitchNeeded -> {
                 pending = action to which.map { it.pkg }
-                return showSetup()
+                return setup.show()
             }
             is DebloatLink.Problem -> return tell(getString(problem.text), problem.detail)
             else -> {
@@ -625,7 +613,7 @@ class DebloaterActivity : TawcActivity() {
                 perform(AppAction.RESTORE, removed)
                 job?.join()
             }
-            if (disabled.isNotEmpty() && setup?.isShowing != true) perform(AppAction.ENABLE, disabled)
+            if (disabled.isNotEmpty() && !setup.isShowing) perform(AppAction.ENABLE, disabled)
         }
     }
 
@@ -637,7 +625,7 @@ class DebloaterActivity : TawcActivity() {
             for ((action, group) in which.groupBy { entries[it.pkg]?.action ?: AppAction.DISABLE }) {
                 perform(action, group)
                 job?.join()
-                if (setup?.isShowing == true) return@launch
+                if (setup.isShowing) return@launch
             }
         }
     }
@@ -648,110 +636,6 @@ class DebloaterActivity : TawcActivity() {
             withContext(Dispatchers.IO) { log.forget(pkgs) }
             back = emptyList()
             show()
-        }
-    }
-
-    // --- Setting up the connection ---
-
-    private fun showSetup() {
-        if (setup?.isShowing != true) {
-            val body = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(24), dp(12), dp(24), 0)
-            }
-            setupBody = body
-            setup = MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.debloater_setup_title)
-                .setView(ScrollView(this).apply { addView(body) })
-                .setNegativeButton(R.string.action_cancel) { _, _ ->
-                    pending = null
-                    Pairing.stop()
-                }
-                .setCancelable(false)
-                .show()
-        }
-        fillSetup()
-    }
-
-    private fun fillSetup() {
-        val col = setupBody ?: return
-        col.removeAllViews()
-        fun line(text: Int, faint: Boolean = false) = col.addView(
-            TextView(this).apply {
-                setText(text)
-                textSize = if (faint) 13f else 15f
-                if (faint) alpha = 0.7f
-            },
-            lp(MATCH_PARENT, WRAP_CONTENT, 0, if (faint) dp(12) else 0, 0, dp(12)),
-        )
-        when {
-            WirelessDebugging.developerOptions(this) == false -> {
-                line(R.string.debloater_setup_developer)
-                col.addView(primaryButton(getString(R.string.debloater_setup_open_about)) { WirelessDebugging.openAbout(this) })
-            }
-            // Paired, but Android didn't let TAWC have the switch.
-            DebloatLink.isPaired(inst.id) -> {
-                line(R.string.debloater_setup_switch)
-                col.addView(primaryButton(getString(R.string.debloater_setup_open)) { WirelessDebugging.open(this) })
-                col.addView(
-                    tonalButton(getString(R.string.debloater_setup_go_on)) { endSetup(); goOn() },
-                    lp(WRAP_CONTENT, WRAP_CONTENT, 0, dp(8), 0, 0),
-                )
-            }
-            else -> {
-                line(R.string.debloater_setup_why)
-                line(R.string.debloater_setup_steps)
-                col.addView(primaryButton(getString(R.string.debloater_setup_open)) { askNotify() })
-                if (Pairing.state.value is Pairing.State.Ready) codeField(col)
-                if (WirelessDebugging.developerOptions(this) == null) {
-                    line(R.string.debloater_setup_developer_maybe, faint = true)
-                    col.addView(tonalButton(getString(R.string.debloater_setup_open_about)) { WirelessDebugging.openAbout(this) })
-                }
-                line(R.string.debloater_setup_keeps, faint = true)
-            }
-        }
-    }
-
-    private fun endSetup() {
-        Pairing.stop()
-        setup?.dismiss()
-        setup = null
-        setupBody = null
-    }
-
-    /** With TAWC beside Android's page the code can go in here as well. */
-    private fun codeField(col: LinearLayout) {
-        val field = EditText(this).apply {
-            hint = getString(R.string.debloater_pair_hint)
-            inputType = InputType.TYPE_CLASS_NUMBER
-            isSingleLine = true
-            setOnEditorActionListener { v, _, _ -> Pairing.submit(this@DebloaterActivity, v.text.toString()); true }
-        }
-        col.addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        col.addView(tonalButton(getString(R.string.debloater_pair_type)) { Pairing.submit(this, field.text.toString()) })
-    }
-
-    /** The code goes into a notification, so those must be allowed. */
-    private fun askNotify() {
-        val needed = Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        if (needed) mayNotify.launch(Manifest.permission.POST_NOTIFICATIONS) else startPairing()
-    }
-
-    private fun startPairing() {
-        Pairing.start(this, inst, taskId)
-        if (!WirelessDebugging.open(this)) tell(getString(R.string.debloater_no_settings), "")
-    }
-
-    private fun onPairing(state: Pairing.State) {
-        when (state) {
-            // Broken: going on says what is wrong.
-            Pairing.State.Done, Pairing.State.Broken -> {
-                endSetup()
-                goOn()
-            }
-            is Pairing.State.Ready -> if (setup?.isShowing == true) fillSetup()
-            else -> Unit
         }
     }
 

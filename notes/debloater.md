@@ -25,16 +25,16 @@ Code: `app/src/main/java/me/phie/tawc/debloat/`. Catalog app: `app/src/main/asse
 
 ## The connection
 
-`DebloatLink` runs `link.sh` in the distro: `adb` connects to this device's own Wireless debugging and starts `ShellHelper` from TAWC's APK with `app_process`, as the shell user. `ShellWire` is the line protocol between them.
+It also installs apps ([apk-install.md](apk-install.md)). `DebloatLink` runs `link.sh` in the distro: `adb` connects to this device's own Wireless debugging and starts `ShellHelper` from TAWC's APK with `app_process`, as the shell user. `ShellWire` is the line protocol between them.
 
 - **Why a helper instead of `pm`**: Android 17 refuses `pm uninstall` for system apps unless root asks ("only root can delete system app for a particular user"). The check is only in the shell command; `IPackageInstaller.uninstall` with `DELETE_SYSTEM_APP` still takes it from the shell user (read in AOSP's android17-release; tested on Android 14 only). Disable, enable and restore go through `cmd package`.
 - **Private server**: `ADB_SERVER_SOCKET=localfilesystem:...` in link.sh's own home (`/root/.local/state/tawc-debloater`). adb's usual port 5037 would let every app on the device use the connection.
 - **Finding it**: `NsdManager` for `_adb-tls-connect._tcp` and `_adb-tls-pairing._tcp`, only services at this device's own addresses. Loopback is tried first; Android 17 may listen on the Wi-Fi's address only. After a restart of Wireless debugging Android goes on listing the old ports for minutes (`adb-X`, `adb-X (2)`), so each is tried once in turn (trying one until it answered cost 8 s).
-- **Lifetime**: closed 4 s after the screen is left (Android freezes a TAWC with nothing to show after 10 s) and when it is finished. The end of link.sh's input ends the helper, adb and its server. A TAWC that was killed tidies up at its next start (`DebloatLink.tidyUp`).
+- **Lifetime**: closed 4 s after the screen is left (Android freezes a TAWC with nothing to show after 10 s) and when it is finished. The end of link.sh's input ends the helper, adb and its server; the helper first finishes what it is at (`trap` in link.sh). A TAWC that was killed tidies up at its next start (`DebloatLink.tidyUp`).
 
 ## Pairing
 
-Android shows the code in a dialog that closes when its page is left, so `PairingService` (foreground, `specialUse`) takes it in a notification. Android keeps a code valid after a wrong one, so the field stays for another try. After a success the helper brings TAWC's task back to the front, and what the user had asked for goes on.
+`AdbSetup` is the dialog, shared by everything that needs the connection. Android shows the code in a dialog that closes when its page is left, so `PairingService` (foreground, `specialUse`) takes it in a notification. Android keeps a code valid after a wrong one, so the field stays for another try. After a success the helper brings TAWC's task back to the front, and what the user had asked for goes on.
 
 - The key is per distro. Debian's adb doesn't say why pairing failed; link.sh adds the reason from the server's log.
 - **The switch**: the first connection grants TAWC `WRITE_SECURE_SETTINGS`. With it TAWC turns `adb_wifi_enabled` on when it needs it and off again when the connection closes, never off when it was on before. On a Wi-Fi Android doesn't know for this yet, Android asks once and the screen says so.

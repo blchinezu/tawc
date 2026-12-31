@@ -13,6 +13,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.lifecycleScope
@@ -39,6 +40,7 @@ import me.phie.tawc.sync.SyncEngine
 import me.phie.tawc.terminal.Runs
 import me.phie.tawc.ui.ThemeMode
 import me.phie.tawc.ui.dp
+import me.phie.tawc.update.Updates
 
 /**
  * TAWC's home (notes/home.md): the four places [Place], with the bar or rail
@@ -195,6 +197,12 @@ class MainActivity : TawcActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         follow(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Updates.onHome()
+        Updates.takeInstalled()?.let { Toast.makeText(this, getString(R.string.apk_installed, "TAWC $it"), Toast.LENGTH_LONG).show() }
     }
 
     override fun onResume() {

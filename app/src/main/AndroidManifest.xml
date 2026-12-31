@@ -50,6 +50,9 @@
          debugging on and off with that. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- To hand an app to Android's own installer where adb can't
+         (notes/apk-install.md). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
 
     <!-- All-files access backs the external-storage bind feature
@@ -400,6 +403,56 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:excludeFromRecents="true"
             android:taskAffinity="" />
+
+        <!-- Installs Android apps (notes/apk-install.md). Other apps get in
+             through .OpenApk, a choice in Android's "Open with" and when
+             sharing; what TAWC itself asks for counts only without it. -->
+        <activity
+            android:name=".apk.InstallApkActivity"
+            android:exported="false"
+            android:label="@string/apk_open_with"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
+        <activity-alias
+            android:name=".OpenApk"
+            android:exported="true"
+            android:label="@string/apk_open_with"
+            android:targetActivity=".apk.InstallApkActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.INSTALL_PACKAGE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/vnd.android.package-archive" />
+                <data android:mimeType="application/xapk-package-archive" />
+                <data android:mimeType="application/vnd.apkm" />
+                <data android:mimeType="application/vnd.apks" />
+            </intent-filter>
+            <!-- By name, for the few apps whose addresses have it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.xapk" />
+                <data android:pathPattern=".*\\.apks" />
+                <data android:pathPattern=".*\\.apkm" />
+                <data android:pathSuffix=".xapk" tools:targetApi="31" />
+                <data android:pathSuffix=".apks" tools:targetApi="31" />
+                <data android:pathSuffix=".apkm" tools:targetApi="31" />
+            </intent-filter>
+            <!-- Bundles are shared as plain bytes. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.android.package-archive" />
+                <data android:mimeType="application/xapk-package-archive" />
+                <data android:mimeType="application/vnd.apkm" />
+                <data android:mimeType="application/vnd.apks" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+        </activity-alias>
 
         <service
             android:name=".share.ShareScreenService"

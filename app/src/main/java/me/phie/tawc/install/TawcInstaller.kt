@@ -9,6 +9,7 @@ import android.system.OsConstants
 import android.util.Log
 import android.widget.Toast
 import me.phie.tawc.R
+import me.phie.tawc.apk.ApkOpenerFiles
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.install.distro.DistroRegistry
 import java.io.File
@@ -65,6 +66,7 @@ internal object TawcInstaller {
         AndoInstallProvider,
         SftpServerInstallProvider,
         ShellDefaultsInstallProvider,
+        ApkOpenerFiles,
     )
 
     /**
@@ -160,6 +162,9 @@ internal object TawcInstaller {
         for (entry in newManifest) {
             applyToRootfs(rootfs, entry)
         }
+
+        runCatching { ApkOpenerFiles.writeMimeCache(context, rootfs) }
+            .onFailure { log("tawc-installer: file types not written: $it") }
 
         // 4. Hostname. Cosmetic, so a failure is only logged; the flag
         //    stays unset and the next refresh retries.

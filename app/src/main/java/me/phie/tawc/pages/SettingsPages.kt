@@ -21,6 +21,7 @@ import me.phie.tawc.BuildConfig
 import me.phie.tawc.R
 import me.phie.tawc.Settings
 import me.phie.tawc.TawcActivity
+import me.phie.tawc.apk.InstallApkActivity
 import me.phie.tawc.audio.AudioBridge
 import me.phie.tawc.audio.AudioDevices
 import me.phie.tawc.audio.AudioStack
@@ -65,6 +66,7 @@ import me.phie.tawc.ui.row
 import me.phie.tawc.ui.shape
 import me.phie.tawc.ui.subtitle
 import me.phie.tawc.ui.switchRow
+import me.phie.tawc.update.Updates
 import me.phie.tawc.zerotier.ZeroTier
 
 /** What counts for all of TAWC, or for this device (notes/home.md). A distro's own is on its page. */
@@ -139,6 +141,9 @@ class SettingsPage(host: PageHost, route: Route) : Page(host, route) {
         scroll.add(context.label(str(R.string.set_more)))
         scroll.add(
             context.group(
+                context.row(str(R.string.set_install_apk), str(R.string.set_install_apk_detail), R.drawable.sym_inventory_2) {
+                    activity.startActivity(InstallApkActivity.pick(activity))
+                },
                 context.row(str(R.string.set_debloater), str(R.string.set_debloater_detail), R.drawable.sym_android) { debloater(activity, ::open) },
                 to(R.string.set_troubleshooting, R.drawable.sym_build, Route.Kind.TROUBLESHOOTING, R.string.set_troubleshooting_detail),
                 to(R.string.set_about, R.drawable.sym_info, Route.Kind.ABOUT).also { it.detail = str(R.string.set_about_detail, BuildConfig.VERSION_NAME) },
@@ -545,6 +550,24 @@ class TroubleshootingPage(host: PageHost, route: Route) : Page(host, route) {
 }
 
 class AboutPage(host: PageHost, route: Route) : Page(host, route) {
+    private val checkNow: Row by lazy {
+        context.row(str(R.string.update_now)) {
+            val newer = Updates.found.value
+            if (newer != null) activity.startActivity(InstallApkActivity.ofUpdate(activity)) else check()
+        }
+    }
+
+    private fun check() {
+        checkNow.isEnabled = false
+        checkNow.detail = str(R.string.update_checking)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { Updates.check() } }
+            checkNow.isEnabled = true
+            // A newer one shows by itself.
+            if (Updates.found.value == null) checkNow.detail = str(if (result.isSuccess) R.string.update_none else R.string.update_failed)
+        }
+    }
+
     override fun create(): View {
         val scroll = column()
         scroll.add(topBar(str(R.string.set_about)))
@@ -556,12 +579,21 @@ class AboutPage(host: PageHost, route: Route) : Page(host, route) {
                         ?.setPrimaryClip(android.content.ClipData.newPlainText("TAWC", "${BuildConfig.APPLICATION_ID} v${BuildConfig.VERSION_NAME}"))
                     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
                 },
+                if (Updates.exist) context.switchRow(str(R.string.update_check), str(R.string.update_check_detail), on = Settings.checkForUpdates) {
+                    Settings.checkForUpdates = it
+                    Updates.onSetting()
+                } else null,
+                if (Updates.exist) checkNow else null,
                 context.row(str(R.string.settings_about_licenses), str(R.string.about_licenses_detail), go = true) {
                     activity.startActivity(Intent(activity, LicensesActivity::class.java))
                 },
             ),
             10,
         )
+        follow(Updates.found) { newer ->
+            checkNow.title = if (newer == null) str(R.string.update_now) else str(R.string.update_available, newer.version)
+            if (newer != null) checkNow.detail = str(R.string.apk_update)
+        }
         return scroll
     }
 }

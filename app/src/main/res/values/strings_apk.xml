@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Installing Android apps and TAWC's own updates (notes/apk-install.md) -->
+    <string name="apk_open_with">Install with TAWC</string>
+    <string name="apk_title">Install an app</string>
+    <string name="apk_title_update">Update TAWC</string>
+    <string name="apk_app">App</string>
+    <string name="apk_reading">Reading the file&#8230;</string>
+    <string name="apk_version">Version %1$s</string>
+    <string name="apk_versions">Version %1$s, installed is %2$s</string>
+    <string name="apk_same_version">Version %1$s, installed already</string>
+    <string name="apk_install">Install</string>
+    <string name="apk_update">Update</string>
+    <string name="apk_skip_check">Skip Google\'s check</string>
+    <string name="apk_skip_check_detail">Play Protect doesn\'t scan or block this install. It stays on for everything else.</string>
+    <string name="apk_closes">Android closes TAWC to update it, with everything that runs in it.</string>
+    <string name="apk_opens_again">It opens again by itself.</string>
+    <string name="apk_metered">You are on mobile data: this downloads %1$s.</string>
+    <string name="apk_other_signer">This wasn\'t signed by whoever made the %1$s you have, so it may be a fake. Android only installs it once the old one is uninstalled, which deletes its data.</string>
+    <string name="apk_older">This is older than the %1$s you have (%2$s). Android only installs it once the newer one is uninstalled, which deletes its data.</string>
+    <string name="apk_blocked_system">The old one came with your device, so it can\'t be uninstalled.</string>
+    <string name="apk_blocked_tawc">TAWC can\'t replace itself with this one.</string>
+    <string name="apk_uninstall_old">Uninstall the old one</string>
+    <string name="apk_no_wifi">TAWC can\'t install without Wi-Fi. Android\'s own installer can, but Google may scan or block the app.</string>
+    <string name="apk_no_adb">TAWC installs through adb, which comes with the Android Debloater from the catalog; it can be in any distro. Android\'s own installer works without, but Google may scan or block the app.</string>
+    <string name="apk_get_adb">Get adb</string>
+    <string name="apk_use_android">Use Android\'s installer</string>
+    <string name="apk_android_can">Android\'s own installer may still do it, but Google may scan or block the app.</string>
+    <string name="apk_try_again">Try again</string>
+    <string name="apk_step_download">Downloading %1$s&#8230;</string>
+    <string name="apk_step_copy">Handing %1$s to Android&#8230;</string>
+    <string name="apk_step_install">Android installs it&#8230;</string>
+    <string name="apk_step_self">Closing what runs. TAWC opens again by itself&#8230;</string>
+    <string name="apk_step_obb">Copying %1$s of extra files&#8230;</string>
+    <string name="apk_step_android">Android asks you now&#8230;</string>
+    <string name="apk_installing">Installing %1$s</string>
+    <string name="apk_installed">%1$s is installed.</string>
+    <string name="apk_not_installed">%1$s wasn\'t installed. %2$s</string>
+    <string name="apk_needs_setup">The connection to Android has to be set up first.</string>
+    <string name="apk_goes_on">%1$s is still being installed</string>
+    <string name="apk_obb_failed">Its extra files couldn\'t be copied, so it may download them: %1$s</string>
+    <string name="apk_obb_android">Its extra files weren\'t copied, so it may download them.</string>
+    <string name="apk_open">Open</string>
+    <string name="apk_done">Done</string>
+    <string name="apk_close">Close</string>
+    <string name="apk_no_file">The file couldn\'t be read.</string>
+    <string name="apk_not_an_app">This isn\'t an Android app, or the file is damaged.</string>
+    <string name="apk_unreadable">Android can\'t read this app. It may be damaged, or made for a newer Android.</string>
+    <string name="apk_other_processor">This app is made for another kind of processor.</string>
+    <string name="apk_no_download">The download didn\'t work. Try again later.</string>
+    <string name="apk_wrong_download">What was downloaded isn\'t the TAWC that was published, so it isn\'t installed.</string>
+    <string name="apk_failed">Android didn\'t install it.</string>
+    <string name="apk_error_signer">It is signed by somebody else than the one you have. Uninstall that first; its data is deleted.</string>
+    <string name="apk_error_older">You have a newer version. Uninstall that first; its data is deleted.</string>
+    <string name="apk_error_storage">There isn\'t enough free space.</string>
+    <string name="apk_error_android_older">It needs a newer Android.</string>
+    <string name="apk_error_android_newer">It was made for a very old Android, and this one doesn\'t run it.</string>
+    <string name="apk_error_parts">Parts of the app are missing. Get it as .apks, .xapk or .apkm, or as a complete APK.</string>
+    <string name="apk_error_google">Google\'s Play Protect blocked it.</string>
+    <string name="apk_error_restricted">Android doesn\'t allow installing over adb. Look for a switch about that in the Developer options.</string>
+    <string name="apk_error_broken">The app is damaged.</string>
+
+    <string name="set_install_apk">Install an APK</string>
+    <string name="set_install_apk_detail">Also .xapk, .apks and .apkm</string>
+    <string name="set_no_picker">Android has no file picker.</string>
+
+    <string name="update_available">TAWC %1$s is available</string>
+    <string name="update_dismiss">Not this version</string>
+    <string name="update_more">and %1$d more</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_check_detail">Asks GitHub when you open TAWC. Nothing is downloaded until you tap Update.</string>
+    <string name="update_now">Check now</string>
+    <string name="update_checking">Checking&#8230;</string>
+    <string name="update_none">You have the newest version.</string>
+    <string name="update_failed">GitHub couldn\'t be reached.</string>
+</resources>

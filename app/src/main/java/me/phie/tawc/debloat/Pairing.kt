@@ -50,6 +50,8 @@ object Pairing {
     private val _state = MutableStateFlow<State>(State.Off)
     val state: StateFlow<State> = _state.asStateFlow()
 
+    val isGoingOn: Boolean get() = state.value.let { it != State.Off && it != State.Done && it != State.Broken }
+
     private var search: WirelessDebugging.Search? = null
 
     /** Where Android shows a code now, whatever the state. */

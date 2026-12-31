@@ -795,6 +795,10 @@ normalized. Hard-wrapped prose is reflowed into single paragraphs so
 Android can rewrap it to the screen; blocks that don't look like prose
 stay verbatim and render monospace.
 
+### File types of the Android Installer (checked-in generated asset)
+
+`app/src/main/assets/android-installer/mime.cache` is made from `tawc-android-bundles.xml` beside it. After a change of the XML, with the host package `shared-mime-info`: put the XML into `<dir>/packages/`, run `update-mime-database <dir>`, copy `<dir>/mime.cache` back. What it is for: [apk-install.md](apk-install.md).
+
 ### App icon (checked-in generated assets)
 
 **`app/icon.svg` is the source of truth.** Every other form of the mark is

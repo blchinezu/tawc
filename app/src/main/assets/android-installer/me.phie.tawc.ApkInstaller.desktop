@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Android Installer
+Comment=Install an Android app on this device
+Exec=/usr/lib/tawc/open-apk %U
+DBusActivatable=true
+NoDisplay=true
+Icon=package-x-generic
+MimeType=application/vnd.android.package-archive;application/x-android-app-bundle;

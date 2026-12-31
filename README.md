@@ -38,7 +38,7 @@ TAWC installs a real Linux distro inside an Android app: Debian, Arch or Ubuntu.
   <tr>
     <td valign="top"><b>Sync</b><br>The same apps and settings on all your devices, encrypted, through a folder you share.</td>
     <td valign="top"><b>KeePassXC</b><br>Opens with your fingerprint and types logins into other programs.</td>
-    <td valign="top"><b>Android Debloater</b><br>Disable or remove preinstalled Android apps, without a computer.</td>
+    <td valign="top"><b>Android apps</b><br>Install APKs and remove preinstalled apps over adb, without a computer.</td>
   </tr>
 </table>
 

@@ -6,7 +6,7 @@ The screens of TAWC itself, rebuilt in 2.0.0. Until then the home was a tab bar 
 
 `MainActivity` (the only one in `category.LAUNCHER`, `singleTask`) shows one of four places (`Place`), switched by a bar below or, from 760 dp of width on, a rail at the left edge (`HomeBar`):
 
-- **Apps:** the tiles of one distro, picked with the chips on top (`Settings.openDistroId`, always read through `OpenDistro.resolve`). Open windows first, then websites, programs, terminals and SSH connections. "+" adds a program from the catalog, a website, an SSH connection or a command of one's own.
+- **Apps:** the tiles of one distro, picked with the chips on top (`Settings.openDistroId`, always read through `OpenDistro.resolve`). Websites, then programs, then terminals and SSH connections; a dot marks what is open. "+" adds a program from the catalog, a website, an SSH connection or a command of one's own.
 - **Running:** by distro: windows, installs and updates with their progress, Syncthing and whatever else runs without a window, memory, Exit. From here to all processes.
 - **Distros:** one card each. Its page has everything that belongs only to that distro.
 - **Settings:** only what counts for all of TAWC or for the device.
@@ -36,10 +36,11 @@ Shared pieces are in `ui/`: `Look` (colors, [appearance.md](appearance.md)), `Ro
 
 ## Apps
 
-- **Order:** what is open now, then by kind and name. Hidden tiles are behind the last line, "Show hidden", and a search finds them anyway, after all others.
+- **Order:** by kind and name. What is open has only a dot on its tile and its distro's chip: a row of open windows and a line with the distro's state were dropped on 2026-12-31, as Running and Distros show both. Hidden tiles are behind the last line, "Show hidden", and a search finds them anyway, after all others.
 - **A tap** opens the app or brings its window forward. **A long press or right click** opens its menu (`TileActions`): new window, split screen, browser tab, home screen, hide, uninstall, and App settings, which is the app's page.
 - **Typing** with nothing focused searches. The search also finds settings and pages, for the distro whose apps are shown. Enter opens the first result.
 - `AppLists` keeps each distro's tiles as last read and follows the folders with `.desktop` files, so an app installed in a terminal appears by itself.
+- **A newer TAWC** is offered in a card at the top, until it is installed or put away ([apk-install.md](apk-install.md)).
 - **A locked distro** shows only its lock ([distro-lock.md](distro-lock.md)).
 
 ## An app's page

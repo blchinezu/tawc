@@ -320,13 +320,14 @@ internal object SessionBus {
                     val portal = SettingsPortal(conn, screenCast, shortcuts, remote) { LinuxAppearance.portalValues(app) }
                     val ibus = IbusPortal(conn)
                     val screenSaver = ScreenSaver(conn) { NativeBridge.setKeepScreenOnPids(bus.distroId, it) }
+                    val apks = me.phie.tawc.apk.ApkOpener(conn) { me.phie.tawc.apk.ApkOpener.ask(app, bus.distroId, bus.rootfs, it) }
                     val media = MediaPlayers(
                         conn, LinuxMedia.sinkFor(bus.distroId, bus.generation), SystemClock::elapsedRealtime,
                         me.phie.tawc.battery.AppPower::wake,
                     )
                     val server = NotificationServer(
                         conn, LinuxNotifications.sinkFor(bus.distroId, bus.generation), BuildConfig.VERSION_NAME,
-                        { ibus.handle(it) || portal.handle(it) || screenSaver.handle(it) },
+                        { ibus.handle(it) || portal.handle(it) || screenSaver.handle(it) || apks.handle(it) },
                         {
                             screenCast.senderGone(it)
                             shortcuts.senderGone(it)
@@ -343,6 +344,7 @@ internal object SessionBus {
                     // Before the program starts: Qt looks for IBus once, at startup.
                     if (!ibus.register()) Log.w(TAG, "dbus: another IBus portal runs in ${bus.distroId}")
                     if (!screenSaver.register()) Log.w(TAG, "dbus: another screen saver runs in ${bus.distroId}")
+                    if (!apks.register()) Log.w(TAG, "dbus: another Android Installer runs in ${bus.distroId}")
                     conn.onClosed = {
                         screenCast.closeAll()
                         shortcuts.closeAll()

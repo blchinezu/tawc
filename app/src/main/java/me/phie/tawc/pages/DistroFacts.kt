@@ -46,8 +46,8 @@ internal object DistroFacts {
         return context.getString(if (waits) R.string.distro_sync_waits else if (s.jobs.isNotEmpty()) R.string.distro_sync_works else R.string.distro_synced)
     }
 
-    /** Small pieces beside each other; [cards]: with what the card of a distro says more. */
-    fun views(context: Context, inst: Installation, cards: Boolean = false): List<View> {
+    /** Small pieces beside each other, for a distro's card. */
+    fun views(context: Context, inst: Installation): List<View> {
         val id = inst.id
         val windows = OpenApps.all.value.count { it.installId == id }
         val runs = isRunning(id)
@@ -57,14 +57,14 @@ internal object DistroFacts {
                 when {
                     inst.id in DistroClose.closing.value -> context.getString(R.string.distro_closing)
                     !runs -> context.getString(R.string.distro_not_running)
-                    cards && windows > 0 -> context.resources.getQuantityString(R.plurals.distro_windows, windows, windows)
+                    windows > 0 -> context.resources.getQuantityString(R.plurals.distro_windows, windows, windows)
                     else -> context.getString(R.string.distro_running)
                 },
                 if (runs) context.dot() else null, 8,
             ),
             network(id)?.let { fact(context, it, context.symbolView(R.drawable.sym_vpn_lock)) },
             sync(context, id)?.let { fact(context, it, context.symbolView(R.drawable.sym_sync)) },
-            if (cards && inst.locked && !DistroLock.isOpenNow(id)) fact(context, context.getString(R.string.distro_locked), context.symbolView(R.drawable.sym_lock)) else null,
+            if (inst.locked && !DistroLock.isOpenNow(id)) fact(context, context.getString(R.string.distro_locked), context.symbolView(R.drawable.sym_lock)) else null,
         )
     }
 

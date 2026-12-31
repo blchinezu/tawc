@@ -18,12 +18,10 @@
     <string name="distro_synced">Synced</string>
     <string name="distro_sync_waits">Sync needs you</string>
     <string name="distro_sync_works">Syncing</string>
-    <string name="distro_facts_about">About %1$s</string>
 
     <!-- Apps -->
     <string name="apps_search">Search apps and settings</string>
     <string name="apps_add">Add to %1$s</string>
-    <string name="apps_open_now">Open now</string>
     <string name="apps_websites">Websites</string>
     <string name="apps_programs">Programs</string>
     <string name="apps_terminals">Terminal and SSH</string>

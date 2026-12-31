@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import me.phie.tawc.OpenDistro
 import me.phie.tawc.R
+import me.phie.tawc.apk.InstallApkActivity
 import me.phie.tawc.install.Distros
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.distro.DistroRegistry
@@ -34,6 +35,7 @@ import me.phie.tawc.ui.iconButton
 import me.phie.tawc.ui.label
 import me.phie.tawc.ui.note
 import me.phie.tawc.ui.row
+import me.phie.tawc.update.Updates
 
 /** Words a setting is found by besides its name: also what it was called before. */
 internal object SearchWords {
@@ -202,6 +204,8 @@ class SearchPage(host: PageHost, route: Route) : Page(host, route) {
             Place(R.string.set_links, R.string.set_device, R.drawable.sym_open_in_new, "default browser web url", to(Route.Kind.LINKS)),
             Place(R.string.set_mobile_data, R.string.place_settings, R.drawable.sym_download, "sync roaming metered") { host.go(me.phie.tawc.pages.Place.SETTINGS) },
             Place(R.string.set_lock_password, R.string.set_device, R.drawable.sym_password, "fingerprint pin", to(Route.Kind.LOCK_PASSWORD)),
+            Place(R.string.set_install_apk, R.string.set_install_apk_detail, R.drawable.sym_inventory_2, "android app sideload package adb play protect") { activity.startActivity(InstallApkActivity.pick(activity)) },
+            Place(R.string.update_check, R.string.set_about, R.drawable.sym_update, "tawc new version upgrade github", to(Route.Kind.ABOUT)).takeIf { Updates.exist },
             Place(R.string.set_debloater, R.string.set_debloater_detail, R.drawable.sym_android, "uninstall disable packages adb") { SettingsPage.debloater(activity, ::open) },
             Place(R.string.set_troubleshooting, R.string.set_troubleshooting_detail, R.drawable.sym_build, "x11 magenta pink buffers shm", to(Route.Kind.TROUBLESHOOTING)),
             Place(R.string.set_about, 0, R.drawable.sym_info, "version license licenses", to(Route.Kind.ABOUT)),

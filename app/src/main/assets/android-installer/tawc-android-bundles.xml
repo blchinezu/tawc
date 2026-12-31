@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-android-app-bundle">
+    <comment>Android app bundle</comment>
+    <sub-class-of type="application/zip"/>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.xapk" weight="60"/>
+    <glob pattern="*.apks" weight="60"/>
+    <glob pattern="*.apkm" weight="60"/>
+  </mime-type>
+</mime-info>

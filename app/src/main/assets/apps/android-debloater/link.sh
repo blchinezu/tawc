@@ -35,6 +35,7 @@ shell)
     out=$(adb connect "$2")
     echo "$out"
     case $out in "connected to "* | "already connected to "*) ;; *) echo "TAWC-ADB connect"; exit 1 ;; esac
-    adb -s "$2" shell -T "CLASSPATH='$3' exec app_process /system/bin me.phie.tawc.debloat.ShellHelper"
+    # The end of the connection doesn't end it: updating TAWC cuts that.
+    adb -s "$2" shell -T "trap '' HUP PIPE; CLASSPATH='$3' exec app_process /system/bin me.phie.tawc.debloat.ShellHelper"
     ;;
 esac

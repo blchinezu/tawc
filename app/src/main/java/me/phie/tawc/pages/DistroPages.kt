@@ -169,7 +169,7 @@ class DistrosPage(host: PageHost, route: Route) : Page(host, route) {
                     }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).also { it.marginStart = dp(15) })
                     addView(context.symbolView(R.drawable.sym_chevron_right), LinearLayout.LayoutParams(dp(22), dp(22)))
                 })
-                val facts = context.stateOf(inst)?.let { listOf(DistroFacts.fact(context, it)) } ?: DistroFacts.views(context, inst, cards = true)
+                val facts = context.stateOf(inst)?.let { listOf(DistroFacts.fact(context, it)) } ?: DistroFacts.views(context, inst)
                 addView(FlowRow(context).set(facts), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(13) })
                 setOnClickListener { open(Route.distro(inst.id)) }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).also { it.bottomMargin = context.dp(10) })

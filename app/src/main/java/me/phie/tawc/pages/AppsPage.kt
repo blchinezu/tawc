@@ -19,14 +19,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.OpenDistro
 import me.phie.tawc.R
+import me.phie.tawc.apk.InstallApkActivity
 import me.phie.tawc.install.Distros
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.distro.DistroRegistry
-import me.phie.tawc.launcher.AppIcon
-import me.phie.tawc.launcher.AppIcons
 import me.phie.tawc.launcher.AppLists
 import me.phie.tawc.launcher.LauncherEntry
-import me.phie.tawc.launcher.OpenApp
 import me.phie.tawc.launcher.OpenApps
 import me.phie.tawc.launcher.TileActions
 import me.phie.tawc.lock.DistroLock
@@ -34,10 +32,10 @@ import me.phie.tawc.ops.LogScreenActivity
 import me.phie.tawc.ui.ButtonKind
 import me.phie.tawc.ui.Chip
 import me.phie.tawc.ui.DoorSize
-import me.phie.tawc.ui.FlowRow
 import me.phie.tawc.ui.Sheet
 import me.phie.tawc.ui.Strip
 import me.phie.tawc.ui.button
+import me.phie.tawc.ui.card
 import me.phie.tawc.ui.door
 import me.phie.tawc.ui.doorView
 import me.phie.tawc.ui.dot
@@ -45,14 +43,16 @@ import me.phie.tawc.ui.dp
 import me.phie.tawc.ui.emptyState
 import me.phie.tawc.ui.focusRing
 import me.phie.tawc.ui.group
-import me.phie.tawc.ui.label
+import me.phie.tawc.ui.iconButton
 import me.phie.tawc.ui.look
 import me.phie.tawc.ui.pressable
 import me.phie.tawc.ui.row
 import me.phie.tawc.ui.symbolView
 import me.phie.tawc.ui.tones
+import me.phie.tawc.update.Release
+import me.phie.tawc.update.Updates
 
-/** The apps of one distro: what is open, then a tile for everything it can start (notes/home.md). */
+/** The apps of one distro: a tile for everything it can start (notes/home.md). */
 class AppsPage(host: PageHost, route: Route) : Page(host, route) {
     private val askBrowser: ActivityResultLauncher<Intent> = asks("browser", ActivityResultContracts.StartActivityForResult()) { actions.reportBrowser() }
     private val actions: TileActions = TileActions(
@@ -60,23 +60,8 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
     )
 
     private val chips by lazy { Strip(context, 6, 16) }
-    private val factsLine by lazy {
-        LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(42)
-            setPadding(dp(6), dp(7), dp(6), dp(9))
-            background = context.pressable(0, 14f)
-            foreground = context.focusRing(14f)
-            addView(facts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(context.symbolView(R.drawable.sym_chevron_right), LinearLayout.LayoutParams(dp(18), dp(18)))
-            setOnClickListener { distro?.let { open(Route.distro(it.id)) } }
-        }
-    }
-    private val facts by lazy { FlowRow(context, 14) }
     private val find by lazy { findRow() }
     private val head by lazy { LinearLayout(context).apply { clipChildren = false } }
-    private val opened by lazy { Strip(context, 8, 16) }
-    private val openedLabel by lazy { context.label(str(R.string.apps_open_now)) }
     private val hiddenRow by lazy {
         context.row("", icon = R.drawable.sym_visibility) {
             showHidden = !showHidden
@@ -88,16 +73,31 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
         TileGrid(context, { e -> distro?.let { actions.launch(it.id, e) } }, { v, e -> distro?.let { actions.menu(v, it.id, e) } })
     }
 
+    /** A newer TAWC, until it is installed or put away. */
+    private var update: View? = null
+
     private var distro: Installation? = null
     private var entries: List<LauncherEntry>? = null
     private var showHidden = false
     private var following: Job? = null
     private var messageOf: Any? = null
 
+    /** What [chips] shows. */
+    private var chipsOf: Any? = null
+
     override fun create(): View {
         follow(Distros.all) { refresh() }
         follow(OpenDistro.changed) { refresh() }
-        follow(DistroFacts.changes()) { if (view.isAttachedToWindow) show() }
+        follow(Updates.offered) {
+            update = it?.let(::updateCard)
+            show()
+        }
+        follow(DistroFacts.changes()) {
+            if (view.isAttachedToWindow) {
+                showChips(Distros.now(context))
+                show()
+            }
+        }
         return grid
     }
 
@@ -137,6 +137,9 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
     }
 
     private fun showChips(all: List<Installation>) {
+        val now = all.map { listOf(it, it.id == distro?.id, DistroLock.isOpenNow(it.id), DistroFacts.isRunning(it.id)) }
+        if (now == chipsOf) return layoutHead()
+        chipsOf = now
         var chosen: View? = null
         chips.set(all.map { inst ->
             val tones = context.tones(inst)
@@ -204,11 +207,10 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
     private fun show() {
         val inst = distro ?: return
         val name = DistroRegistry.displayLabel(inst)
-        factsLine.contentDescription = str(R.string.distro_facts_about, name)
-        facts.set(DistroFacts.views(context, inst))
         addButton?.contentDescription = str(R.string.apps_add, name)
         val items = ArrayList<TileGrid.Item>()
         items += TileGrid.Item.Fixed(head, bleed = true)
+        update?.let { items += TileGrid.Item.Fixed(it, top = 10) }
         val ready = inst.state == Installation.State.READY
         val open = ready && DistroLock.allows(activity, inst)
         // Whoever is in a locked distro stays in it until TAWC leaves the foreground.
@@ -220,16 +222,9 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
             grid.show(items)
             return
         }
-        items += TileGrid.Item.Fixed(factsLine)
-        val windows = OpenApps.all.value.filter { it.installId == inst.id }
-        if (windows.isNotEmpty()) {
-            opened.set(windows.map(::card))
-            items += TileGrid.Item.Fixed(openedLabel)
-            items += TileGrid.Item.Fixed(opened, bleed = true)
-        }
         val list = entries
         if (list != null) {
-            val up = windows.mapTo(HashSet()) { it.entryId }
+            val up = OpenApps.all.value.filter { it.installId == inst.id }.mapTo(HashSet()) { it.entryId }
             val shown = list.filter { showHidden || !it.hidden }
             for ((group, of) in shown.groupBy(TileGroup::of).toSortedMap()) {
                 items += TileGrid.Item.Label(str(group.title))
@@ -253,42 +248,26 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
         grid.show(items)
     }
 
-    /** An open window: a tap brings it to the front. */
-    private fun card(app: OpenApp): View = LinearLayout(context).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        background = context.pressable(look.card, 20f, 20f, look.edge)
-        foreground = context.focusRing(20f)
-        setPadding(dp(11), dp(10), dp(14), dp(10))
-        val entry = entries?.firstOrNull { it.id == app.entryId }
-        val icon = AppIcon(context, AppIcons.SMALL)
-        if (entry != null) icon.show(entry) else icon.show(app.iconPath, app.terminal)
-        addView(icon)
-        addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(context).apply {
-                text = app.name
-                look(14.5f, look.ink, 550)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            addView(TextView(context).apply {
-                text = app.state(context)
-                look(12.5f, look.muted)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-        }, LinearLayout.LayoutParams(dp(110), WRAP_CONTENT).also { it.marginStart = dp(11) })
-        setOnClickListener { OpenApps.toFront(context, app) }
-        if (entry != null) {
-            setOnLongClickListener {
-                actions.menu(it, app.installId, entry)
-                true
-            }
-            setOnContextClickListener {
-                actions.menu(it, app.installId, entry)
-                true
-            }
+    private fun updateCard(new: Release): View {
+        val more = TextView(context).apply {
+            text = new.changes.joinToString("\n") { "- $it" }
+            look(14f, look.muted)
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+            visibility = if (new.changes.isEmpty()) View.GONE else View.VISIBLE
+            setOnClickListener { maxLines = if (maxLines == 3) Int.MAX_VALUE else 3 }
         }
+        val title = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(context.symbolView(R.drawable.sym_update, look.accentText), LinearLayout.LayoutParams(dp(22), dp(22)).also { it.marginEnd = dp(10) })
+            addView(TextView(context).apply {
+                text = str(R.string.update_available, new.version)
+                look(16f, look.ink, 600)
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(context.button(str(R.string.apk_update), ButtonKind.MAIN, small = true) { activity.startActivity(InstallApkActivity.ofUpdate(activity)) })
+            addView(context.iconButton(R.drawable.sym_close, str(R.string.update_dismiss), look.muted) { Updates.dismiss(new) })
+        }
+        return context.card(title, more, radius = 22f, pad = 14)
     }
 
     // ---- when there are no tiles to show ----------------------------------

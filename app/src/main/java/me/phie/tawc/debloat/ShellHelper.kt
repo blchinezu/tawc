@@ -9,6 +9,8 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Parcel
+import java.io.File
+import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -21,6 +23,9 @@ import java.util.concurrent.TimeUnit
  * 17 the `pm uninstall` command refuses the device's own apps to everyone
  * but root, while the installer still takes it from the shell user. The
  * others are the commands anyone would type.
+ *
+ * It outlives the connection for as long as what it is at takes: updating
+ * TAWC ends TAWC (link.sh, "trap").
  */
 object ShellHelper {
     private const val SHELL = "com.android.shell"
@@ -29,24 +34,41 @@ object ShellHelper {
     /** `PackageManager.DELETE_SYSTEM_APP`: for this user only, the original stays. */
     private const val DELETE_SYSTEM_APP = 4
 
+    /** Whether Google's check also looks at what adb installs; unset means yes. */
+    private const val CHECK = "verifier_verify_adb_installs"
+
+    /** What [CHECK] was, while it is off. */
+    private var checkWas: String? = null
+
+    /** The install being put together. */
+    private var session: String? = null
+
+    private val input: InputStream = System.`in`
+
     @JvmStatic
     fun main(args: Array<String>) {
         println(ShellWire.reply(0, null))
         System.out.flush()
         while (true) {
-            val request = ShellWire.request(readLine() ?: break) ?: continue
+            val request = ShellWire.request(ShellWire.line(input) ?: break) ?: continue
+            value = ""
             val error = try {
                 run(request)
             } catch (t: Throwable) {
                 val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
                 cause.message ?: cause.javaClass.simpleName
             }
-            println(ShellWire.reply(request.id, error))
+            println(ShellWire.reply(request.id, error, value))
             System.out.flush()
         }
+        runCatching { session?.let { command("install-abandon", it) } }
+        runCatching { checkBack() }
         // Binder threads would keep the process.
         Runtime.getRuntime().exit(0)
     }
+
+    /** What the request asked for, if anything. */
+    private var value = ""
 
     /** Null when it worked, else Android's reason. */
     private fun run(r: ShellWire.Request): String? {
@@ -61,15 +83,102 @@ object ShellHelper {
             "grant" -> command("grant", "--user", user, r.target, android.Manifest.permission.WRITE_SECURE_SETTINGS)
             "front" -> front(r.target.toInt())
             "unpair" -> unpair(r.target)
+            "check-off" -> checkOff()
+            "check-back" -> checkBack(r.target)
+            "create" -> create(user, r.target)
+            "write" -> write(r.target)
+            "commit" -> commit(r.target)
+            "commit-self" -> commitSelf(user, r.target)
+            "obb" -> obb(user, r.target)
             else -> "unknown request"
         }
     }
 
-    private fun command(vararg args: String): String? {
-        val p = ProcessBuilder(listOf("cmd", "package") + args).redirectErrorStream(true).start()
+    private fun command(vararg args: String): String? = output("package", *args).let { (exit, out) -> ShellWire.failure(exit, out) }
+
+    private fun output(vararg args: String): Pair<Int, String> {
+        val p = ProcessBuilder(listOf("cmd") + args).redirectErrorStream(true).start()
         p.outputStream.close()
         val out = p.inputStream.bufferedReader().readText()
+        return p.waitFor() to out
+    }
+
+    // --- Installing (notes/apk-install.md) ---
+
+    private fun checkOff(): String? {
+        val was = output("settings", "get", "global", CHECK).second.trim()
+        value = was
+        if (was == "0") return null
+        checkWas = was
+        val (exit, out) = output("settings", "put", "global", CHECK, "0")
+        return ShellWire.failure(exit, out)
+    }
+
+    private fun checkBack(to: String? = checkWas): String? {
+        checkWas = null
+        val (exit, out) = when (to) {
+            null, "0" -> return null
+            "null" -> output("settings", "delete", "global", CHECK)
+            else -> output("settings", "put", "global", CHECK, to)
+        }
+        return ShellWire.failure(exit, out)
+    }
+
+    /** [size]: of all parts together. */
+    private fun create(user: String, size: String): String? {
+        val (exit, out) = output("package", "install-create", "-r", "-t", "--user", user, "-S", size)
+        // One that failed before.
+        session?.let { command("install-abandon", it) }
+        session = ShellWire.session(out)
+        value = session ?: return ShellWire.failure(exit, out) ?: out
+        return null
+    }
+
+    /** [target]: session, size and name; the bytes follow. */
+    private fun write(target: String): String? {
+        val (session, size, name) = target.split(':')
+        val p = ProcessBuilder("cmd", "package", "install-write", "-S", size, session, name, "-").redirectErrorStream(true).start()
+        val whole = ShellWire.pass(input, size.toLong(), p.outputStream)
+        runCatching { p.outputStream.close() }
+        if (!whole) {
+            // TAWC gave up, or is gone.
+            p.destroyForcibly()
+            return "cancelled"
+        }
+        val out = p.inputStream.bufferedReader().readText()
         return ShellWire.failure(p.waitFor(), out)
+    }
+
+    private fun commit(id: String): String? {
+        session = null
+        return command("install-commit", id)
+    }
+
+    /** TAWC itself, which ends with it: it is opened again. [target]: session and package. */
+    private fun commitSelf(user: String, target: String): String? {
+        val (session, pkg) = target.split(':')
+        commit(session)?.let { return it }
+        runCatching { checkBack() }
+        val open = output(
+            "activity", "start-activity", "--user", user, "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.LAUNCHER", "-n", "$pkg/me.phie.tawc.MainActivity",
+        )
+        return ShellWire.failure(open.first, open.second)
+    }
+
+    /** A game's extra files. [target]: package, size and name; the bytes follow. */
+    private fun obb(user: String, target: String): String? {
+        val (pkg, size, name) = target.split(':')
+        val dir = File("/storage/emulated/$user/Android/obb/$pkg")
+        val file = File(dir, name)
+        dir.mkdirs()
+        val out = runCatching { file.outputStream() }
+        val whole = ShellWire.pass(input, size.toLong(), out.getOrNull())
+        out.getOrNull()?.close()
+        out.exceptionOrNull()?.let { throw it }
+        if (whole && file.length() == size.toLong()) return null
+        file.delete()
+        return if (whole) "not all of it could be written" else "cancelled"
     }
 
     private fun service(name: String): IBinder = Class.forName("android.os.ServiceManager")
