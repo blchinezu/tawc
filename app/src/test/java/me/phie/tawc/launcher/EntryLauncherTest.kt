@@ -1,5 +1,6 @@
 package me.phie.tawc.launcher
 
+import me.phie.tawc.levels.Levels
 import me.phie.tawc.PointerEmulation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -204,15 +205,16 @@ class EntryLauncherTest {
     fun graphicsAndPointerComeFromTheEntry() {
         val e = LauncherEntry("x", "x", "", "x", false, "", graphics = "cpu", pointer = "nonsense")
         assertEquals("cpu", EntryLauncher.graphicsFor(e)?.key)
-        assertNull(EntryLauncher.pointerEmulationFor(e))
+        fun run(e: LauncherEntry) = Levels.forLaunch(null, e, everywhere = null)
+        assertNull(run(e).pointer)
         val site = e.copy(web = WebApp("https://a.example"))
-        assertEquals(PointerEmulation.NONE, EntryLauncher.pointerEmulationFor(site))
-        assertEquals(PointerEmulation.HOVER, EntryLauncher.pointerEmulationFor(site.copy(pointer = "hover")))
+        assertEquals(PointerEmulation.NONE, run(site).pointer)
+        assertEquals(PointerEmulation.HOVER, run(site.copy(pointer = "hover")).pointer)
         assertNull(EntryLauncher.graphicsFor(e.copy(graphics = null)))
         // Vulkan is a route, not a backend: the Settings driver.
         assertNull(EntryLauncher.graphicsFor(e.copy(graphics = "vulkan")))
-        assertNull(EntryLauncher.startFullscreenFor(e))
-        assertEquals(StartFullscreen.APP, EntryLauncher.startFullscreenFor(e.copy(fullscreen = "app")))
-        assertNull(EntryLauncher.startFullscreenFor(e.copy(fullscreen = "nonsense")))
+        assertNull(run(e).fullscreen)
+        assertEquals(StartFullscreen.APP, run(e.copy(fullscreen = "app")).fullscreen)
+        assertNull(run(e.copy(fullscreen = "nonsense")).fullscreen)
     }
 }

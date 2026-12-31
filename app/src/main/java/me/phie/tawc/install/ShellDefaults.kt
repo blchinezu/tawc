@@ -33,7 +33,7 @@ internal object ShellDefaults {
      * Contents of [GUEST_BASHRC_PATH]. The user is always root, so
      * `\u@\h` carries no information — the prompt is just the cwd
      * (bold green) plus `\$`, which keeps it short on small screens.
-     * The xterm title (= terminal tab label) is cwd-only for the same
+     * The xterm title is cwd-only for the same
      * reason. Embedded in PS1 rather than PROMPT_COMMAND so it's
      * emitted after any distro PROMPT_COMMAND title each prompt
      * (last escape wins), while apps that set their own title (vim,

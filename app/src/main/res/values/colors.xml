@@ -1,46 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  App accent + danger colors. The accent is a warm orange
-  used for primary actions (Install, Open, etc.). Danger is a saturated
-  red used for destructive actions (Uninstall). Both have day/night
-  variants — see values-night/colors.xml.
--->
+<!-- The three looks (notes/appearance.md). Code reads them through the theme
+     (me.phie.tawc.ui.Look), as the black ones only come with
+     ThemeOverlay.Tawc.Black. The contrast of texts is checked by LookTest. -->
 <resources>
+    <!-- The page behind the cards. -->
+    <color name="tawc_bg">#F2F2F4</color>
+    <!-- Rows, cards, fields. -->
+    <color name="tawc_card">#FFFFFF</color>
+    <!-- Plain buttons, tracks, what lies on a card. -->
+    <color name="tawc_card2">#E7E8EB</color>
+    <!-- Text. -->
+    <color name="tawc_ink">#191A1D</color>
+    <!-- Details, labels, symbols. -->
+    <color name="tawc_muted">#5A5D64</color>
+    <!-- Dividers. -->
+    <color name="tawc_line">#DCDDE1</color>
+    <!-- A thin outline of cards, only on black. -->
+    <color name="tawc_edge">#00000000</color>
+    <!-- Actions, never decoration. -->
     <color name="tawc_accent">#FF621F</color>
+    <color name="tawc_on_accent">#1F0B02</color>
+    <!-- The accent as text on the page or a card. -->
+    <color name="tawc_accent_text">#AE3704</color>
+    <!-- Behind what is selected. -->
+    <color name="tawc_accent_soft">#FFE1D4</color>
+    <color name="tawc_ok">#1B7F3B</color>
+    <color name="tawc_warn">#7A5D00</color>
+    <color name="tawc_bad">#B3261E</color>
+    <!-- Text on a button filled with it. -->
+    <color name="tawc_on_bad">#FFFFFF</color>
 
-    <!-- Soft accent fill for a selected row (the drawer's open
-         distro), where the full accent would shout. -->
-    <color name="tawc_accent_container">#FFD8C7</color>
-
-    <color name="tawc_danger">#C62828</color>
-    <color name="tawc_on_danger">#FFFFFF</color>
-    <!-- Danger as text on the page. -->
-    <color name="tawc_danger_text">#C62828</color>
-
-    <!-- Warning yellow for cautionary text (e.g. the storage-binds
-         data-safety note). Dark mustard so it reads on the light
-         surfaces; values-night brightens it. -->
-    <color name="tawc_warning">#8F6F00</color>
-
-    <!-- Success green for terminal "operation finished" status text. Sits
-         in the same family as Material's tertiary green; tuned to read
-         as a clear positive on both the light and dark surfaces without
-         shouting. The dark-theme override in values-night brightens it
-         for contrast against the dark background. -->
-    <color name="tawc_success">#149519</color>
-
-    <!-- Window background. Light neutral page behind white cards. -->
-    <color name="tawc_window_bg">#F3F3F3</color>
-
-    <!-- Card / panel surface. White surface from the mockup. -->
-    <color name="tawc_card_bg">#FFFFFF</color>
-
-    <!-- Tonal (subdued) button colors — Cancel, Manage, Task manager.
-         Light neutral grey in the same family as the surfaces, black text;
-         visually subordinate to the accent (which is the only chromatic
-         button on the page). -->
-    <color name="tawc_tonal_bg">#D5D4D2</color>
-    <color name="tawc_on_tonal">#000000</color>
-    <!-- Checked home-drawer row (drawable/nav_item_bg). -->
-    <color name="tawc_nav_selected">#E4E3E1</color>
+    <color name="tawc_black_bg">#000000</color>
+    <color name="tawc_black_card">#0C0D0F</color>
+    <color name="tawc_black_card2">#1C1D21</color>
+    <color name="tawc_black_ink">#E6E7E9</color>
+    <color name="tawc_black_muted">#9A9EA6</color>
+    <color name="tawc_black_line">#25272B</color>
+    <color name="tawc_black_edge">#222428</color>
+    <color name="tawc_black_accent">#FF7A40</color>
+    <color name="tawc_black_on_accent">#200B02</color>
+    <color name="tawc_black_accent_text">#FF9D72</color>
+    <color name="tawc_black_accent_soft">#3A1A0D</color>
+    <color name="tawc_black_ok">#6BD48C</color>
+    <color name="tawc_black_warn">#F0C35A</color>
+    <color name="tawc_black_bad">#FF9A91</color>
+    <color name="tawc_black_on_bad">#3B0805</color>
 </resources>

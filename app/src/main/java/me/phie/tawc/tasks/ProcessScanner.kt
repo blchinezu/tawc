@@ -10,7 +10,7 @@ import me.phie.tawc.install.InstallationStore
 
 /**
  * Single source of truth for "what guest processes are running, and
- * which install do they belong to?". Backs both the task manager UI
+ * which install do they belong to?". Backs both the page All processes
  * and (via [killAllInRootfs]) the uninstall-time process sweep in
  * [me.phie.tawc.install.RootfsCleaner].
  *

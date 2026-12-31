@@ -802,8 +802,7 @@ generated from it by `scripts/gen-icon.sh`:
 
 | Generated file | Where it shows up |
 |----------------|-------------------|
-| `app/src/main/res/drawable/ic_launcher_foreground.xml` | foreground layer of the adaptive launcher icon (`mipmap-anydpi-v26/ic_launcher.xml`) — the home screen, the app switcher, and pinned Linux-app shortcuts (`EntryShortcuts` falls back to `R.mipmap.ic_launcher`) |
-| `app/src/main/res/drawable/ic_tawc_logo.xml` | the mark at full size, no safe-zone scale; the home drawer header and intro pane logo (`MainActivity`) |
+| `app/src/main/res/drawable/ic_launcher_foreground.xml` | foreground layer of the adaptive launcher icon (`mipmap-anydpi-v26/ic_launcher.xml`): the home screen, the app switcher, TAWC's own logo, and pinned Linux-app shortcuts (`EntryShortcuts` falls back to `R.mipmap.ic_launcher`) |
 | `app/src/main/res/values/icon_colors.xml` | `tawc_icon_bg`, the adaptive icon's background layer |
 | `fastlane/metadata/android/en-US/images/icon.png` | the F-Droid store listing (512×512) |
 
@@ -978,4 +977,4 @@ shadows the throw-on-use stubs in the mockable android.jar so
 
 `scripts/test-notifications.sh` checks the Linux notification server against real D-Bus software (see [notifications.md](notifications.md)): it runs `NotificationBusIT` in the Docker build image while a host `dbus-daemon`, `notify-send` and `gdbus` act as bus and clients. Host packages for it, beyond Docker: `dbus` (Arch) or `dbus-daemon` (Debian/Ubuntu), `libnotify` / `libnotify-bin` (0.8+), and `glib2` / `libglib2.0-bin` (`gdbus`).
 
-`scripts/test-app-scripts.sh` tests the guest-side "Install apps" scripts and measures their sizes (see [app-installer.md](app-installer.md) "Testing"). Host requirements: Docker that allows `--privileged` containers (they chroot into rootfs dirs under `tmp/app-scripts/`, several GB), and for the arm64 runs the qemu-aarch64 binfmt handler, registered with `docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3 --install arm64` (it does not survive a host reboot). Everything else runs in its own helper image.
+`scripts/test-app-scripts.sh` tests the catalog's guest-side scripts and measures their sizes (see [app-installer.md](app-installer.md) "Testing"). Host requirements: Docker that allows `--privileged` containers (they chroot into rootfs dirs under `tmp/app-scripts/`, several GB), and for the arm64 runs the qemu-aarch64 binfmt handler, registered with `docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3 --install arm64` (it does not survive a host reboot). Everything else runs in its own helper image.

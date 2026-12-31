@@ -18,7 +18,7 @@ data class SshRoute(val command: String, val entry: String? = null) {
         if (slot == SshSlot.ENTRY) entry.orEmpty().trim() else listOfNotNull(entry, command).joinToString("\n") { it.trim() }
 }
 
-/** One machine in the tile editor: its ssh command and the password for it. [saved]: it came from the store and isn't shown. */
+/** One machine on a tile's page: its ssh command and the password for it. [saved]: it came from the store and isn't shown. */
 data class SshLogin(val command: String, val password: String = "", val saved: Boolean = false) {
     /** With what is empty here from [other]; its password only for the same command. */
     fun or(other: SshLogin): SshLogin = when {

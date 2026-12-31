@@ -25,6 +25,7 @@ internal sealed class DebianSid(
     final override val key: String = Installation.DISTRO_DEBIAN_SID
     final override val displayName: String = "Debian Sid"
     final override val supported: Boolean = true
+    final override val about: Int = me.phie.tawc.R.string.setup_about_debian
     final override val defaultLabel: String = "Sid"
     final override val cacheKey: String = "$key-$linuxArch"
 

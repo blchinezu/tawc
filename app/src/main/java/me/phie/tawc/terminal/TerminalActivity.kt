@@ -30,6 +30,7 @@ import me.phie.tawc.KeyboardAndMouse
 import me.phie.tawc.R
 import me.phie.tawc.RecentsBlur
 import me.phie.tawc.Screens
+import me.phie.tawc.Settings
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.battery.WindowScale
 import me.phie.tawc.install.InstallationMethod
@@ -61,7 +62,7 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
     /** It goes by itself, not because it was swiped away. */
     private var closes = false
     private var loaded = false
-    private var look = TerminalLook()
+    private var shownLook = TerminalLook()
     private var scale = WindowScale.DEFAULT
     private var barsHidden = false
 
@@ -142,11 +143,11 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
         lifecycleScope.launch {
             combine(LauncherStore.writes, WindowScale.changes) { writes, _ -> writes }.collectLatest { writes ->
                 val new = withContext(Dispatchers.IO) { load() }
-                look = new.look
+                shownLook = new.look
                 scale = new.scale
-                pane.keysBar = look.keysBar
-                pane.keepScreenOn = look.keepScreenOn
-                terminal.keepOpen = look.keepOpen
+                pane.keysBar = shownLook.keysBar
+                pane.keepScreenOn = shownLook.keepScreenOn
+                terminal.keepOpen = shownLook.keepOpen
                 pane.textScale = new.scale.text
                 displayRate.minRate = new.scale.minRate
                 recentsBlur.enabled = new.scale.blurRecents
@@ -170,11 +171,15 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
 
     private fun load(): Loaded {
         val entries = LauncherStore(applicationContext).load(terminal.installId)
+        val distro = InstallationStore(applicationContext).load(terminal.installId)
         return Loaded(
-            TerminalLook.of(entries?.fields(terminal.entryId)?.term, entries?.fields(LauncherEntry.Builtin.TERM.id)?.term),
+            TerminalLook.of(
+                entries?.fields(terminal.entryId)?.term, entries?.fields(LauncherEntry.Builtin.TERM.id)?.term,
+                distro?.run?.asTerminal(), Settings.everywhere.run?.asTerminal(),
+            ),
             WindowScale.load(applicationContext, terminal.installId, terminal.entryId),
             DistroLock.tileLock(applicationContext, terminal.installId, terminal.entryId),
-            InstallationStore(applicationContext).load(terminal.installId)?.locked == true,
+            distro?.locked == true,
         )
     }
 
@@ -187,7 +192,7 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
      *  mouse are connected (notes/battery.md "Fullscreen with keyboard and mouse"). */
     private fun barsChanged() {
         if (!loaded) return
-        barsHidden = look.hideBars || scale.deskFullscreenOn(Screens.of(this), fills = !isInMultiWindowMode) != DeskFullscreen.OFF
+        barsHidden = shownLook.hideBars || scale.deskFullscreenOn(Screens.of(this), fills = !isInMultiWindowMode) != DeskFullscreen.OFF
         WindowCompat.getInsetsController(window, root).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (barsHidden) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
@@ -228,7 +233,7 @@ class TerminalActivity : TawcActivity(), TerminalPane.Host {
         val session = pane.spawn(command)
             // It said why.
             ?: return close()
-        TerminalSessions.add(terminal.installId, session, window = true)
+        TerminalSessions.add(terminal.installId, session)
         terminal.session = session
         terminal.ended = null
         ran = true

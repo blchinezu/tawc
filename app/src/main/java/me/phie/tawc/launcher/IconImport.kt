@@ -12,7 +12,7 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Turns an image the user picked (the editor's Load button) into a PNG
+ * Turns an image the user picked (the icon sheet of an app's page) into a PNG
  * for the [LauncherStore]'s `icons/` dir. Rasters are scaled down to
  * fit [RASTER_PX] and re-encoded; SVGs are rasterized once at that
  * size by the icon cache's renderer ([NativeBridge.nativeRasterizeIcon]).

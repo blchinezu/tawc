@@ -1,19 +1,19 @@
 # Android Debloater
 
-A tile that lists this device's Android apps with how safe removing them is, and disables, uninstalls, enables and restores them. No root. Built in 1.71 (2026-12-28).
+Settings, More (a tile until 1.80.0). Lists this device's Android apps with how safe removing them is, and disables, uninstalls, enables and restores them. No root. Built in 1.71 (2026-12-28).
 
 Code: `app/src/main/java/me/phie/tawc/debloat/`. Catalog app: `app/src/main/assets/apps/android-debloater/`.
 
 ## Decided by the user
 
-- An app from Install apps: what it needs (`adb`) isn't in every distro. The screen itself is TAWC's, in Kotlin.
+- An app of the catalog: what it needs (`adb`) isn't in every distro. The screen itself is TAWC's, in Kotlin.
 - Disable is the main button for preinstalled apps, Uninstall the second.
 - Apps the list calls dangerous get working buttons too, with a warning.
 - TAWC switches Wireless debugging by itself, so that after the first pairing nothing is asked.
 
 ## What the user sees
 
-- The tile (`LauncherEntry.Builtin.DEBLOATER`, `tawc:debloater`) appears wherever `/usr/bin/adb` exists on a tawcroot distro, however it was installed. It opens a screen and starts nothing in the distro, so ZeroTier's start gate doesn't apply; the distro lock does.
+- Settings opens it with the `adb` of a distro that has `/usr/bin/adb`, however it was installed, and says so when none has it. A device's apps are nothing of a distro's, so it isn't a tile any more (decided 2026-12-31); icons on Android's home screen keep working (`LauncherEntry.Builtin.DEBLOATER`, `listed = false`). It starts nothing in the distro, so ZeroTier's start gate doesn't apply; the distro lock does.
 - The list needs no connection: PackageManager with `MATCH_UNINSTALLED_PACKAGES`, so removed preinstalled apps are in it. Filters, search over name, package and description, tick boxes for several at once.
 - The first change asks to pair (below). Later ones take about 2 s to connect, then well under a second per app.
 - Questions: none for disabling what is rated safe and for bringing back; a warning for everything else, the worst rating first, with every app named.

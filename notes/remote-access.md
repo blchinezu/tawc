@@ -1,7 +1,6 @@
 # Remote access
 
-⋮ → **Remote access** (home screen and drawer row, READY tawcroot installs
-only — the terminal's gate) makes the open distro reachable over ssh,
+The distro's page, **Remote access** (READY tawcroot installs only, the terminal's gate), makes that distro reachable over ssh,
 either **over the local network** (default) or **from anywhere via a
 relay**, [sshyeet.com](https://sshyeet.com) by default (the field takes a
 self-hosted one):

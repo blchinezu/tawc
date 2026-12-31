@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import me.phie.tawc.R
+import me.phie.tawc.pages.AnyPageActivity
+import me.phie.tawc.pages.Route
 
 /**
  * The "ZeroTier alerts" channel: events worth a heads-up, separate from
@@ -31,7 +33,7 @@ object ZtAlerts {
         val open = PendingIntent.getActivity(
             context,
             id,
-            Intent(context, ZeroTierActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            AnyPageActivity.intent(context, Route(Route.Kind.NETWORKS)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = Notification.Builder(context, CHANNEL_ID)

@@ -69,13 +69,13 @@ internal class TerminalPane(
     private val distroId: String,
     private val method: TawcrootMethod,
     private val host: Host,
+    /** Who a session is left to when this goes. */
+    private val afterwards: () -> TerminalSessionClient = { DetachedTerminalClient(distroId) },
 ) : TerminalViewClient, TerminalSessionClient {
 
     interface Host {
         /** [session]'s shell exited. */
         fun onSessionExited(session: TerminalSession)
-        /** Some session's title changed (settled); relabel tabs. */
-        fun onTitlesChanged() {}
         /** [session]'s program wrote something. */
         fun onOutput(session: TerminalSession) {}
         /** The user is about to press a key in it. */
@@ -195,11 +195,10 @@ internal class TerminalPane(
         if (detached) return
         detached = true
         panes.removeAll { it.get().let { pane -> pane == null || pane === this } }
-        view.removeCallbacks(relabel)
         view.removeCallbacks(endScreenHold)
         // Nobody else ends it now.
         activity.window.keepsScreenOn = false
-        for (s in driven) s.updateTerminalSessionClient(DetachedTerminalClient(distroId))
+        for (s in driven) s.updateTerminalSessionClient(afterwards())
         driven.clear()
         activeSession = null
     }
@@ -241,19 +240,14 @@ internal class TerminalPane(
     /** Up to [count] lines over that one, from the top. */
     fun linesAbove(session: TerminalSession, count: Int): List<String> = session.emulator?.let { ScreenLines.above(it, count) }.orEmpty()
 
-    /** Show [session] and pop the keyboard. */
-    fun show(session: TerminalSession) {
+    /** Show [session], with the [keyboard] unless it is only to be read. */
+    fun show(session: TerminalSession, keyboard: Boolean = true) {
         activeSession = session
         // attachSession resets emulator/top-row state and updateSize()s,
         // (re)initializing or SIGWINCHing the pty for the current view.
         terminalView.attachSession(session)
         terminalView.onScreenUpdated()
-        showSoftKeyboard()
-    }
-
-    /** No tab shown (the apps tab is selected). */
-    fun hide() {
-        activeSession = null
+        if (keyboard) showSoftKeyboard()
     }
 
     /** The terminal takes keys again. */
@@ -281,60 +275,9 @@ internal class TerminalPane(
         })
     }
 
-    /**
-     * Spawn a fresh shell session, or toast and return null on failure:
-     * ptyShellExec fails closed (IOException) on a bad external bind —
-     * revoked all-files access, missing host dir
-     * (notes/external-binds.md). The user fixes it under Manage binds /
-     * settings.
-     *
-     * [CommandTab.exec] (a launcher entry's Exec line) runs wrapped in
-     * the hold-open trailer so its output survives exit until a
-     * keypress, unless it isn't to be [CommandTab.held]; [CommandTab.label]
-     * names the tab until an OSC title arrives ([labelFor]).
-     */
-    fun spawn(command: CommandTab?): TerminalSession? {
-        // GUI programs typed into the shell start the compositor by
-        // connecting; its sockets must be listening first.
-        CompositorService.ensureActivation(activity)
-        val exec = try {
-            me.phie.tawc.zerotier.ZtGate.requireReady(distroId)
-            method.ptyShellExec(
-                store.rootfsDir(distroId).absolutePath,
-                graphics = command?.graphics,
-                command = command?.exec?.let { if (command.held) "$it$HOLD_OPEN_TRAILER" else it },
-            )
-        } catch (e: IOException) {
-            Toast.makeText(activity, e.message, Toast.LENGTH_LONG).show()
-            return null
-        }
-        return TerminalSession(
-            exec.argv[0],
-            exec.cwd,
-            exec.argv.toTypedArray(),
-            exec.hostEnv.toTypedArray(),
-            TRANSCRIPT_ROWS,
-            this,
-        ).also {
-            it.mSessionName = command?.label
-            driven += it
-        }
-    }
-
-    fun labelFor(session: TerminalSession, index: Int): CharSequence {
-        val title = session.title?.takeUnless { it.isBlank() }
-        // The shipped bashrc defaults title tabs with the cwd
-        // (ShellDefaults), so every fresh tab would read `~` — number
-        // those by tab position instead, and use the same numbering
-        // while no title is set yet. Command tabs carry the launcher
-        // entry's name in mSessionName.
-        return if (title == null || title == "~") {
-            session.mSessionName?.takeUnless { it.isBlank() }
-                ?: activity.getString(R.string.terminal_tab_home, index + 1)
-        } else {
-            title
-        }
-    }
+    /** [newSession] with this pane as its client. */
+    fun spawn(command: CommandTab?): TerminalSession? =
+        newSession(activity, distroId, method, command, this)?.also { driven += it }
 
     /** sp so it follows the system font size; see [Settings.terminalScale]. */
     private fun fontSizePx(): Int {
@@ -518,11 +461,7 @@ internal class TerminalPane(
     // each would flash the long one. Settle first.
     override fun onTitleChanged(changedSession: TerminalSession) {
         host.onTitle(changedSession)
-        view.removeCallbacks(relabel)
-        view.postDelayed(relabel, TITLE_SETTLE_MS)
     }
-
-    private val relabel = Runnable { if (!detached) host.onTitlesChanged() }
 
     override fun onSessionFinished(finishedSession: TerminalSession) {
         driven -= finishedSession
@@ -589,11 +528,6 @@ internal class TerminalPane(
         val exec: String?,
         val label: String?,
         val graphics: GraphicsBackend? = null,
-        /** An Install apps run ([me.phie.tawc.apps.AppInstallRuns]). */
-        val appsRun: Boolean = false,
-        /** Started from the apps tab (Install apps, Uninstall, Upgrade
-         *  packages): going away selects the apps tab, never closes the app. */
-        val backToApps: Boolean = false,
         /** Its last output stays until a key is pressed. */
         val held: Boolean = true,
     )
@@ -610,6 +544,43 @@ internal class TerminalPane(
     }
 
     companion object {
+        /**
+         * Spawn a fresh shell session, or toast and return null on failure:
+         * ptyShellExec fails closed (IOException) on a bad external bind:
+         * revoked all-files access, missing host dir
+         * (notes/external-binds.md). The user fixes it under Android folders.
+         *
+         * [CommandTab.exec] (a launcher entry's Exec line) runs wrapped in
+         * the hold-open trailer so its output survives exit until a
+         * keypress, unless it isn't to be [CommandTab.held].
+         */
+        fun newSession(
+            context: Context, distroId: String, method: TawcrootMethod, command: CommandTab?, client: TerminalSessionClient,
+        ): TerminalSession? {
+            // GUI programs typed into the shell start the compositor by
+            // connecting; its sockets must be listening first.
+            CompositorService.ensureActivation(context)
+            val exec = try {
+                me.phie.tawc.zerotier.ZtGate.requireReady(distroId)
+                method.ptyShellExec(
+                    InstallationStore(context).rootfsDir(distroId).absolutePath,
+                    graphics = command?.graphics,
+                    command = command?.exec?.let { if (command.held) "$it$HOLD_OPEN_TRAILER" else it },
+                )
+            } catch (e: IOException) {
+                Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
+                return null
+            }
+            return TerminalSession(
+                exec.argv[0],
+                exec.cwd,
+                exec.argv.toTypedArray(),
+                exec.hostEnv.toTypedArray(),
+                TRANSCRIPT_ROWS,
+                client,
+            ).also { it.mSessionName = command?.label }
+        }
+
         /** The pane that shows [session]. Any thread. */
         fun showing(session: TerminalSession): TerminalPane? =
             panes.firstNotNullOfOrNull { ref -> ref.get()?.takeIf { !it.detached && it.activeSession === session } }
@@ -644,7 +615,6 @@ internal class TerminalPane(
             "; __c=$?; printf '\\n[exited %d — press any key]\\n' \"\$__c\"; read -rsn1"
 
         const val TAG = "tawc-terminal"
-        const val TITLE_SETTLE_MS = 150L
 
         /** How long the last change holds the screen on: long enough that
          *  output every few seconds doesn't switch the flag each time. */

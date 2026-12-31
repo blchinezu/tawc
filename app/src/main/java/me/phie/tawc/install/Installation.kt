@@ -100,6 +100,10 @@ data class Installation(
     val battery: me.phie.tawc.battery.BatterySettings? = null,
     /** Its windows' resolution and GUI scale. */
     val display: me.phie.tawc.battery.DisplaySettings? = null,
+    /** How its programs start and take input (notes/levels.md). */
+    val run: me.phie.tawc.levels.RunChoices? = null,
+    /** [DistroColor.key]; null only until [DistroColors.assign] ran. */
+    val color: String? = null,
     /**
      * Which [me.phie.tawc.install.distro.BootstrapFlavor] built this
      * rootfs (`"tarball"` / `"packages"`). Records written before the
@@ -167,6 +171,8 @@ data class Installation(
         if (locked) put("locked", true)
         if (battery != null) put("battery", battery.toJson().put(BATTERY_PICKED, true))
         if (display != null) put("display", display.toJson())
+        if (run != null) put("run", run.toJson())
+        if (color != null) put("color", color)
         if (importedAtMillis != null) put("importedAtMillis", importedAtMillis)
         if (importedFromPackage != null) put("importedFromPackage", importedFromPackage)
         if (osName != null) put("osName", osName)
@@ -343,6 +349,8 @@ data class Installation(
                     me.phie.tawc.battery.BatterySettings.fromJson(o)
                 },
                 display = me.phie.tawc.battery.DisplaySettings.fromJson(obj.optJSONObject("display")),
+                run = me.phie.tawc.levels.RunChoices.fromJson(obj.optJSONObject("run")),
+                color = (obj.opt("color") as? String)?.takeIf { DistroColor.fromKeyOrNull(it) != null },
                 bootstrapFlavor = obj.optString("bootstrapFlavor", FLAVOR_TARBALL),
                 importedAtMillis = if (obj.has("importedAtMillis")) obj.getLong("importedAtMillis") else null,
                 importedFromPackage = if (obj.has("importedFromPackage") && !obj.isNull("importedFromPackage"))

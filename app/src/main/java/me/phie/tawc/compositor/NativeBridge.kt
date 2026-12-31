@@ -496,7 +496,7 @@ object NativeBridge {
      * NoDisplay/Hidden filtered out). Empty `[]` if
      * the rootfs has no apps or doesn't exist. The work is pure file I/O
      * with no compositor-state interaction, so this is safe to call from
-     * any thread (AppsPane dispatches it on Dispatchers.IO).
+     * any thread ([me.phie.tawc.launcher.AppLists] calls it on Dispatchers.IO).
      */
     external fun nativeLauncherScan(rootfs: String): String
 
@@ -597,7 +597,7 @@ object NativeBridge {
 
     /** The compositor's take on the keyboard button over [activityId]
      *  (text_input.rs): wanted where it can't see that window's text
-     *  fields, or not all of them. Edit program can override it. */
+     *  fields, or not all of them. A setting can override it. */
     @JvmStatic
     fun onKeyboardButton(activityId: String, wanted: Boolean) {
         synchronized(keyboardButtonByActivity) { keyboardButtonByActivity[activityId] = wanted }
@@ -1085,7 +1085,7 @@ object NativeBridge {
     }
 
     /** Called from native, on the event loop, to gate data-control
-     *  clipboard reads (`wl-paste`): the `tty_nr` of the terminal tab the
+     *  clipboard reads (`wl-paste`): the `tty_nr` of the terminal the
      *  user is looking at, 0 for none. */
     @JvmStatic
     fun focusedTerminalTty(): Int = TerminalPane.focusedTty()

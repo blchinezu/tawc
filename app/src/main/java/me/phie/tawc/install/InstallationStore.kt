@@ -30,7 +30,7 @@ class InstallationStore(context: Context) {
      * and on uninstall by [RootfsCleaner].
      */
     fun bootstrapWorkDir(id: String): File = File(installationDir(id), "bootstrap-work")
-    fun metadataFile(id: String): File = File(installationDir(id), "metadata.json")
+    fun metadataFile(id: String): File = File(installationDir(id), METADATA)
 
     /**
      * Per-distro ando broker dir — sibling of `rootfs/`, so uninstall
@@ -93,7 +93,7 @@ class InstallationStore(context: Context) {
         if (!dir.exists()) return emptyList()
         return dir.listFiles { f -> f.isDirectory }
             ?.mapNotNull { d ->
-                val meta = File(d, "metadata.json")
+                val meta = File(d, METADATA)
                 if (!meta.exists()) return@mapNotNull null
                 parseOrCorrupt(d.name, meta)
             }
@@ -142,6 +142,7 @@ class InstallationStore(context: Context) {
             installationDir(installation.id).mkdirs()
             atomicWriteText(metadataFile(installation.id), installation.toJson())
         }
+        Distros.changed()
     }
 
     /**
@@ -200,7 +201,7 @@ class InstallationStore(context: Context) {
      * end-to-end and `du` runs unprivileged. Returns -1 on failure
      * (e.g. chroot-method install on a device where `su` was revoked
      * between install and now, or no `su` on PATH at all —
-     * DistroInfoActivity then renders "?" instead of crashing).
+     * the page then shows "unknown" instead of crashing).
      *
      * Blocks on the shell; call from a background dispatcher.
      */
@@ -227,7 +228,7 @@ class InstallationStore(context: Context) {
             // Drain stdout BEFORE waitFor — pipe-fills-and-blocks
             // would deadlock if the command output ever grows past
             // the single short line `du -sk … | awk` produces today.
-            // Propagate cancellation so DistroInfoActivity's
+            // Propagate cancellation so [me.phie.tawc.pages.StoragePage]'s
             // runInterruptible can abort when the user backs out.
             val proc = try {
                 ProcessBuilder("/system/bin/sh", "-c", cmd)
@@ -252,6 +253,7 @@ class InstallationStore(context: Context) {
     }
 
     companion object {
+        const val METADATA = "metadata.json"
         private const val TAG = "tawc"
 
         // Per-id write locks. InstallationStore is constructed ad-hoc
@@ -278,7 +280,7 @@ class InstallationStore(context: Context) {
          * metadata. **Never call this from production code.** The
          * override wins over the persisted [Installation.andoEnabled],
          * so a production caller would silently grant ando to a distro
-         * the user turned off — and the [DistroInfoActivity] checkbox
+         * the user turned off, and the switch on its page
          * (which renders the metadata value) would keep showing it as
          * disabled. The only legitimate caller is the `set-ando`
          * broker action, which is compiled into debug builds only

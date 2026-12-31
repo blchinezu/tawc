@@ -14,7 +14,7 @@ import java.nio.file.Files
  * missing/unreadable passwd, no `root` line, empty shell field, or a
  * shell that doesn't resolve to an existing executable inside the
  * rootfs (`chsh` to a shell later uninstalled is the common case).
- * Only interactive terminal tabs use the result; every command spawn
+ * Only interactive terminals use the result; every command spawn
  * stays on [command] (notes/terminal.md).
  */
 internal object RootShell {

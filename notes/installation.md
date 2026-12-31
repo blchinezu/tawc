@@ -72,7 +72,7 @@ Everything lives under the app's private data dir:
 
 The on-disk layout, the [Installation] data class, and
 [InstallationStore] already handle multiple installs side-by-side; the
-id is whatever the InstallActivity intent's `--es id <id>` extra (or
+id is whatever the install page derived from the name (or
 the home-screen install form's slugified label) supplied.
 
 ## State machine
@@ -247,8 +247,8 @@ The package is split into three layers:
 | `distro/Distro.kt`             | Interface for a (distro × Linux arch). Owns `bootstrap` (URL/format/stripPrefix/verification), `cacheKey`, `basePackages`, the three policy hooks (`configure`, `initPackageManager`, `installBasePackages`), `resolveBootstrap()` for distros with install-time URL/digest lookup (Manjaro/Void/Debian/Ubuntu), and the mirror preset hooks (`mirrorRegions`, `resolveMirrorRegion`, `mirrorConfigFile`, `configureMirrors`; see *Package mirror presets*). Also defines `DistroBootstrap`. |
 | `distro/MirrorRegion.kt`       | `MirrorRegion` (frozen id, label, ordered mirror bases) and the `MirrorRegions` preset tables, one per repository layout and architecture. |
 | `distro/CjkFont.kt`            | `cjkFontCommand` and `hasCjkFont` for the CJK font hint a China preset pick shows. |
-| `MirrorRegionRow.kt`           | The Settings distro card's Package mirror row, and `applyMirrorRegion`, the one write path for a pick (also behind the debug broker's `set-mirror-region`). |
-| `distro/DistroRegistry.kt`     | The only place that maps `(metadata.distro, metadata.arch)` → [Distro], `Build.SUPPORTED_ABIS` → installable [Distro] list, and the install activity's distro radio key → [Distro]. `availableForHost()` (supported-first) / `supportedForHost()` / `otherForHost()` / `defaultForHost()` / `forKey()`. |
+| `MirrorChange.kt`              | `applyMirrorRegion`, the one write path for a pick of the distro page's "Download server" (also behind the debug broker's `set-mirror-region`), and the CJK font hint. |
+| `distro/DistroRegistry.kt`     | The only place that maps `(metadata.distro, metadata.arch)` → [Distro], `Build.SUPPORTED_ABIS` → installable [Distro] list, and the install activity's distro radio key → [Distro]. `availableForHost()` (supported-first) / `defaultForHost()` / `forKey()`. |
 | `distro/arch/ArchPacmanCommon.kt` | Helpers shared by every Arch / Manjaro flavour: pacman.conf munging (SigLevel/DisableSandbox/CheckSpace/IgnorePkg), mirrorlist write, the `pacman-key --init` boilerplate, and `pacman -Syu` / `pacman -S --needed`. Also exports the canonical `DEFAULT_BASE_PACKAGES` list. |
 | `distro/arch/ArchLinuxX86_64.kt` | Arch Linux x86_64 (`pkgbuild.com` zstd bootstrap, `archlinux` keyring, geo-redirector mirrorlist). |
 | `distro/arch/ArchLinuxArm.kt`  | Arch Linux ARM aarch64 (`archlinuxarm.org` gzip bootstrap, `archlinuxarm` keyring, curated multi-mirror list — see *ALARM mirror failover* below). |
@@ -278,16 +278,14 @@ The package is split into three layers:
 | `LabelValidation.kt`           | Label → slug → free id check shared by the install and import forms. |
 | `util/FsOps.kt`                | lstat/readlink/symlink/link/chmod seam (Android `Os` in prod, NIO in JVM tests) for the archive code. |
 | `InstallActions.kt`            | Broker action handlers (`install` / `uninstall` / `export` / `import`) registered from [TawcApplication.onCreate] (debug builds only). Validate args, call [InstallationService] companion-object helpers, open [LogScreenActivity] best-effort, and mirror the registered Operation's flows back to the broker socket until terminal. Host disconnect → `Operation.cancel()`. See `notes/exec-broker.md` for protocol. |
-| `InstallActivity.kt`           | Install form (distro radio, free-form Label EditText with live slug-derived id hint, vertical method radio in `tawcroot (recommended) / proot / chroot (requires root)` order, "What's the difference?" link to [InstallMethodInfoActivity]) → Install button → calls [InstallationService.startInstall], opens [LogScreenActivity], and finishes itself. The Install button is disabled while the label is empty / unslugifiable / collides with an existing installation. The activity is `exported="false"` — there is no CLI launch path. |
+| `pages/SetupPage.kt`           | "Add a distro", and the first start: the distro, its name with the id derived from it, the method in builds that have several ("What's the difference?" opens [InstallMethodInfoActivity]), or an import. Install calls [InstallationService.startInstall] and opens [LogScreenActivity]; Distros shows the progress too. The button is off while the name is empty, can't become an id or is taken. There is no CLI launch path. |
 | `InstallMethodInfoActivity.kt` | Read-only reference page describing the three install methods (tawcroot / proot / chroot). Linked from the install form's "What's the difference?" affordance so users can compare tradeoffs without leaving the app. |
-| `DistroInfoView.kt` / `DistroInfoActivity.kt` | Per-distro detail column (label, registry-resolved distro/arch, method, bootstrap, state/failure, source URL, installed-at, full rootfs path) + an async `du -sk` size readout (READY/FAILED/CORRUPT) + a red Delete button (Are-You-Sure dialog → [InstallationService.startUninstall] + opens [LogScreenActivity]). The state row links to the live op log while installing/uninstalling. `DistroInfoView` is shared: the home screen shows it inline as the info pane for a non-READY open distro, and `DistroInfoActivity` wraps it under a toolbar (home ⋮ or drawer row ⋮ → Distro info, any install). Both re-render in `onResume`, so a return from a cancelled uninstall (FAILED) shows the fresh state. Run lives in the home ⋮ menu (`RunCommandDialog.kt`). |
+| `pages/DistroPages.kt`         | A distro's page and its Storage page: registry-resolved distro and arch, method, source, installed-at, rootfs path, an async size readout, what Android folders hide; a failed state with its log; Export and a red Delete (question, then [InstallationService.startUninstall] and [LogScreenActivity]). |
 
-The `MainActivity` home screen shows the open installation as a
-terminal or app list once READY, and `DistroInfoView` before that (see
-notes/android.md "Home screen"). Size lives on distro info because `du -sk` over a multi-GB rootfs costs seconds. It is the disk space of `distros/<id>/`: the rootfs, the link store, icon cache and launcher store. Folders shared by a bind are not in it (tawcroot rewrites paths, nothing is mounted, and `du` runs outside the distro and follows no links), and a file with several names counts once. Files that were in a folder before a bind covered it do count, though the distro no longer shows them. The "Hidden by binds" row says how much that is ([external-binds.md](external-binds.md) "Files below a bind"). The link store itself doesn't grow: after four reinstalls of six packages and some git clones every object in it still had a name (lab, 2026-12-28). Nameless temporary files did stay in its `tmp/` for at least a week, also after their program had ended (until 1.71.15, [tawcroot/link-emulation.md](tawcroot/link-emulation.md) "O_TMPFILE"). To see what takes the space, compare `du -xh --max-depth=3 /` inside the distro with `ando du -kd4 /data/data/<app-id>/distros/<id>`, which sees everything (ando has to be on).
+The home shows a distro that isn't READY with its state and the way to its log, and its apps once it is ([home.md](home.md)).
 
-The non-compositor activities (`MainActivity`, `InstallActivity`,
-`DistroInfoActivity`, [LogScreenActivity]) extend `AppCompatActivity`
+The non-compositor activities (`MainActivity`, [LogScreenActivity] and
+the others) extend `TawcActivity`, an `AppCompatActivity`
 and share a small `me.phie.tawc.ui.Scaffold` helper that builds a
 `MaterialToolbar` (with a back/up arrow on child screens) plus a
 content column; `MainActivity` uses its toolbar-less
@@ -937,15 +935,15 @@ opening any in-app screen never side-effects.
   handler calls `Operation.cancel()`, and the service runs its normal
   cancel-cleanup path.
 - **No broadcast / receiver surface.** Earlier versions used
-  `am start … InstallActivity --es autoStart true` and an exported
+  `am start ... --es autoStart true` and an exported
   activity to receive the trigger; that conflated "open the page" with
   "run the mutation" and hit Android's recents-card replay every time
   the activity was reopened. The broker's `ACTION` form is debug-only
   by design, so a release APK has no CLI surface at all and a user's
   phone can't be tricked into installing through any CLI path.
 - **Production:** the only triggers are the in-app `Install` button
-  ([InstallActivity], form-only after the user fills it in) and the
-  `Delete` confirm dialog on [DistroInfoActivity]. Both call
+  (`SetupPage`, form-only after the user fills it in) and the
+  `Delete` question on the distro's page. Both call
   [InstallationService] companion-object helpers directly.
 
 ```sh
@@ -1490,14 +1488,14 @@ The list lives in `ArchLinuxArm.DEFAULT_MIRROR_BASES` and is HTTPS-first: `fl.us
 
 ## Package mirror presets
 
-Settings → distro card → *Package mirror* replaces a distro's built-in package mirrors with a preset (`MirrorRegions`), for networks where the default is slow or blocked. Ported from Lyornzen's fork (2026-10). Opt-in: an install whose user never picks one writes exactly the config it did before (`MirrorRegionTest.defaultsAreUnchanged`).
+The distro's page, "Download server", replaces a distro's built-in package mirrors with a preset (`MirrorRegions`), for networks where the default is slow or blocked. Ported from Lyornzen's fork (2026-10). Opt-in: an install whose user never picks one writes exactly the config it did before (`MirrorRegionTest.defaultsAreUnchanged`).
 
 - Every shipped distro has presets in its own format: pacman families render `Server = <base><suffix>` lines (pacman falls through on a 404), apt puts the first base in the deb822 `URIs:` (one URI per source, so apt presets have one server), xbps gets one `repository=` line per mirror. Manjaro's `arm-testing` channel is part of each base, so no preset leaves it. Ubuntu has separate tables for ports (arm64) and the main archive (amd64).
 - Presets list only hosts checked to serve the matching tree (last check 2026-12-19). A dead first entry costs every user a round trip per transaction.
 - The pick is per install (`Installation.mirrorRegion`, a frozen preset id; null and unknown ids mean the default). `Distro.configure` still writes the default during an install; the pick goes through `Distro.configureMirrors`, which rewrites only the mirror file (`mirrorConfigFile`: the pacman mirrorlist, `tawc.sources`, the xbps repository conf) via a temp file and rename through `runOutside`. `applyMirrorRegion` runs that inside the store's per-id lock with the READY/FAILED gate, and saves the pick only if the rewrite worked. This is a user-asked edit of a live rootfs, not an app update touching it (see *Upgrade policy*).
 - The install itself (and the bootstrap tarball) always uses the default mirrors; there is no pick on the install form. https presets on apt need `ca-certificates`, which is a base package, so they work once the install is done.
 - Dev cache proxy: never persisted, so in debug builds `applyMirrorRegion` reads it back from the current mirror file (`MirrorProxy.detect`) and wraps the preset's URLs through it. A proxied install stays proxied; requests still go to the preset host, through the cache.
-- Picking a China preset (`CHINA_MIRROR_REGION_ID`) shows a hint that Chinese text needs a CJK font (World fonts in Install apps, or `cjkFontCommand`), unless one is already installed.
+- Picking a China preset (`CHINA_MIRROR_REGION_ID`) shows a hint that Chinese text needs a CJK font (World fonts from the catalog, or `cjkFontCommand`), unless one is already installed.
 - Debug broker: `set-mirror-region --arg installId=<id> --arg value=<id>|default` uses the same write path; `get-mirror-region` prints the pick and the choices.
 
 ## Android 14 FGS rules and the broker action path

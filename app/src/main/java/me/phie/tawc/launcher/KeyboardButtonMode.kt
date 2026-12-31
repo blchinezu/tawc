@@ -1,11 +1,14 @@
 package me.phie.tawc.launcher
 
 /**
- * A program's floating keyboard button (Edit program; notes/text-input.md
- * "Keyboard button"). No setting is automatic: the compositor shows it
- * where TAWC can't see a window's text fields, or not all of them.
+ * The floating keyboard button, per level (notes/levels.md;
+ * notes/text-input.md "Keyboard button"), [AUTOMATIC] unless one says
+ * otherwise.
  */
 enum class KeyboardButtonMode(val key: String) {
+    /** The compositor shows it where TAWC can't see a window's text fields,
+     *  or not all of them; [defaultFor] knows some programs. */
+    AUTOMATIC("auto"),
     ALWAYS("always"),
     NEVER("never");
 
@@ -23,10 +26,10 @@ enum class KeyboardButtonMode(val key: String) {
          * when a text field first takes focus, so until then the compositor
          * would take its window for one without an input method.
          */
-        fun defaultFor(desktopId: String, chromium: Boolean): KeyboardButtonMode? = when {
+        fun defaultFor(desktopId: String, chromium: Boolean): KeyboardButtonMode = when {
             desktopId.removeSuffix(".desktop") in ALWAYS_BY_DEFAULT -> ALWAYS
             chromium -> NEVER
-            else -> null
+            else -> AUTOMATIC
         }
     }
 }

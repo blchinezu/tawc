@@ -28,7 +28,7 @@ import org.json.JSONObject
  * | `launcher-launch` | `installId`, `entryId`, optional `timeoutMs` | launch a GUI entry like a tap (splash + reserved host); print the launch id |
  * | `launch-state` | `launchId` | print `{state, code, message, taskId, log}` for a launch; `state` is `released` once its splash closed |
  *
- * `launcher-list` mirrors what [me.phie.tawc.launcher.AppsPane] renders: hidden
+ * `launcher-list` mirrors what [me.phie.tawc.pages.AppsPage] renders: hidden
  * entries are filtered out unless `showHidden=true` (the UI's
  * "Show hidden" toggle), and includes the built-ins. Each element is
  * `{id, name, exec, terminal, icon, iconFile, iconPath, path, shadows,
@@ -73,8 +73,7 @@ internal object LauncherActions {
                 rootfs,
                 entry,
                 timeoutMs,
-                EntryLauncher.pointerEmulationFor(entry),
-                EntryLauncher.startFullscreenFor(entry),
+                me.phie.tawc.levels.Levels.forLaunch(inst, entry),
             )
             ctx.out(launch.id)
             return 0

@@ -98,8 +98,7 @@ interface InstallationMethod {
      *
      * `graphics` overrides the in-rootfs [GraphicsBackend] for this
      * one spawn (libhybris / gfxstream / cpu env). `null` falls back
-     * to [me.phie.tawc.Settings.graphicsBackend] (the user's UI
-     * pick). Test harnesses use the override to exercise a specific
+     * to the distro's driver ([me.phie.tawc.levels.Levels.driverOf]). Test harnesses use the override to exercise a specific
      * backend without flipping the global pref.
      *
      * Method-specific notes:

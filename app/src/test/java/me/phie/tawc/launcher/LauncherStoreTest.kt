@@ -144,8 +144,8 @@ class LauncherStoreTest {
     @Test
     fun resetKeepsHideState() {
         val e = LauncherEntries().withOverride("x", EntryFields(name = "N", graphics = "cpu", hidden = true))
-        assertEquals(EntryFields(hidden = true), e.withoutOverrides("x").overrides["x"])
-        assertNull(LauncherEntries().withOverride("y", EntryFields(name = "N")).withoutOverrides("y").overrides["y"])
+        assertEquals(EntryFields(hidden = true), e.overrides.getValue("x").reset())
+        assertNull(LauncherEntries().withOverride("y", EntryFields(name = "N").reset()).overrides["y"])
     }
 
     @Test

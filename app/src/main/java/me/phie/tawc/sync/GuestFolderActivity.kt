@@ -5,16 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
-import android.util.TypedValue
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.io.File
 import me.phie.tawc.R
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.AllFilesAccess
@@ -23,12 +21,19 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.lock.DistroLock
-import me.phie.tawc.ui.ChoiceDropdown
+import me.phie.tawc.ui.ButtonKind
+import me.phie.tawc.ui.Row
+import me.phie.tawc.ui.RowGroup
 import me.phie.tawc.ui.buildChildScreen
-import me.phie.tawc.ui.primaryButton
-import me.phie.tawc.ui.tonalButton
+import me.phie.tawc.ui.button
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.group
+import me.phie.tawc.ui.look
+import me.phie.tawc.ui.note
+import me.phie.tawc.ui.pick
+import me.phie.tawc.ui.row
+import me.phie.tawc.ui.type
 import me.phie.tawc.ui.verticalLp
-import java.io.File
 
 /** Picks a folder of a distro as its programs see it, for sync: [GuestFolder]. */
 class GuestFolderActivity : TawcActivity() {
@@ -36,9 +41,10 @@ class GuestFolderActivity : TawcActivity() {
     private lateinit var installs: List<Installation>
     private lateinit var inst: Installation
     private var path = "/root"
+    private lateinit var distro: Row
     private lateinit var label: TextView
     private lateinit var note: TextView
-    private lateinit var list: LinearLayout
+    private lateinit var list: RowGroup
     private lateinit var use: MaterialButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,25 +55,22 @@ class GuestFolderActivity : TawcActivity() {
         path = saved.getString(EXTRA_PATH) ?: path
 
         val scaffold = buildChildScreen(getString(R.string.sync_folder_title))
-        val pad = (12 * resources.displayMetrics.density).toInt()
-        if (installs.size > 1) {
-            val items = installs.map { ChoiceDropdown.Item(it.id, DistroRegistry.displayLabel(it)) }
-            scaffold.content.addView(
-                ChoiceDropdown(this, items, inst.id) { id -> open(installs.first { it.id == id }) }.view,
-                verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
-            )
+        distro = row(getString(R.string.sync_folder_of), icon = R.drawable.sym_deployed_code) {
+            pick(getString(R.string.sync_folder_of), null, installs.map { DistroRegistry.displayLabel(it) to null }, installs.indexOf(inst)) { open(installs[it]) }
         }
+        if (installs.size > 1) scaffold.content.addView(group(distro), verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = dp(12)))
         label = TextView(this).apply {
-            textSize = 14f
+            look(15f, look.ink)
             typeface = Typeface.MONOSPACE
+            setPadding(dp(6), 0, dp(6), dp(4))
         }
-        scaffold.content.addView(label, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
-        note = TextView(this).apply { textSize = 13f }
-        scaffold.content.addView(note, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scaffold.content.addView(label, verticalLp(MATCH_PARENT, WRAP_CONTENT))
+        note = note("").apply { setPadding(dp(6), 0, dp(6), dp(4)) }
+        scaffold.content.addView(note, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = dp(6)))
+        list = RowGroup(this)
         scaffold.content.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        scaffold.content.addView(tonalButton(getString(R.string.sync_folder_new), ::askNew), verticalLp(MATCH_PARENT, WRAP_CONTENT))
-        use = primaryButton(getString(R.string.dir_picker_use)) {
+        scaffold.content.addView(button(getString(R.string.sync_folder_new), ButtonKind.TEXT, R.drawable.sym_add) { askNew() }, verticalLp(MATCH_PARENT, WRAP_CONTENT))
+        use = button(getString(R.string.dir_picker_use), ButtonKind.MAIN) {
             setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_DISTRO, inst.id).putExtra(EXTRA_PATH, path))
             finish()
         }
@@ -91,16 +94,17 @@ class GuestFolderActivity : TawcActivity() {
     private fun place(p: String) = GuestPaths.resolve(store.rootfsDir(inst.id), inst.externalBinds, p)
 
     private fun render() {
+        distro.detail = DistroRegistry.displayLabel(inst)
         label.text = path
         list.removeAllViews()
         note.text = ""
         use.isEnabled = false
         // What is in a locked distro shows once it is unlocked.
         if (!DistroLock.allows(this, inst)) {
-            list.addView(row(getString(R.string.sync_folder_unlock)) { DistroLock.runWhenUnlocked(this, inst) { render() } })
+            list.add(row(getString(R.string.sync_folder_unlock), icon = R.drawable.sym_lock) { DistroLock.runWhenUnlocked(this, inst) { render() } })
             return
         }
-        if (path != "/") list.addView(row("..") { go(path.trimEnd('/').substringBeforeLast('/').ifEmpty { "/" }) })
+        if (path != "/") list.add(row("..", icon = R.drawable.sym_arrow_back) { go(path.trimEnd('/').substringBeforeLast('/').ifEmpty { "/" }) })
         val place = place(path)
         val bind = place?.bind
         note.text = when {
@@ -116,9 +120,9 @@ class GuestFolderActivity : TawcActivity() {
         val binds = inst.externalBinds.map { it.guestPath.trimEnd('/') }.filter { it.substringBeforeLast('/') == prefix }.map { it.substringAfterLast('/') }
         val names = dir?.listFiles { f -> f.isDirectory }.orEmpty().map { it.name }.filter { !(path == "/" && it in HIDDEN) }
         for (n in (names + binds).distinct().sortedWith(compareBy({ it.startsWith(".") }, { it.lowercase() }))) {
-            list.addView(row("$n/") { go("$prefix/$n") })
+            list.add(row(n, icon = R.drawable.sym_folder) { go("$prefix/$n") })
         }
-        if (names.isEmpty() && binds.isEmpty()) list.addView(row(getString(R.string.dir_picker_empty), null))
+        if (names.isEmpty() && binds.isEmpty()) list.add(row(getString(R.string.dir_picker_empty)))
     }
 
     private fun go(to: String) {
@@ -127,39 +131,15 @@ class GuestFolderActivity : TawcActivity() {
     }
 
     private fun askNew() {
-        val field = EditText(this).apply { isSingleLine = true }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.sync_folder_new)
-            .setView(LinearLayout(this).apply {
-                val p = (20 * resources.displayMetrics.density).toInt()
-                setPadding(p, p / 2, p, 0)
-                addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            })
-            .setNegativeButton(R.string.action_cancel, null)
-            .setPositiveButton(R.string.action_add) { _, _ ->
-                val name = field.text.toString().trim()
-                val parent = place(path)?.dir
-                val dir = parent?.let { File(it, name) }
-                if (name.isEmpty() || '/' in name || name.startsWith(".") || dir == null || !(dir.isDirectory || dir.mkdir())) {
-                    Toast.makeText(this, R.string.sync_folder_new_failed, Toast.LENGTH_LONG).show()
-                } else {
-                    go("${path.trimEnd('/')}/$name")
-                }
+        type(getString(R.string.sync_folder_new), path, "") { typed ->
+            val name = typed.trim()
+            val dir = place(path)?.dir?.let { File(it, name) }
+            if (name.isEmpty() || '/' in name || name.startsWith(".") || dir == null || !(dir.isDirectory || dir.mkdir())) {
+                Toast.makeText(this, R.string.sync_folder_new_failed, Toast.LENGTH_LONG).show()
+            } else {
+                go("${path.trimEnd('/')}/$name")
             }
-            .show()
-    }
-
-    private fun row(text: String, onClick: (() -> Unit)?): TextView = TextView(this).apply {
-        this.text = text
-        textSize = 16f
-        val pad = (12 * resources.displayMetrics.density).toInt()
-        setPadding(pad / 2, pad, pad / 2, pad)
-        if (onClick == null) return@apply
-        typeface = Typeface.MONOSPACE
-        val tv = TypedValue()
-        theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-        setBackgroundResource(tv.resourceId)
-        setOnClickListener { onClick() }
+        }
     }
 
     companion object {

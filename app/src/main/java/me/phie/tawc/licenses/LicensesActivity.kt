@@ -1,18 +1,19 @@
 package me.phie.tawc.licenses
 
 import android.content.Intent
-import android.graphics.Typeface
 import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import me.phie.tawc.R
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.ui.buildChildScreen
-import me.phie.tawc.ui.tawcCard
-import me.phie.tawc.ui.verticalLp
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.group
+import me.phie.tawc.ui.note
+import me.phie.tawc.ui.row
+import me.phie.tawc.ui.subtitle
 
 /**
  * Index of the app's licensing: a short notice, then one tappable row
@@ -27,88 +28,25 @@ class LicensesActivity : TawcActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val scaffold = buildChildScreen(getString(R.string.title_licenses))
-        val pad = (16 * resources.displayMetrics.density).toInt()
         val doc = LicenseDoc.load(this)
 
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(buildNoticeCard(doc), verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad))
-
-        doc.sections.forEachIndexed { index, section ->
-            column.addView(
-                buildSectionRow(section, index),
-                verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2),
-            )
-        }
+        for (paragraph in doc.intro) column.addView(subtitle(paragraph))
+        // Not a link: this is there to be read offline.
+        column.addView(note(doc.sourceUrl).apply { setTextIsSelectable(true); setPadding(dp(6), 0, dp(6), dp(14)) })
+        column.addView(group(*doc.sections.mapIndexed { index, section ->
+            row(section.title, section.subtitle, go = true) {
+                startActivity(Intent(this, LicenseSectionActivity::class.java).putExtra(LicenseSectionActivity.EXTRA_SECTION, index))
+            }
+        }.toTypedArray()))
 
         scaffold.content.addView(
-            ScrollView(this).apply { addView(column, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) },
+            ScrollView(this).apply {
+                isVerticalScrollBarEnabled = false
+                addView(column, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            },
             LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT),
         )
         setContentView(scaffold.root)
-    }
-
-    private fun buildNoticeCard(doc: LicenseDoc.Doc): android.view.View {
-        val cardPad = (12 * resources.displayMetrics.density).toInt()
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(cardPad, cardPad, cardPad, cardPad)
-        }
-        for (paragraph in doc.intro) {
-            column.addView(
-                TextView(this).apply {
-                    text = paragraph
-                    textSize = 13f
-                    setPadding(0, 0, 0, cardPad / 2)
-                },
-                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
-            )
-        }
-        column.addView(
-            TextView(this).apply {
-                text = doc.sourceUrl
-                textSize = 13f
-                // Selectable rather than a link: no browser intent from a
-                // screen that exists to be readable offline.
-                setTextIsSelectable(true)
-                setTypeface(Typeface.MONOSPACE)
-            },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
-        )
-        return tawcCard().apply { addView(column) }
-    }
-
-    private fun buildSectionRow(section: LicenseDoc.Section, index: Int): android.view.View {
-        val cardPad = (12 * resources.displayMetrics.density).toInt()
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(cardPad, cardPad, cardPad, cardPad)
-        }
-        column.addView(
-            TextView(this).apply {
-                text = section.title
-                textSize = 16f
-                setTypeface(typeface, Typeface.BOLD)
-            },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
-        )
-        column.addView(
-            TextView(this).apply {
-                text = section.subtitle
-                textSize = 13f
-                alpha = 0.7f
-            },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
-        )
-        return tawcCard().apply {
-            addView(column)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                startActivity(
-                    Intent(this@LicensesActivity, LicenseSectionActivity::class.java)
-                        .putExtra(LicenseSectionActivity.EXTRA_SECTION, index),
-                )
-            }
-        }
     }
 }

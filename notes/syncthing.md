@@ -6,7 +6,7 @@ Code: `app/src/main/java/me/phie/tawc/syncthing/`. Catalog app: `app/src/main/as
 
 ## What the user sees
 
-- Install apps offers Syncthing on Debian sid and Arch Linux ARM (both ship 2.2.0). Ubuntu 24.04's is 1.x, too old for the login token, so `skip: ["ubuntu"]`.
+- The catalog offers Syncthing on Debian sid and Arch Linux ARM (both ship 2.2.0). Ubuntu 24.04's is 1.x, too old for the login token, so `skip: ["ubuntu"]`.
 - A Syncthing tile appears wherever `/usr/bin/syncthing` exists on a tawcroot distro, however it was installed. It pins to Android's home screen like any tile.
 - Tap: "Starting Syncthing in <distro>" while it starts, then the page in its own window, logged in. A tap while it runs only opens the page, or brings its window forward.
 - Only a tap on the tile starts it: never TAWC opening, a boot or an update (decided).
@@ -18,8 +18,8 @@ Code: `app/src/main/java/me/phie/tawc/syncthing/`. Catalog app: `app/src/main/as
 `LauncherEntry.Builtin.SYNCTHING` (`tawc:syncthing`), a built-in like Terminal: pinnable, hideable, full-color logo (`res/drawable-nodpi/ic_syncthing.png`). `LauncherEntry.offeredBuiltins` offers it on tawcroot installs with Syncthing installed.
 
 - The package's own launchers, `syncthing-start.desktop` (runs the daemon behind a launch splash that waits 20 s for a window that never comes) and `syncthing-ui.desktop` (opens the page without logging in), are dropped from the list wherever the tile is offered (`withoutSyncthingLaunchers`). A user's shortcut with one of those ids stays.
-- **Edit** (since 1.70.0): the form of a website app without the address, which TAWC sets: name, icon, browser, Only the website (on), Reload after a pause, battery, display and the rest. Stored as overrides of `tawc:syncthing` in the distro it runs in, also when its page is in another distro's browser (`LauncherStore.fields`), and synced like other tiles ([sync.md](sync.md)). Reset brings back the defaults.
-- Long-press adds Open in browser (a tab instead of its own window), Stop Syncthing (while it runs) and Uninstall (the `syncthing` package through `uninstall.sh`, after stopping it).
+- **Its page** (since 1.70.0) is that of a website without the address, which TAWC sets: name, icon, browser, only the website (on), reload after a pause, and how it runs. Stored as overrides of `tawc:syncthing` in the distro it runs in, also when its page is in another distro's browser (`LauncherStore.fields`), and synced like other tiles ([sync.md](sync.md)). Reset brings back the defaults.
+- Its menu adds Open in browser (a tab instead of its own window) and Uninstall (the `syncthing` package through `uninstall.sh`, after stopping it).
 - Tap goes through `EntryLauncher.launch` like any tile, so the distro lock and the ZeroTier start gate apply; `launchBuiltin` then starts `SyncthingActivity` with the gated flag. Pinned shortcuts and the notification take the same path.
 
 ## Running it
@@ -36,7 +36,7 @@ Code: `app/src/main/java/me/phie/tawc/syncthing/`. Catalog app: `app/src/main/as
 ## Stopping
 
 - Syncthing's notification: Stop, for every running one.
-- The tile's long-press: Stop Syncthing, for that distro.
+- Running lists it by distro, with a button that stops it.
 - The page: Actions > Shutdown.
 - Closing the page's own window, swiped away or closed by TAWC after its time in the background (user, 2026-12-28; since 1.70.0): `SyncthingPage.windowClosed`, 2 s later unless one is open again. A page opened with Open in browser has no window of its own: Syncthing then runs until it is stopped.
 - Exit in a distro's notification closes and stops everything in it, Syncthing included (decided).

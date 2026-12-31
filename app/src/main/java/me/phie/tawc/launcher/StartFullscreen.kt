@@ -1,11 +1,14 @@
 package me.phie.tawc.launcher
 
 /**
- * How a launched app's window starts, per entry (`fullscreen` in the
- * store; absent = a normal window). Applies to the window that maps
- * into the launch's splash task.
+ * How a launched app's window starts, per level (notes/levels.md; [OFF]
+ * unless one says otherwise). Applies to the window that maps into the
+ * launch's splash task.
  */
 enum class StartFullscreen(val key: String) {
+    /** A normal window. */
+    OFF("off"),
+
     /** Android's status and navigation bars hidden for the task; the app
      *  keeps its normal look (Firefox keeps tabs and address bar). */
     BARS("bars"),

@@ -3,7 +3,6 @@ package me.phie.tawc.lock
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -12,6 +11,7 @@ import me.phie.tawc.R
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.ui.DialogHostActivity
 
 /**
  * The lock's screen for [DistroLock.runWhenUnlocked]: invisible over the
@@ -20,7 +20,7 @@ import me.phie.tawc.install.distro.DistroRegistry
  * unlocks it; on a cancel the start is dropped. For a tile with a lock of
  * its own only the user can.
  */
-class UnlockActivity : AppCompatActivity() {
+class UnlockActivity : DialogHostActivity() {
 
     private var token = 0
     private var done = false

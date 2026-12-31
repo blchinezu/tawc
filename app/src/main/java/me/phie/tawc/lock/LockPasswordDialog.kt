@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.DialogInterface
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -150,6 +151,8 @@ internal object LockPasswordDialog {
             }
             val edit = PasswordEdit(layout.context)
             layout.addView(edit)
+            // Android's letters for passwords are only for the password.
+            layout.typeface = Typeface.DEFAULT
             content.addView(layout, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             return Field(layout, edit).also(fields::add)
         }

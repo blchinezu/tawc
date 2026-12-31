@@ -1,23 +1,11 @@
 # In-app launcher
 
-Per-distro app picker that reads `.desktop` files inside a rootfs,
-merges in TAWC's own entry store, and lets the user search + launch: the home screen's apps tab
-(`launcher/AppsPane`, for the open distro, notes/android.md "Home
-screen"), plus pinned shortcuts.
+Each distro's programs, from the `.desktop` files inside its rootfs and TAWC's own entry store, shown as tiles on the home's Apps ([home.md](home.md)) and startable from pinned shortcuts.
 
 ## Pipeline
 
-1. **MainActivity** shows a READY open distro's `DistroHome`, whose
-   first tab is `AppsPane`.
-2. **AppsPane.rescan()** — on every show, distro switch and resume, so
-   packages installed from the terminal appear — →
-   `LauncherEntry.list` (store load + scan + built-ins, below) on
-   `Dispatchers.IO`. `list` and `find` (one id; the shortcut
-   trampoline, editor, `launcher-launch`) load the `LauncherStore`
-   first, which runs the one-time migration, then call
-   `LauncherEntry.scan(rootfs)`, the wrapper around
-   `NativeBridge.nativeLauncherScan` + JSON parse. Native failure =
-   empty list.
+1. **AppsPage** (`pages/`) shows the tiles of the open distro, once it is READY and not locked.
+2. **AppLists** reads them: `LauncherEntry.list` (store load + scan + built-ins, below) on `Dispatchers.IO`, when a page asks, when tiles are changed anywhere and when `.desktop` files come or go. `list` and `find` (one id; the shortcut trampoline, the app's page, `launcher-launch`) load the `LauncherStore` first, which runs the one-time migration, then call `LauncherEntry.scan(rootfs)`, the wrapper around `NativeBridge.nativeLauncherScan` + JSON parse. Native failure = empty list.
 3. **launcher.rs** walks `APPS_SUBDIRS` under the rootfs —
    `root/.local/share/applications` (the guest's XDG per-user dir;
    fake root, so `$HOME` is `/root`), `usr/local/share/applications`,
@@ -34,7 +22,7 @@ screen"), plus pinned shortcuts.
    "Entry store") and the list sorted by (possibly overridden)
    localised name.
 4. **LauncherEntry.parseList** turns the JSON into Kotlin records: `id, name, comment, exec, terminal, icon, iconFile, iconPath, path, shadows, source, overridden, packaged, hidden, env, graphics, pointer, fullscreen`. `path` is the host path of the `.desktop` source (empty for shortcuts), `shadows` the lower-priority copy the de-dup dropped (informational), the rest as in "Entry store".
-5. **AppsPane** filters hidden entries + the search query, then
+5. **AppsPage** filters hidden entries + the search query, then
    renders rows (icon ImageView + name + comment). `IconLoader`
    async-decodes PNGs with `BitmapFactory.inSampleSize` keeping memory
    bounded, and holds them in a byte-bounded `LruCache` keyed by path; each rescan
@@ -209,9 +197,9 @@ The long-press menu, also on a right click or a pen's button, has more. **New wi
 
 ## Default browser
 
-One Linux browser opens links from Android, whichever distro it is in. **Set as default browser** in a browser tile's long-press menu sets it and replaces the previous one; on the current one the item reads **Remove as default browser**. It is stored as `<install id>/<entry id>` in the app settings (`Settings.defaultBrowser`, `DefaultBrowser`).
+One Linux browser opens links from Android, whichever distro it is in. **Set as default browser** in a browser tile's menu or on its page sets it and replaces the previous one; on the current one it reads **Remove as default browser**. Settings, Links from Android, shows which one it is. It is stored as `<install id>/<entry id>` in the app settings (`Settings.defaultBrowser`, `DefaultBrowser`).
 
-- **What is a browser**: a scanned entry with the `WebBrowser` category (`launcher.rs::is_browser`, `browser` in the scan). Checked 2026-12-17 against Debian sid's app catalog (2221 apps): the category matched 17, all browsers; declaring `x-scheme-handler/http` missed five of them and matched a file manager. Shortcuts have no category, so they don't get the item; changing the browser's own Command in Edit works, the link is added to it.
+- **What is a browser**: a scanned entry with the `WebBrowser` category (`launcher.rs::is_browser`, `browser` in the scan). Checked 2026-12-17 against Debian sid's app catalog (2221 apps): the category matched 17, all browsers; declaring `x-scheme-handler/http` missed five of them and matched a file manager. Shortcuts have no category, so they don't get the item; changing the browser's own command on its page works, the link is added to it.
 - **Android side**: `OpenLinkActivity` (exported, VIEW + BROWSABLE for http and https with no host, which makes TAWC eligible for Android's browser role) is disabled in the manifest and enabled only while a browser is set (`DefaultBrowser.syncComponent`, also run at process start). After setting one, TAWC asks for the role (`RoleManager.ROLE_BROWSER`); if refused, a dialog explains and links to Android's settings. Removing the browser disables the activity, which takes the role from TAWC; Android then asks which browser to use.
 - **Input**: any app can send a link, so only the intent's address is read, and only http(s), without control characters, up to 64 KiB (`DefaultBrowser.webLink`). It goes to the browser as the last argument, shell-quoted.
 - **Browser not running**: a normal launch with the splash. **Running**: its newest window comes forward (`RunningApp`) and the command runs again with the link and no splash; the browser's own single-instance handover opens the tab. A notification-tap token (`nativeNotificationToken`) goes along, so the browser can raise the window it used: with a private Firefox window in front, the link opens in the normal one and that comes forward.
@@ -221,7 +209,7 @@ Checked on the tablet 2026-12-17 (1.22.0) with Firefox, Chromium and Zen: not ru
 
 ## Websites as apps
 
-Home `+` menu, **Add website** (since 1.62.0): a tile that opens a website in a browser window of its own. A second tap brings that window forward, like any app's.
+Apps, "+", **Website** (since 1.62.0): a tile that opens a website in a browser window of its own. A second tap brings that window forward, like any app's.
 
 - **Store**: a shortcut (`tawc:app:<slug>`) with a `web` object: `{url, vpnUrl, browser, kiosk, siteIcon, reload}` (`WebApp`, pure, `WebAppTest`). `launcher.rs` passes it through. `exec` holds a plain `<browser> --new-window <url>`: the scan needs one, and an older TAWC runs it.
 - **Browser**: the one picked (its entry id), else the default browser if it is in this distro, else Firefox or Zen, else the first one here. Its Exec line, variables and Graphics choice are used, since it may already run; pointer, fullscreen, screen and keyboard choices are the website's own. Battery and display choices too, and where it has none, the browser's count before the distro's ([battery.md](battery.md)).
@@ -241,7 +229,7 @@ Home `+` menu, **Add website** (since 1.62.0): a tile that opens a website in a 
 `FileDefaults` writes `/etc/xdg/mimeapps.list` in the distro, the system-wide list of which app opens which file type. A desktop ships one (`gnome-mimeapps.list`); a bare distro has none. GIO (Files) then takes the app last picked under "Open With", else the first one by name that claims the type: Firefox before Image Viewer for JPEG, PNG and GIF, and Firefox for PDF or video once it was picked there.
 
 - **Choice** per type, from the scan's `categories` and `mimeTypes`: an app made to open it (`Viewer`, `Player`; `FileManager` for folders) before others, browsers last, then by name. A line is written only where an app is made for the type, or a browser competes with one that isn't a browser. Web pages and links get none: the browser's own settings and the user's choice decide.
-- **When**: after every scan of the tiles (`LauncherEntry.list`, `find`). `AppsPane.watchApps` watches the distro's `applications` folders and rescans a second after a `.desktop` file changed, so an `apt install` in a terminal counts at once (while TAWC's home screen exists, also in the background). Files notices the change while running.
+- **When**: after every scan of the tiles (`LauncherEntry.list`, `find`). `AppLists` watches the distro's `applications` folders and rescans a second after a `.desktop` file changed, so an `apt install` in a terminal counts at once (while TAWC's Apps exist, also in the background). Files notices the change while running.
 - **Whose**: the first line marks the file as TAWC's; without it the file stays as it is. A default the user sets (`~/.config/mimeapps.list`, "Always use for this file type") wins over it.
 
 `xdg-open` (the terminal, Electron apps) follows the same list, but only knows a file's type with the `file` package; without it every file goes to the browser. `xdg-open` itself is the `xdg-utils` package. Both are base packages (`file` on Debian since 1.27.3, `xdg-utils` on Debian and Arch since 1.27.4; Arch has `file`), and the app installer adds them to older distros. A type no app claims still goes to the browser.
@@ -250,7 +238,7 @@ Checked on the tablet 2026-12-18 (1.27.0) with Firefox, Zen, Chromium, Document 
 
 ## Keep screen on
 
-A checkbox in the entry editor (`keepScreenOn`): the screen stays on while a window of the app is visible. `CompositorActivity.followKeepScreenOn` sets the window's flag from the store, for the launched entry or else the window's own distro and desktop id, and follows store writes (`LauncherStore.writes`), so it applies to running apps at once. A splash or error log without a window doesn't hold the screen. Hidden for "Run in terminal" entries: a terminal tab holds the screen on while something changes in it ([terminal.md](terminal.md)).
+A switch at every level ([levels.md](levels.md); a tile's is `keepScreenOn`): the screen stays on while a window of the app is visible. `CompositorActivity.followKeepScreenOn` sets the window's flag from the store, for the launched entry or else the window's own distro and desktop id, and follows store writes (`LauncherStore.writes`), so it applies to running apps at once. A splash or error log without a window doesn't hold the screen. Hidden for "Run in terminal" entries: a terminal tab holds the screen on while something changes in it ([terminal.md](terminal.md)).
 
 Without the checkbox the program can ask for it while a video plays (since 1.57.0), and the screen is held while one of its windows is visible. Two ways: `org.freedesktop.ScreenSaver` on the session bus (`notify/ScreenSaver.kt`, by the program's pid; Firefox, Zen, Chromium and VLC use it) and `zwp_idle_inhibit_manager_v1` for a window (`keep_on.rs`; mpv and others). Firefox would fall back to the Wayland one, but only for a window with focus: after "play" on the media notification with TAWC in the background it asked in vain. A request ends with `UnInhibit` or when the program leaves the bus. Firefox asks only for videos with sound, in the tab that is shown. Tested on the S23 on 2026-12-26 with Zen, Chromium and VLC: held while playing, not when paused, closed, in the background or with another tab in front; held again after "play" from the notification and going back.
 
@@ -258,42 +246,25 @@ Always through the window's own flag (`Window.keepsScreenOn` in `KeepScreenOn.kt
 
 ## Show the keyboard at start
 
-A checkbox in the entry editor (`keyboardAtStart`, off by default; hidden for "Run in terminal" entries): a launch of the app raises the keyboard for a text field the program focuses by itself, which otherwise waits for a tap ([text-input.md](text-input.md) "The keyboard waits for a tap"). It travels with the launch (`Launch.keyboardAtStart`, set from the scanned entry), so it applies to the next start, not to windows already open; programs started from a terminal don't get it.
+A switch at every level ([levels.md](levels.md); a tile's is `keyboardAtStart`, off by default, not for what runs in a terminal): a launch of the app raises the keyboard for a text field the program focuses by itself, which otherwise waits for a tap ([text-input.md](text-input.md) "The keyboard waits for a tap"). It travels with the launch (`Launch.keyboardAtStart`, set from the scanned entry), so it applies to the next start, not to windows already open; programs started from a terminal don't get it.
 
 ## Graphics
 
-A dropdown in the entry editor and on the launch splash's Relaunch (`GraphicsDropdown`), stored as the entry's `graphics` key (`GraphicsChoice`): Default, Vulkan (the Chromium route), or a backend; it replaced "Override graphics" and the "GPU (trial)" checkbox in 1.38.0, whose `zinkGpu` is read as a choice and dropped on the next save. `EntryLauncher.gpuRouteFor` picks the route per launch and `guiCommand(gpu)` adds the flags. Details: [gpu-programs.md](gpu-programs.md).
+"Graphics driver" on the Display pages of TAWC, distros and programs ([levels.md](levels.md)) and on the launch splash's Relaunch, a tile's stored as its `graphics` key (`GraphicsChoice`): a backend, or for programs also Vulkan (the Chromium route); it replaced "Override graphics" and the "GPU (trial)" checkbox in 1.38.0, whose `zinkGpu` is read as a choice and dropped on the next save. `EntryLauncher.gpuRouteFor` picks the route per launch and `guiCommand(gpu)` adds the flags. Details: [gpu-programs.md](gpu-programs.md).
 
 ## Keyboard button
 
-Radio buttons in the entry editor (`keyboardButton`: unset is Automatic, `always`, `never`; hidden for "Run in terminal" entries): the floating keyboard button over the program's windows ([text-input.md](text-input.md) "Keyboard button"). Stored and merged like `fullscreen`; `CompositorActivity.followKeyboardButton` reads it from the store, like Keep screen on, and follows edits.
+A choice at every level ([levels.md](levels.md); a tile's is `keyboardButton`: `auto`, `always`, `never`, unset as the level above; not for what runs in a terminal): the floating keyboard button over the program's windows ([text-input.md](text-input.md) "Keyboard button"). Stored and merged like `fullscreen`; `CompositorActivity.followKeyboardButton` reads it from the store, like Keep screen on, and follows edits.
 
-## Hide / unhide + per-entry menu
+## Menu and hidden tiles
 
-Long-press on a row opens an action-list dialog (plain `AlertDialog.setItems`, no Menu resources) built from a per-entry `List<EntryAction>` (label + enabled + handler) in `AppsPane.entryActionsFor`: append there to grow the menu. Today's items, in this order: **New window** on GUI entries that are running (`EntryLauncher.isRunning`, see "Tap on a running app"), **Add to home screen** (see "Home-screen shortcuts"), **Set as default browser** / **Remove as default browser** on browsers (see "Default browser"), **Edit** on every scanned entry and shortcut (see "Entry editor"), **Hide** on visible entries, **Unhide** on hidden ones, **Uninstall** where the app can be removed.
+A long press, a right click or a pen's button opens a tile's menu (`TileActions`, shared by Apps and the search). What it has, where it fits: New window on what is running ("Tap on a running app"), Open in split screen, Open in browser, Add to home screen, Hide or Unhide, App settings, Uninstall. Set as default browser is there on browsers.
 
-Hidden state is the store's `hidden` field (an override of a scanned
-entry or built-in, or the shortcut's own field), written through
-`LauncherEntries.withField(id, "hidden", …)`. The scan reports it as
-`hidden`; built-ins get it from the store Kotlin-side. Stale ids never
-match and are kept: a reinstalled package comes back hidden.
+Hidden state is the store's `hidden` field (an override of a scanned entry or built-in, or the shortcut's own). The scan reports it as `hidden`; built-ins get it from the store Kotlin-side. Stale ids never match and are kept: a reinstalled package comes back hidden.
 
-Filtering is **Kotlin-side** (`LauncherEntry.filter`, a pure
-unit-tested function driven from `AppsPane.applyFilter`), not in
-`launcher.rs`: `resolve_metadata_for_app_id` shares the scan for
-window icons/titles, and a hidden app that is *running* must still
-resolve.
+Filtering is Kotlin-side (`LauncherEntry.filter`, pure, unit-tested), not in `launcher.rs`: `resolve_metadata_for_app_id` shares the scan for window icons and titles, and a hidden app that is running must still resolve.
 
-The pane is an Android-launcher-style grid under the home tab bar: an
-always-visible search pill ("Search"; the distro name is in the bar), then icons in name
-order with one-line, end-ellipsized names; descriptions are not shown.
-Columns = width / 88dp (min 3). Bottom padding lets the last row scroll
-clear of the FAB, which also hides while scrolling down. The search
-field never takes focus on its own (the pane's column soaks up the
-window's initial focus): only a tap or a printable hardware key with
-nothing focused puts it there. Enter launches the top match; ✕ (shown
-with a query), Back or a launch clears it and drops the IME. The home `+` menu (notes/android.md) has **"Show hidden (N)"** (N counts hidden ids that match actual entries; omitted when N is 0; "Stop showing hidden" while on) **"Add entry"** (the editor, for a new shortcut) and **"Add website"** ("Websites as apps"), through `AppsPane.showingHidden`, `addEntry` and `addWebsite`. Show-hidden is transient per-pane state, not persisted.
-With it on, hidden entries render dimmed (alpha 0.5) in their normal sort position and launch normally on tap. With it off, a search finds them too (since 1.80.0; before, only when nothing else matched): dimmed, after all others, so Enter starts one that shows if there is any. If every entry is hidden, the empty-list message appends a "(N hidden)" hint.
+The last line of Apps shows how many are hidden and brings them out, dimmed (not remembered). A search finds them anyway (since 1.80.0), dimmed and after all others, so Enter starts one that shows if there is any.
 
 Debug broker actions (notes/exec-broker.md): `launcher-list` returns
 the post-filter list as JSON (optionally including hidden entries with
@@ -308,16 +279,17 @@ tests in `tests/integration/tests/launcher.rs`.
 `LauncherEntry.Builtin` entries are synthesized Kotlin-side
 (`builtinsFor` + `withBuiltins`, unit-tested) after the scan, not
 `.desktop` files. Ids carry a reserved `tawc:` prefix (scanned ids with
-it are dropped), so hide state (a `hidden` override) and pin ids work unchanged and the query matches them like any entry. That is the only field a built-in takes, and none has Edit, except (`Builtin.editable`) Syncthing's (since 1.70.0), a website app but for its address ([syncthing.md](syncthing.md) "The tile"), and the Terminal's (since 1.74.0), whose settings all terminals follow ([terminal.md](terminal.md) "Windows").
+it are dropped), so hide state (a `hidden` override) and pin ids work unchanged and the query matches them like any entry. That is the only field a built-in takes, and none has settings, except (`Builtin.editable`) Syncthing's (since 1.70.0), a website app but for its address ([syncthing.md](syncthing.md) "The tile"), and the Terminal's (since 1.74.0), whose settings all terminals follow ([terminal.md](terminal.md) "Windows").
 
 | Entry | Id | Action | Offered | Pin |
 |---|---|---|---|---|
 | Terminal | `tawc:term` | its terminal window, or a new one with a shell | tawcroot | yes |
-| Task manager | `tawc:tasks` | `TaskManagerActivity` on this distro (an "All distros" switch shows the rest and leftovers) | always | no |
+| Task manager | `tawc:tasks` | Running, All processes | not listed since 2.0.0 | old pins only |
+| Android Debloater | `tawc:debloater` | `DebloaterActivity`, now in Settings, More ([debloater.md](debloater.md)) | not listed since 2.0.0 | old pins only |
 | Syncthing | `tawc:syncthing` | `SyncthingActivity`: start Syncthing, open its page in a window of its own, logged in ([syncthing.md](syncthing.md)) | tawcroot, `/usr/bin/syncthing` exists | yes |
-| (Upgrade packages) | `tawc:update` | new terminal tab on the home screen running `Distro.upgradeCommand` | not listed (`listed = false`) | old pins only |
+| Upgrade packages | `tawc:update` | a run of `Distro.upgradeCommand` ([terminal.md](terminal.md) "Runs"), as Update on the distro's page | not listed | old pins only |
 
-The tiles sort by name with everything else. Upgrade packages is in the home `+` menu now; the enum entry stays so pins made when it was the Update packages tile still run it. Add entry (`tawc:add-entry`) is gone from the grid (`+` menu). `EntryShortcuts.refreshBuiltinPins` relabels old pins at startup (TAWC Term became Terminal). Terminal draws `ic_terminal` white on a round black `builtin_icon_bg` tile, the same circle as `ic_terminal_fallback`, in grid and pins alike; Task manager is a bare themed `ic_task_manager`; Syncthing shows its logo as is (`fullColorIcon`), on the neutral pin background when pinned. `launcher-list` includes them with `builtin: true` (`launcher::test_builtin_entries_listed_and_hideable`).
+What isn't listed (`listed = false`) keeps its enum entry so that icons on Android's home screen go on working. `EntryShortcuts.refreshBuiltinPins` relabels old pins at startup (TAWC Term became Terminal). Terminal draws `ic_terminal` white on a round black `builtin_icon_bg` tile, the same circle as `ic_terminal_fallback`, in grid and pins alike; Syncthing shows its logo as is (`fullColorIcon`), on the neutral pin background when pinned. `launcher-list` includes them with `builtin: true` (`launcher::test_builtin_entries_listed_and_hideable`).
 
 ## Entry store
 
@@ -419,86 +391,31 @@ with `"migrated": 1`; idempotent.
    its shortcut. If the scan comes back empty, step 2 waits and
    `migrated` stays 0 until a later load.
 
-## Entry editor
+## An app's settings
 
-`EntryEditorActivity`, launched for result (RESULT_OK → rescan) from
-the per-entry Edit action and from the `+` menu's "Add entry" (a new shortcut). It
-writes only to the store; no method gate. Rotation is a handled config
-change (manifest, like the other activities), so the form survives it.
+`AppPage` (`pages/AppPages.kt`, [home.md](home.md) "An app's page"), since 2.0.0 in place of the editor. How the app runs is on its three pages, as for a distro ([levels.md](levels.md)); this page has the rest, by kind:
 
-- **Target**: the entry id is looked up in the store's `shortcuts`
-  first — a shortcut is edited from its store record (`EntryFields`),
-  not from the scan, whose name fallback to Exec must not be saved
-  back — else `LauncherEntry.find` gives the merged scanned entry.
-- **Form model**: the widgets are read into `EntryForm` (pure,
-  `EntryFormTest`), whose `overrides(entry, old)` / `shortcut(old)`
-  produce the store fields. The same object drives the dirty check
-  (compared with the form as loaded), the per-field reset controls (a ↺
-  shows exactly when `overrides` would write that field) and Save, so
-  the three can't disagree.
-- **Scanned entry**: each field shows its effective value with the
-  packaged value as hint. A field that differs from the packaged one
-  (trimmed) is saved as an override; blank Name/Command/Icon means the
-  packaged value. Toolbar **Reset** ("…to default?") drops every
-  override for the id but hide state. `comment`, `hidden` and unknown
-  fields are kept across a save.
-- **Website**: a shortcut with `web`. Same activity (`EXTRA_WEB`); its form shows addresses, browser and kiosk mode instead of the command, variables, Terminal and Graphics.
-- **SSH connection**: a shortcut with `ssh` (`EXTRA_SSH`, `SshFields`): the commands, a password for each, "Connect differently on VPN", "Through an entry machine" and "Then run", then the terminal settings. A saved password shows as dots; it can be replaced or cleared, but not looked at. A box that is ticked fills what is empty below it (`SshLogin.or`, a password only for the same command): "Connect differently on VPN" with the machine above, "Through an entry machine" with the one typed for the other way, else the one last saved in this distro (`LauncherEntries.lastEntry` names its tile). Never another distro's, which may be locked. Passwords are kept apart ([terminal.md](terminal.md) "SSH connections").
-- **Terminal** (`tawc:term`) and entries that run in a terminal have the keys bar, Android's bars and Keep screen on (`TerminalFields`); all but the Terminal tile itself start with "as the Terminal tile".
-- **Shortcut**: the same form; Command required, Name blank = Command
-  (left unset in the store). Toolbar **Delete** also disables the
-  entry's home-screen pin (`EntryShortcuts.disablePin`, "The entry was
-  deleted."); re-creating it under the same slug and re-pinning
-  re-enables it. New shortcuts default to Terminal checked (hand-made
-  entries are usually CLI programs); an existing one with no `terminal`
-  field shows unchecked, as it launches.
-- Form: Command, Name, Environment variables, Icon (below), Terminal, Graphics (dropdown), Override pointer emulation (checkbox + the shared radio group; the pick is kept while unchecked, so re-checking restores it), Start fullscreen, Keep screen on, Show the keyboard at start, Keyboard button, Lock with fingerprint or screen lock.
-- **Environment variables** edit the store `env` directly. Rows are
-  `[NAME] [value] ✕` plus a "+ Add" button; fully blank rows are
-  ignored. An invalid name, or a name used in two rows (the store is a
-  map, so one would be lost), flags its field and disables Save. At
-  launch `EntryLauncher.envPrefix` exports them shell-quoted and skips
-  invalid names.
-- Save, Reset and Delete run the store write on `Dispatchers.IO`; Save
-  is disabled while in flight. A null result (store gone or from a
-  newer app) and an `IOException` both toast and leave the form up.
-- Closing: the toolbar shows ✕ rather than ←, since leaving discards
-  the form. With unsaved changes, ✕, Back and the back gesture ask
-  "Discard changes?" first; the `OnBackPressedCallback` is enabled only
-  while dirty, so a clean form keeps predictive back.
+- **Program:** name, icon, command, environment variables, Run in terminal; Uninstall where a package owns it.
+- **Website** (`web`): addresses, browser, only the website, reload after a pause.
+- **SSH connection** (`ssh`, `SshFields`): the commands, a password for each, "Connect differently on VPN", "Through an entry machine" and "Then run". A saved password can be replaced or cleared, but not looked at. A box that is ticked fills what is empty below it (`SshLogin.or`, a password only for the same command): "Connect differently on VPN" with the machine above, "Through an entry machine" with the one typed for the other way, else the one last saved in this distro (`LauncherEntries.lastEntry` names its tile). Never another distro's, which may be locked. Passwords are kept apart ([terminal.md](terminal.md) "SSH connections").
+- **What runs in a terminal:** the row of keys, staying open at the end. All but the Terminal tile itself follow that one.
+- **Safety:** the lock, asking again; KeePassXC's databases; the shortcut in other windows.
 
-### Graphics override
+Rules (`TileEdit`, pure, `TileEditTest`):
 
-An "Override graphics" checkbox under Terminal; checking it reveals a
-radio group of every backend this build ships (`ui/GraphicsBackendGroup`,
-shared with Settings), preselected to the global pick. Unchecked = no
-override. Stored as the entry's `graphics` field
-(`GraphicsBackend.key`). `EntryLauncher.graphicsFor(entry)` resolves it
-with `GraphicsBackend.fromKeyOrNull` (unknown/unshipped key → null =
-the global setting) and passes it to `runInside`, or for
-`Terminal=true` entries through `MainActivity.EXTRA_GRAPHICS` →
-`CommandTab` → `TawcrootMethod.ptyShellExec`. Pins resolve the entry
-fresh, so they follow it too. Only TAWC launches honour it: running
-the same program from a terminal uses the global backend.
+- **Scanned entry:** a field shows its effective value. One that differs from the packaged one (trimmed) is stored as an override; a blank name or command means the packaged one. "As it came" drops every override but the hide state. `comment`, `hidden` and unknown fields are kept.
+- **Shortcut** (`tawc:app:...`): read from its store record, not from the scan, whose name fallback to Exec must not be saved back. Deleting it also disables its icon on Android's home screen (`EntryShortcuts.disablePin`); one made again under the same slug and pinned again enables it. A new one of one's own runs in a terminal unless changed, as most are.
+- **Environment variables:** an invalid name, or one used twice, can't be saved. At launch `EntryLauncher.envPrefix` exports them shell-quoted and skips invalid names.
+- Switches and choices are stored at once, text with Save, each through `LauncherStore.update` on one thread that outlives the page. A store that is gone or from a newer TAWC says so and changes nothing.
 
-### Pointer emulation override
+### What the fields do
 
-Same shape below it: "Override pointer emulation" reveals
-`ui/PointerEmulationGroup` (shared with Settings), stored as `pointer`
-(`PointerEmulation.key`), resolved by `EntryLauncher.pointerEmulationFor`.
-The launch hands it to the compositor with `nativeReserveLaunchHost`,
-which applies it to the launched session and launch host — see
-notes/input.md ("Pointer emulation"). GUI launches with a splash only;
-terminal entries and launches without a reserved host get the global mode.
-
-**Websites** (Syncthing's page, too) have the radio group without the checkbox: their default is None, whatever Settings says (`WebApp.POINTER`, since 1.80.0; before, the global mode). It also reaches those saved without a choice. Browsers know touch, and a pointer that follows the finger only triggers hover effects.
-
-### Start fullscreen
-
-A "Start fullscreen" radio group (`ui/StartFullscreenGroup`): Off, Hide Android bars, Like F11. Stored as `fullscreen` (`StartFullscreen.key`: `bars`, `app`; absent = off), resolved by `EntryLauncher.startFullscreenFor` and carried on the `Launch`. It applies to the launch's splash task, so to the window that maps into it; later windows of the app get normal tasks. GUI launches with a splash only.
-
-- `app` (Like F11): `launchGui` presets `NativeBridge.fullscreenForActivity` for the splash task before starting it, so the splash is immersive from `onCreate`, and `nativeReserveLaunchHost(..., fullscreen = true)` makes `reserve_launch` call `set_host_fullscreen` before the program starts. The window's first configure then carries the xdg Fullscreen state: the app enters its own fullscreen mode (Firefox hides tabs and address bar). Back (notes/input.md, "Android Back Button") or the app's own exit (F11) leave it, like any fullscreen.
-- `bars` (Hide Android bars): Kotlin only. `CompositorActivity` reads it from the `Launch` in `onCreate` (`hideBars`, so it survives recreation) and keeps the system bars hidden whatever the compositor's fullscreen state, with no system insets; the window stays maximized, so the app keeps its toolbars. A swipe from the edge shows the bars transiently.
+- **`graphics`:** `EntryLauncher.graphicsFor` resolves it with `GraphicsBackend.fromKeyOrNull` (unknown or unshipped key: as the level above) and passes it to the start, in a terminal too. Pins resolve the entry fresh, so they follow it. Only TAWC's own starts honour it: the same program run from a terminal uses the distro's driver.
+- **`pointer`:** `EntryLauncher.pointerEmulationFor`. The launch hands it to the compositor with `nativeReserveLaunchHost`, which applies it to the launched session and launch host (notes/input.md "Pointer emulation"). Launches without a reserved host get the one of everywhere.
+- **Websites** (Syncthing's page, too) have their fingers left as they are, whatever the distro says (`WebApp.POINTER`, since 1.80.0), also those saved without a choice: browsers know touch.
+- **`fullscreen`** (`StartFullscreen.key`: `bars`, `app`), carried on the `Launch`, applies to the launch's splash task and so to the window that opens in it:
+  - `app` (Like F11): `launchGui` presets `NativeBridge.fullscreenForActivity` for the splash task before starting it, so the splash is immersive from `onCreate`, and `nativeReserveLaunchHost(..., fullscreen = true)` makes `reserve_launch` call `set_host_fullscreen` before the program starts.
+  - `bars` (Hide Android bars): Kotlin only. `CompositorActivity` reads it from the `Launch` in `onCreate` (`hideBars`, so it survives recreation) and keeps the system bars hidden whatever the compositor's fullscreen state, with no system insets; the window stays maximized, so the app keeps its toolbars.
 
 ### Icon field
 
@@ -514,8 +431,7 @@ a name, or the label's ↺ (scanned) / ✕ (shortcut), drops the image.
   packaged value) on IO, debounced 250 ms after typing and immediate
   on a Terminal toggle; empty/unresolved shows the grid's fallback
   glyph for the current Terminal state.
-- **Select** → `IconPickerActivity`, a searchable grid (same pill and
-  column math as `AppsPane`) of `nativeListIcons(rootfs)`:
+- **Select** → `IconPickerActivity`, a searchable grid (same search field and columns as Apps) of `nativeListIcons(rootfs)`:
   `[{name, user}]`, one entry per name. Cells resolve lazily through
   `nativeResolveIcon` (4 at a time, memoized per name for the
   activity), since rasterizing a whole theme up front takes seconds.

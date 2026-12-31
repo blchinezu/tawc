@@ -1,12 +1,18 @@
 # Appearance (light / dark)
 
-One choice for TAWC's own screens and its Linux apps: Settings > Appearance, `Settings.appearance` = Follow Android (default) / Light / Dark. Linux apps also get Android's wallpaper accent colour.
+One choice for TAWC's own screens and its Linux apps: Settings, Theme, `Settings.appearance` = Follow Android (default) / Light / Dark / Black. When Android is followed, `Settings.darkIsBlack` says whether its dark mode means Dark or Black here. Linux apps also get Android's wallpaper accent colour; they know only light and dark, so Black is dark for them.
 
 ## TAWC's screens
 
-`ThemeMode.apply()` maps the choice to `AppCompatDelegate.setDefaultNightMode` (follow system / no / yes) at startup and on change, which recreates AppCompat activities. `ThemeMode.isDark(context)` is the effective value: the forced choice, or the application context's `uiMode` (the system's; AppCompat overrides only its activities). The plain-`Activity` `CompositorActivity` doesn't get AppCompat's override, so its launch splash asks `ThemeMode.isDark` directly.
+`ThemeMode.apply()` maps the choice to `AppCompatDelegate.setDefaultNightMode` (follow system / no / yes) at startup and on change, which recreates the activities. `ThemeMode.isDark(context)` is the effective value: the forced choice, or the application context's `uiMode` (the system's; AppCompat overrides only its activities). `ThemeMode.isBlack` is on top of that.
 
-Radio groups in Settings and the program editor are built with `choiceGroup()`, which Android doesn't save and restore. The groups number their buttons alike, and Android restores by number when a screen is rebuilt (a new theme, a turned device): "Hover", second of Pointer emulation, also checked "Light", second of Appearance, so every other theme jumped back to Light at once. Fixed in 1.56.4.
+- **Colors:** light and dark ones are `values/colors.xml` and `values-night/colors.xml`, the black ones have names of their own (`tawc_black_*`) and come with `ThemeOverlay.Tawc.Black`. Code reads them through the theme as `Look` (`context.look`), never from the resources, which don't know about black. `LookTest` checks that texts are readable (contrast 4.5) in all three.
+- **Black** is true black with thin outlines (`edge`) around cards, which can't be told from the page otherwise. Material's elevation overlay is off: it tinted sheets orange.
+- **The overlay is applied again after `super.onCreate`** (`TawcActivity`, `DialogHostActivity`), as AppCompat may set the theme anew there. Without it the first screen was dark gray.
+- **Without a `TawcActivity`** (services, the compositor's windows, its launch splash) use `Context.tawcThemed()`; a plain `Activity` doesn't get AppCompat's night mode.
+- Orange is for actions only. Each distro has a color of its own: [home.md](home.md) "Distro colors".
+
+Groups of radio buttons must not be restored by Android: it goes by number, and groups number their buttons alike, so "Hover" of one also checked "Light" of the next (until 1.56.4).
 
 ## Linux apps
 

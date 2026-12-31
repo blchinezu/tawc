@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The three pages about how apps run (me.phie.tawc.levels). -->
+<resources>
+    <string name="run_page_display">Display</string>
+    <string name="run_page_display_detail">Size, fullscreen, refresh rate</string>
+    <string name="run_page_input">Keyboard and touch</string>
+    <string name="run_page_input_detail">On-screen keyboard, touch, pen</string>
+    <string name="run_page_power">Background and battery</string>
+    <string name="run_page_power_detail">Pausing, closing, saving power</string>
+
+    <string name="run_everywhere">Everywhere</string>
+    <string name="run_terminals">Terminals</string>
+    <string name="run_websites">Websites</string>
+    <string name="run_chromium">Chromium programs</string>
+    <string name="run_in">%1$s in %2$s</string>
+    <string name="run_intro_everywhere">For every app, unless its distro or the app itself says otherwise.</string>
+    <string name="run_intro_distro">For every app in %1$s. The rest follows the settings for everywhere.</string>
+    <string name="run_intro_tile">Only for %1$s. The rest follows %2$s.</string>
+    <string name="run_intro_browser">For %1$s and the websites it opens. The rest follows %2$s.</string>
+    <string name="run_intro_terminal">For every terminal window in %1$s. The rest follows the distro.</string>
+    <string name="run_same_everywhere">Same as everywhere</string>
+    <string name="run_same_as">Same as %1$s</string>
+    <string name="run_usual_terminals">Usual for terminals</string>
+    <string name="run_usual_websites">Usual for websites</string>
+    <string name="run_usual_chromium">Usual for Chromium programs</string>
+    <string name="run_set_here">Set here</string>
+    <string name="run_set_here_which">Set here: %1$s</string>
+    <string name="run_different_in">Different in %1$s</string>
+    <plurals name="run_different_more">
+        <item quantity="one">Different in %2$s and %1$d more</item>
+        <item quantity="other">Different in %2$s and %1$d more</item>
+    </plurals>
+    <string name="run_different_label">Different in</string>
+    <string name="run_in_distro">In %1$s</string>
+    <string name="run_ladder_same">Same</string>
+    <string name="run_failed">This can\'t be saved now.</string>
+
+    <string name="run_section_size">Size</string>
+    <string name="run_section_fullscreen">Fullscreen</string>
+    <string name="run_section_screen">Screen</string>
+    <string name="run_section_privacy">Privacy</string>
+    <string name="run_section_keyboard">On-screen keyboard</string>
+    <string name="run_section_touch">Touch and pen</string>
+    <string name="run_section_in_use">While you use it</string>
+    <string name="run_section_left">After you leave it</string>
+
+    <string name="run_on">On</string>
+    <string name="run_off">Off</string>
+
+    <string name="run_scale">App size</string>
+    <string name="run_scale_screen">This screen</string>
+    <string name="run_scale_desk">Keyboard, mouse</string>
+    <string name="run_scale_monitor">Monitor</string>
+    <string name="run_scale_others">With keyboard and mouse %1$s, on a monitor %2$s</string>
+    <string name="run_scale_automatic">Automatic</string>
+    <string name="run_scale_automatic_is">Automatic (%1$s)</string>
+    <string name="run_scale_automatic_detail">About as large as Android\'s own apps</string>
+    <string name="run_scale_automatic_desk">One step smaller than usual</string>
+    <string name="run_scale_automatic_monitor">Fits the monitor once one is connected</string>
+    <string name="run_own">My own</string>
+    <string name="run_scale_same_desk">Not smaller</string>
+    <string name="run_scale_same_desk_detail">A keyboard and mouse change nothing</string>
+    <string name="run_scale_about_screen">On this device\'s own screen.</string>
+    <string name="run_scale_about_desk">On this device\'s own screen, while both a keyboard and a mouse are connected.</string>
+    <string name="run_scale_about_monitor">On any other display.</string>
+    <string name="run_preview_title">Meeting notes</string>
+    <string name="run_preview_text">This is how large apps look.</string>
+    <string name="run_preview_button">Save</string>
+
+    <string name="run_text">Terminal text</string>
+
+    <string name="run_fullscreen">Start in fullscreen</string>
+    <string name="run_fullscreen_off_detail">A normal window, with Android\'s bars</string>
+    <string name="run_bars">Hide Android\'s bars</string>
+    <string name="run_bars_detail">The app keeps its own toolbars</string>
+    <string name="run_f11">Like F11</string>
+    <string name="run_f11_detail">The app\'s own fullscreen mode too</string>
+    <string name="run_desk_fullscreen">Fullscreen with keyboard and mouse</string>
+    <string name="run_desk_fullscreen_off_detail">A keyboard and mouse change nothing</string>
+
+    <string name="run_screen_on">Keep the screen on</string>
+    <string name="run_screen_on_on">While the app is on screen</string>
+    <string name="run_screen_on_off">The screen turns off as usual</string>
+    <string name="run_resolution">Resolution</string>
+    <string name="run_resolution_full">Sharpest</string>
+    <string name="run_resolution_mid">Softer, saves battery</string>
+    <string name="run_resolution_low">Softest, saves the most</string>
+    <string name="run_percent">%1$d%%</string>
+    <string name="run_min_rate">Lowest refresh rate</string>
+    <string name="run_min_rate_slow">Saves battery</string>
+    <string name="run_min_rate_fast">The first touch after a pause shows a little sooner</string>
+    <string name="run_hz">%1$d Hz</string>
+    <string name="run_graphics">Graphics driver</string>
+    <string name="run_graphics_no_mesa">This distro has no Mesa EGL, so its programs start with the usual driver instead.</string>
+    <string name="run_graphics_note">Counts from the app\'s next start. Another driver can help if an app doesn\'t start or draws wrongly.</string>
+    <string name="run_blur">Blur in recent apps</string>
+    <string name="run_blur_on">The cards only show a blurred picture</string>
+    <string name="run_blur_off">The cards show the window as you left it</string>
+
+    <string name="run_keyboard_button">Floating keyboard button</string>
+    <string name="run_keyboard_button_auto">Automatic</string>
+    <string name="run_keyboard_button_auto_detail">Where TAWC can\'t see the app\'s text fields</string>
+    <string name="run_keyboard_button_always">Always</string>
+    <string name="run_keyboard_button_never">Never</string>
+    <string name="run_keyboard_opacity">How visible the button is</string>
+    <string name="run_keyboard_start">Show the keyboard at start</string>
+    <string name="run_keyboard_start_on">When the app starts with a text field selected</string>
+    <string name="run_keyboard_start_off">The keyboard waits for a tap</string>
+    <string name="run_touch">Fingers act as</string>
+    <string name="run_touch_none">Touch</string>
+    <string name="run_touch_none_detail">Apps see your fingers. Best for websites</string>
+    <string name="run_touch_hover">Touch, and the pointer follows</string>
+    <string name="run_touch_hover_detail">Hold, then move to drag</string>
+    <string name="run_touch_full">Mouse</string>
+    <string name="run_touch_full_detail">Touch becomes a pointer</string>
+    <string name="run_pen">Pen acts as</string>
+    <string name="run_pen_mouse">Mouse</string>
+    <string name="run_pen_mouse_detail">Hovering, tooltips, side button for right click</string>
+    <string name="run_pen_finger">Finger</string>
+
+    <string name="run_foreground">On screen</string>
+    <string name="run_full_speed">Full speed</string>
+    <string name="run_slowed">Slowed down</string>
+    <string name="run_slowed_detail">Slow cores and half the frame rate</string>
+    <string name="run_background">After 10 seconds</string>
+    <string name="run_keep_running">Keep running</string>
+    <string name="run_slow_down">Slow down</string>
+    <string name="run_slow_down_detail">About a tenth of the speed, connections stay up</string>
+    <string name="run_pause">Pause</string>
+    <string name="run_pause_detail">No battery use, no messages either</string>
+    <string name="run_after">After longer</string>
+    <string name="run_after_nothing">Nothing more</string>
+    <string name="run_after_close">Close</string>
+    <string name="run_after_close_detail">Like its own close button</string>
+    <string name="run_after_minutes">How long after you left</string>
+    <string name="run_after_slow_in">Slow down after %1$s</string>
+    <string name="run_after_pause_in">Pause after %1$s</string>
+    <string name="run_after_close_in">Close after %1$s</string>
+    <plurals name="run_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <plurals name="run_hours">
+        <item quantity="one">%1$d hour</item>
+        <item quantity="other">%1$d hours</item>
+    </plurals>
+    <string name="run_force_close">If it doesn\'t want to close</string>
+    <string name="run_force_close_off">Leave it paused</string>
+    <string name="run_force_close_off_detail">Until you answer its question</string>
+    <string name="run_force_close_on">Close it anyway</string>
+    <string name="run_force_close_on_detail">Unsaved work is lost</string>
+    <string name="run_charging">While charging</string>
+    <string name="run_charging_same">The same</string>
+    <string name="run_charging_full">Everything keeps running</string>
+</resources>

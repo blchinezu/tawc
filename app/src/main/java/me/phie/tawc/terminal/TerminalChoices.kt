@@ -4,7 +4,9 @@ import org.json.JSONObject
 
 /**
  * How a tile's terminal window looks ([me.phie.tawc.launcher.EntryFields.term]).
- * Null: as the Terminal tile has it; for that one the default ([TerminalLook]).
+ * Null: as the level above has it, the Terminal tile and for [hideBars] and
+ * [keepScreenOn] the distro and all of TAWC (notes/levels.md); then the
+ * default ([TerminalLook]).
  */
 data class TerminalChoices(
     /** The row of keys below the terminal. */
@@ -41,7 +43,7 @@ data class TerminalLook(
     val keepOpen: Boolean = false,
 ) {
     companion object {
-        /** [layers] from the strongest to the weakest: the tile's, the Terminal tile's. */
+        /** [layers] from the strongest to the weakest: the tile's, the Terminal tile's, the distro's, that of all of TAWC. */
         fun of(vararg layers: TerminalChoices?): TerminalLook {
             val default = TerminalLook()
             fun pick(value: (TerminalChoices) -> Boolean?) = layers.firstNotNullOfOrNull { it?.let(value) }

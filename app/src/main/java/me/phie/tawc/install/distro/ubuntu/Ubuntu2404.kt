@@ -38,6 +38,7 @@ internal sealed class Ubuntu2404(
     final override val key: String = Installation.DISTRO_UBUNTU
     final override val displayName: String = "Ubuntu 24.04 LTS"
     final override val supported: Boolean = true
+    final override val about: Int = me.phie.tawc.R.string.setup_about_ubuntu
     final override val defaultLabel: String = "Ubuntu"
     final override val cacheKey: String = "$key-$linuxArch"
 

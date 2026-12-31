@@ -20,7 +20,7 @@ There is exactly one place that knows how to enter a rootfs:
 | Caller | Path |
 |---|---|
 | In-app installer (Installer pipeline) | `method.runInside` → `MethodRunHelper.runInside` → `method.startInside` |
-| In-app launcher (AppsPane) | `UserRootfsSession.runInside` → `method.startInside` |
+| Tiles (`EntryLauncher`) | `UserRootfsSession.runInside` → `method.startInside` |
 | In-app command runner (home ⋮ Run command, `RunCommandOp`) | `UserRootfsSession.startInside` → `method.startInside` |
 | Host scripts (`rootfs-run.sh`, `run-integration-tests.sh`) | broker `RUNINSIDE` request → `UserRootfsSession.startInside` → `method.startInside` |
 | Integration tests (`rootfs_run`, `rootfs_spawn`) | same broker path |

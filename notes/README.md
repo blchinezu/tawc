@@ -25,8 +25,10 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [session-service.md](session-service.md) - the one foreground service: holds, stray tail, notification, Exit; phantom process killer.
 - [rootfs-sessions.md](rootfs-sessions.md) - session invariant for rootfs entry paths.
 - [log-screen.md](log-screen.md) - shared operation/log-screen UI abstraction.
-- [launcher.md](launcher.md) - distro launcher and `.desktop` scanner.
-- [app-installer.md](app-installer.md) - Install apps: the picker, per-app install scripts (`assets/apps/`), how to add an app, the container test harness.
+- [home.md](home.md) - TAWC's own screens: the four places, pages, where a setting belongs, distro colors.
+- [levels.md](levels.md) - how apps run (size, touch, battery): the same settings for all of TAWC, a distro and an app, and which one counts.
+- [launcher.md](launcher.md) - a distro's programs: `.desktop` scanner, store, launching, websites as apps.
+- [app-installer.md](app-installer.md) - the catalog ("Install apps"): the page, per-app install scripts (`assets/apps/`), how to add an app, the container test harness.
 - [terminal.md](terminal.md) - in-app per-distro terminal (vendored termux terminal modules, tawcroot pty spawn path).
 - [remote-access.md](remote-access.md) - ssh into a distro from anywhere via the sshyeet.com relay: Rust client (`remote/`), trust model, protocol, tests.
 - [zerotier.md](zerotier.md) - TAWC's own ZeroTier node and per-distro networks through a TAWC-only VPN: core build, bridge, start gate.
@@ -35,7 +37,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [syncthing.md](syncthing.md) - Syncthing per distro from a tile: setup, ports, the logged-in link, its own notification, stopping.
 - [keepassxc.md](keepassxc.md) - KeePassXC's databases open with the fingerprint or the lock password: when it asks, how they are handed over and kept. Its global Auto-Type.
 - [shortcuts.md](shortcuts.md) - key combinations of Linux programs that work in other windows, and programs that type into them: the GlobalShortcuts and RemoteDesktop portals.
-- [debloater.md](debloater.md) - Android Debloater tile: the list, the adb connection to the device itself, pairing, Wireless debugging, ratings.
+- [debloater.md](debloater.md) - Android Debloater: the list, the adb connection to the device itself, pairing, Wireless debugging, ratings.
 - [sync.md](sync.md) - Tiles, apps, packages, repositories and ZeroTier networks kept the same between devices through a folder: format, merging, background installs.
 - [multi-activity.md](multi-activity.md) - one-Android-task-per-window design and implementation notes; more than one display (DeX).
 - [task-icons-window-index.md](task-icons-window-index.md) - task recents icons/labels and Kotlin open-window metadata mirror.
@@ -45,7 +47,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [gpu-strategy.md](gpu-strategy.md) - overall GPU strategy and buffer-sharing background; libhybris is the working production default.
 - [wsi-layer.md](wsi-layer.md) - libhybris Wayland EGL/Vulkan WSI details.
 - [gfxstream-bridge.md](gfxstream-bridge.md) - experimental gfxstream/kumquat backend; Vulkan via AHB works on physical hardware, but it is partial and not production-ready.
-- [gpu-programs.md](gpu-programs.md) - the per-program "Graphics" dropdown: Vulkan (Chromium-family apps on ANGLE over Vulkan, LD_AUDIT redirect, Vulkan compositing on X11, the default for them), the backends, libhybris+zink (unstable).
+- [gpu-programs.md](gpu-programs.md) - the graphics driver per program: Vulkan (Chromium-family apps on ANGLE over Vulkan, LD_AUDIT redirect, Vulkan compositing on X11, the default for them), the backends, libhybris+zink (unstable).
 - [libhybris-zink.md](libhybris-zink.md) - libhybris+Zink backend (desktop GL over Vulkan 1.3), the "libhybris+zink (unstable)" Graphics choice; Mesa patches, X11 route, device gate, the Adreno render-to-texture fault.
 - [xwayland.md](xwayland.md) - bionic-built Xwayland, TAWC-DRI, and X11 client support.
 
@@ -62,7 +64,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [gamepads.md](gamepads.md) - Android game controllers as `/dev/input/event*` joysticks: capture, the broker protocol, tawcroot's evdev emulation, the debug `gamepad` action.
 - [screen-sharing.md](screen-sharing.md) - sharing a Linux window or the Android screen from Firefox, Chromium, OBS: the ScreenCast portal, the picker, capture, `tawc-share` and PipeWire.
 - [notifications.md](notifications.md) - Linux app notifications as Android ones: per-distro session bus, the Kotlin notification server, taps raising the app's window.
-- [appearance.md](appearance.md) - light / dark for TAWC and its Linux apps: the Settings portal on the session bus, GTK 3 fallback, accent colour.
+- [appearance.md](appearance.md) - light, dark and black for TAWC, light and dark for its Linux apps: the Settings portal on the session bus, GTK 3 fallback, accent colour.
 - [firefox.md](firefox.md) - Firefox setup, libhybris fixes, browser-specific issues.
 
 ## Rootfs Methods And Distros

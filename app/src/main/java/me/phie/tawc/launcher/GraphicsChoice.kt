@@ -3,7 +3,7 @@ package me.phie.tawc.launcher
 import me.phie.tawc.GraphicsBackend
 
 /**
- * A program's "Graphics" choice (Edit program, the launch splash's
+ * A program's "Graphics driver" (its Display page, the launch splash's
  * Relaunch): a backend, or [Vulkan], the Chromium-family route
  * (notes/gpu-programs.md). Stored as the entry's `graphics` key; no
  * choice (null) is the default, see [EntryLauncher.gpuRouteFor].

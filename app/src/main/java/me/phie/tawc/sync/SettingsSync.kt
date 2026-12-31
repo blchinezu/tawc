@@ -4,6 +4,7 @@ import me.phie.tawc.DeskFullscreen
 import me.phie.tawc.battery.BatterySettings
 import me.phie.tawc.battery.DisplaySettings
 import me.phie.tawc.install.Installation
+import me.phie.tawc.levels.RunChoices
 import org.json.JSONObject
 
 /** What is the same on every device of a distro's own choices for its apps. */
@@ -11,11 +12,14 @@ data class DistroSettings(
     val battery: BatterySettings? = null,
     val blurRecents: Boolean? = null,
     val deskFullscreen: DeskFullscreen? = null,
+    /** Only its [RunChoices.synced]. */
+    val run: RunChoices? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         battery?.let { put("battery", it.toJson()) }
         blurRecents?.let { put("blurRecents", it) }
         deskFullscreen?.let { put("deskFullscreen", it.key) }
+        run?.let { put("run", it.toJson()) }
     }
 
     /** [inst] with these; the rest of [DisplaySettings] stays the device's. */
@@ -23,15 +27,19 @@ data class DistroSettings(
         battery = battery,
         display = (inst.display ?: DisplaySettings())
             .withSynced(DisplaySettings(blurRecents = blurRecents, deskFullscreen = deskFullscreen)).takeUnless { it.isEmpty },
+        run = (inst.run ?: RunChoices()).withSynced(run).takeUnless { it.isEmpty },
     )
 
     companion object {
-        fun of(inst: Installation) =
-            DistroSettings(inst.battery?.takeUnless { it.isEmpty }, inst.display?.blurRecents, inst.display?.deskFullscreen)
+        fun of(inst: Installation) = DistroSettings(
+            inst.battery?.takeUnless { it.isEmpty }, inst.display?.blurRecents, inst.display?.deskFullscreen,
+            inst.run?.synced?.takeUnless { it.isEmpty },
+        )
 
         fun fromJson(o: JSONObject?) = DistroSettings(
             BatterySettings.fromJson(o?.optJSONObject("battery")), o?.opt("blurRecents") as? Boolean,
             DeskFullscreen.fromKeyOrNull(o?.opt("deskFullscreen") as? String),
+            RunChoices.fromJson(o?.optJSONObject("run"))?.synced?.takeUnless { it.isEmpty },
         )
     }
 }

@@ -9,6 +9,11 @@ import me.phie.tawc.install.InstallationStore
  * uninstall or a switch elsewhere is picked up on return.
  */
 object OpenDistro {
+    private val changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    /** Counts switches. */
+    val changed: kotlinx.coroutines.flow.StateFlow<Int> get() = changes
+
     /**
      * The stored open install if it still exists, else the first READY
      * one, else the first of any state, else null. Writes the fallback
@@ -20,12 +25,14 @@ object OpenDistro {
     fun resolve(installs: List<Installation>): Installation? {
         val stored = Settings.openDistroId
         val picked = pick(stored, installs)
-        if (picked?.id != stored) Settings.openDistroId = picked?.id
+        if (picked?.id != stored) Settings.openDistroId = picked?.id.also { changes.value++ }
         return picked
     }
 
     fun set(id: String) {
+        if (Settings.openDistroId == id) return
         Settings.openDistroId = id
+        changes.value++
     }
 
     /** Pure fallback order behind [resolve]. */

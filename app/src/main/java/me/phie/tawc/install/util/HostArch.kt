@@ -17,7 +17,7 @@ import android.os.Build
  *
  * The mapping lives here so callers don't reinvent it. The fallback
  * `"arm64-v8a"` mirrors the original duplicated `primaryArch()` helpers
- * in `ArchInstaller` and `InstallActivity` — phones without
+ * in `ArchInstaller` and `SetupPage`: phones without
  * SUPPORTED_ABIS reporting are extremely unlikely, but the fallback
  * keeps the install gate from crashing.
  */

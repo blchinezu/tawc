@@ -3,9 +3,7 @@ package me.phie.tawc.compositor
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
-import android.util.TypedValue
 import android.view.Gravity
-import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -23,22 +21,33 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
-import me.phie.tawc.Settings
+import me.phie.tawc.install.InstallationStore
+import me.phie.tawc.launcher.ChromiumVulkan
 import me.phie.tawc.launcher.GraphicsChoice
 import me.phie.tawc.launcher.IconLoader
 import me.phie.tawc.launcher.Launch
 import me.phie.tawc.launcher.LaunchState
-import me.phie.tawc.ui.GraphicsDropdown
-import me.phie.tawc.ui.tonalButton
+import me.phie.tawc.levels.Levels
+import me.phie.tawc.ui.ButtonKind
+import me.phie.tawc.ui.button
+import me.phie.tawc.ui.graphicsChoices
+import me.phie.tawc.ui.graphicsDetail
+import me.phie.tawc.ui.graphicsName
+import me.phie.tawc.ui.group
+import me.phie.tawc.ui.look
+import me.phie.tawc.ui.pick
+import me.phie.tawc.ui.row
+import me.phie.tawc.ui.shape
+import me.phie.tawc.ui.tawcThemed
 
 /**
  * The launch splash over a [CompositorActivity]'s SurfaceView: the entry's
  * icon and name while the program starts, its output log with a Close
  * button if it fails, gone once its window renders. A program that
  * exited or couldn't start also gets Relaunch, under the entry's graphics
- * choice ([GraphicsDropdown], as in the editor). It comes back if that
+ * choice. It comes back if that
  * window closes again at once ([LaunchState.Closing]). A plain Android view,
- * so the compositor never draws it. White on light mode, black on dark;
+ * so the compositor never draws it. In TAWC's look;
  * [backdrop] (behind the system bars) matches it while the splash is up.
  * See notes/launcher.md ("Launch splash").
  */
@@ -60,9 +69,11 @@ internal class LaunchSplash(
     var active = true
         private set
 
-    /** Settings > Appearance, which a plain Activity's own config doesn't reflect. */
-    private val light = !me.phie.tawc.ui.ThemeMode.isDark(activity)
-    private val bgColor = if (light) Color.WHITE else Color.BLACK
+    /** The theme of TAWC's own screens; this one's isn't. */
+    private val themed = activity.tawcThemed()
+    private val look = themed.look
+    private val light = !look.dark
+    private val bgColor = look.bg
 
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 
@@ -72,8 +83,7 @@ internal class LaunchSplash(
         }
         val name = TextView(activity).apply {
             text = launch.name
-            setTextColor(if (light) Color.BLACK else Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            look(19f, this@LaunchSplash.look.ink, 600)
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(16), dp(24), 0)
         }
@@ -167,48 +177,49 @@ internal class LaunchSplash(
     private inner class FailurePanel {
         val view: LinearLayout
         private val status = TextView(activity).apply {
-            setTextColor(if (light) Color.BLACK else Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, 0, 0, dp(12))
+            look(19f, this@LaunchSplash.look.ink, 600)
+            setPadding(dp(6), 0, dp(6), dp(12))
         }
         private val logText = TextView(activity).apply {
-            setTextColor(if (light) 0xFF333333.toInt() else 0xFFCCCCCC.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            look(12f, this@LaunchSplash.look.muted)
             typeface = Typeface.MONOSPACE
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             setTextIsSelectable(true)
         }
         private val logScroll = ScrollView(activity).apply {
+            background = themed.shape(this@LaunchSplash.look.card, 22f, 22f, this@LaunchSplash.look.edge)
             addView(logText, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         private val relaunchControls: LinearLayout
         private val relaunchButton: View
 
         init {
-            // The compositor theme isn't Material; the widgets need it.
-            val themed = ContextThemeWrapper(activity, R.style.Theme_Tawc)
-            val graphics = GraphicsDropdown(
-                themed,
-                launch.graphics,
-                GraphicsDropdown.defaultFor(themed, launch.chromium && !launch.terminal, Settings.graphicsBackend),
-            )
+            var graphics = launch.graphics
+            val driver = InstallationStore(activity).rootfsDir(launch.installId).path.let(Levels::driverOf)
+            // What it gets without a choice of its own.
+            val usual = if (launch.chromium && ChromiumVulkan.ON_BY_DEFAULT && ChromiumVulkan.supported(activity)) GraphicsChoice.Vulkan else GraphicsChoice.Backend(driver)
+            fun name(choice: GraphicsChoice?) = choice?.let(themed::graphicsName) ?: activity.getString(R.string.graphics_default, themed.graphicsName(usual))
+            val row = themed.row(activity.getString(R.string.run_graphics), activity.getString(R.string.launch_splash_cpu_hint), R.drawable.sym_memory, value = name(graphics)) {}
+            row.click {
+                val choices = listOf(null) + themed.graphicsChoices(program = !launch.terminal, launch.graphics)
+                themed.pick(
+                    activity.getString(R.string.run_graphics), null,
+                    choices.map { name(it) to it?.let(themed::graphicsDetail) }, choices.indexOf(graphics),
+                ) {
+                    graphics = choices[it]
+                    row.value = name(graphics)
+                }
+            }
             relaunchControls = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, dp(12), 0, 0)
-                addView(TextView(themed).apply {
-                    text = activity.getString(R.string.launch_splash_cpu_hint)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-                addView(graphics.view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(themed.group(row), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }
-            relaunchButton = themed.tonalButton(activity.getString(R.string.launch_splash_relaunch)) {
-                relaunch(graphics.value)
-            }
+            relaunchButton = themed.button(activity.getString(R.string.launch_splash_relaunch), ButtonKind.MAIN) { relaunch(graphics) }
             val buttons = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END
-                addView(relaunchButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
-                addView(themed.tonalButton(activity.getString(R.string.launch_splash_close)) { close() })
+                addView(themed.button(activity.getString(R.string.launch_splash_close)) { close() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(relaunchButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
             }
             view = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL

@@ -96,6 +96,8 @@ class Installer(
      * uninstall path never reads this.
      */
     private val bootstrapFlavor: BootstrapFlavor? = null,
+    /** [DistroColor.key]; null: one is given once it is installed. */
+    private val color: String? = null,
 ) {
     /** Throws on failure. Reports progress + log lines via the callbacks. */
     fun install(
@@ -166,6 +168,7 @@ class Installer(
                 externalBinds = externalBinds,
                 andoEnabled = andoEnabled,
                 bootstrapFlavor = flavor.id,
+                color = color,
             )
         )
         // Bring the ando broker listener up (or down) to match the

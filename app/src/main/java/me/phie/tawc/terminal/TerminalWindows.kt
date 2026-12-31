@@ -8,6 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.termux.terminal.TerminalSession
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import me.phie.tawc.Screens
 import me.phie.tawc.battery.AppPower
 import java.util.UUID
@@ -73,6 +76,10 @@ internal class TerminalWindow(
  */
 internal object TerminalWindows {
     private val open = LinkedHashMap<String, TerminalWindow>()
+    private val changes = MutableStateFlow(0)
+
+    /** Counts windows that came, went or changed. */
+    val changed: StateFlow<Int> get() = changes
 
     @Synchronized
     fun get(id: String): TerminalWindow? = open[id]
@@ -111,18 +118,26 @@ internal object TerminalWindows {
 
     /** The last used window of a tile, one on the display in use before others. False if it has none. */
     fun bringForward(context: Context, installId: String, entryId: String, beside: Boolean = false): Boolean {
-        val window = of(installId, entryId).sortedByDescending { Screens.isHere(it.id) }.firstOrNull() ?: return false
+        toFront(context, of(installId, entryId).sortedByDescending { Screens.isHere(it.id) }.firstOrNull() ?: return false, beside)
+        return true
+    }
+
+    fun toFront(context: Context, id: String) {
+        toFront(context, get(id) ?: return, beside = false)
+    }
+
+    private fun toFront(context: Context, window: TerminalWindow, beside: Boolean) {
         // One that ended with its output kept is looked at first.
         window.connectAgain = window.session == null && window.ended == null
         if (!Screens.toFront(context, window.id, uri(window.id), beside) { intent(context, window) }) {
             // Android dropped its card, but what runs in it goes on.
             Screens.start(context, intent(context, window), beside)
         }
-        return true
     }
 
     /** Its shell was started, it came on screen or left it. */
     fun changed() {
+        changes.update { it + 1 }
         AppPower.terminalsChanged(all())
     }
 

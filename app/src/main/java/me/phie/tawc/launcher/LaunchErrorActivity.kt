@@ -4,9 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import me.phie.tawc.Screens
+import me.phie.tawc.ui.DialogHostActivity
 
 /**
  * Transparent host for the launch-failure dialog. Launches are
@@ -15,7 +15,7 @@ import me.phie.tawc.Screens
  * from the application context instead of toasting — bind errors are
  * full sentences with paths and don't fit a toast.
  */
-class LaunchErrorActivity : AppCompatActivity() {
+class LaunchErrorActivity : DialogHostActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

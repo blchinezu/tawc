@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.phie.tawc.PointerEmulation
 import me.phie.tawc.battery.AppPower
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.TawcrootMethod
@@ -49,6 +48,8 @@ internal object WebApps {
         val program: String,
         val address: String,
         val sameWindow: Boolean,
+        /** What the browser's tile says about its windows ([me.phie.tawc.levels.Levels.forLaunch]). */
+        val from: LauncherEntry,
     )
 
     /**
@@ -99,15 +100,6 @@ internal object WebApps {
             if (terminal == true) return LauncherEntry.Builtin.TERM.id
         }
         return opened
-    }
-
-    /** What touch does in a window of the entry [id], or null for the global
-     *  setting. Blocking. */
-    fun pointerEmulation(context: Context, installId: String, id: String): PointerEmulation? {
-        // Syncthing's page may be in another distro's browser.
-        val owner = SyncthingPage.installOf(installId, id)
-        val fields = LauncherStore(context).fields(owner ?: installId, if (owner != null) LauncherEntry.Builtin.SYNCTHING.id else id)
-        return PointerEmulation.fromKeyOrNull(fields?.pointer) ?: WebApp.POINTER.takeIf { owner != null || fields?.web != null }
     }
 
     /** Whether the window of the site [id] would open differently now: a VPN
@@ -212,7 +204,7 @@ internal object WebApps {
             graphics = browser.graphics,
             zinkGpu = browser.zinkGpu,
         )
-        return Plan(started, browser.id, browser.name.ifEmpty { browser.id }, address, kind == WebApp.Kind.GECKO)
+        return Plan(started, browser.id, browser.name.ifEmpty { browser.id }, address, kind == WebApp.Kind.GECKO, browser)
     }
 
     /** Blocking. */

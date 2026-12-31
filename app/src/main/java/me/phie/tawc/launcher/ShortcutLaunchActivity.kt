@@ -1,12 +1,12 @@
 package me.phie.tawc.launcher
 
 import android.os.Bundle
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.ui.DialogHostActivity
 
 /**
  * Invisible trampoline behind every pinned home-screen shortcut
@@ -23,7 +23,7 @@ import me.phie.tawc.R
  * [EntryLauncher], so terminal entries behave exactly like an in-app
  * launch.
  */
-class ShortcutLaunchActivity : AppCompatActivity() {
+class ShortcutLaunchActivity : DialogHostActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

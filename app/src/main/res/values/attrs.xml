@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Colors of TAWC's own screens, see colors.xml. -->
+    <attr name="tawcBg" format="color" />
+    <attr name="tawcCard" format="color" />
+    <attr name="tawcCard2" format="color" />
+    <attr name="tawcInk" format="color" />
+    <attr name="tawcMuted" format="color" />
+    <attr name="tawcLine" format="color" />
+    <attr name="tawcEdge" format="color" />
+    <attr name="tawcAccent" format="color" />
+    <attr name="tawcOnAccent" format="color" />
+    <attr name="tawcAccentText" format="color" />
+    <attr name="tawcAccentSoft" format="color" />
+    <attr name="tawcOk" format="color" />
+    <attr name="tawcWarn" format="color" />
+    <attr name="tawcBad" format="color" />
+    <attr name="tawcOnBad" format="color" />
+</resources>

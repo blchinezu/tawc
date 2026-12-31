@@ -8,12 +8,16 @@ import android.os.Looper
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import me.phie.tawc.R
 import me.phie.tawc.Settings
 import me.phie.tawc.apps.AppCatalog
-import me.phie.tawc.apps.AppInstallRuns
 import me.phie.tawc.apps.CatalogApp
 import me.phie.tawc.install.DistroBusy
 import me.phie.tawc.install.Installation
@@ -34,13 +38,9 @@ import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessScanner
 import me.phie.tawc.tasks.RealProcFs
 import me.phie.tawc.tasks.executableMappings
+import me.phie.tawc.terminal.Runs
 import me.phie.tawc.zerotier.ZeroTier
 import org.json.JSONObject
-import java.io.File
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /** Why something from another device isn't here yet. */
 enum class SyncHold(val text: Int) {
@@ -314,7 +314,7 @@ internal class SyncInstalls(
     /** Something else works on the distro. */
     private fun busy(id: String): Boolean =
         DistroBusy.isBusy(id) || listOf("install", "import", "uninstall", "export").any { OperationsRegistry.get("$it:$id") != null } ||
-            onMain { AppInstallRuns.running(id) != null } != false
+            Runs.running(id) != null
 
     /** The files programs of [inst] run, as the distro sees them: from their command lines and what they have mapped. */
     private fun inUse(inst: Installation): Set<String> = runCatching {
@@ -565,7 +565,7 @@ internal class SyncInstalls(
 
         /** uninstall.sh's arguments; null: not something this TAWC knows. */
         private fun target(j: AppSync.Job): String? {
-            // As from the tile's menu (AppsPane): the distro's base stays.
+            // As from the tile's menu: the distro's base stays.
             val protected = (work.distro.basePackages + if (work.family == "arch") listOf("base") else emptyList()).distinct()
             val pkg = if (j.isApp) {
                 val a = catalogNow.firstOrNull { it.id == j.name } ?: return null

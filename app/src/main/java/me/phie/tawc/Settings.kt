@@ -3,6 +3,7 @@ package me.phie.tawc
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import me.phie.tawc.levels.Everywhere
 import androidx.core.content.edit
 
 /**
@@ -55,6 +56,8 @@ object Settings {
     private const val KEY_KEEP_LINUX_NOTIFICATIONS = "keep_linux_notifications"
     private const val KEY_SYNC_OVER_MOBILE = "sync_over_mobile"
     private const val KEY_APPEARANCE = "appearance"
+    private const val KEY_DARK_IS_BLACK = "dark_is_black"
+    private const val KEY_EVERYWHERE = "everywhere"
     private const val KEY_APP_PICKER_PENDING = "app_picker_pending"
     private const val KEY_PROVEN_MICE = "proven_mice"
 
@@ -106,6 +109,8 @@ object Settings {
         var keepLinuxNotifications: Boolean
         var syncOverMobile: Boolean
         var appearance: Appearance
+        var darkIsBlack: Boolean
+        var everywhere: Everywhere
         var appPickerPending: Set<String>
         var provenMice: Set<String>
         val sessionBus: Boolean
@@ -301,6 +306,20 @@ object Settings {
                 prefs.edit { putString(KEY_APPEARANCE, value.key) }
             }
 
+        override var darkIsBlack: Boolean
+            get() = prefs.getBoolean(KEY_DARK_IS_BLACK, false)
+            set(value) {
+                prefs.edit { putBoolean(KEY_DARK_IS_BLACK, value) }
+            }
+
+        @Volatile private var everywhereNow: Everywhere? = null
+        override var everywhere: Everywhere
+            get() = everywhereNow ?: Everywhere.parse(prefs.getString(KEY_EVERYWHERE, null)).also { everywhereNow = it }
+            set(value) {
+                everywhereNow = value
+                prefs.edit { putString(KEY_EVERYWHERE, value.toJson().toString()) }
+            }
+
         override var appPickerPending: Set<String>
             get() = prefs.getStringSet(KEY_APP_PICKER_PENDING, null)?.toSet() ?: emptySet()
             set(value) {
@@ -353,6 +372,8 @@ object Settings {
         @Volatile override var keepLinuxNotifications: Boolean = false
         @Volatile override var syncOverMobile: Boolean = false
         @Volatile override var appearance: Appearance = Appearance.FOLLOW
+        @Volatile override var darkIsBlack: Boolean = false
+        @Volatile override var everywhere: Everywhere = Everywhere()
         // Never set in tests: the picker would open over test screens.
         override var appPickerPending: Set<String>
             get() = emptySet()
@@ -582,10 +603,21 @@ object Settings {
         get() = requireStore().keepLinuxNotifications
         set(value) { requireStore().keepLinuxNotifications = value }
 
-    /** Light or dark for TAWC's screens and its Linux apps (notes/appearance.md). */
+    /** Light, dark or black for TAWC's screens and its Linux apps (notes/appearance.md). */
     var appearance: Appearance
         get() = requireStore().appearance
         set(value) { requireStore().appearance = value }
+
+    /** While Android's mode is followed: black instead of dark. */
+    var darkIsBlack: Boolean
+        get() = requireStore().darkIsBlack
+        set(value) { requireStore().darkIsBlack = value }
+
+    /** What all programs do unless their distro or they themselves say
+     *  otherwise, of what has no setting of its own here (notes/levels.md). */
+    var everywhere: Everywhere
+        get() = store?.everywhere ?: Everywhere()
+        set(value) { requireStore().everywhere = value }
 
     /** Fresh installs whose app picker hasn't opened yet (notes/app-installer.md). */
     var appPickerPending: Set<String>
@@ -609,11 +641,12 @@ object Settings {
     val batterySaving: Boolean
         get() = store?.batterySaving == true
 
-    /** Light / dark choice: follow Android, or force one. */
+    /** Light / dark / black: follow Android, or force one. For Linux programs black is dark. */
     enum class Appearance(val key: String) {
         FOLLOW("follow"),
         LIGHT("light"),
-        DARK("dark");
+        DARK("dark"),
+        BLACK("black");
 
         companion object {
             fun fromKey(key: String?): Appearance = entries.firstOrNull { it.key == key } ?: FOLLOW

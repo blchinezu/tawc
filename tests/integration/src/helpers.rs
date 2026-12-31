@@ -656,31 +656,49 @@ pub fn assert_renders_via_ahb(backend: GraphicsBackend, cmd: &str, name: &str, t
     assert_compositor_clean();
 }
 
-/// Wait until the test install's terminal state is `want`
-/// (`tabs:<n> selected:<apps|i|none>`, see [adb::terminal_state]).
-pub fn wait_terminal_state(want: &str) {
+/// The tile of a plain terminal.
+pub const TERM: &str = "tawc:term";
+
+/// Wait until the test install's terminal windows are as `want` says, and
+/// return them (see [adb::terminal_windows]).
+pub fn wait_terminal_windows(what: &str, want: impl Fn(&[String]) -> bool) -> Vec<String> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let state = adb::terminal_state().expect("terminal-state");
-        if state == want {
-            return;
+        let windows = adb::terminal_windows().expect("terminal-windows");
+        if want(&windows) {
+            return windows;
         }
-        assert!(Instant::now() < deadline, "terminal-state {state:?}, want {want:?}");
+        assert!(Instant::now() < deadline, "timed out waiting for {what}: {windows:?}");
         thread::sleep(Duration::from_millis(100));
     }
 }
 
-/// Bring the home screen to the front with one new terminal tab (the
-/// test install must have none) and wait until MainActivity has window
-/// focus (typed text goes to the focused window) and the shell runs
-/// typed commands.
-pub fn show_home_terminal() {
-    show_home_tab("new");
-    wait_terminal_state("tabs:1 selected:0");
+/// Wait until a window of `activity` has the focus: typed text goes there.
+pub fn wait_android_focus(activity: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let out = adb::shell("dumpsys window | grep mCurrentFocus").expect("dumpsys window");
+        if String::from_utf8_lossy(&out.stdout).contains(activity) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{activity} never got focus");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Bring the test install's only terminal window to the front, a new one if
+/// there is none, and wait until its shell runs typed commands.
+pub fn show_terminal() {
+    show_home_apps();
+    adb::terminal_open(TERM, false).expect("terminal-open");
+    wait_terminal_windows("the terminal window", |w| {
+        w.len() == 1 && w[0].ends_with("visible:true") && !w[0].contains("pid:0 ")
+    });
+    wait_android_focus("TerminalActivity");
     wait_terminal_shell();
 }
 
-/// Wait until the selected terminal's shell runs what is typed into it:
+/// Wait until the focused terminal's shell runs what is typed into it:
 /// type a `touch` until its marker shows up in the rootfs.
 pub fn wait_terminal_shell() {
     const MARKER: &str = "/tmp/tawc-term-ready";
@@ -706,22 +724,6 @@ pub fn wait_terminal_shell() {
     }
 }
 
-/// Bring the home screen to the front on `tab` ([adb::home_tab]) and
-/// wait until MainActivity has window focus.
-pub fn show_home_tab(tab: &str) {
-    adb::shell(&format!("am start -n {}", crate::main_activity())).expect("start MainActivity");
-    adb::home_tab(tab).unwrap_or_else(|e| panic!("home-tab {tab}: {e}"));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let out = adb::shell("dumpsys window | grep mCurrentFocus").expect("dumpsys window");
-        if String::from_utf8_lossy(&out.stdout).contains("me.phie.tawc.MainActivity") {
-            return;
-        }
-        assert!(Instant::now() < deadline, "MainActivity never got focus");
-        thread::sleep(Duration::from_millis(100));
-    }
-}
-
 /// Type `line` into the focused terminal and press Enter. No spaces or
 /// single quotes: `input text` splits on spaces, use `%s`.
 pub fn terminal_run(line: &str) {
@@ -730,18 +732,36 @@ pub fn terminal_run(line: &str) {
     adb::shell("input keyevent 66").expect("enter");
 }
 
-/// `exit` the last terminal tab (the apps tab shows), then make sure the
-/// home screen is in front: later tests expect a TAWC activity there.
-pub fn close_home_terminal() {
+/// The task of the terminal window in front.
+pub fn front_terminal_task() -> String {
+    let out = adb::shell("dumpsys activity activities | grep topResumedActivity").expect("dumpsys activity");
+    let line = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(line.contains("TerminalActivity"), "not a terminal in front: {line}");
+    line.split_whitespace()
+        .filter_map(|w| w.strip_prefix('t'))
+        .map(|w| w.trim_end_matches('}'))
+        .find(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or_else(|| panic!("no task in {line}"))
+        .to_string()
+}
+
+/// `exit` the only terminal window, then make sure the home screen is in
+/// front: later tests expect a TAWC activity there.
+pub fn close_terminal() {
     terminal_run("exit");
-    wait_terminal_state("tabs:0 selected:apps");
+    wait_terminal_windows("the terminal to close", |w| w.is_empty());
     show_home_apps();
 }
 
-/// Start MainActivity on the apps tab.
-pub fn show_home_apps() {
+/// Bring the home screen to the front on `page` ([adb::home_page]).
+pub fn show_home(page: &str) {
     adb::shell(&format!("am start -n {}", crate::main_activity())).expect("start MainActivity");
-    adb::home_tab("apps").expect("home-tab apps");
+    adb::home_page(page).unwrap_or_else(|e| panic!("home-page {page}: {e}"));
+    wait_android_focus("me.phie.tawc.MainActivity");
+}
+
+pub fn show_home_apps() {
+    show_home("apps");
 }
 
 /// Wait for `path` to exist in the rootfs, then return its contents.

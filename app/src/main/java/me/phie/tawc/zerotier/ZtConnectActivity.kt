@@ -7,7 +7,6 @@ import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Job
@@ -15,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.phie.tawc.R
+import me.phie.tawc.ui.DialogHostActivity
 
 /**
  * The start gate's screen ([ZtGate.runWhenConnected]): a dialog over the
@@ -24,7 +24,7 @@ import me.phie.tawc.R
  * seen, then runs the waiting start. On failure it says why and the start is
  * dropped.
  */
-class ZtConnectActivity : AppCompatActivity() {
+class ZtConnectActivity : DialogHostActivity() {
 
     private var token = 0
     private lateinit var distroId: String

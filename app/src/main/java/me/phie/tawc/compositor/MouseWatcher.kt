@@ -16,7 +16,8 @@ import me.phie.tawc.KeyboardAndMouse
  * compositor owns the capability itself. See notes/input.md.
  *
  * Touchpads count, too: they produce pointer events, not touch. So does a pen
- * while [me.phie.tawc.Settings.penAsMouse] is on.
+ * where it is a mouse ([me.phie.tawc.Settings.penAsMouse], or a window's own
+ * choice, [penWindow]).
  */
 class MouseWatcher(context: Context) : InputManager.InputDeviceListener {
     private val inputManager = context.getSystemService(InputManager::class.java)
@@ -51,7 +52,7 @@ class MouseWatcher(context: Context) : InputManager.InputDeviceListener {
 
     private fun anyMouseAttached(): Boolean {
         val im = inputManager ?: return false
-        val pen = me.phie.tawc.Settings.penAsMouse
+        val pen = me.phie.tawc.Settings.penAsMouse || penWindows.isNotEmpty()
         return im.inputDeviceIds.any { id ->
             val device = im.getInputDevice(id) ?: return@any false
             !device.isVirtual && (
@@ -63,6 +64,14 @@ class MouseWatcher(context: Context) : InputManager.InputDeviceListener {
 
     companion object {
         private var active: MouseWatcher? = null
+
+        private val penWindows = HashSet<String>()
+
+        /** Whether the pen is a mouse in the window [activityId] because its program, or
+         *  what is above that, says so. Main thread. */
+        fun penWindow(activityId: String, asMouse: Boolean) {
+            if (if (asMouse) penWindows.add(activityId) else penWindows.remove(activityId)) refresh()
+        }
 
         /** Count again, for a changed [me.phie.tawc.Settings.penAsMouse]. Main thread. */
         fun refresh() {

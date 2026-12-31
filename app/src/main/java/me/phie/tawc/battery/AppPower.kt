@@ -280,6 +280,10 @@ internal object AppPower {
     /** For the notifications, by distro. */
     val pausedWindows: StateFlow<Map<String, Paused>> get() = mutablePausedWindows
 
+    private val mutableLevels = MutableStateFlow<Map<String, Level>>(emptyMap())
+    /** What is done to the app or website in each window, by the window's id; none for one that runs normally. */
+    val levels: StateFlow<Map<String, Level>> get() = mutableLevels
+
     /** `Application.onCreate`. */
     fun init(context: Context) {
         app = context.applicationContext
@@ -476,6 +480,13 @@ internal object AppPower {
             paused[distro] = Paused(before.windows + n, before.terminals + terminals)
         }
         mutablePausedWindows.value = paused
+        mutableLevels.value = apps.flatMap { a -> a.windows.map { it.id to levelOf(a, it) } }.filter { it.second != Level.NORMAL }.toMap()
+    }
+
+    private fun levelOf(a: App, w: Window): Level {
+        if (w.visible || a.level == Level.PAUSED || a.parts.isEmpty()) return a.level
+        val own = a.parts.values.filter { it.site == w.entryId }.ifEmpty { a.parts.values.filter { it.site.isEmpty() } }
+        return maxOf(a.level, own.minOfOrNull { it.level } ?: Level.NORMAL)
     }
 
     /** Which windows stand still, for when they are back on screen. */

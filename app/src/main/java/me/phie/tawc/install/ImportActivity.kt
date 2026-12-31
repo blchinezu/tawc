@@ -1,7 +1,6 @@
 package me.phie.tawc.install
 
 import android.content.Intent
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.StatFs
@@ -11,15 +10,13 @@ import android.text.TextWatcher
 import android.text.format.Formatter
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.color.MaterialColors
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -30,21 +27,28 @@ import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.install.util.HostArch
 import me.phie.tawc.ops.LogScreenActivity
+import me.phie.tawc.ui.Row
 import me.phie.tawc.ui.Scaffold
 import me.phie.tawc.ui.buildChildScreen
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.group
+import me.phie.tawc.ui.input
+import me.phie.tawc.ui.label
+import me.phie.tawc.ui.look
+import me.phie.tawc.ui.note
 import me.phie.tawc.ui.primaryButton
+import me.phie.tawc.ui.progressBar
+import me.phie.tawc.ui.row
+import me.phie.tawc.ui.subtitle
 import me.phie.tawc.ui.tonalButton
 import me.phie.tawc.ui.verticalLp
-import java.text.DateFormat
-import java.util.Date
 
 /**
  * Import form: picks an archive (SAF `OPEN_DOCUMENT`), classifies it
  * with [DistroImporter.scan] — an export from its two header entries,
  * anything else with one cancellable headers-only pass — and shows
  * what's in it, a kind banner, warnings, and a Label field. Import →
- * [InstallationService.startImport]. Opened from the install form's
- * "Import from tarball". Settings carried in an export (ando, binds,
+ * [InstallationService.startImport]. Opened from "Add a distro". Settings carried in an export (ando, binds,
  * hidden entries) aren't listed; binds that would fail here get a
  * warning. Unimportable archives replace the form with the reason.
  */
@@ -114,18 +118,13 @@ class ImportActivity : TawcActivity() {
             if (done == null) getString(R.string.import_reading)
             else getString(R.string.import_scanning, Formatter.formatFileSize(this, done)),
         )
-        scaffold.content.addView(tonalButton(getString(R.string.action_cancel)) { finish() },
-            verticalLp(WRAP_CONTENT, WRAP_CONTENT))
+        if (done != null) scaffold.content.addView(progressBar().apply { isIndeterminate = true }, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = dp(16)))
+        scaffold.content.addView(tonalButton(getString(R.string.action_cancel)) { finish() }, verticalLp(MATCH_PARENT, WRAP_CONTENT))
     }
 
     private fun showMessage(text: String) {
         scaffold.content.removeAllViews()
-        val pad = pad()
-        scaffold.content.addView(TextView(this).apply {
-            this.text = text
-            textSize = 15f
-            setPadding(0, pad, 0, pad)
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        scaffold.content.addView(subtitle(text))
     }
 
     /** The picked document's name, for the default label. */
@@ -142,32 +141,16 @@ class ImportActivity : TawcActivity() {
         val meta = header?.metadata ?: scan.metadata?.takeIf { it.method == TawcrootMethod.KEY }
         val facts = scan.facts
         val known = meta != null && DistroImporter.knownDistro(meta.distro, hostAbi)
-        val pad = pad()
+        val rows = ArrayList<Row>()
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        fun row(label: String, value: String) {
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            r.addView(TextView(this).apply { text = label; textSize = 14f },
-                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = pad })
-            r.addView(TextView(this).apply {
-                text = value
-                textSize = 14f
-                typeface = Typeface.MONOSPACE
-                setTextIsSelectable(true)
-            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            form.addView(r, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
-        }
+        fun fact(label: String, value: String) = rows.add(row(label, value))
 
         fun note(text: String, error: Boolean = false, warning: Boolean = false) {
-            form.addView(TextView(this).apply {
-                this.text = text
-                textSize = 13f
-                when {
-                    error -> setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorError))
-                    warning -> setTextColor(ContextCompat.getColor(context, R.color.tawc_warning))
-                    else -> alpha = 0.75f
-                }
-            }, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+            form.addView(
+                this@ImportActivity.note(text, if (error) look.bad else if (warning) look.warn else look.muted).apply { setPadding(dp(6), dp(10), dp(6), 0) },
+                verticalLp(MATCH_PARENT, WRAP_CONTENT),
+            )
         }
 
         // Kind banner: only a damaged export gets one; "unsupported"
@@ -185,15 +168,17 @@ class ImportActivity : TawcActivity() {
             val name = DistroRegistry.forInstallation(meta!!.copy(arch = hostAbi))?.displayName ?: meta.distro
             getString(R.string.import_value_distro, name, arch)
         } else getString(R.string.import_value_unsupported, customName, arch)
-        row(getString(R.string.import_row_distro), distroValue)
-        if (meta != null) row(getString(R.string.import_row_original_label), DistroRegistry.displayLabel(meta))
+        fact(getString(R.string.import_row_distro), distroValue)
+        if (meta != null) fact(getString(R.string.import_row_original_label), DistroRegistry.displayLabel(meta))
         val m = header?.manifest ?: scan.manifest
         if (m != null && m.createdAtMillis > 0) {
-            row(getString(R.string.import_row_exported), DateFormat.getDateTimeInstance().format(Date(m.createdAtMillis)))
+            fact(getString(R.string.import_row_exported), DateFormat.getDateTimeInstance().format(Date(m.createdAtMillis)))
         }
-        if (m != null) row(getString(R.string.import_row_from_app), "${m.sourcePackage} v${m.appVersionName}")
-        facts?.libc?.let { row(getString(R.string.import_row_libc), it) }
-        row(getString(R.string.import_row_size), Formatter.formatFileSize(this, scan.uncompressedBytes))
+        if (m != null) fact(getString(R.string.import_row_from_app), "${m.sourcePackage} v${m.appVersionName}")
+        facts?.libc?.let { fact(getString(R.string.import_row_libc), it) }
+        fact(getString(R.string.import_row_size), Formatter.formatFileSize(this, scan.uncompressedBytes))
+
+        form.addView(group(*rows.toTypedArray()))
 
         val problem = header?.let { DistroImporter.incompatibility(it, hostAbi) }
 
@@ -206,20 +191,15 @@ class ImportActivity : TawcActivity() {
         if (scan.kind != DistroImporter.Kind.EXPORT) note(getString(R.string.import_warn_no_end_marker))
 
         // Label → id, validated like the install form.
-        form.addView(TextView(this).apply { text = getString(R.string.install_label_label); textSize = 14f },
-            verticalLp(MATCH_PARENT, WRAP_CONTENT))
-        val labelField = EditText(this).apply {
-            isSingleLine = true
-            setText(labelText ?: meta?.let { DistroRegistry.displayLabel(it) } ?: facts?.osName
+        form.addView(label(getString(R.string.install_label_label)))
+        val labelField = input(
+            labelText ?: meta?.let { DistroRegistry.displayLabel(it) } ?: facts?.osName
                 ?: displayName(u)?.substringBefore('.')?.takeIf { it.isNotBlank() }
-                ?: getString(R.string.import_default_label))
-        }
+                ?: getString(R.string.import_default_label),
+        )
         form.addView(labelField, verticalLp(MATCH_PARENT, WRAP_CONTENT))
-        val location = TextView(this).apply {
-            textSize = 12f
-            typeface = Typeface.MONOSPACE
-        }
-        form.addView(location, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad))
+        val location = this.note(text = "").apply { setPadding(dp(6), dp(6), dp(6), 0) }
+        form.addView(location, verticalLp(MATCH_PARENT, WRAP_CONTENT))
 
         // Carried settings aren't listed; only binds that won't work here
         // get a warning.
@@ -253,9 +233,7 @@ class ImportActivity : TawcActivity() {
             val check = LabelValidation.check(this, store, labelField.text.toString())
             resolvedId = check.id
             location.text = check.message
-            location.setTextColor(MaterialColors.getColor(location,
-                if (check.id == null) com.google.android.material.R.attr.colorError
-                else com.google.android.material.R.attr.colorOnSurfaceVariant))
+            location.setTextColor(if (check.id == null) look.bad else look.muted)
             button.isEnabled = check.id != null && problem == null
         }
         button = primaryButton(getString(R.string.action_import)) {
@@ -266,11 +244,11 @@ class ImportActivity : TawcActivity() {
             InstallationService.startImport(this, id, labelField.text.toString().trim(), u, null)
             OpenDistro.set(id)
             startActivity(LogScreenActivity.intentFor(this, "import:$id"))
-            // Tells the install form (our caller) to close too.
+            // Tells the page this came from to leave too.
             setResult(RESULT_OK)
             finish()
         }
-        form.addView(button, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad))
+        form.addView(button, verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(18) })
         labelField.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -284,8 +262,6 @@ class ImportActivity : TawcActivity() {
             addView(form, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
     }
-
-    private fun pad(): Int = (16 * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val KEY_URI = "tawc.import.uri"

@@ -60,7 +60,7 @@ GdkWindow allocation contains the hit point.
 ## Pointer Emulation
 
 What touchscreen input does to `wl_pointer`: `compositor/src/pointer_emulation.rs`
-(state, launch overrides) and the `touch_*`/`hover_*`/`full_*` functions in `event_loop.rs`. A Settings radio group picks the global mode; the launcher entry editor's "Override pointer emulation" sets one per entry (the `pointer` field in the launcher store, notes/launcher.md). A website has None unless its entry says otherwise.
+(state, launch overrides) and the `touch_*`/`hover_*`/`full_*` functions in `event_loop.rs`. "Fingers act as" in Settings picks the global mode, and a distro or an app can have its own ([levels.md](levels.md)). A website has None unless its entry says otherwise.
 
 | Mode | `wl_touch` | `wl_pointer` |
 |---|---|---|
@@ -190,7 +190,7 @@ owner only changes observable behaviour with emulation off. Capability
 mishandle it, the fallback is to make the capability sticky for the session
 once a mouse has ever been seen.
 
-**Pen.** Settings' Pen card, "Use the pen as a mouse" (`Settings.penAsMouse`, on by default), makes `CompositorActivity.dispatchPenAsMouse` turn pen events (`SOURCE_STYLUS`, tool `STYLUS` or `ERASER`) into `wl_pointer` input, from the touch listener, `onHoverEvent` and `onGenericMotionEvent` alike:
+**Pen.** "Use the pen as a mouse" (`Settings.penAsMouse`, on by default; a distro or an app can have its own, [levels.md](levels.md)) makes `CompositorActivity.dispatchPenAsMouse` turn pen events (`SOURCE_STYLUS`, tool `STYLUS` or `ERASER`) into `wl_pointer` input, from the touch listener, `onHoverEvent` and `onGenericMotionEvent` alike:
 
 - Hovering moves the pointer, so tooltips and hover highlights work. `HOVER_EXIT` is dropped as for a mouse, and the pointer rests where the pen left.
 - The tip holds a button until it lifts: left, or right when the side button (`BUTTON_STYLUS_PRIMARY`) was down as it touched; a second pen button gives middle (`PenMouse.tipButton`, unit-tested). Some pens report their buttons as `BUTTON_SECONDARY`/`TERTIARY`; those map the same.

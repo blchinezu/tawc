@@ -42,7 +42,7 @@ Firefox renders via the libhybris Wayland EGL platform against Android's GPU dri
 
 **Zen** (checked 2026-12-22, 1.27.1b on Gecko 162.0.1): of its own defaults none changes graphics or media here (`gfx.webrender.compositor` is on in Firefox 162 too). OpenH264 is on. H.264 video needs the system's libavcodec, as in Debian's Firefox (notes/app-installer.md "Browser codecs"). On the Lenovo tablet it equals Debian's Firefox 162 (three rounds each, in turn): first paint 1.7 and 1.76 s, 98% of frames made while scrolling at 118 fps, 1080p H.264, VP9 and AV1 with 0 to 2 of 361 frames dropped, a call at 720p and 20 fps without freezes or lost sound (the camera's limit in a dim room).
 
-**Ubuntu 24.04:** its own `firefox` package is a snap stub (and `snapd` is pinned out, notes/distro-options.md "Ubuntu"), so Install apps installs Mozilla's build from `packages.mozilla.org` there (notes/app-installer.md "Ubuntu"). Lyornzen's fork ran Mozilla's tarball on a Galaxy Tab S9 (2026-10-01) with WebRender and libhybris EGL working, same as elsewhere.
+**Ubuntu 24.04:** its own `firefox` package is a snap stub (and `snapd` is pinned out, notes/distro-options.md "Ubuntu"), so the catalog installs Mozilla's build from `packages.mozilla.org` there (notes/app-installer.md "Ubuntu"). Lyornzen's fork ran Mozilla's tarball on a Galaxy Tab S9 (2026-10-01) with WebRender and libhybris EGL working, same as elsewhere.
 
 ## Websites in their own window
 

@@ -1,9 +1,12 @@
 package me.phie.tawc.sync
 
 import me.phie.tawc.DeskFullscreen
+import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.battery.BatterySettings
 import me.phie.tawc.battery.DisplaySettings
 import me.phie.tawc.install.Installation
+import me.phie.tawc.launcher.GraphicsChoice
+import me.phie.tawc.levels.RunChoices
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -57,6 +60,19 @@ class SettingsSyncTest {
         assertEquals(there, r.item)
         assertEquals(there.version, r.applied!!.version)
         assertFalse(r.changed || r.sent)
+    }
+
+    @Test
+    fun theGraphicsDriverStays() {
+        val cpu = GraphicsChoice.Backend(GraphicsBackend.CPU)
+        val inst = Installation.corruptMarker("d", null).copy(run = RunChoices(graphics = cpu, keepScreenOn = false))
+        val here = DistroSettings.of(inst)
+        assertEquals(DistroSettings(run = RunChoices(keepScreenOn = false)), here)
+        assertEquals(here, DistroSettings.fromJson(here.toJson()))
+        assertEquals(RunChoices(graphics = cpu, penAsMouse = true), DistroSettings(run = RunChoices(penAsMouse = true)).into(inst).run)
+        // From a TAWC without them.
+        assertEquals(RunChoices(graphics = cpu), minutes(30).into(inst).run)
+        assertNull(minutes(30).into(inst.copy(run = RunChoices(keepScreenOn = true))).run)
     }
 
     @Test

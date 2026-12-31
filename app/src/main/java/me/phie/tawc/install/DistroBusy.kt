@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
  * because none of them leaves the distro half changed.
  *
  * Enforced in one spot, [TawcrootMethod]'s per-spawn prepare step,
- * which every tawcroot spawn surface (broker RUNINSIDE, terminal tabs,
+ * which every tawcroot spawn surface (broker RUNINSIDE, terminals,
  * launcher, remote access, Run command, install steps) goes through.
  * Export is tawcroot-only, so no other method needs the check.
  */

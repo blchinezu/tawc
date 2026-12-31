@@ -36,8 +36,6 @@ me.phie.tawc.install/
   InstallationService.kt          # gate; rejects on no-Distro-for-host or
                                   #   bad distro key before disk write
   InstallProgress.kt              # stages: ..., PKG_KEYRING, PKG_INSTALL, ...
-  InstallActivity.kt              # form has distro radio when >1 distro matches host
-  DistroInfoActivity.kt           # title + rows resolved via DistroRegistry
   InstallActions.kt               # broker `install`/`uninstall` action handlers (debug)
   Installer.kt                    # generic pipeline (replaces ArchInstaller);
                                   #   calls Distro.resolveBootstrap() before download
@@ -52,7 +50,7 @@ me.phie.tawc.install/
     Distro.kt                     # interface + DistroBootstrap data class +
                                   #   cacheKey + resolveBootstrap() override hook
     DistroRegistry.kt             # (distro, arch) -> Distro; availableForHost();
-                                  #   forKey() for InstallActivity radio resolution
+                                  #   forKey() for the install page's choice
     arch/
       ArchPacmanCommon.kt         # shared pacman.conf / mirrorlist write /
                                   #   profile.d / pacman-key / pacman -Syu /
@@ -127,7 +125,7 @@ PGP verification.
 supported* for the policy.
 
 It is a **UI/policy label only** — nothing in the install pipeline
-reads it. The install form (`InstallActivity.buildDistroPicker`)
+reads it. The install page (`SetupPage`)
 lists supported distros directly and puts the rest behind an "Other
 distros" expander ("Less tested and not officially supported"),
 collapsed unless the current pick lives in there. Both groups ship in
@@ -206,7 +204,7 @@ returns null, before any disk state is written.
 ## Bugs / gotchas the refactor folded in
 
 1. **`primaryArch()` duplicated** in `ArchInstaller` and
-   `InstallActivity` → single `HostArch.primaryAbi()`.
+   the install page → single `HostArch.primaryAbi()`.
 2. **`Installation.arch` is the Android ABI** but is shown to users as
    the architecture label. Keep ABI on disk for back-compat; use
    `Distro.linuxArch` for the UI.

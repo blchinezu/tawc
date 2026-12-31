@@ -86,7 +86,7 @@ internal object AudioStack {
         executor.execute { startIfNeeded(method, rootfs) }
     }
 
-    /** [ensure] for an install id (terminal tabs know only that). */
+    /** [ensure] for an install id (terminals know only that). */
     fun ensureForInstall(id: String) {
         if (!::app.isInitialized || !Settings.audioEnabled) return
         executor.execute { startIn(id) }

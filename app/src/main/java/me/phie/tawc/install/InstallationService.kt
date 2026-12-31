@@ -57,7 +57,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   uninstall:  allowed from every state but `(no dir)` (which is a no-op)
  *
  * Both the in-app trigger surfaces (the Install button on
- * [InstallActivity] and the Delete confirm on [DistroInfoActivity])
+ * [me.phie.tawc.pages.SetupPage] and Delete on a distro's page)
  * and the dev exec broker's `install` / `uninstall` actions are
  * inputs; this service decides whether to actually run.
  * On a refused request we emit a [InstallStage.FAILED] progress event
@@ -245,6 +245,7 @@ class InstallationService : Service() {
                 intent.getStringExtra(EXTRA_EXTERNAL_BINDS),
                 intent.getBooleanExtra(EXTRA_ANDO, false),
                 intent.getStringExtra(EXTRA_BOOTSTRAP),
+                intent.getStringExtra(EXTRA_COLOR),
             )
             ACTION_UNINSTALL -> startUninstall(rawId)
             ACTION_EXPORT -> startExport(
@@ -320,6 +321,7 @@ class InstallationService : Service() {
         externalBindsJson: String? = null,
         andoEnabled: Boolean = false,
         bootstrapFlavorId: String? = null,
+        color: String? = null,
     ) {
         if (!Installation.isValidId(id)) {
             rejectInstall(id, getString(R.string.install_reject_invalid_id))
@@ -443,7 +445,7 @@ class InstallationService : Service() {
             return
         }
         // mirrorProxyUrl is debug-only. Both legitimate entry points
-        // (InstallActivity's checkbox, the broker's install action) are
+        // (SetupPage's switch, the broker's install action) are
         // gated to BuildConfig.DEBUG, so a non-null value reaching a
         // release build means something is wired wrong upstream — fail
         // loudly so the bug gets caught rather than silently dropping
@@ -521,7 +523,7 @@ class InstallationService : Service() {
             val installer = Installer(
                 applicationContext, store, BootstrapCache(applicationContext),
                 distro, method, id, label, mirrorProxy, externalBinds, andoEnabled,
-                bootstrapFlavor,
+                bootstrapFlavor, DistroColor.fromKeyOrNull(color)?.key,
             )
             try {
                 // runInterruptible maps coroutine cancellation onto a
@@ -1127,7 +1129,7 @@ class InstallationService : Service() {
     /**
      * Surface a refused-by-gate request through the [OperationsRegistry]
      * as a brief transient Operation so any bound viewer
-     * ([LogScreenActivity], [InstallActivity]'s panel, …) renders the
+     * ([LogScreenActivity], the Running page) renders the
      * FAILED state. Per the project's "unregister immediately on
      * terminal" choice the op vanishes after [TRANSIENT_REJECT_HOLD_MS];
      * any bound viewer keeps the frozen state on screen.
@@ -1287,6 +1289,8 @@ class InstallationService : Service() {
          *  distro's supported flavor. Non-supported flavors are
          *  debug-only, enforced in [startInstall]. */
         const val EXTRA_BOOTSTRAP = "bootstrap"
+        /** [DistroColor.key]; absent = one that the others don't have. */
+        const val EXTRA_COLOR = "color"
         /** [JobStreams] token; export/import without a SAF document. */
         const val EXTRA_STREAM = "stream"
         const val EXTRA_DELETE_AFTER = "deleteAfter"
@@ -1301,6 +1305,7 @@ class InstallationService : Service() {
             externalBindsJson: String? = null,
             andoEnabled: Boolean = false,
             bootstrapFlavorId: String? = null,
+            color: String? = null,
         ) {
             val i = Intent(context, InstallationService::class.java)
                 .setAction(ACTION_INSTALL)
@@ -1312,6 +1317,7 @@ class InstallationService : Service() {
             if (externalBindsJson != null) i.putExtra(EXTRA_EXTERNAL_BINDS, externalBindsJson)
             if (andoEnabled) i.putExtra(EXTRA_ANDO, true)
             if (bootstrapFlavorId != null) i.putExtra(EXTRA_BOOTSTRAP, bootstrapFlavorId)
+            if (color != null) i.putExtra(EXTRA_COLOR, color)
             context.startForegroundService(i)
         }
 

@@ -9,7 +9,7 @@ import java.io.File
  * Whether the libhybris+zink Graphics choice can run here
  * (notes/libhybris-zink.md "Per-program opt-in"). The Graphics lists hide
  * it when [supported] is false; a launch falls back to the Settings driver
- * when the distro isn't [ready], and Edit program says so.
+ * when the distro isn't [ready], and its Display page says so.
  */
 internal object ZinkGpu {
     /** `android.hardware.vulkan.version` 1.3.0. Zink needs dynamic

@@ -3,7 +3,7 @@ package me.phie.tawc.install
 import android.content.Context
 import me.phie.tawc.AppPaths
 import me.phie.tawc.GraphicsBackend
-import me.phie.tawc.Settings
+import me.phie.tawc.levels.Levels
 import java.io.File
 
 /**
@@ -184,7 +184,7 @@ class ProotMethod(context: Context) : InstallationMethod {
         // shell-layer quoting — sh -c "<script>" $0 $1 makes $1 = the
         // user command verbatim.
         val invokeArgv =
-            prootArgv(rootfs, andoHostDir) + RootfsEnv.envArgv(RootfsEnv.Method.PROOT, graphics ?: Settings.graphicsBackend)
+            prootArgv(rootfs, andoHostDir) + RootfsEnv.envArgv(RootfsEnv.Method.PROOT, graphics ?: Levels.driverOf(rootfs))
         val invokeShell = invokeArgv.joinToString(" ") { Sh.quote(it) }
         val script = if (command != null) {
             "exec /system/bin/setsid $invokeShell /bin/bash -lc \"\$1\""

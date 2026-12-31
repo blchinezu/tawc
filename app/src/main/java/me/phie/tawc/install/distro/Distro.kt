@@ -44,6 +44,9 @@ interface Distro {
      */
     val supported: Boolean get() = false
 
+    /** What it is like, in a few words; 0: nothing to say. */
+    val about: Int get() = 0
+
     /**
      * Short label used as the install-form Label default and as the
      * basis of the on-disk id slug (e.g. `"Arch"`, `"Manjaro"`).
@@ -178,7 +181,7 @@ interface Distro {
     )
 
     /**
-     * Package-mirror presets the Settings distro card offers, in display
+     * Package-mirror presets a distro's page offers, in display
      * order. Empty hides the row.
      */
     val mirrorRegions: List<MirrorRegion> get() = emptyList()
@@ -224,8 +227,8 @@ interface Distro {
      */
     fun installBasePackages(method: InstallationMethod, rootfs: String, log: (String) -> Unit)
 
-    /** Interactive full upgrade for the home `+` menu's Upgrade
-     *  packages; prompts are answered in its terminal tab. */
+    /** Interactive full upgrade for a distro page's Update and the pinned Upgrade
+     *  packages; prompts are answered on the page of its run. */
     val upgradeCommand: String
 
     /**

@@ -8,9 +8,9 @@
 use std::time::{Duration, Instant};
 
 use tawc_integration::helpers::{
-    app_fd_targets, close_home_terminal, ensure_wayland_debug_app, fd_growth, has_shm_surface,
+    app_fd_targets, close_terminal, ensure_wayland_debug_app, fd_growth, front_terminal_task, has_shm_surface,
     show_home_apps,
-    show_home_terminal, terminal_run, wait_for_rootfs_file, TIMEOUT,
+    show_terminal, terminal_run, wait_for_rootfs_file, TIMEOUT,
 };
 use tawc_integration::rootfs_process::RootfsProcess;
 use tawc_integration::{adb, compositor, GraphicsBackend};
@@ -257,30 +257,13 @@ fn test_session_holds_follow_commands_and_exit_kills_everything() {
     let _ = cmd.stop();
 }
 
-/// `am stack remove` on MainActivity's root task: the recents swipe.
-fn remove_main_task() {
-    let out = adb::shell("am stack list").expect("am stack list");
-    let list = String::from_utf8_lossy(&out.stdout);
-    let mut root = None;
-    let mut found = None;
-    for line in list.lines() {
-        if let Some(rest) = line.trim().strip_prefix("RootTask id=") {
-            root = rest.split_whitespace().next().map(str::to_string);
-        } else if line.contains(&tawc_integration::main_activity()) {
-            found = root.clone();
-        }
-    }
-    let id = found.expect("MainActivity task");
-    adb::shell(&format!("am stack remove {id}")).expect("am stack remove");
-}
-
-/// Swiping the home screen away hangs up its shells like closing
-/// desktop terminal windows: a plain background job dies, a `nohup`
+/// Swiping a terminal window's card away hangs up its shell like closing
+/// a desktop terminal window: a plain background job dies, a `nohup`
 /// one survives and keeps the service up as a stray until Exit.
 #[test]
-fn test_swipe_hangs_up_terminals() {
+fn test_swipe_hangs_up_terminal() {
     let _unpinned = Unpinned::new();
-    show_home_terminal();
+    show_terminal();
     let wait_until = |what: &str, f: &mut dyn FnMut() -> bool| {
         let deadline = Instant::now() + Duration::from_secs(30);
         while !f() {
@@ -288,7 +271,6 @@ fn test_swipe_hangs_up_terminals() {
             std::thread::sleep(Duration::from_millis(250));
         }
     };
-    let state = || adb::terminal_state().expect("terminal-state");
 
     let sleepers = || {
         let ps = adb::host_sh("ps -A -o ARGS | grep -E 'sleep 392[12]' | grep -v grep; true").expect("ps");
@@ -303,8 +285,8 @@ fn test_swipe_hangs_up_terminals() {
         s.contains("sleep 3921") && s.contains("sleep 3922")
     });
 
-    remove_main_task();
-    wait_until("the shell to close", &mut || state() == "tabs:0 selected:none");
+    adb::shell(&format!("am stack remove {}", front_terminal_task())).expect("am stack remove");
+    wait_until("the shell to close", &mut || adb::terminal_windows().expect("terminal-windows").is_empty());
     wait_until("the plain job to die", &mut || !sleepers().contains("sleep 3921"));
     assert!(sleepers().contains("sleep 3922"), "nohup child died with the shell");
     let reasons = adb::session_state().expect("session-state");
@@ -328,7 +310,7 @@ fn test_swipe_hangs_up_terminals() {
 fn test_wl_copy_survives_compositor_stop() {
     let _unpinned = Unpinned::new();
     let _ = adb::rootfs_run_with(BACKEND, "rm -f /tmp/tawc-wlp-lazy*");
-    show_home_terminal();
+    show_terminal();
 
     terminal_run("wl-copy%slazy-wl-copy");
     let deadline = Instant::now() + START_TIMEOUT;
@@ -342,7 +324,7 @@ fn test_wl_copy_survives_compositor_stop() {
     wait_for_rootfs_file(BACKEND, "/tmp/tawc-wlp-lazy.done", START_TIMEOUT);
     assert_eq!(wait_for_rootfs_file(BACKEND, "/tmp/tawc-wlp-lazy", TIMEOUT), "lazy-wl-copy");
     let _ = adb::rootfs_run_with(BACKEND, "rm -f /tmp/tawc-wlp-lazy*");
-    close_home_terminal();
+    close_terminal();
 }
 
 /// "Keep awake" holds `tawc:session` only while on; off, Exit and the

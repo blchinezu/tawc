@@ -8,19 +8,21 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
-import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.widget.doAfterTextChanged
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.ui.input
+import me.phie.tawc.ui.look
 import me.phie.tawc.ui.verticalLp
 
 /**
@@ -40,18 +42,13 @@ internal class PinDialog(
     private val start = present ?: EntryShortcuts.Pin(ownName)
     private val preview = ImageView(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
     private val swatches = COLORS.map { row -> row.map(::swatch) }
-    private val name = EditText(activity).apply {
-        setText(start.name)
-        setSelectAllOnFocus(true)
-        hint = activity.getString(R.string.shortcut_pin_name_hint)
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
-        isSingleLine = true
-    }
-    private val color = EditText(activity).apply {
-        setText(EntryShortcuts.colorText(start.background))
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+    private val name = activity.input(start.name, activity.getString(R.string.shortcut_pin_name_hint), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        .apply { setSelectAllOnFocus(true) }
+    private val color = activity.input(
+        EntryShortcuts.colorText(start.background), null,
+        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS,
+    ).apply {
         contentDescription = activity.getString(R.string.shortcut_pin_background)
-        isSingleLine = true
         doAfterTextChanged { colorChanged() }
     }
     private var drawing: Job? = null
@@ -70,7 +67,7 @@ internal class PinDialog(
             addView(LinearLayout(activity).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(TextView(activity).apply { setText(R.string.shortcut_pin_background) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(color, LinearLayout.LayoutParams(dp(112), WRAP_CONTENT))
+                addView(color, LinearLayout.LayoutParams(dp(132), WRAP_CONTENT))
             }, verticalLp(MATCH_PARENT, WRAP_CONTENT, dp(4)))
             for (row in swatches) {
                 addView(LinearLayout(activity).apply {
@@ -78,7 +75,7 @@ internal class PinDialog(
                 }, verticalLp(MATCH_PARENT, WRAP_CONTENT, dp(8)))
             }
         }
-        dialog = AlertDialog.Builder(activity)
+        dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.launcher_action_add_home)
             .apply { if (present != null) setMessage(R.string.shortcut_pin_exists) }
             .setView(ScrollView(activity).apply { addView(content) })
@@ -119,7 +116,7 @@ internal class PinDialog(
             shape = GradientDrawable.OVAL
             setColor(swatch.tag as Int)
             // The thin line keeps black and white apart from the dialog.
-            if (chosen) setStroke(dp(3), activity.getColor(R.color.tawc_accent)) else setStroke(dp(1), OUTLINE)
+            if (chosen) setStroke(dp(3), activity.look.accent) else setStroke(dp(1), OUTLINE)
         }
     }
 

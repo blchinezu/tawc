@@ -12,7 +12,7 @@ internal data class TaskRow(
     val stopping: Boolean,
 )
 
-/** One card of the task manager: a distro, or an uninstalled one's leftovers. */
+/** One group of All processes: a distro, or an uninstalled one's leftovers. */
 internal data class TaskGroup(
     val key: String,
     val title: String,

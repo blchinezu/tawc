@@ -26,6 +26,7 @@ internal object ArchLinuxX86_64 : Distro {
     override val displayName: String = "Arch Linux (x86)"
     // Emulator-only stand-in for the supported ALARM path.
     override val supported: Boolean = true
+    override val about: Int = me.phie.tawc.R.string.setup_about_arch
     override val defaultLabel: String = "Arch"
     override val linuxArch: String = "x86_64"
     override val androidAbi: String = "x86_64"

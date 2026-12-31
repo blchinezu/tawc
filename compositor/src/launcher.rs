@@ -174,10 +174,10 @@ pub struct Entry {
     /// How the launched window starts (`bars`, `app`), or empty.
     pub fullscreen: String,
     /// The screen stays on while the app's window is visible.
-    pub keep_screen_on: bool,
+    pub keep_screen_on: Option<bool>,
     /// A launch shows the keyboard for a text field the program focuses
     /// by itself before the first tap (notes/text-input.md).
-    pub keyboard_at_start: bool,
+    pub keyboard_at_start: Option<bool>,
     /// The old "GPU (trial)" checkbox (1.33 to 1.37); Kotlin reads it into
     /// the Graphics choice (`GraphicsChoice.of`, notes/gpu-programs.md).
     pub zink_gpu: Option<bool>,
@@ -215,8 +215,8 @@ impl Entry {
             graphics: String::new(),
             pointer: String::new(),
             fullscreen: String::new(),
-            keep_screen_on: false,
-            keyboard_at_start: false,
+            keep_screen_on: None,
+            keyboard_at_start: None,
             zink_gpu: None,
             keyboard_button: String::new(),
             browser: false,
@@ -285,13 +285,13 @@ impl Entry {
             }
         }
         if let Some(Value::Bool(k)) = fields.get("keepScreenOn") {
-            self.keep_screen_on = *k;
+            self.keep_screen_on = Some(*k);
             if record {
                 self.overridden.push("keepScreenOn".into());
             }
         }
         if let Some(Value::Bool(k)) = fields.get("keyboardAtStart") {
-            self.keyboard_at_start = *k;
+            self.keyboard_at_start = Some(*k);
             if record {
                 self.overridden.push("keyboardAtStart".into());
             }
@@ -452,8 +452,8 @@ fn scan_entries(rootfs: &Path, launchable_only: bool) -> Vec<Entry> {
             graphics: String::new(),
             pointer: String::new(),
             fullscreen: String::new(),
-            keep_screen_on: false,
-            keyboard_at_start: false,
+            keep_screen_on: None,
+            keyboard_at_start: None,
             zink_gpu: None,
             keyboard_button: String::new(),
             browser: is_browser(&de),
@@ -606,7 +606,7 @@ pub fn scan_json(rootfs: &Path) -> String {
 }
 
 /// Resolve one `Icon=` value against [rootfs] the way [scan_json]
-/// does: an absolute PNG path, or empty. For the editor's preview and
+/// does: an absolute PNG path, or empty. For the preview on an app's page and
 /// icon picker cells.
 pub fn resolve_icon(rootfs: &Path, icon: &str) -> String {
     IconResolver::new(rootfs).resolve_string(icon)

@@ -93,10 +93,8 @@ The Android app code (`app/src/main/java/me/phie/tawc/`) is split so that
 everything talking to the Rust compositor lives in its own package, separate from
 the rest of the app's UI/management features.
 
-- `MainActivity.kt` — home screen hosting the intro / info panes or a
-  distro's `DistroHome` (tab bar over apps or terminals; see "Home
-  screen" below). Plain Android UI (no fullscreen, no Wayland).
-- `OpenDistro.kt` — which install the home screen shows.
+- `MainActivity.kt`, `pages/`, `levels/`, `ui/`: TAWC's own screens ([home.md](home.md), [levels.md](levels.md)). Plain Android UI (no fullscreen, no Wayland).
+- `OpenDistro.kt`: which install the home's Apps show.
 - `compositor/` — everything that interacts with the Rust compositor:
   - `CompositorActivity.kt` — fullscreen immersive Activity that owns the
     `SurfaceView`, dispatches touch/IME, and registers the test broadcast
@@ -123,45 +121,7 @@ the compositor or install packages.
 
 ## Home screen
 
-Opening the app lands in the open distro's app list. `MainActivity` (`singleTask`, `configChanges` for rotation and split screen, `adjustResize`) hosts exactly one pane for the one open distro, plus a `+` FAB. Panes are plain view controllers, no Fragments; each supplies its own 48dp top row (`paneTopRowHeightPx`), so there is no toolbar.
-
-| Pane | When | Top row |
-|---|---|---|
-| Intro | no installs | `[≡] TAWC [settings]`, logo, blurb, accent Install |
-| Info (`DistroInfoView`) | open distro not READY | `[≡] <label> [settings][info]`; state row links to the live op log |
-| Home (`DistroHome`) | READY | `[≡] <label> [settings][remote][info]`, or `[≡][⊞][tabs…][settings][remote][info]` while an install, uninstall or upgrade runs in a terminal tab (`TerminalTabBar`) over the apps tab (`launcher/AppsPane`) or a terminal (`terminal/TerminalPane`) |
-
-- **Open distro:** `Settings.openDistroId` (pref `open_distro`; the test
-  store starts null). Always read through `OpenDistro.resolve` (stored
-  id → first READY → first install → null, written back). Written by
-  the drawer, `InstallActivity` on Install (a fresh install opens on its
-  own progress), and command launches.
-- **Tabs:** only for what the home runs itself (Install apps, Uninstall, Upgrade packages); terminals are windows of their own ([terminal.md](terminal.md) "Windows"). While there are any, ⊞ (apps) is first, then the tabs; otherwise the bar shows the distro label. Selection is in-memory activity state (kept across recreation, apps on a cold start, a distro switch or a finished install). Non-tawcroot installs show only the label. Tab lifecycle and keyboard rules: [terminal.md](terminal.md).
-- **`+` FAB:** apps tab of any READY home. A tap unfolds labelled mini FABs above it over a scrim (the FAB turns into ×; a scrim tap or Back folds it): Install apps (tawcroot, a distro with `Distro.appFamily`; brings an install already running there to the front instead, notes/app-installer.md), Upgrade packages (tawcroot; a terminal tab running `Distro.upgradeCommand`), Add entry (the editor), Add website ([launcher.md](launcher.md) "Websites as apps"), New SSH connection (tawcroot; [terminal.md](terminal.md) "SSH connections"), Show hidden (N) / Stop showing hidden (with hidden entries). Hides while the grid scrolls down, returns on scroll up.
-- **Top row icons:** settings (on that distro's card, `SettingsActivity.EXTRA_ID`), remote access (READY tawcroot only; accent while Remote access runs for this distro), distro info (holds Delete). The intro has settings only. Each terminal tab has its ×, Keep awake is in the session notification. The Terminal and Task manager tiles live in the app grid (notes/launcher.md).
-- **First-run picker:** `Installer` adds a new install's id to `Settings.appPickerPending`; its first home opens `InstallAppsActivity` with Skip, once (not after an import).
-- **Drawer:** a checkable row per install (` · state` for non-READY, ` · N terminals` for live shells, re-read as the drawer opens), each with a trailing ⋮ (Settings, Remote access, Distro info for *that* install, no switch); then Install new distro (no divider). The open distro's row has a
-  neutral fill and a left accent strip (`drawable/nav_item_bg`).
-  Opening the drawer drops the IME. Drawer and popups use
-  `ThemeOverlay.Tawc.Surfaces`.
-- **Appearance:** Settings > Appearance (Follow Android / Light / Dark) drives `AppCompatDelegate` night mode for TAWC's screens and the same choice for Linux apps (notes/appearance.md).
-- **IME / bands:** the drawer root pads system bars + IME. On a home
-  the status band continues the dark tab bar; the nav band is
-  black under a terminal, else the window colour (`SystemBands`).
-- **Back:** closes the drawer, else folds the `+` menu, else clears a non-empty apps search, else `moveTaskToBack` (intro: default).
-- **Intents:** `EntryLauncher` sends the `.CommandLaunch` alias with
-  `EXTRA_DISTRO` (+ `EXTRA_COMMAND`, `EXTRA_LABEL`) to open a terminal
-  tab, for `Terminal=true` entries and the terminal built-ins (also via
-  pinned shortcuts and `ShortcutLaunchActivity`); consumed once
-  (`removeExtra`; `savedInstanceState` means restore). The session
-  notification is a plain launch.
-- **Settings:** the first card, titled with the open distro's label, holds
-  its per-install settings (ando toggle, Manage binds; READY/FAILED only,
-  else a one-line note), rebuilt in `onResume`. Omitted with no install.
-  Every other card is global. `DistroInfoActivity` (same
-  `DistroInfoView`) stays reachable from the info icon and the drawer for any install and holds
-  Delete.
-- Open ideas: a permanent drawer on wide screens.
+The four places, their pages, and where a setting belongs: [home.md](home.md). `MainActivity` is `singleTask` with `configChanges` for rotation and split screen. The session notification is a plain launch of it; a run in a terminal without a window comes in through the `.CommandLaunch` alias ([terminal.md](terminal.md) "Runs").
 
 ## Audio
 

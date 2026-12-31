@@ -2,15 +2,11 @@ package me.phie.tawc.keepass
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Typeface
 import android.os.Bundle
 import android.util.Log
-import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -21,20 +17,23 @@ import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.lock.LockPasswordDialog
 import me.phie.tawc.ui.buildChildScreen
-import me.phie.tawc.ui.tawcCard
-import me.phie.tawc.ui.tonalButton
-import me.phie.tawc.ui.verticalLp
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.group
+import me.phie.tawc.ui.label
+import me.phie.tawc.ui.look
+import me.phie.tawc.ui.note
+import me.phie.tawc.ui.row
+import me.phie.tawc.ui.subtitle
 
 /**
  * KeePassXC's databases in a distro, and for which of them a password is
  * saved, so that the fingerprint or the lock password opens them
- * (notes/keepassxc.md). From the tile editor of KeePassXC; saves by itself.
+ * (notes/keepassxc.md). From KeePassXC's page; saves by itself.
  */
 class KeePassActivity : TawcActivity() {
     private var installId = ""
     private lateinit var form: LinearLayout
     private val store by lazy { KeePassStore.of(this, installId) }
-    private val pad by lazy { (16 * resources.displayMetrics.density).toInt() }
 
     /** Once given, for as long as the screen is there. */
     private var key: ByteArray? = null
@@ -69,63 +68,45 @@ class KeePassActivity : TawcActivity() {
     private fun build(known: List<KeePassXc.Known>, vault: KeePassVault?, lost: KeePassStore.Lost?) {
         form.removeAllViews()
         val behindFinger = isBehindFinger(this, vault)
-        text(form, if (behindFinger) getString(R.string.keepass_intro_fingerprint) else getString(R.string.keepass_intro_password, WrongTries.MAX))
-        text(form, getString(R.string.keepass_intro_stays))
+        form.addView(subtitle(if (behindFinger) getString(R.string.keepass_intro_fingerprint) else getString(R.string.keepass_intro_password, WrongTries.MAX)))
         when (lost) {
             KeePassStore.Lost.FINGERPRINTS -> getString(R.string.keepass_lost_fingerprints)
             KeePassStore.Lost.PASSWORD -> getString(R.string.keepass_lost_password)
             KeePassStore.Lost.TRIES -> getString(R.string.keepass_lost_tries, WrongTries.MAX)
             null -> null
-        }?.let { text(form, it).setTypeface(null, Typeface.BOLD) }
+        }?.let { form.addView(note(it, look.warn).apply { setPadding(dp(6), 0, dp(6), dp(12)) }) }
         // KeePassXC forgets the older ones; a saved password stays until it is removed.
         val saved = vault?.databases.orEmpty()
         val all = known + saved.filter { s -> known.none { it.file == s.file } }.map { KeePassXc.Known(it.file, it.keyFile) }
-        if (all.isEmpty()) text(form, getString(R.string.keepass_none))
-        for (db in all) form.addView(card(db, vault?.of(db.file)), verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        if (all.isEmpty()) form.addView(note(getString(R.string.keepass_none)).apply { setPadding(dp(6), 0, dp(6), 0) })
+        for (db in all) databases(db, vault?.of(db.file))
+        form.addView(note(getString(R.string.keepass_intro_stays)).apply { setPadding(dp(6), dp(16), dp(6), 0) })
     }
 
-    /**
-     * ```
-     * home.kdbx
-     * /root/Sync
-     * Key file: /root/home.key
-     * Password saved
-     * [ Change password ] [ Remove ]
-     * ```
-     */
-    private fun card(db: KeePassXc.Known, saved: KeePassVault.Saved?): View {
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, pad / 2)
-        }
-        text(body, db.name, 16f).setTypeface(null, Typeface.BOLD)
-        text(body, db.file.substringBeforeLast('/').ifEmpty { "/" }, 13f)
+    /** One database: its file, and its password to type, change or remove. */
+    private fun databases(db: KeePassXc.Known, saved: KeePassVault.Saved?) {
         val keyFile = db.keyFile.ifEmpty { saved?.keyFile.orEmpty() }
-        if (keyFile.isNotEmpty()) text(body, getString(R.string.keepass_key_file, keyFile), 13f)
-        text(
-            body,
-            getString(
-                when {
-                    saved == null -> R.string.keepass_not_saved
-                    saved.refused -> R.string.keepass_refused
-                    else -> R.string.keepass_saved
-                },
+        form.addView(label(db.name))
+        form.addView(
+            group(
+                row(
+                    getString(if (saved == null) R.string.keepass_enter else R.string.keepass_change),
+                    getString(
+                        when {
+                            saved == null -> R.string.keepass_not_saved
+                            saved.refused -> R.string.keepass_refused
+                            else -> R.string.keepass_saved
+                        },
+                    ),
+                    R.drawable.sym_password,
+                ) { enter(db.file, keyFile) }.apply { if (saved?.refused == true) detailColor = look.warn },
+                if (saved == null) null else row(getString(R.string.keepass_remove), icon = R.drawable.sym_delete, danger = true) { remove(db.file) },
+                row(
+                    getString(R.string.keepass_file),
+                    listOfNotNull(db.file, if (keyFile.isEmpty()) null else getString(R.string.keepass_key_file, keyFile)).joinToString("\n"), R.drawable.sym_description,
+                ),
             ),
-            13f,
         )
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun button(label: Int, onClick: () -> Unit) =
-            buttons.addView(tonalButton(getString(label), onClick), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = pad / 2 })
-        button(if (saved == null) R.string.keepass_enter else R.string.keepass_change) { enter(db.file, keyFile) }
-        if (saved != null) button(R.string.action_remove) { remove(db.file) }
-        body.addView(buttons)
-        return tawcCard().apply { addView(body) }
-    }
-
-    private fun text(parent: LinearLayout, what: CharSequence, size: Float = 14f): TextView = TextView(this).apply {
-        text = what
-        textSize = size
-        parent.addView(this, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = if (parent === form) pad / 2 else pad / 8))
     }
 
     /** Has KeePassXC's own tool try the password before it is saved. */

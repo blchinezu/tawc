@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.net.Uri
@@ -25,38 +24,43 @@ import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
+import me.phie.tawc.ui.Chip
+import me.phie.tawc.ui.SearchField
+import me.phie.tawc.ui.Strip
 import me.phie.tawc.ui.buildChildScreen
 import me.phie.tawc.ui.destructiveButton
-import me.phie.tawc.ui.plainIconButton
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.iconButton
+import me.phie.tawc.ui.look
+import me.phie.tawc.ui.note
+import me.phie.tawc.ui.pressable
 import me.phie.tawc.ui.primaryButton
-import me.phie.tawc.ui.searchPill
+import me.phie.tawc.ui.progressBar
 import me.phie.tawc.ui.tonalButton
-import java.util.concurrent.Executors
-import kotlin.concurrent.thread
 
 /**
  * The Android Debloater tile (notes/debloater.md): this device's Android
@@ -68,7 +72,7 @@ class DebloaterActivity : TawcActivity() {
     private lateinit var inst: Installation
     private lateinit var list: RecyclerView
     private lateinit var empty: TextView
-    private lateinit var search: EditText
+    private lateinit var search: SearchField
     private lateinit var progress: LinearProgressIndicator
     private lateinit var status: TextView
     private lateinit var bar: LinearLayout
@@ -91,8 +95,6 @@ class DebloaterActivity : TawcActivity() {
     private var visible = false
 
     private val log by lazy { DebloatLog.of(this) }
-    private val density by lazy { resources.displayMetrics.density }
-    private fun dp(v: Int) = (v * density).toInt()
 
     /** Apps of the user's own, removed one after the other by Android. */
     private val toRemove = ArrayDeque<String>()
@@ -107,42 +109,30 @@ class DebloaterActivity : TawcActivity() {
             filter = AppFilter.entries.getOrElse(s.getInt(STATE_FILTER)) { AppFilter.ALL }
         }
         val scaffold = buildChildScreen(getString(R.string.builtin_debloater))
-        scaffold.toolbar.menu.apply {
-            add(R.string.debloater_restore_all).setOnMenuItemClickListener { restoreAll(); true }
-            add(R.string.debloater_forget).setOnMenuItemClickListener { askForget(); true }
-            add(R.string.debloater_about).setOnMenuItemClickListener { showAbout(); true }
-        }
+        scaffold.toolbar.action(iconButton(R.drawable.sym_more_vert, getString(R.string.debloater_more)) { anchor ->
+            PopupMenu(this, anchor).apply {
+                menu.add(R.string.debloater_restore_all).setOnMenuItemClickListener { restoreAll(); true }
+                menu.add(R.string.debloater_forget).setOnMenuItemClickListener { askForget(); true }
+                menu.add(R.string.debloater_about).setOnMenuItemClickListener { showAbout(); true }
+            }.show()
+        })
         val content = scaffold.content
         content.setPadding(0, 0, 0, 0)
 
-        search = EditText(this).apply {
-            background = null
-            hint = getString(R.string.debloater_search)
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            textSize = 16f
-        }
-        val clear = plainIconButton(R.drawable.ic_close, getString(R.string.action_clear_search)) { search.setText("") }
-        clear.visibility = View.INVISIBLE
-        search.doAfterTextChanged {
-            clear.visibility = if (it.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
-            show(toTop = true)
-        }
-        content.addView(searchPill(search, clear), lp(MATCH_PARENT, WRAP_CONTENT, dp(16), dp(4), dp(16), dp(4)))
+        search = SearchField(this, getString(R.string.debloater_search)) { show(toTop = true) }
+        content.addView(search, lp(MATCH_PARENT, WRAP_CONTENT, dp(16), dp(4), dp(16), dp(8)))
         content.addView(chips(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        progress = LinearProgressIndicator(this).apply { isIndeterminate = true }
-        status = TextView(this).apply {
-            textSize = 14f
+        progress = progressBar().apply { isIndeterminate = true }
+        status = note("").apply {
             setPadding(dp(16), dp(8), dp(16), dp(8))
         }
-        content.addView(progress, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        content.addView(progress, lp(MATCH_PARENT, WRAP_CONTENT, dp(16), dp(10), dp(16), 0))
         content.addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         empty = TextView(this).apply {
             text = getString(R.string.debloater_none)
-            textSize = 16f
-            alpha = 0.7f
+            look(16f, look.muted)
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(48), dp(16), dp(16))
             visibility = View.GONE
@@ -161,11 +151,11 @@ class DebloaterActivity : TawcActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(8))
-            setBackgroundColor(getColor(R.color.tawc_card_bg))
+            setBackgroundColor(look.card)
             visibility = View.GONE
         }
-        bar.addView(plainIconButton(R.drawable.ic_close, getString(R.string.debloater_deselect)) { selected.clear(); selectionChanged(all = true) })
-        barTitle = TextView(this).apply { textSize = 15f }
+        bar.addView(iconButton(R.drawable.sym_close, getString(R.string.debloater_deselect)) { selected.clear(); selectionChanged(all = true) })
+        barTitle = TextView(this).apply { look(16f, look.ink, 600) }
         bar.addView(barTitle, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).also { it.marginEnd = dp(8) })
         barButtons = LinearLayout(this).apply { gravity = Gravity.END }
         bar.addView(
@@ -283,7 +273,7 @@ class DebloaterActivity : TawcActivity() {
     }
 
     private fun show(toTop: Boolean = false) {
-        val shown = AppFilter.apply(apps, filter, search.text.toString())
+        val shown = AppFilter.apply(apps, filter, search.text)
         adapter.submit(shown, back.takeIf { filter == AppFilter.ALL && search.text.isBlank() }.orEmpty())
         empty.visibility = if (loaded && shown.isEmpty()) View.VISIBLE else View.GONE
         if (toTop) list.scrollToPosition(0)
@@ -291,36 +281,18 @@ class DebloaterActivity : TawcActivity() {
     }
 
     private fun chips(): View {
-        val group = ChipGroup(this).apply {
-            isSingleLine = true
-            isSingleSelection = true
-            isSelectionRequired = true
-            chipSpacingHorizontal = dp(8)
-            setPadding(dp(16), 0, dp(16), 0)
-        }
-        for (f in AppFilter.entries) {
-            group.addView(
-                Chip(this).apply {
-                    id = View.generateViewId()
-                    text = getString(filterName(f))
-                    isCheckable = true
-                    isCheckedIconVisible = false
-                    isChecked = f == filter
-                    chipBackgroundColor = ColorStateList(
-                        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                        intArrayOf(getColor(R.color.tawc_accent_container), getColor(R.color.tawc_card_bg)),
-                    )
-                    setOnClickListener {
-                        filter = f
-                        show(toTop = true)
-                    }
-                },
-            )
-        }
-        return HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(group)
-        }
+        val strip = Strip(this, 6, 16)
+        strip.set(AppFilter.entries.map { f ->
+            Chip(this, getString(filterName(f))).apply {
+                on = f == filter
+                setOnClickListener {
+                    filter = f
+                    for (i in 0 until strip.line.childCount) (strip.line.getChildAt(i) as Chip).let { it.on = it === this }
+                    show(toTop = true)
+                }
+            }
+        })
+        return strip
     }
 
     private fun filterName(f: AppFilter): Int = when (f) {
@@ -347,14 +319,12 @@ class DebloaterActivity : TawcActivity() {
         AndroidApp.Rating.UNKNOWN -> R.string.debloater_rating_unknown
     }
 
-    private fun ratingColor(r: AndroidApp.Rating): Int = getColor(
-        when (r) {
-            AndroidApp.Rating.RECOMMENDED -> R.color.tawc_success
-            AndroidApp.Rating.ADVANCED -> R.color.tawc_warning
-            AndroidApp.Rating.EXPERT, AndroidApp.Rating.UNSAFE -> R.color.tawc_danger_text
-            AndroidApp.Rating.UNKNOWN -> R.color.tawc_on_tonal
-        },
-    )
+    private fun ratingColor(r: AndroidApp.Rating): Int = when (r) {
+        AndroidApp.Rating.RECOMMENDED -> look.ok
+        AndroidApp.Rating.ADVANCED -> look.warn
+        AndroidApp.Rating.EXPERT, AndroidApp.Rating.UNSAFE -> look.bad
+        AndroidApp.Rating.UNKNOWN -> look.muted
+    }
 
     private fun chosen(): List<AndroidApp> = apps.filter { it.pkg in selected }
 
@@ -401,7 +371,7 @@ class DebloaterActivity : TawcActivity() {
 
     /** Else it stays up over Android's page, on what is to be tapped there. */
     private fun hideKeyboard() {
-        search.clearFocus()
+        search.edit.clearFocus()
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(search.windowToken, 0)
     }
 
@@ -428,7 +398,7 @@ class DebloaterActivity : TawcActivity() {
         if (app.system) line(getString(ratingName(app.rating)), color = ratingColor(app.rating), bold = true)
         if (app.description.isNotEmpty()) line(app.description)
         if (app.neededBy.isNotEmpty()) line(getString(R.string.debloater_needed_by, app.neededBy.joinToString(", ")))
-        app.kept?.let { line(getString(keptText(it)), color = getColor(R.color.tawc_warning)) }
+        app.kept?.let { line(getString(keptText(it)), color = look.warn) }
 
         val foot = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -450,7 +420,7 @@ class DebloaterActivity : TawcActivity() {
             .setView(body)
             .create()
         foot.addView(
-            plainIconButton(R.drawable.ic_info, getString(R.string.debloater_app_info)) {
+            iconButton(R.drawable.sym_info, getString(R.string.debloater_app_info)) {
                 dialog.dismiss()
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", app.pkg, null)))
             },
@@ -874,24 +844,21 @@ class DebloaterActivity : TawcActivity() {
                 setPadding(dp(16), dp(8), dp(8), dp(8))
                 isClickable = true
                 isFocusable = true
-                setBackgroundResource(
-                    android.util.TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId,
-                )
+                background = pressable(0, 0f)
                 layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
             }
             val icon = ImageView(root.context)
             root.addView(icon, LinearLayout.LayoutParams(dp(40), dp(40)).also { it.marginEnd = dp(16) })
             val texts = LinearLayout(root.context).apply { orientation = LinearLayout.VERTICAL }
-            fun text(size: Float, faint: Boolean) = TextView(root.context).apply {
-                textSize = size
-                if (faint) alpha = 0.7f
+            fun text(size: Float, color: Int, weight: Int = 400) = TextView(root.context).apply {
+                look(size, color, weight)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 texts.addView(this)
             }
-            val name = text(16f, faint = false)
-            val pkg = text(12.5f, faint = true)
-            val detail = text(13f, faint = false)
+            val name = text(16f, look.ink, 550)
+            val pkg = text(12.5f, look.muted)
+            val detail = text(13.5f, look.muted)
             root.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             val check = CheckBox(root.context)
             root.addView(check, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
@@ -902,10 +869,10 @@ class DebloaterActivity : TawcActivity() {
             val root = LinearLayout(this@DebloaterActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(12), dp(16), dp(12))
-                setBackgroundColor(getColor(R.color.tawc_card_bg))
+                setBackgroundColor(look.card)
                 layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
             }
-            val text = TextView(root.context).apply { textSize = 15f }
+            val text = TextView(root.context).apply { look(15f, look.ink) }
             root.addView(text)
             val buttons = LinearLayout(root.context).apply { gravity = Gravity.END }
             buttons.addView(tonalButton(getString(R.string.debloater_back_leave)) { leaveBack() }, buttonLp())
@@ -927,7 +894,7 @@ class DebloaterActivity : TawcActivity() {
             row.pkg.text = app.pkg
             row.pkg.visibility = if (app.pkg == app.label) View.GONE else View.VISIBLE
             row.detail.text = detail(app)
-            row.detail.setTextColor(if (app.system && app.state == AndroidApp.State.ON) ratingColor(app.rating) else row.name.currentTextColor)
+            row.detail.setTextColor(if (app.system && app.state == AndroidApp.State.ON) ratingColor(app.rating) else look.muted)
             row.icon.alpha = if (app.state == AndroidApp.State.ON) 1f else 0.4f
             row.name.alpha = if (app.state == AndroidApp.State.ON) 1f else 0.6f
             row.check.setOnCheckedChangeListener(null)

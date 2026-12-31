@@ -2,33 +2,39 @@ package me.phie.tawc.terminal
 
 import android.content.Context
 import android.text.InputType
-import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.textfield.TextInputLayout
 import me.phie.tawc.R
 import me.phie.tawc.ui.PasswordEdit
+import me.phie.tawc.ui.Row
+import me.phie.tawc.ui.asInput
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.group
+import me.phie.tawc.ui.input
+import me.phie.tawc.ui.inputShape
+import me.phie.tawc.ui.label
+import me.phie.tawc.ui.note
+import me.phie.tawc.ui.switchRow
 import me.phie.tawc.ui.verticalLp
 
 /**
- * An SSH tile in the tile editor:
+ * An SSH tile on its page:
  * ```
  * SSH command   [ ssh me@box          ]
  * Password      [ ........            ]
- * [ ] Through an entry machine
+ * Through an entry machine   ( )
  *       SSH command, Password
- * [ ] Connect differently on a VPN
- *       SSH command, Password, [x] Through an entry machine ...
+ * Connect differently on a VPN   ( )
+ *       SSH command, Password, Through an entry machine (x) ...
  * Then run      [ screen -dr          ]
  * ```
- * A box that is ticked fills what it shows: on a VPN with the machine above,
+ * What is switched on fills what it shows: on a VPN with the machine above,
  * an entry machine with the last one.
  */
 internal class SshFields(
@@ -45,7 +51,7 @@ internal class SshFields(
     private val pad = (16 * context.resources.displayMetrics.density).toInt()
 
     private val direct = Route(view, tile?.direct, isVpn = false)
-    private val onVpn: CheckBox
+    private val onVpn: Row
     private val vpn: Route
     private val run: EditText
 
@@ -56,7 +62,7 @@ internal class SshFields(
             if (on) vpn.startFrom(direct)
             block.isVisible = on
         }
-        block.isVisible = onVpn.isChecked
+        block.isVisible = onVpn.checked
         view.addView(block, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         run = command(view, R.string.ssh_run, tile?.run, R.string.ssh_run_hint)
         detail(view, R.string.ssh_run_detail)
@@ -64,10 +70,10 @@ internal class SshFields(
 
     /** As typed; may not be [SshTile.isComplete]. */
     val tile: SshTile
-        get() = SshTile(direct.route, vpn.route.takeIf { onVpn.isChecked }, run.text.toString().trim().ifEmpty { null })
+        get() = SshTile(direct.route, vpn.route.takeIf { onVpn.checked }, run.text.toString().trim().ifEmpty { null })
 
     val secrets: SshSecrets
-        get() = direct.addTo(SshSecrets()).let { if (onVpn.isChecked) vpn.addTo(it) else it }
+        get() = direct.addTo(SshSecrets()).let { if (onVpn.checked) vpn.addTo(it) else it }
 
     /** One way to the machine; [isVpn]: the one for a VPN. */
     private inner class Route(parent: LinearLayout, route: SshRoute?, private val isVpn: Boolean) {
@@ -89,13 +95,13 @@ internal class SshFields(
         )
 
         init {
-            if (!isVpn) detail(parent, R.string.ssh_password_detail, before = through)
-            block.isVisible = through.isChecked
+            if (!isVpn) detail(parent, R.string.ssh_password_detail, before = through.parent as View)
+            block.isVisible = through.checked
             parent.addView(block, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 
         val route: SshRoute
-            get() = SshRoute(machine.value.command.trim(), entry.value.command.trim().takeIf { through.isChecked })
+            get() = SshRoute(machine.value.command.trim(), entry.value.command.trim().takeIf { through.checked })
 
         fun addTo(secrets: SshSecrets): SshSecrets {
             val route = route
@@ -106,13 +112,13 @@ internal class SshFields(
         /** The machine is usually the same one. */
         fun startFrom(other: Route) {
             machine.fillFrom(other.machine.value)
-            if (through.isChecked) fillEntry()
+            if (through.checked) fillEntry()
         }
 
         /** With the one typed for the other way, else the last one. */
         private fun fillEntry() {
-            val other = if (isVpn) direct else vpn.takeIf { onVpn.isChecked }
-            val typed = other?.takeIf { it.through.isChecked }?.entry?.value?.takeIf { it.command.isNotBlank() }
+            val other = if (isVpn) direct else vpn.takeIf { onVpn.checked }
+            val typed = other?.takeIf { it.through.checked }?.entry?.value?.takeIf { it.command.isNotBlank() }
             if (typed != null) entry.fillFrom(typed)
             else if (lastEntry != null && entry.wants(lastEntry)) whenUnlocked { entry.fillFrom(lastEntry) }
         }
@@ -139,27 +145,19 @@ internal class SshFields(
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
     private fun label(parent: LinearLayout, res: Int) =
-        parent.addView(TextView(context).apply { setText(res); textSize = 14f }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        parent.addView(context.label(context.getString(res)), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
     private fun detail(parent: LinearLayout, res: Int, before: View? = null) {
-        val text = TextView(context).apply {
-            setText(res)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        }
+        val text = context.note(context.getString(res), sp = 13.5f).apply { setPadding(context.dp(6), context.dp(6), context.dp(6), 0) }
         val at = before?.let(parent::indexOfChild) ?: -1
-        parent.addView(text, at, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
+        parent.addView(text, at, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 4))
     }
 
     private fun command(parent: LinearLayout, title: Int, value: String?, hintRes: Int): EditText {
         label(parent, title)
-        val edit = EditText(context).apply {
-            setText(value.orEmpty())
-            setHint(hintRes)
-            isSingleLine = true
-            // Commands aren't words.
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            doAfterTextChanged { changed() }
-        }
+        // Commands aren't words.
+        val edit = context.input(value.orEmpty(), context.getString(hintRes), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        edit.doAfterTextChanged { changed() }
         parent.addView(edit, verticalLp(MATCH_PARENT, WRAP_CONTENT))
         return edit
     }
@@ -173,7 +171,8 @@ internal class SshFields(
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
         private val edit = PasswordEdit(context).apply {
-            minHeight = (48 * resources.displayMetrics.density).toInt()
+            asInput("", null, inputType)
+            background = null
         }
         var saved = !value.isNullOrEmpty()
             private set(value) {
@@ -185,6 +184,7 @@ internal class SshFields(
 
         init {
             label(parent, R.string.ssh_password)
+            layout.background = context.inputShape()
             layout.addView(edit)
             saved = saved
             edit.setText(value.orEmpty())
@@ -203,17 +203,12 @@ internal class SshFields(
         }
     }
 
-    private fun check(parent: LinearLayout, title: Int, detail: Int, on: Boolean, change: (Boolean) -> Unit): CheckBox {
-        val box = CheckBox(context).apply {
-            setText(title)
-            isChecked = on
-            setOnCheckedChangeListener { _, checked ->
-                change(checked)
-                changed()
-            }
+    private fun check(parent: LinearLayout, title: Int, detail: Int, on: Boolean, change: (Boolean) -> Unit): Row {
+        val row = context.switchRow(context.getString(title), context.getString(detail), on = on) {
+            change(it)
+            changed()
         }
-        parent.addView(box, verticalLp(MATCH_PARENT, WRAP_CONTENT))
-        detail(parent, detail)
-        return box
+        parent.addView(context.group(row), verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = context.dp(14) })
+        return row
     }
 }

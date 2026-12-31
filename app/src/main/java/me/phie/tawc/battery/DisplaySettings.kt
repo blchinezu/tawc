@@ -13,10 +13,10 @@ import me.phie.tawc.launcher.WebApps
 import org.json.JSONObject
 
 /**
- * How the windows of one distro ([me.phie.tawc.install.Installation.display])
- * or one app ([me.phie.tawc.launcher.EntryFields.display]) are drawn; see
- * notes/battery.md. Null: the distro's choice for an app, its browser's for a
- * website; for a distro full resolution, the app-wide GUI scales and [Settings.deskFullscreen], [DEFAULT_MIN_RATE] and no blur.
+ * How windows are drawn, for all of TAWC ([me.phie.tawc.levels.Everywhere.display]),
+ * one distro ([me.phie.tawc.install.Installation.display]) or one app
+ * ([me.phie.tawc.launcher.EntryFields.display]); see notes/battery.md. Null: as
+ * the level above has it (notes/levels.md).
  */
 data class DisplaySettings(
     /** Percent of the screen's pixels per side. */
@@ -134,17 +134,22 @@ data class WindowScale(
         /** Counts changes to a distro's and the app-wide choices; an app's are in [LauncherStore.writes]. */
         val changes = MutableStateFlow(0)
 
-        /** [layers] from the strongest to the weakest: the app's, for a website its browser's, the distro's. */
-        fun of(vararg layers: DisplaySettings?): WindowScale = WindowScale(
-            gui = layers.firstNotNullOfOrNull { it?.guiScale },
-            externalGui = layers.firstNotNullOfOrNull { it?.externalGuiScale },
-            deskGui = layers.firstNotNullOfOrNull { it?.deskGuiScale },
-            resolution = layers.firstNotNullOfOrNull { it?.resolution }?.let { it / 100f } ?: DEFAULT.resolution,
-            minRate = layers.firstNotNullOfOrNull { it?.minRate } ?: DEFAULT.minRate,
-            blurRecents = layers.firstNotNullOfOrNull { it?.blurRecents } ?: DEFAULT.blurRecents,
-            text = layers.firstNotNullOfOrNull { it?.textScale },
-            deskFullscreen = layers.firstNotNullOfOrNull { it?.deskFullscreen },
-        )
+        /** [layers] from the strongest to the weakest: the app's, for a website its browser's, the distro's. Below
+         *  them [everywhere]. What has an app-wide setting of its own in [Settings] stays null here without a choice. */
+        fun of(vararg layers: DisplaySettings?, everywhere: DisplaySettings? = Settings.everywhere.display): WindowScale {
+            fun <T> pick(value: (DisplaySettings) -> T?): T? = layers.firstNotNullOfOrNull { it?.let(value) }
+            fun <T> pick(default: T, value: (DisplaySettings) -> T?): T = pick(value) ?: everywhere?.let(value) ?: default
+            return WindowScale(
+                gui = pick { it.guiScale },
+                externalGui = pick { it.externalGuiScale },
+                deskGui = pick { it.deskGuiScale },
+                resolution = pick(100) { it.resolution } / 100f,
+                minRate = pick(DEFAULT.minRate) { it.minRate },
+                blurRecents = pick(DEFAULT.blurRecents) { it.blurRecents },
+                text = pick { it.textScale },
+                deskFullscreen = pick { it.deskFullscreen },
+            )
+        }
 
         /** Reads files; call off the main thread. */
         fun load(context: Context, installId: String, entryId: String): WindowScale = runCatching {

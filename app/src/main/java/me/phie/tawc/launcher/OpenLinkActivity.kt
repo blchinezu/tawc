@@ -1,12 +1,12 @@
 package me.phie.tawc.launcher
 
 import android.os.Bundle
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.ui.DialogHostActivity
 
 /**
  * Where Android's http(s) links enter: an invisible trampoline that opens
@@ -15,7 +15,7 @@ import me.phie.tawc.R
  * Exported, as any browser's link activity must be, so nothing but the
  * link is read from the intent ([DefaultBrowser.webLink]).
  */
-class OpenLinkActivity : AppCompatActivity() {
+class OpenLinkActivity : DialogHostActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

@@ -1,6 +1,6 @@
 # In-App Terminal
 
-Interactive shells into a distro's rootfs, without the compositor/graphics stack. Every terminal is a window of its own (`terminal/TerminalActivity`, "Windows" below): the Terminal tile, SSH connections and `Terminal=true` tiles. Only what the home screen runs itself (Install apps, Uninstall, Upgrade packages) shows as a tab there, next to the apps tab (`DistroHome`, hosted by `MainActivity`; see android.md "Home screen"). Both draw with `terminal/TerminalPane`.
+Interactive shells into a distro's rootfs, without the compositor/graphics stack. Every terminal is a window of its own (`terminal/TerminalActivity`, "Windows" below): the Terminal tile, SSH connections and `Terminal=true` tiles. Only what TAWC runs itself, installs, updates and removals, has none ("Runs" below). Both draw with `terminal/TerminalPane`.
 
 ## Windows
 
@@ -13,12 +13,12 @@ Since 1.74.0; before, terminals were tabs of the home screen. A window of its ow
 - **Kept open** (`keepOpen`, "Keep the window open when it ends"): the window stays with all its output when the shell or connection ended, for whatever reason (`TerminalWindow.ended`). Enter closes a shell's window and connects an SSH one again; a tap on the tile only brings it forward. A `Terminal=true` program has no such choice: its output always stays until a key is pressed.
 - **After TAWC was killed** a card left over closes when it is opened. One of an SSH connection connects again: its intent says which tile it is.
 - **Battery:** a terminal window counts like a program's window, its shell being the program ([battery.md](battery.md) "Terminals").
-- **Settings:** the tile's own, then the Terminal tile's (`tawc:term`), then the distro's, then the default. `EntryFields.term` (`TerminalChoices`: `keysBar`, on by default; `hideBars`, Android's bars, off; `keepScreenOn`, off; `keepOpen`, off) has only these two layers. Text size (`DisplaySettings.textScale`), minimum refresh rate and blur are with the display settings; without a text size the app-wide "Terminal scale" counts. An open window follows changes at once. Android's bars are also hidden while a keyboard and mouse are connected (since 1.80.0, on by default; [battery.md](battery.md) "Fullscreen with keyboard and mouse").
+- **Settings:** the tile's own, then the Terminal tile's (`tawc:term`), then the distro's, then TAWC's ([levels.md](levels.md)). `EntryFields.term` (`TerminalChoices`: `keysBar`, on by default; `hideBars`, Android's bars, off; `keepScreenOn`, off; `keepOpen`, off) has only these two layers. Text size (`DisplaySettings.textScale`), minimum refresh rate and blur are with the display settings; without a text size the app-wide "Terminal scale" counts. An open window follows changes at once. Android's bars are also hidden while a keyboard and mouse are connected (since 1.80.0, on by default; [battery.md](battery.md) "Fullscreen with keyboard and mouse").
 - Links in the guest, clipboard rules and the 60 Hz limit are those of the home's tabs.
 
 ## SSH connections
 
-A tile that opens a terminal on another machine (`+` menu, New SSH connection). `EntryFields.ssh` (`SshTile`) has the commands as the user would type them:
+A tile that opens a terminal on another machine (Apps, "+", SSH connection). `EntryFields.ssh` (`SshTile`) has the commands as the user would type them:
 
 ```json
 "ssh": { "command": "ssh me@box", "vpn": { "command": "ssh box", "entry": "ssh me@gate" }, "run": "screen -dr" }
@@ -155,66 +155,35 @@ distro (`chsh` itself PAM-prompts once root's current shell isn't in
 `/etc/shells`, so it can't undo a `chsh` to a bogus path).
 
 tawcroot-only: chroot spawns via `su` (no pty fd to hand over) and
-proot is dev-only, so terminals (the Terminal tile, SSH connections, the home `+` menu's Install apps and Upgrade packages) are gated on `Installation.method == tawcroot` + state READY; other installs get just the apps tab.
+proot is dev-only, so terminals (the Terminal tile, SSH connections, installs and updates) are gated on `Installation.method == tawcroot` + state READY.
 
 ## Command sessions (launcher `Terminal=true` entries)
 
 `EntryLauncher` opens `Terminal=true` launcher entries on tawcroot installs in a window ("Windows" above) with the entry's Exec line as `TerminalPane.CommandTab`. `ptyShellExec(command=…)` swaps `-l` for `-lc <command>`, still a login shell so profile env fires, matching `startInside`. The command gets a hold-open trailer (`HOLD_OPEN_TRAILER`: prints the exit code, waits for a key) so a short script's output doesn't vanish with the window: the session is still alive during `read`, so a keypress ends the shell and the normal way of closing runs. An SSH connection has none (`held = false`). proot/chroot entries keep the headless launch plus a logcat warn (debug-only methods).
 
-In the home's tabs: the `+` menu's Upgrade packages opens its command (interactive `pacman -Syu`, `apt update && apt full-upgrade`, `xbps-install -Su`) directly through `DistroHome.openTerminal`; Install apps comes back through the `.CommandLaunch` alias of `MainActivity` with `EXTRA_APPS_RUN` (notes/app-installer.md), old Update packages pins with `EXTRA_COMMAND` and `EXTRA_LABEL`. `onCreate` consumes the extras (`removeExtra`; `savedInstanceState` means restore) so recreation doesn't respawn the command; a launch while the activity is alive lands in `onNewIntent` (`singleTask`) and opens a new tab. The tab is labelled with that name via `TerminalSession.mSessionName` until an OSC title arrives.
+## Runs
+
+What TAWC itself runs in a terminal, installing, updating (interactive `pacman -Syu`, `apt update && apt full-upgrade`, `xbps-install -Su`) and removing programs, has no window (`Runs`, since 2.0.0; tabs of the home before). Running lists each with its progress, read off its screen (`RunProgress`, pure, `RunProgressTest`: pacman's and apt's counts, else its last line). A tap opens its page (`LogPage`): what it prints, with a keyboard for its questions.
+
+- **One at a time per distro:** two package managers don't work side by side, so starting a second one gives back the first. Other commands (`Kind.OTHER`) don't count.
+- **It goes on** while no page shows it, and also when TAWC's home is swiped away: a package manager that is cut off leaves half-installed packages. Exit of the distro and Stop on its page end it.
+- **It stays listed** after its end until its page was left or it was dismissed, so a failure isn't missed. There is no hold-open trailer: `Run.code` is how it ended. Lists of tiles are read again (`Runs.changes`), and sync looks for changes.
+- **The phone stays awake** (`SessionWake`) while one prints or gets keys, until it stood still for 5 minutes, at a question for example.
+- **Started from outside** (an old Update packages icon on the home screen) it comes through the `.CommandLaunch` alias of `MainActivity` with `EXTRA_COMMAND` and `EXTRA_LABEL`, consumed once so that recreation doesn't run it again.
 
 ## Session model
 
-`TerminalSessions` is a process-wide registry of installation id → `TerminalSession`s, those of windows and the ordered `tabs` of the home, each holding a `Reason.Terminal` (so a live shell keeps the session service and its notification up). Tabs are reattached (sessions, labels) after recreation or a distro switch. The registry is dumb bookkeeping (`@Synchronized`, JVM-unit-tested). `DistroHome` owns the tab policy and which tab is selected: plain activity state, carried across recreation in `onSaveInstanceState` and reset to the apps tab on a cold start, a distro switch or a finished install. One `TerminalView` (`TerminalPane`) shows the selected session via `attachSession()` (termux-app's multi-session pattern: it resets emulator state and `updateSize()`s, so background tabs keep a stale pty size until selected).
-
-A terminal exists only once something opened it. Opening a tab selects it; selecting a terminal tab (including the neighbour picked below) pops the IME via `TerminalPane.show`, deferring to window focus on a cold start or `onNewIntent`; so does opening a window. Selecting the apps tab drops the IME unless the search field has focus.
+`TerminalSessions` is a process-wide registry of installation id to `TerminalSession`s, those of windows and those of runs, each holding a reason (`Reason.Terminal`, `Reason.Command`), so a live shell keeps the session service and its notification up. It is dumb bookkeeping (`@Synchronized`, JVM-unit-tested). A `TerminalView` (`TerminalPane`) shows a session via `attachSession()` (termux-app's pattern: it resets emulator state and `updateSize()`s, so what nothing shows keeps the size it was started with).
 
 ## Lifecycle
 
-When a tab of the home goes away (its shell exits or its × is tapped):
-
-| What was selected | Other terminals left? | Result |
-|---|---|---|
-| This terminal | none | show the apps tab; the app stays open (closed the app until 1.27.5) |
-| This terminal | some | select the right neighbour, else the left |
-| Apps tab or another terminal | any | drop the tab; the selection stays |
-
-A run started from the apps tab (Install apps, Uninstall, Upgrade packages from the `+` menu) returns to the apps tab instead, whatever other tabs are left, and the grid rescans (an app may have come or gone); one that goes away while the apps tab is selected rescans it too. The tab carries `CommandTab.backToApps`, kept per session in `TerminalSessions` so it survives activity recreation; the choice is `afterSelectedTabClosed` (`DistroHomeTabPolicyTest`). Pinned shortcuts (an old Update packages pin included), `Terminal=true` tiles and shells keep the table. Until 1.7.2 install and uninstall runs closed the app.
-
-Command tabs keep the hold-open trailer, so they "exit" on the trailing keypress and then follow the table. `home_terminal::` covers each row, `terminal_windows::` the windows.
-
-**Swipe = closing the window.** Only an explicit swipe of a card in the recent apps closes shells, like closing desktop terminal windows: a terminal window's card its own, TAWC's home its tabs (until 1.73.5 all terminals, which were tabs there). `SessionService.onTaskRemoved` (never called for system kills; the service is up while any terminal is) runs `TerminalSessions.hangUp`: SIGHUP to each shell (the pid is the shell: tawcroot is in-process), which hangs up its jobs as bash/zsh do on a pty hangup (this needs tawcroot's top-level SIGHUP reset: Android apps inherit it ignored); shells still up after 3 s are killed. `nohup`, `disown` and `setsid` children survive and keep the service up as the stray tail ([session-service.md](session-service.md)). Otherwise shells outlive the activity; the tile or the notification brings them back. Detached sessions get a `DetachedTerminalClient`, which drops their tab or window if they exit meanwhile.
+**Swipe = closing the window.** Only an explicit swipe of a card in the recent apps closes shells, like closing desktop terminal windows: a terminal window's card its own. TAWC's home closes none (up to 1.80.0 it hung up installs and updates, its tabs). `SessionService.onTaskRemoved` (never called for system kills; the service is up while any terminal is) runs `TerminalSessions.hangUp`: SIGHUP to each shell (the pid is the shell: tawcroot is in-process), which hangs up its jobs as bash/zsh do on a pty hangup (this needs tawcroot's top-level SIGHUP reset: Android apps inherit it ignored); shells still up after 3 s are killed. `nohup`, `disown` and `setsid` children survive and keep the service up as the stray tail ([session-service.md](session-service.md)). Otherwise shells outlive the activity; the tile or the notification brings them back. Detached sessions get a `DetachedTerminalClient`, which drops their tab or window if they exit meanwhile.
 
 Never `finishIfRunning()` a session no view has sized: its pid is 0
 but it counts as running, and `kill(0, SIGKILL)` takes down the app's
 own process group. `TerminalSession.kill()` guards that.
 
-Tab labels are the session's xterm window title (OSC 0/2, parsed by
-the vendored emulator, surfaced via `TerminalSession.getTitle()` /
-`onTitleChanged`), and apps that set their own title (vim, htop, ssh)
-show through while running. TAWC's shipped shell defaults
-(`ShellDefaults`) set a cwd-only title (user@host carries no info —
-always root@ the same host) by embedding the escape in PS1, which is
-emitted after any distro PROMPT_COMMAND title each prompt, so it wins
-by default yet stays user-overridable like the rest of the defaults
-file. On rootfses without the defaults (pre-ShellDefaults installs,
-or sourcing opted out) the label is whatever the distro sets: Arch's
-`/etc/bash.bashrc` PROMPT_COMMAND gives `root@<hostname>:~` (needs
-`USER`, which `RootfsEnv` sets — login(1) never runs to set it),
-Debian-root sets nothing (its escape lives only in
-`/etc/skel/.bashrc`). A title of exactly `~` (the cwd default at
-home) is shown as `Term <n>` by tab position,
-app-side, since the number must follow the index as tabs close.
-Duplicate labels are fine (desktop terminals behave the same).
-Verified on-device 2026-06-10. The `TerminalTabBar`
-(`[≡][⊞][tabs…]` and the icons at the end) is the home's top row; ⊞ is the apps tab (icon,
-no ×, same selection styling). With no terminal tabs it is just
-`[≡] <distro>` and the icons on the window background; with tabs it is a fixed
-dark palette (whichever tab is selected) matching the black terminal. The selected tab has a faint fill and a 2 dp accent
-strip along its top. Title changes are applied after 150 ms of quiet:
-Arch's `PROMPT_COMMAND` title (`root@<hostname>:~`) and ShellDefaults'
-`~` can arrive in separate output chunks, and relabelling on each
-flashed the long one on every new tab.
+A terminal's xterm title (OSC 0/2, parsed by the vendored emulator, `TerminalSession.getTitle()`) is shown beside its tile's name where open windows are listed, never on its card in the recent apps. TAWC's shell defaults (`ShellDefaults`) set it to the folder only, from PS1, so it comes after a distro's own PROMPT_COMMAND title each prompt and stays the user's to change like the rest of that file. Without the defaults it is whatever the distro sets.
 
 The compositor is *not* started or waited for. The Wayland/X11 env
 vars are still set, so GUI apps launched from the terminal connect

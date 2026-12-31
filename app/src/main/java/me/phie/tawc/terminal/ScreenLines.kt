@@ -22,6 +22,9 @@ internal object ScreenLines {
         return lines
     }
 
+    /** The lowest row of the screen: apt has its progress bar there, below the cursor. */
+    fun last(emulator: TerminalEmulator): String = at(emulator, emulator.mRows - 1).second
+
     /** The line that ends in [row], and the row it starts in. */
     private fun at(emulator: TerminalEmulator, row: Int): Pair<Int, String> {
         var from = row

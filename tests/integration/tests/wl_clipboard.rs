@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use tawc_integration::helpers::{
-    close_home_terminal, show_home_tab, show_home_terminal, start_wayland_debug_clipboard_copy,
+    close_terminal, show_terminal, start_wayland_debug_clipboard_copy,
     terminal_run, wait_for_rootfs_file, TIMEOUT,
 };
 use tawc_integration::{adb, compositor, GraphicsBackend};
@@ -54,7 +54,7 @@ fn test_wl_copy_needs_no_window() {
     );
 }
 
-/// Reads are allowed only from the focused terminal tab's pty: not from
+/// Reads are allowed only from the focused terminal's pty: not from
 /// the broker (no tty), a `setsid` child (no tty), or the terminal while
 /// another window has focus — for Android clips and client-owned
 /// selections alike.
@@ -71,7 +71,7 @@ fn test_wl_paste_only_from_focused_terminal() {
     assert_eq!(out, "", "broker (no tty) wl-paste read the clipboard");
     assert_eq!(adb::clipboard_android_fetches_total().expect("clipboard state"), fetches_before);
 
-    show_home_terminal();
+    show_terminal();
     terminal_run(
         "wl-paste%s-n>/tmp/tawc-wlp-a;setsid%s-w%swl-paste%s-n>/tmp/tawc-wlp-b;touch%s/tmp/tawc-wlp-1",
     );
@@ -95,12 +95,12 @@ fn test_wl_paste_only_from_focused_terminal() {
     assert_eq!(rootfs("cat /tmp/tawc-wlp-c"), "", "unfocused terminal read the clipboard");
 
     // Focused again: the client-owned selection is readable.
-    show_home_tab("0");
+    show_terminal();
     terminal_run("wl-paste%s-n>/tmp/tawc-wlp-d;touch%s/tmp/tawc-wlp-3");
     wait_for_file("/tmp/tawc-wlp-3");
     assert_eq!(rootfs("cat /tmp/tawc-wlp-d"), client_text, "focused terminal was denied");
 
     copy_app.stop().expect("clipboard copy app failed to stop cleanly");
     rootfs("rm -f /tmp/tawc-wlp-*");
-    close_home_terminal();
+    close_terminal();
 }

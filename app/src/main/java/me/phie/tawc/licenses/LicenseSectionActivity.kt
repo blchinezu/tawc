@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.ui.buildChildScreen
+import me.phie.tawc.ui.look
 
 /**
  * One license family from [LicensesActivity]: the components it covers,
@@ -71,7 +72,7 @@ class LicenseSectionActivity : TawcActivity() {
                         getString(me.phie.tawc.R.string.licenses_covers_heading, entry.components.size)
                     },
                 )
-                rows += Row.Components(entry.components.joinToString("\n") { "• $it" })
+                rows += Row.Components(entry.components.joinToString("\n") { "- $it" })
             }
             entry.blocks.forEach { block ->
                 if (block.text.isNotBlank()) {
@@ -101,13 +102,11 @@ class LicenseSectionActivity : TawcActivity() {
                 layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
                 when (viewType) {
                     TYPE_HEADING -> {
-                        textSize = 15f
-                        setTypeface(typeface, Typeface.BOLD)
+                        look(16f, look.ink, 600)
                         setPadding(0, (16 * density).toInt(), 0, gap)
                     }
                     TYPE_COMPONENTS -> {
-                        textSize = 12f
-                        alpha = 0.75f
+                        look(13f, look.muted)
                         setPadding(0, 0, 0, gap * 2)
                     }
                     TYPE_PRE -> {
@@ -116,7 +115,7 @@ class LicenseSectionActivity : TawcActivity() {
                         setPadding(0, 0, 0, gap)
                     }
                     else -> {
-                        textSize = 13f
+                        look(14f, look.ink)
                         setPadding(0, 0, 0, gap)
                     }
                 }

@@ -4,8 +4,7 @@
 #
 # Generated outputs, all checked in:
 #
-#   app/src/main/res/drawable/ic_tawc_logo.xml          the mark at full size
-#   app/src/main/res/drawable/ic_launcher_foreground.xml  + safe-zone scale
+#   app/src/main/res/drawable/ic_launcher_foreground.xml  the mark, safe-zone scale
 #   app/src/main/res/values/icon_colors.xml             background colour
 #   fastlane/metadata/android/en-US/images/icon.png     F-Droid store icon
 #   app/src/debug/res/drawable/ic_launcher_foreground.xml
@@ -284,14 +283,9 @@ colors = ('<?xml version="1.0" encoding="utf-8"?>\n'
           '    <color name="tawc_icon_bg">%s</color>\n'
           "</resources>\n" % (GENERATED, bg))
 
-logo_note = ("The TAWC mark at full size (ic_launcher_foreground without\n"
-             "     the adaptive-icon safe-zone scale). Launcher-row "
-             "fallback icon\n     for graphical entries with no usable "
-             "icon.\n\n     ")
 fg_note = ("The adaptive launcher icon's foreground layer.\n\n     ")
 
 outputs = [
-    ("ic_tawc_logo.xml", android_vector(note=logo_note)),
     ("ic_launcher_foreground.xml", android_vector(safe_scale, note=fg_note)),
     ("icon_colors.xml", colors),
     ("store.svg", store_svg()),
@@ -345,7 +339,6 @@ render_png() {
 }
 
 vector_outputs=(
-    "$RES_DIR/drawable/ic_tawc_logo.xml:ic_tawc_logo.xml"
     "$RES_DIR/drawable/ic_launcher_foreground.xml:ic_launcher_foreground.xml"
     "$RES_DIR/values/icon_colors.xml:icon_colors.xml"
     "$DEV_RES_DIR/drawable/ic_launcher_foreground.xml:dev_ic_launcher_foreground.xml"

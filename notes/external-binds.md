@@ -145,11 +145,11 @@ Seen on the S23 (2026-12-21 to 28): Syncthing's first sync had written 37.7 GB i
   default RO-ness (flagged on the card). A typed guest path may start
   with `~`/`~/`; the save handler expands it to `RootfsEnv.GUEST_HOME`
   (`/root`) so persisted binds stay absolute. Two modes: editing an
-  existing install's metadata (from the open-distro card in `SettingsActivity`, gated to
+  existing install's metadata (from the distro's page, "Android folders", gated to
   READY/FAILED so edits don't race the service's metadata writes;
   FAILED included because editing binds is how a user recovers a
   fail-closed slot), or round-tripping a JSON list via activity result
-  (from `InstallActivity`, pre-install). Shows a grant notice with a
+  (from the page that installs a distro). Shows a grant notice with a
   settings deep link whenever the all-files grant is missing.
   The list scrolls between the intro text and a bottom-anchored "Add
   bind" button (weighted `ScrollView`, so they never overlap — every

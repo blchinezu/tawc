@@ -6,18 +6,22 @@ import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Environment
-import android.util.TypedValue
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
 import me.phie.tawc.R
 import me.phie.tawc.TawcActivity
+import me.phie.tawc.ui.ButtonKind
+import me.phie.tawc.ui.RowGroup
 import me.phie.tawc.ui.buildChildScreen
-import me.phie.tawc.ui.primaryButton
+import me.phie.tawc.ui.button
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.look
+import me.phie.tawc.ui.row
 import me.phie.tawc.ui.verticalLp
-import java.io.File
 
 /**
  * Minimal in-app directory browser over real filesystem paths, used by
@@ -35,7 +39,7 @@ class DirectoryPickerActivity : TawcActivity() {
 
     private lateinit var scaffold: me.phie.tawc.ui.Scaffold
     private lateinit var pathLabel: TextView
-    private lateinit var listColumn: LinearLayout
+    private lateinit var list: RowGroup
     private var currentPath: File = Environment.getExternalStorageDirectory()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,28 +50,21 @@ class DirectoryPickerActivity : TawcActivity() {
         if (!currentPath.isDirectory) currentPath = File("/")
 
         scaffold = buildChildScreen(getString(R.string.title_directory_picker))
-        val pad = (16 * resources.displayMetrics.density).toInt()
-
         pathLabel = TextView(this).apply {
-            textSize = 14f
+            look(15f, look.ink)
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
+            setPadding(dp(6), 0, dp(6), 0)
         }
-        scaffold.content.addView(pathLabel, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
-
-        listColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            addView(listColumn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
-        scaffold.content.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-
+        scaffold.content.addView(pathLabel, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = dp(10)))
+        list = RowGroup(this)
+        scaffold.content.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         scaffold.content.addView(
-            primaryButton(getString(R.string.dir_picker_use)) {
+            button(getString(R.string.dir_picker_use), ButtonKind.MAIN) {
                 setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_PATH, currentPath.absolutePath))
                 finish()
             },
-            verticalLp(MATCH_PARENT, WRAP_CONTENT),
+            verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(12) },
         )
 
         setContentView(scaffold.root)
@@ -81,43 +78,20 @@ class DirectoryPickerActivity : TawcActivity() {
 
     private fun renderDir() {
         pathLabel.text = currentPath.absolutePath
-        listColumn.removeAllViews()
-
-        currentPath.parentFile?.let { parent ->
-            listColumn.addView(dirRow("..") { currentPath = parent; renderDir() })
-        }
-
-        val subdirs = currentPath.listFiles { f -> f.isDirectory }?.sortedBy { it.name }
+        list.removeAllViews()
+        currentPath.parentFile?.let { parent -> list.add(row("..", icon = R.drawable.sym_arrow_back) { go(parent) }) }
+        val folders = currentPath.listFiles { f -> f.isDirectory }?.sortedBy { it.name }
         when {
-            subdirs == null -> listColumn.addView(noteRow(getString(R.string.dir_picker_unreadable)))
-            subdirs.isEmpty() -> listColumn.addView(noteRow(getString(R.string.dir_picker_empty)))
-            else -> for (d in subdirs) {
-                listColumn.addView(dirRow("${d.name}/") { currentPath = d; renderDir() })
-            }
+            folders == null -> list.add(row(getString(R.string.dir_picker_unreadable)))
+            folders.isEmpty() -> list.add(row(getString(R.string.dir_picker_empty)))
+            else -> for (d in folders) list.add(row(d.name, icon = R.drawable.sym_folder) { go(d) })
         }
     }
 
-    private fun dirRow(name: String, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            text = name
-            textSize = 16f
-            typeface = Typeface.MONOSPACE
-            val pad = (12 * resources.displayMetrics.density).toInt()
-            setPadding(pad / 2, pad, pad / 2, pad)
-            // Standard pressed-state ripple so rows read as tappable.
-            val tv = TypedValue()
-            theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-            setBackgroundResource(tv.resourceId)
-            setOnClickListener { onClick() }
-        }
-
-    private fun noteRow(text: String): TextView =
-        TextView(this).apply {
-            this.text = text
-            textSize = 14f
-            val pad = (12 * resources.displayMetrics.density).toInt()
-            setPadding(pad / 2, pad, pad / 2, pad)
-        }
+    private fun go(to: File) {
+        currentPath = to
+        renderDir()
+    }
 
     companion object {
         const val EXTRA_START = "start"

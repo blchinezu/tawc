@@ -62,19 +62,9 @@ The compositor (`compositor/src/`) is split into:
 
 Kotlin side (`app/src/main/java/me/phie/tawc/`):
 
-- **MainActivity.kt** -- Home screen (only Activity in `category.LAUNCHER`). Hosts
-  one pane for the open distro — intro, distro info, terminal
-  (`terminal/TerminalPane`) or app list (`launcher/AppsPane`) — with a FAB
-  toggling terminal/apps, a drawer to switch distros or install one, and
-  one ⋮ menu (notes/android.md "Home screen"). Nothing starts the compositor explicitly (see
-  "Compositor lifecycle" below); user-launched rootfs commands go through
-  `UserRootfsSession`, which holds a session reason for the process's lifetime.
-- **launcher/AppsPane.kt** -- Per-distro app list on the home screen. Reads the rootfs's
-  `.desktop` files via [`NativeBridge.nativeLauncherScan`][launcher.rs] (Rust does the
-  scan + parsing), shows an icon grid with an optional search filter, and
-  launches through `EntryLauncher` (`UserRootfsSession.runInside` on a
-  process-wide `LAUNCH_SCOPE`, so nothing on screen owns the program). `Enter`
-  launches the top filtered match.
+- **MainActivity.kt**, **pages/** -- TAWC's home (the only Activity in `category.LAUNCHER`): four places and the pages opened from them ([home.md](home.md)). Nothing starts the compositor explicitly (see "Compositor lifecycle" below); user-launched rootfs commands go through `UserRootfsSession`, which holds a session reason for the process's lifetime.
+- **levels/** -- how apps run, set for all of TAWC, a distro or a tile ([levels.md](levels.md)).
+- **launcher/AppLists.kt**, **pages/AppsPage.kt** -- each distro's tiles, read from the rootfs's `.desktop` files via `NativeBridge.nativeLauncherScan` (Rust does the scan and parsing), and the grid that shows them. A tap launches through `EntryLauncher` (`UserRootfsSession.runInside` on a process-wide `LAUNCH_SCOPE`, so nothing on screen owns the program).
 - **launcher/IconLoader.kt** -- Async PNG icon decoder for launcher cells.
   Caches `path → Bitmap` in a byte-bounded `LruCache` (an eighth of the heap,
   floored at ~32 icons) so re-renders on filter keystrokes don't re-decode
@@ -82,18 +72,7 @@ Kotlin side (`app/src/main/java/me/phie/tawc/`):
   `BitmapFactory.inSampleSize` keeps memory bounded for big source PNGs.
   ImageView.tag carries the requested path so a stale completion (rapid filter
   typing) doesn't slam the wrong bitmap into a recycled view.
-- **ui/Scaffold.kt** -- Helpers shared by the non-compositor activities — builds the
-  `MaterialToolbar` (with back/up arrow on child screens) plus the content column, and
-  exposes the button factories. `buildDrawerScreen` is the home variant
-  (drawer + FAB overlay, `tawcFab`). Buttons with text keep a visible fill
-  (`primaryButton` accent / `destructiveButton` red / `tonalButton` muted;
-  `tonalIconButton` is the icon-only filled base). Narrow icon-only buttons use
-  `plainIconButton`: no fill, circular ripple, and a 24dp `?attr/colorControlNormal`
-  glyph — the same mark a toolbar's own up arrow draws, so back arrows match
-  wherever they appear. One deliberate exception: the
-  launcher's ⋮ at 21dp (solid dots read heavier than the line icons). Colour
-  carries meaning where it did before: the `+` on a bind suggestion is an
-  accent-tinted glyph.
+- **ui/** -- the pieces all of TAWC's screens are built from: colors, rows, sheets, questions ([home.md](home.md) "Pages").
 - **compositor/CompositorService.kt** -- Bound (never started, not foreground) service
   that owns the Rust compositor thread. Activities bind to it; it tracks them by
   `activityId` so reverse-JNI calls can find the right Activity. A process-level binding

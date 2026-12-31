@@ -48,17 +48,15 @@ class TerminalSessionsTest {
         SessionHolds.reasons.value.count { it == Reason.Terminal(id) }
 
     @Test
-    fun windowsAreNoTabs() {
-        val id = "windows"
-        val tab = populated(id, 1).single()
-        val window = session().also { TerminalSessions.add(id, it, window = true) }
-        assertEquals(listOf(tab, window), TerminalSessions.list(id))
-        assertEquals(listOf(tab), TerminalSessions.tabs(id))
-        assertFalse(window in TerminalSessions.allTabs())
-        assertEquals(2, terminalHolds(id))
-        TerminalSessions.remove(id, window)
+    fun aRunHoldsItsOwnReason() {
+        val id = "runs"
+        val window = populated(id, 1).single()
+        val run = session().also { TerminalSessions.add(id, it, Reason.Command("update", id)) }
+        assertEquals(listOf(window, run), TerminalSessions.list(id))
         assertEquals(1, terminalHolds(id))
-        TerminalSessions.removeAll(id)
+        TerminalSessions.remove(id, window)
+        assertEquals(0, terminalHolds(id))
+        assertEquals(listOf(run), TerminalSessions.removeAll(id))
     }
 
     @Test
@@ -79,23 +77,6 @@ class TerminalSessionsTest {
         assertEquals(listOf(s[0], s[2]), TerminalSessions.list(id))
         assertEquals(2, terminalHolds(id))
         TerminalSessions.removeAll(id)
-    }
-
-    @Test
-    fun backToAppsFlagLivesUntilRemoval() {
-        val id = "back-to-apps"
-        val plain = session()
-        val run = session()
-        TerminalSessions.add(id, plain)
-        TerminalSessions.add(id, run, backToApps = true)
-        assertFalse(TerminalSessions.returnsToApps(plain))
-        assertTrue(TerminalSessions.returnsToApps(run))
-        TerminalSessions.remove(id, run)
-        assertFalse(TerminalSessions.returnsToApps(run))
-        val again = session()
-        TerminalSessions.add(id, again, backToApps = true)
-        TerminalSessions.removeAll(id)
-        assertFalse(TerminalSessions.returnsToApps(again))
     }
 
     @Test

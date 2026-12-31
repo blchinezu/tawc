@@ -1,14 +1,14 @@
 # Distro lock
 
-A distro can be locked behind the fingerprint or Android's screen lock, or a password of TAWC's where there is no screen lock (Settings, the distro card: "Lock with fingerprint or screen lock" or "Lock with a password"; `Installation.locked`, written only when true, so older records read as unlocked and need no migration). Added in 1.44.0.
+A distro can be locked behind the fingerprint or Android's screen lock, or a password of TAWC's where there is no screen lock ("Ask before opening" on the distro's page; `Installation.locked`, written only when true, so older records read as unlocked and need no migration). Added in 1.44.0.
 
 ## What asks
 
 Everything that opens the distro or starts something in it, unless something of it already runs:
 
-- TAWC's home for it: `MainActivity.refresh` shows a locked pane (`Pane.Locked`: name, lock, Unlock) instead of `DistroHome`, and asks at once. An install or upgrade (`commandIntent`) waits in `queuedCommand` until it opens.
-- Every program start: `EntryLauncher.launch`, so app tiles, home screen icons (`ShortcutLaunchActivity`), links for the default Linux browser (`OpenLinkActivity`), the task manager tile and a splash's Relaunch. An SSH connection made again in its window asks as well.
-- Remote access's Start, and Export and Delete in distro info.
+- TAWC's home for it: Apps, its page and its processes show only the lock with Unlock. The other places name it, but not what is in it.
+- Every program start: `EntryLauncher.launch`, so app tiles, home screen icons (`ShortcutLaunchActivity`), links for the default Linux browser (`OpenLinkActivity`), and a splash's Relaunch. An SSH connection made again in its window asks as well.
+- Remote access's Start, and Export and Delete on the distro's page.
 
 Turning the lock off asks too; turning it on doesn't, but has the user choose the lock password where one is needed (`DistroLock.prepare`).
 
@@ -16,7 +16,7 @@ Turning the lock off asks too; turning it on doesn't, but has the user choose th
 
 For devices without a screen lock (`KeyguardManager.isDeviceSecure`), since 1.75.0; until then what was locked opened freely there. One for all locks of the device (`LockPassword`, `files/lock-password`; `LockPasswordTest`), at least 4 characters.
 
-- **Set** when something is locked on such a device, or in Settings, "Lock password", also on a phone with a screen lock. Changing it asks for the old one, or for the screen lock where there is one.
+- **Set** when something is locked on such a device, or in Settings, This device, also on a phone with a screen lock. Changing it asks for the old one, or for the screen lock where there is one.
 - **Kept** as PBKDF2-HMAC-SHA256 with 200,000 rounds and a salt, never as text. It can't be recovered: whoever forgot it sets a new one on a device with a screen lock and has that synced, or loses TAWC's data.
 - **Synced** by every distro with sync on, encrypted as everything there ([sync.md](sync.md)); the newest counts on all devices. A device with a screen lock keeps it and passes it on, and goes on asking for the screen lock.
 - **Something locked but no password known**, because a lock came by sync or the screen lock was removed: the first opening has the user choose one. There is nothing to check against until then.
@@ -26,9 +26,9 @@ For devices without a screen lock (`KeyguardManager.isDeviceSecure`), since 1.75
 
 ## Tiles
 
-A tile can have a lock of its own, with the distro locked or not (since 1.74.5): the same checkbox in the tile editor, for programs, websites, SSH connections, the Terminal and Syncthing (`EntryFields.locked`). It is synced with the tile, unlike the distro's.
+A tile can have a lock of its own, with the distro locked or not (since 1.74.5): a switch on the app's page, for programs, websites, SSH connections, the Terminal and Syncthing (`EntryFields.locked`). It is synced with the tile, unlike the distro's.
 
-- **Asks**: every start through `EntryLauncher.launch` (`DistroLock.Tile`), an SSH connection made again in its window, and always the tile's editor, which could take the lock off. With both locks one answer opens both.
+- **Asks**: every start through `EntryLauncher.launch` (`DistroLock.Tile`), an SSH connection made again in its window, and always the app's page, which could take the lock off. With both locks one answer opens both.
 - **Doesn't ask** while something of the tile is up (`isTileUp`: a window, a splash, a terminal whose program still runs), as for a distro, or until TAWC leaves the foreground after an unlock. A process scan doesn't count here: it can't tell tiles apart.
 - **Recents** keep no picture of its windows (Android 13 and newer).
 - **"Through an entry machine"** fills in the last entry machine with its password. If that is a locked tile's, the form asks before it does (`LauncherEntries.LastEntry`).

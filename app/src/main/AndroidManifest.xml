@@ -180,11 +180,6 @@
         </service>
 
         <activity
-            android:name=".install.InstallActivity"
-            android:exported="false"
-            android:label="@string/title_install_distro" />
-
-        <activity
             android:name=".install.ImportActivity"
             android:exported="false"
             android:label="@string/title_import_distro"
@@ -197,18 +192,15 @@
             android:theme="@style/Theme.Tawc.DialogHost"
             android:excludeFromRecents="true" />
 
+        <!-- One page of the home on its own, from a notification or a window (notes/home.md). -->
         <activity
-            android:name=".install.DistroInfoActivity"
+            android:name=".pages.AnyPageActivity"
             android:exported="false"
-            android:label="@string/title_distro_info" />
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
 
-        <!-- ZeroTier networks (notes/zerotier.md): the screen, the start
-             gate's connect dialog, and the tunnel. -->
-        <activity
-            android:name=".zerotier.ZeroTierActivity"
-            android:exported="false"
-            android:label="@string/zt_title" />
-
+        <!-- ZeroTier networks (notes/zerotier.md): the start gate's connect
+             dialog, and the tunnel. -->
         <activity
             android:name=".zerotier.ZtConnectActivity"
             android:exported="false"
@@ -249,11 +241,6 @@
         </service>
 
         <activity
-            android:name=".remote.RemoteAccessActivity"
-            android:exported="false"
-            android:label="@string/title_remote_access" />
-
-        <activity
             android:name=".install.InstallMethodInfoActivity"
             android:exported="false"
             android:label="@string/title_install_methods" />
@@ -269,34 +256,13 @@
             android:label="@string/title_directory_picker" />
 
         <activity
-            android:name=".tasks.TaskManagerActivity"
-            android:exported="false"
-            android:label="@string/title_task_manager" />
-
-        <activity
             android:name=".debloat.DebloaterActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:label="@string/builtin_debloater"
             android:windowSoftInputMode="stateAlwaysHidden|adjustResize" />
 
-        <activity
-            android:name=".apps.InstallAppsActivity"
-            android:exported="false"
-            android:label="@string/install_apps_title" />
-
-        <activity
-            android:name=".SettingsActivity"
-            android:exported="false"
-            android:label="@string/title_settings" />
-
-        <!-- Battery choices of a distro or one of its apps. -->
         <!-- Sync between devices (notes/sync.md). -->
-        <activity
-            android:name=".sync.SyncActivity"
-            android:exported="false"
-            android:label="@string/sync_title" />
-
         <activity
             android:name=".sync.GuestFolderActivity"
             android:exported="false"
@@ -315,11 +281,6 @@
             android:theme="@style/Theme.Tawc.DialogHost"
             android:taskAffinity=""
             android:excludeFromRecents="true" />
-
-        <activity
-            android:name=".battery.BatteryActivity"
-            android:exported="false"
-            android:label="@string/battery_title" />
 
         <activity
             android:name=".keepass.KeePassActivity"
@@ -365,16 +326,7 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:excludeFromRecents="true" />
 
-        <!-- Launcher entry editor (overrides + shortcuts in the
-             launcher store). Launched for result by the home screen's
-             apps pane; RESULT_OK triggers a rescan. -->
-        <activity
-            android:name=".launcher.EntryEditorActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|keyboardHidden"
-            android:windowSoftInputMode="adjustResize" />
-
-        <!-- Icon picker behind the editor's Select button; returns the
+        <!-- Icon picker of an app's page; returns the
              chosen icon name. -->
         <activity
             android:name=".launcher.IconPickerActivity"

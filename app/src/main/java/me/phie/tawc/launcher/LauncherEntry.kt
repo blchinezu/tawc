@@ -57,11 +57,12 @@ data class LauncherEntry(
     val pointer: String? = null,
     /** [StartFullscreen.key], or null for a normal window. */
     val fullscreen: String? = null,
-    /** The screen stays on while the app's window is visible. */
-    val keepScreenOn: Boolean = false,
+    /** The screen stays on while the app's window is visible; null: as the level above has it. */
+    val keepScreenOn: Boolean? = null,
     /** A launch shows the keyboard for a text field the program focuses
-     *  by itself before the first tap ([me.phie.tawc.compositor.KeyboardGate]). */
-    val keyboardAtStart: Boolean = false,
+     *  by itself before the first tap ([me.phie.tawc.compositor.KeyboardGate]);
+     *  null: as the level above has it. */
+    val keyboardAtStart: Boolean? = null,
     /** The old "GPU (trial)" checkbox (1.33 to 1.37), read into the
      *  Graphics choice ([GraphicsChoice.of]) and dropped on the next save. */
     val zinkGpu: Boolean? = null,
@@ -99,8 +100,8 @@ data class LauncherEntry(
         overridden = fields.toJson().keys().asSequence().toSet() - "hidden",
         pointer = fields.pointer,
         fullscreen = fields.fullscreen,
-        keepScreenOn = fields.keepScreenOn == true,
-        keyboardAtStart = fields.keyboardAtStart == true,
+        keepScreenOn = fields.keepScreenOn,
+        keyboardAtStart = fields.keyboardAtStart,
         keyboardButton = fields.keyboardButton,
     )
 
@@ -115,12 +116,11 @@ data class LauncherEntry(
     enum class Builtin(val id: String, val nameRes: Int, val iconRes: Int, val listed: Boolean = true) {
         /** A window with a shell; its choices count for all terminals. */
         TERM("tawc:term", R.string.builtin_term, R.drawable.ic_terminal),
-        /** This distro's processes ([me.phie.tawc.tasks.TaskManagerActivity]). */
-        TASKS("tawc:tasks", R.string.builtin_tasks, R.drawable.ic_task_manager),
+        /** This distro's processes ([me.phie.tawc.pages.ProcessesPage]). No longer a tile: Running leads there. */
+        TASKS("tawc:tasks", R.string.builtin_tasks, R.drawable.ic_task_manager, listed = false),
         /**
-         * New tab on the home screen running the distro's upgrade command. No
-         * longer a tile (the home `+` menu has it); kept so earlier
-         * pinned shortcuts still work.
+         * Runs the distro's upgrade command. No longer a tile (the distro's
+         * page has it); kept so earlier pinned shortcuts still work.
          */
         UPDATE("tawc:update", R.string.builtin_update, R.drawable.ic_update, listed = false),
         /**
@@ -131,10 +131,10 @@ data class LauncherEntry(
         SYNCTHING("tawc:syncthing", R.string.builtin_syncthing, R.drawable.ic_syncthing),
         /**
          * This device's Android apps, to turn off, remove and bring back
-         * ([me.phie.tawc.debloat.DebloaterActivity]). Offered where `adb`
-         * is installed (notes/debloater.md).
+         * ([me.phie.tawc.debloat.DebloaterActivity], notes/debloater.md). No
+         * longer a tile (Settings leads there); pinned ones still work.
          */
-        DEBLOATER("tawc:debloater", R.string.builtin_debloater, R.drawable.ic_debloater_app);
+        DEBLOATER("tawc:debloater", R.string.builtin_debloater, R.drawable.ic_debloater_app, listed = false);
 
         /** Runs in a terminal. */
         val opensTerminal: Boolean get() = this == TERM || this == UPDATE
@@ -188,15 +188,13 @@ data class LauncherEntry(
             val tawcroot = inst.method == TawcrootMethod.KEY
             val rootfs = LauncherStore(context).rootfs(inst.id)
             val syncthing = tawcroot && me.phie.tawc.syncthing.Syncthing.isInstalled(rootfs)
-            val adb = tawcroot && me.phie.tawc.debloat.DebloatLink.isInstalled(rootfs)
-            return offeredBuiltins(tawcroot, syncthing, adb).map { builtinIn(context, inst, it, store) }
+            return offeredBuiltins(tawcroot, syncthing).map { builtinIn(context, inst, it, store) }
         }
 
-        /** Which tiles a distro offers: those that start something on tawcroot only, two where their program is installed. */
-        fun offeredBuiltins(tawcroot: Boolean, syncthingInstalled: Boolean, adbInstalled: Boolean): List<Builtin> =
+        /** Which tiles a distro offers: those that start something on tawcroot only, Syncthing's where it is installed. */
+        fun offeredBuiltins(tawcroot: Boolean, syncthingInstalled: Boolean): List<Builtin> =
             Builtin.entries.filter {
-                it.listed && (!it.tawcrootOnly || tawcroot) && (it != Builtin.SYNCTHING || syncthingInstalled) &&
-                    (it != Builtin.DEBLOATER || adbInstalled)
+                it.listed && (!it.tawcrootOnly || tawcroot) && (it != Builtin.SYNCTHING || syncthingInstalled)
             }
 
         /**
@@ -313,8 +311,8 @@ data class LauncherEntry(
                                 graphics = o.optString("graphics").ifEmpty { null },
                                 pointer = o.optString("pointer").ifEmpty { null },
                                 fullscreen = o.optString("fullscreen").ifEmpty { null },
-                                keepScreenOn = o.optBoolean("keepScreenOn", false),
-                                keyboardAtStart = o.optBoolean("keyboardAtStart", false),
+                                keepScreenOn = o.opt("keepScreenOn") as? Boolean,
+                                keyboardAtStart = o.opt("keyboardAtStart") as? Boolean,
                                 zinkGpu = if (o.isNull("zinkGpu")) null else o.optBoolean("zinkGpu"),
                                 keyboardButton = o.optString("keyboardButton").ifEmpty { null },
                                 browser = o.optBoolean("browser", false),

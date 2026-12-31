@@ -136,7 +136,7 @@ internal object SessionBus {
         }
     }
 
-    /** [ensure] for an install id (terminal tabs know only that). Async. */
+    /** [ensure] for an install id (terminals know only that). Async. */
     fun ensureForInstall(id: String) {
         if (!::app.isInitialized || !Settings.sessionBus) return
         executor.execute {

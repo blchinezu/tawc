@@ -243,13 +243,16 @@ object ZeroTier {
 
     /** The ZeroTier screen is up: what is on it may be half set. */
     @Volatile
-    var screenOpen = false
-        private set
+    private var screens = 0
+
+    /** Its pages are open: the user may be changing them. */
+    val isOnScreen: Boolean get() = screens > 0
 
     fun onScreen(open: Boolean) {
-        screenOpen = open
+        // One page may come before the other goes.
+        screens = (screens + if (open) 1 else -1).coerceAtLeast(0)
         if (open) acquireUi() else releaseUi()
-        if (!open) me.phie.tawc.sync.SyncEngine.kick()
+        if (screens == 0) me.phie.tawc.sync.SyncEngine.kick()
     }
 
     /** Whether [State.networks] is the user's list, rather than what a missing or broken file left ([ZtStore.known]). */

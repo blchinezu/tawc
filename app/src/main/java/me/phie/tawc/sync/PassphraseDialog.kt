@@ -1,6 +1,7 @@
 package me.phie.tawc.sync
 
 import android.content.DialogInterface
+import android.graphics.Typeface
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -25,6 +26,8 @@ object PassphraseDialog {
         }
         val field = PasswordEdit(layout.context).apply { setText(typed) }
         layout.addView(field)
+        // Android's letters for passwords are only for the password.
+        layout.typeface = Typeface.DEFAULT
         val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.sync_passphrase_title)
             .setView(LinearLayout(activity).apply {

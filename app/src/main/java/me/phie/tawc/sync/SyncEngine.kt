@@ -382,7 +382,7 @@ object SyncEngine {
     }
 
     private fun linked(id: String): List<ZtNetwork>? =
-        if (!ZeroTier.listKnown || ZeroTier.screenOpen) null else ZeroTier.networksFor(id)
+        if (!ZeroTier.listKnown || ZeroTier.isOnScreen) null else ZeroTier.networksFor(id)
 
     private fun pass(
         slot: Slot, inst: Installation, distro: Distro, share: File, source: Inventory.Source?, networks: List<ZtNetwork>?,
@@ -486,7 +486,7 @@ object SyncEngine {
         for (entry in r.touched) runCatching { WebApps.refreshPin(app, inst, entry) }
     }
 
-    /** What [me.phie.tawc.battery.BatteryActivity] does after a change of the user's. */
+    /** After a change of the user's, see [me.phie.tawc.levels.Levels]. */
     private fun settingsChanged() {
         _changes.update { it + 1 }
         AppPower.settingsChanged()
@@ -505,7 +505,7 @@ object SyncEngine {
         if (involved.any { installs.isRunning(it.id) }) return false
         val done = onMain {
             // The user may have been faster.
-            if (ZeroTier.state.value.networks != current || ZeroTier.screenOpen) return@onMain false
+            if (ZeroTier.state.value.networks != current || ZeroTier.isOnScreen) return@onMain false
             if (plan.next != current) ZeroTier.applySynced(plan.next, plan.removed)
             true
         }

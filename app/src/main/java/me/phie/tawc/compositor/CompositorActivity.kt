@@ -76,6 +76,7 @@ import me.phie.tawc.launcher.LaunchRegistry
 import me.phie.tawc.launcher.LaunchState
 import me.phie.tawc.launcher.KeyboardButtonMode
 import me.phie.tawc.launcher.LauncherStore
+import me.phie.tawc.levels.Levels
 import me.phie.tawc.lock.DistroLock
 import me.phie.tawc.lock.LockCover
 import me.phie.tawc.launcher.StartFullscreen
@@ -187,9 +188,9 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var keePass: KeePassWindow
 
     /** The floating keyboard button ([KeyboardButton]) and the program's
-     *  setting for it (Edit program; null is automatic). */
+     *  setting for it. */
     private lateinit var keyboardButton: KeyboardButton
-    private var keyboardButtonMode: KeyboardButtonMode? = null
+    private var keyboardButtonMode = KeyboardButtonMode.AUTOMATIC
 
     private var compositorService: CompositorService? = null
     /** The surface was created while no compositor ran; [registerSurface] is owed. */
@@ -308,9 +309,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
 
         initialized = true
         if (launch != null) showLaunchSplash(launch)
-        followKeepScreenOn()
-        followKeyboardButton()
-        followPointerEmulation()
+        followRunChoices()
         followScale()
         followRecentsBlur()
         followLock()
@@ -350,18 +349,29 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    /** What touch does follows the window's program and edits made while it
-     *  runs. Without a choice there the launch's holds (notes/input.md), but
+    /** What touch and the pen do, the keyboard button and whether the screen
+     *  stays on follow the window's program and edits made while it runs.
+     *  Without a choice for touch the launch's holds (notes/input.md), but
      *  a website never takes over what its browser was started with. */
-    private fun followPointerEmulation() {
+    private fun followRunChoices() {
         val launch = launchId?.let { LaunchRegistry.get(it) }
         var own = launch?.site == true || launch?.pointerEmulation != null
         metadataScope.launch {
-            combine(windowApp, LauncherStore.writes) { app, _ -> app }.collectLatest { app ->
-                if (app == null) return@collectLatest
-                val mode = withContext(Dispatchers.IO) { WebApps.pointerEmulation(applicationContext, app.first, app.second) }
-                own = own || mode != null
-                if (own) NativeBridge.nativeSetWindowPointerEmulation(activityId, mode?.ordinal ?: -1)
+            combine(windowApp, LauncherStore.writes, WindowScale.changes) { app, _, _ -> app }.collectLatest { app ->
+                val run = if (app == null) null else withContext(Dispatchers.IO) { Levels.runOf(applicationContext, app.first, app.second) }
+                if (run != null) {
+                    own = own || run.pointer != null
+                    if (own) NativeBridge.nativeSetWindowPointerEmulation(activityId, run.pointer?.ordinal ?: -1)
+                }
+                keyboardButton.setProgram(app?.let { "${it.first}/${it.second}" } ?: "")
+                keyboardButtonMode = run?.keyboardButton?.takeIf { it != KeyboardButtonMode.AUTOMATIC }
+                    ?: app?.let { KeyboardButtonMode.defaultFor(it.second, launchedChromium(it.second)) }
+                    ?: KeyboardButtonMode.AUTOMATIC
+                keyboardButtonWantedChanged()
+                entryKeepsScreenOn = run?.keepScreenOn == true
+                keepScreenOnChanged()
+                penChoice = run?.penAsMouse
+                penChanged()
             }
         }
     }
@@ -511,23 +521,6 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             activityId, width, height, surfaceKeyboard(width), scale.ownGuiOn(screen), surfaceResolution(width),
         )
 
-    /** The keyboard button's program, place and setting follow the window
-     *  and edits made while it runs. */
-    private fun followKeyboardButton() {
-        metadataScope.launch {
-            combine(windowApp, LauncherStore.writes) { app, _ -> app }.collectLatest { app ->
-                keyboardButton.setProgram(app?.let { "${it.first}/${it.second}" } ?: "")
-                keyboardButtonMode = app?.let {
-                    withContext(Dispatchers.IO) {
-                        KeyboardButtonMode.fromKeyOrNull(LauncherStore(applicationContext).fields(it.first, it.second)?.keyboardButton)
-                    }
-                        ?: KeyboardButtonMode.defaultFor(it.second, launchedChromium(it.second))
-                }
-                keyboardButtonWantedChanged()
-            }
-        }
-    }
-
     /** The launcher took this window's program for Chromium-family ([Launch.chromium]). */
     private fun launchedChromium(desktopId: String): Boolean =
         launchId?.let { LaunchRegistry.get(it) }?.takeIf { it.desktopId == desktopId }?.chromium == true
@@ -538,7 +531,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         keyboardButton.wanted = when (keyboardButtonMode) {
             KeyboardButtonMode.ALWAYS -> true
             KeyboardButtonMode.NEVER -> false
-            null -> NativeBridge.keyboardButtonWanted(activityId)
+            KeyboardButtonMode.AUTOMATIC -> NativeBridge.keyboardButtonWanted(activityId)
         }
     }
 
@@ -578,19 +571,6 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         super.onConfigurationChanged(newConfig)
         if (::keyboardButton.isInitialized) keyboardButton.physicalKeyboard = physicalKeyboardConnected()
         if (initialized) checkScreen()
-    }
-
-    /** Keep the screen on while this window is visible, if the app's entry
-     *  says so. Follows edits made while the app runs. */
-    private fun followKeepScreenOn() {
-        metadataScope.launch {
-            combine(windowApp, LauncherStore.writes) { app, _ -> app }.collectLatest { app ->
-                entryKeepsScreenOn = app != null && withContext(Dispatchers.IO) {
-                    LauncherStore(applicationContext).fields(app.first, app.second)?.keepScreenOn == true
-                }
-                keepScreenOnChanged()
-            }
-        }
     }
 
     private var entryKeepsScreenOn = false
@@ -662,6 +642,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
             surfaceView.removeCallbacks(tapSettledRunnable)
             unregisterBackCallback()
             metadataScope.cancel()
+            MouseWatcher.penWindow(activityId, false)
             if (NativeBridge.activeInputConnection?.targetsView(surfaceView) == true) {
                 NativeBridge.activeInputConnection = null
             }
@@ -1288,7 +1269,7 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
         // Source split. A mouse click reaches the touch listener as
         // ACTION_DOWN/MOVE/UP, so without this a single click would deliver
         // both a wl_touch.down and a wl_pointer.button and clients would
-        // double-handle it. A pen is a mouse while Settings.penAsMouse is
+        // double-handle it. A pen is a mouse while [penIsMouse] is
         // on, else a finger; a real zwp_tablet_v2 path is out of scope.
         // Anything else (rotary encoders, gamepads) is not ours.
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
@@ -1505,14 +1486,23 @@ class CompositorActivity : Activity(), SurfaceHolder.Callback {
      *  view; while the pen is a mouse that stroke is a drag. */
     private fun applyPenHandwriting() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            surfaceView.isAutoHandwritingEnabled = !Settings.penAsMouse
+            surfaceView.isAutoHandwritingEnabled = !penIsMouse
         }
+    }
+
+    /** What the pen is in this window's program; null: [Settings.penAsMouse]. */
+    private var penChoice: Boolean? = null
+    private val penIsMouse: Boolean get() = penChoice ?: Settings.penAsMouse
+
+    private fun penChanged() {
+        applyPenHandwriting()
+        MouseWatcher.penWindow(activityId, penChoice == true)
     }
 
     private fun isPenAsMouse(event: MotionEvent): Boolean =
         event.isFromSource(InputDevice.SOURCE_STYLUS) &&
             PenMouse.isPenTool(event.getToolType(event.actionIndex)) &&
-            Settings.penAsMouse
+            penIsMouse
 
     /**
      * The pen as a mouse (notes/input.md "Pen"): hovering moves the

@@ -1,0 +1,379 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TAWC's home: Apps, Running, Distros, Settings and what they open (me.phie.tawc.pages). -->
+<resources>
+    <string name="place_apps">Apps</string>
+    <string name="place_running">Running</string>
+    <string name="place_distros">Distros</string>
+    <string name="place_settings">Settings</string>
+
+    <!-- What a distro does now -->
+    <string name="distro_running">Running</string>
+    <string name="distro_not_running">Not running</string>
+    <string name="distro_locked">Locked</string>
+    <string name="distro_closing">Closing</string>
+    <plurals name="distro_windows">
+        <item quantity="one">%1$d window open</item>
+        <item quantity="other">%1$d windows open</item>
+    </plurals>
+    <string name="distro_synced">Synced</string>
+    <string name="distro_sync_waits">Sync needs you</string>
+    <string name="distro_sync_works">Syncing</string>
+    <string name="distro_facts_about">About %1$s</string>
+
+    <!-- Apps -->
+    <string name="apps_search">Search apps and settings</string>
+    <string name="apps_add">Add to %1$s</string>
+    <string name="apps_open_now">Open now</string>
+    <string name="apps_websites">Websites</string>
+    <string name="apps_programs">Programs</string>
+    <string name="apps_terminals">Terminal and SSH</string>
+    <plurals name="apps_hidden">
+        <item quantity="one">%1$d hidden app</item>
+        <item quantity="other">%1$d hidden apps</item>
+    </plurals>
+    <string name="apps_hide_hidden">Stop showing hidden</string>
+    <string name="apps_locked_title">%1$s is locked</string>
+    <string name="apps_locked_text">Its apps show once you unlock it.</string>
+    <string name="apps_none_title">No apps yet</string>
+    <string name="apps_none_text">Install a program, or add a website.</string>
+    <string name="apps_not_ready">%1$s can\'t be used</string>
+    <string name="apps_show_log">Show the log</string>
+    <string name="apps_open_distro">Open its page</string>
+    <string name="run_step_name_open">%1$s, open</string>
+    <string name="tile_browser_tab">Open as a browser tab</string>
+    <string name="tile_settings">App settings</string>
+
+    <string name="tile_delete_title">Delete %1$s?</string>
+    <string name="tile_delete_text">Its settings are deleted too. A website\'s or machine\'s own data stays.</string>
+
+    <string name="add_sub">It gets a tile and a window of its own.</string>
+    <string name="add_program">Program</string>
+    <string name="add_program_detail">Pick from the catalog</string>
+    <string name="add_website">Website</string>
+    <string name="add_website_detail">Opens like an app</string>
+    <string name="add_ssh">SSH connection</string>
+    <string name="add_ssh_detail">A terminal on another machine</string>
+    <string name="add_command">Own command</string>
+    <string name="add_command_detail">Anything %1$s can run</string>
+
+    <!-- Search -->
+    <string name="search_try">Try</string>
+    <string name="search_try_text">An app, a setting such as "size", or a word such as "vpn".</string>
+    <string name="search_none">Nothing found for "%1$s".</string>
+    <string name="search_apps">Apps</string>
+    <string name="search_settings">Settings for %1$s</string>
+    <string name="search_settings_everywhere">Settings for everywhere</string>
+    <string name="search_more">More</string>
+    <string name="search_hidden">%1$s, hidden</string>
+
+    <!-- Running -->
+    <string name="open_on_screen">On the screen</string>
+    <string name="open_paused">Paused</string>
+    <string name="open_slowed">Slowed down</string>
+    <string name="open_running">Running</string>
+    <string name="open_ended">Ended, its output is still there</string>
+    <plurals name="running_windows">
+        <item quantity="one">%1$d window</item>
+        <item quantity="other">%1$d windows</item>
+    </plurals>
+    <plurals name="running_distros">
+        <item quantity="one">%1$d distro</item>
+        <item quantity="other">%1$d distros</item>
+    </plurals>
+    <string name="running_sum">%1$s in %2$s</string>
+    <string name="running_sum_memory">%1$s in %2$s, %3$s of memory</string>
+    <string name="running_since">Since %1$s</string>
+    <string name="running_since_memory">Since %1$s, %2$s</string>
+    <string name="running_nothing">Nothing runs now</string>
+    <string name="running_nothing_text">Windows, installs and updates show here while they are open.</string>
+    <string name="running_awake">Keep %1$s awake</string>
+    <string name="running_exit">Exit</string>
+    <string name="running_exit_title">Exit %1$s?</string>
+    <string name="running_exit_text">This closes %1$s. What isn\'t saved is lost.</string>
+    <string name="running_close">Close %1$s</string>
+    <string name="running_stop">Stop %1$s</string>
+    <string name="running_no_window">Without a window</string>
+    <string name="running_remote_none">Nobody is logged in</string>
+    <plurals name="running_background">
+        <item quantity="one">%1$d program without a window</item>
+        <item quantity="other">%1$d programs without a window</item>
+    </plurals>
+    <string name="running_background_detail">See what they are</string>
+    <string name="running_processes">All processes</string>
+    <string name="running_processes_detail">What each program runs, with stop buttons</string>
+
+    <!-- Installs, updates and removals -->
+    <string name="run_updating">Updating packages</string>
+    <string name="run_installing">Installing %1$s</string>
+    <string name="run_removing">Uninstalling %1$s</string>
+    <string name="run_step">%1$d of %2$d</string>
+    <string name="run_step_at">%1$s, %2$d of %3$d</string>
+    <string name="run_done">Done</string>
+    <string name="run_failed_code">Failed, tap to see why</string>
+    <string name="run_stop_title">Stop this?</string>
+    <string name="run_stop_text">Stopping a package manager halfway can leave broken packages behind.</string>
+    <string name="run_stop">Stop</string>
+    <string name="run_go_on">Go on</string>
+    <string name="run_in_distro_line">In %1$s</string>
+    <string name="run_state_done">Finished</string>
+    <string name="run_state_failed">Failed. What it said is above.</string>
+
+    <!-- Distros -->
+    <string name="distros_sub">Each one is a Linux system of its own.</string>
+    <string name="distros_add">Add a distro</string>
+    <string name="distros_add_detail">Debian, Arch Linux ARM or Ubuntu</string>
+    <string name="distros_import">Import from a file</string>
+    <string name="distros_import_detail">One you exported before</string>
+
+    <!-- A distro -->
+    <string name="distro_head_running">%1$s, running since %2$s</string>
+    <string name="distro_head_idle">%1$s, not running</string>
+    <string name="distro_terminal">Terminal</string>
+    <string name="distro_update">Update</string>
+    <string name="distro_keep_awake">Keep awake</string>
+    <string name="distro_exit">Exit</string>
+    <string name="distro_how">How its apps run</string>
+    <string name="distro_connections">Connections</string>
+    <string name="distro_networks">Networks</string>
+    <string name="distro_networks_none">None</string>
+    <string name="distro_networks_all">%1$s, carries all traffic</string>
+    <string name="distro_sync">Sync with other devices</string>
+    <string name="distro_sync_off">Off</string>
+    <string name="distro_sync_on">On</string>
+    <plurals name="distro_sync_with">
+        <item quantity="one">On, with %1$d device</item>
+        <item quantity="other">On, with %1$d devices</item>
+    </plurals>
+    <string name="distro_remote">Remote access</string>
+    <string name="distro_remote_off">Off. Log in here over SSH</string>
+    <string name="distro_files">Programs and files</string>
+    <string name="distro_install">Install programs</string>
+    <string name="distro_install_detail">From the catalog</string>
+    <string name="distro_folders">Android folders</string>
+    <plurals name="distro_folders_count">
+        <item quantity="one">%1$d folder visible in %2$s</item>
+        <item quantity="other">%1$d folders visible in %2$s</item>
+    </plurals>
+    <string name="distro_mirror">Download server</string>
+    <string name="distro_safety">Safety</string>
+    <string name="distro_lock">Ask before opening</string>
+    <string name="distro_lock_screen">Fingerprint or screen lock</string>
+    <string name="distro_lock_password">TAWC\'s lock password</string>
+    <string name="distro_ando">Android commands</string>
+    <string name="distro_ando_detail">Programs here may start them with ando</string>
+    <string name="distro_name_color">Name and color</string>
+    <string name="distro_name">Name</string>
+    <string name="distro_color">Color</string>
+    <string name="distro_storage">Storage</string>
+    <string name="distro_storage_detail">Size, version and where it is</string>
+    <string name="app_more">More</string>
+    <string name="app_open">Open</string>
+    <string name="app_split">Split screen</string>
+    <string name="app_home">Home screen</string>
+    <string name="app_look">Name, icon</string>
+    <string name="app_look_title">Name and icon</string>
+    <string name="app_kind_in">%1$s in %2$s</string>
+    <string name="app_kind_website">Website</string>
+    <string name="app_kind_browser">Browser</string>
+    <string name="app_kind_program">Program</string>
+    <string name="app_kind_command">Own command</string>
+    <string name="app_kind_ssh">SSH connection</string>
+    <string name="app_kind_terminal">Terminal</string>
+    <string name="app_this_website">This website</string>
+    <string name="app_this_connection">This connection</string>
+    <string name="app_this_program">This program</string>
+    <string name="app_this_command">This command</string>
+    <string name="app_this_terminal">This terminal</string>
+    <string name="app_how">How it runs</string>
+    <string name="app_remove">Remove</string>
+    <string name="app_machine">Machine</string>
+    <string name="app_through">Entry machine</string>
+    <string name="app_through_none">None, straight to the machine</string>
+    <string name="app_password_saved">Saved</string>
+    <string name="app_password_none">None</string>
+    <string name="app_on_vpn">On a VPN</string>
+    <string name="app_on_vpn_same">The same way</string>
+    <string name="app_on_vpn_through">Through %1$s</string>
+    <string name="app_same_address">The same address</string>
+    <string name="app_nothing">None</string>
+    <string name="app_opens_in">Opens in</string>
+    <string name="app_links">Open links from Android</string>
+    <string name="app_links_detail">Instead of Android\'s browser</string>
+    <string name="app_command_reset">Leave it empty for the one it came with.</string>
+    <string name="app_command_missing">Type a command</string>
+    <string name="app_command_hint">htop</string>
+    <string name="app_command_detail">What you would type in a terminal of the distro.</string>
+    <string name="app_terminal_detail">Off for a program with a window of its own</string>
+    <string name="app_lock_detail">Fingerprint, screen lock or the lock password. Changing its settings asks too.</string>
+    <string name="app_lock_terminal">Fingerprint, screen lock or the lock password. SSH connections and other terminal programs have their own.</string>
+    <string name="app_keepass_detail">Its databases, without typing their password</string>
+    <string name="app_keys_detail">Works while another window is in front</string>
+    <string name="app_hidden">Hide from Apps</string>
+    <string name="app_hidden_detail">The search still finds it</string>
+    <string name="app_reset">As it came</string>
+    <string name="app_reset_detail">Forgets everything that was changed here</string>
+    <string name="app_delete">Delete %1$s</string>
+    <string name="app_new_website">New website</string>
+    <string name="app_new_command">New command</string>
+    <string name="app_add">Add</string>
+    <string name="app_name_of_site">The website\'s name</string>
+    <string name="app_env_add">Add a variable</string>
+    <string name="app_icon_distro">From the distro</string>
+    <string name="app_icon_file">From a file</string>
+    <string name="app_icon_original">The original</string>
+    <string name="storage_system">System</string>
+    <string name="storage_installed">Installed</string>
+    <string name="storage_where">Where it is</string>
+    <string name="storage_path">On this device</string>
+    <string name="storage_copy_hint">Tap one to copy it.</string>
+    <string name="distro_export">Export to a file</string>
+    <string name="distro_delete">Delete %1$s</string>
+    <string name="distro_failed">Couldn\'t change this.</string>
+    <string name="distro_color_blue">Blue</string>
+    <string name="distro_color_green">Green</string>
+    <string name="distro_color_plum">Plum</string>
+    <string name="distro_color_gold">Gold</string>
+    <string name="distro_color_violet">Violet</string>
+    <string name="distro_color_teal">Teal</string>
+    <string name="distro_color_moss">Moss</string>
+    <string name="distro_color_slate">Slate</string>
+
+    <!-- Settings -->
+    <string name="set_sub">For TAWC and this device. A distro\'s own are on its page.</string>
+    <string name="set_theme">Theme</string>
+    <string name="set_theme_light">Light</string>
+    <string name="set_theme_dark">Dark</string>
+    <string name="set_theme_black">Black</string>
+    <string name="set_theme_follow">Follow Android</string>
+    <string name="set_theme_follow_off">Changes with Android\'s dark theme</string>
+    <string name="set_theme_follow_dark">Light, and Dark when Android is dark</string>
+    <string name="set_theme_follow_black">Light, and Black when Android is dark</string>
+    <string name="set_theme_dark_is">When Android is dark</string>
+    <string name="set_how">How apps run, everywhere</string>
+    <string name="set_device">This device</string>
+    <string name="set_sound">Sound and microphone</string>
+    <string name="set_camera">Camera</string>
+    <string name="set_notifications">Notifications</string>
+    <string name="set_networks">Networks</string>
+    <string name="set_networks_none">None yet</string>
+    <plurals name="set_networks_count">
+        <item quantity="one">%1$d network</item>
+        <item quantity="other">%1$d networks</item>
+    </plurals>
+    <string name="set_networks_connected">%1$s, %2$d connected</string>
+    <string name="set_sound_both">On, with the microphone</string>
+    <string name="set_sound_only">On, without the microphone</string>
+    <string name="set_camera_detail">Linux apps may use the cameras</string>
+    <string name="set_notifications_kept">On, kept when a distro stops</string>
+    <string name="set_notifications_gone">On, gone when a distro stops</string>
+    <string name="set_theme_dark_detail">Dark gray</string>
+    <string name="set_theme_black_detail">Black, saves power on an OLED screen</string>
+    <string name="set_mobile_detail">Install synced apps without asking, except while roaming</string>
+    <string name="set_debloater_needs">It works through adb, which comes with the Android Debloater from the catalog. Install it in any distro.</string>
+    <string name="networks_sub">Each distro chooses which of these it uses.</string>
+    <string name="networks_sub_distro">The networks that %1$s uses. They are connected when it starts.</string>
+    <string name="networks_none">No networks yet. A ZeroTier network lets distros reach your other devices, or sends all they do through one of them.</string>
+    <string name="networks_used_by">%1$d distros</string>
+    <string name="networks_all_traffic">Carries all its traffic</string>
+    <string name="networks_all">All networks</string>
+    <string name="networks_all_detail">Add one, connect, Wi-Fi exceptions</string>
+    <string name="networks_add">Add a network</string>
+    <string name="networks_add_text">Its ID is in ZeroTier Central.</string>
+    <string name="networks_device">This device\'s ID</string>
+    <string name="networks_distros">Used by</string>
+    <string name="networks_how">How</string>
+    <string name="networks_route_all">Carries all traffic</string>
+    <string name="networks_block_ando">Block Android commands</string>
+    <string name="networks_wifi">Off on these Wi-Fi networks</string>
+    <string name="networks_remove">Remove this network</string>
+
+    <string name="sound_section">Sound</string>
+    <string name="sound_detail">Counts for what is started from now on</string>
+    <string name="sound_output">Plays on</string>
+    <string name="sound_mic_section">Microphone</string>
+    <string name="sound_input">Records from</string>
+    <string name="notifications_per_app">Sound and importance per app</string>
+    <string name="notifications_per_app_detail">In Android\'s settings</string>
+    <string name="links_sub">The browser that opens links from Android\'s apps.</string>
+    <string name="links_none">None</string>
+    <string name="links_none_detail">Links stay with Android\'s browser</string>
+    <string name="links_now">Chosen now</string>
+    <string name="links_android_asks">Android doesn\'t send its links to TAWC yet.</string>
+    <string name="links_android_open">Make TAWC Android\'s browser</string>
+    <string name="lock_password_new">Set a password</string>
+    <string name="lock_password_change">Change the password</string>
+    <string name="trouble_xwayland">For programs that don\'t know Wayland</string>
+    <string name="trouble_tint">Tint slow windows</string>
+    <string name="trouble_tint_detail">A window that doesn\'t draw with the GPU turns pink</string>
+    <string name="about_version">Version</string>
+    <string name="about_licenses_detail">Of everything in TAWC</string>
+    <string name="set_links">Links from Android</string>
+    <string name="set_links_none">Not opened in TAWC</string>
+    <string name="set_links_in">Open in %1$s</string>
+    <string name="set_mobile_data">Mobile data</string>
+    <string name="set_lock_password">Lock password</string>
+    <string name="set_lock_not_needed">Not needed, this device has a screen lock</string>
+    <string name="set_lock_set">Set</string>
+    <string name="set_lock_not_set">Not set</string>
+    <string name="set_more">More</string>
+    <string name="set_debloater">Android Debloater</string>
+    <string name="set_debloater_detail">Turn off or remove Android apps</string>
+    <string name="set_troubleshooting">Troubleshooting</string>
+    <string name="set_troubleshooting_detail">Xwayland, tint for slow windows</string>
+    <string name="set_about">About</string>
+    <string name="set_about_detail">TAWC %1$s, licenses</string>
+    <string name="set_on">On</string>
+    <string name="set_off">Off</string>
+
+    <!-- Install programs (pages/InstallAppsPage.kt) -->
+    <string name="catalog_welcome">Which programs do you want?</string>
+    <string name="catalog_in">In %1$s</string>
+    <string name="catalog_search">Search the catalog</string>
+    <string name="catalog_all">All</string>
+    <string name="catalog_installed">Installed</string>
+    <string name="catalog_wait">Something is being installed already</string>
+    <string name="catalog_remove_title">Uninstall %1$s?</string>
+    <string name="catalog_remove_text">Its own settings and files stay.</string>
+    <string name="catalog_remove">Uninstall</string>
+    <plurals name="run_installing_many">
+        <item quantity="one">Installing %1$d program</item>
+        <item quantity="other">Installing %1$d programs</item>
+    </plurals>
+
+    <!-- A new distro (pages/SetupPage.kt) -->
+    <string name="setup_title">Install a Linux system</string>
+    <string name="setup_sub">It runs inside TAWC. Android stays as it is.</string>
+    <string name="setup_about_debian">Newest programs, uses apt</string>
+    <string name="setup_about_ubuntu">Changes little, updates until 2029, uses apt</string>
+    <string name="setup_about_arch">Newest programs, uses pacman</string>
+    <string name="setup_others">Others</string>
+    <string name="setup_name_detail">Shown on its apps, notifications and lock</string>
+    <string name="setup_later">Can be changed later</string>
+    <string name="setup_folders_none">None. Pick what it may see, such as Downloads</string>
+    <string name="setup_development">For development</string>
+
+    <!-- Processes, remote access, sync -->
+    <string name="processes_stop_title">Stop everything in %1$s?</string>
+    <string name="remote_sub">Log in to this distro from another computer over SSH. It is off until you start it.</string>
+    <string name="remote_how">How to reach it</string>
+    <string name="remote_mode_local_detail">Only devices in the same network</string>
+    <string name="remote_mode_relay_detail">Goes through a server, which can\'t read it</string>
+    <string name="remote_login_secret_detail">Made for each time, part of the command</string>
+    <string name="remote_login_keys">SSH keys from %1$s</string>
+    <string name="remote_command">Type this on the other computer</string>
+    <string name="remote_copy">Copy</string>
+    <string name="sync_ask_first">Ask before installing apps</string>
+    <string name="sync_ask_first_detail">Off: apps from other devices are installed and uninstalled here by themselves</string>
+    <string name="sync_row_install">To install: %1$s</string>
+    <string name="sync_row_remove">To remove: %1$s</string>
+    <string name="search_update">All packages of this distro</string>
+    <string name="search_folders">Which Android folders this distro sees</string>
+    <string name="search_networks">ZeroTier</string>
+    <string name="sync_folder_of">In which distro</string>
+    <string name="manage_binds_remove">Remove %1$s</string>
+    <string name="manage_binds_read_only_detail">Linux programs can look, but change nothing</string>
+    <string name="debloater_more">More</string>
+    <string name="keepass_remove">Remove the saved password</string>
+    <string name="keepass_file">File</string>
+    <string name="action_back">Back</string>
+</resources>

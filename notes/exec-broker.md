@@ -318,7 +318,7 @@ see the security model above) — *not* a Service. We
 went through a foreground-service version first, but
 `startForegroundService` from `Application.onCreate` is unreliable on
 Android 12+ when the cold-start was driven by something other than a
-foreground activity (e.g. `am start ...InstallActivity` directly), and
+foreground activity, and
 the broker has no UI / notification needs of its own. A daemon thread
 plus the kernel keeping the process alive while it has user threads is
 enough.
@@ -355,8 +355,8 @@ at its definition.
 | `host-sh` (`script`) | InputActions | Runs `script` through `Sh.run` — the host-side shell path install `runOutside` scripts take — streaming output; exit code is the script's. Unlike ARGV-form `sh -c`, this covers the environment `Sh` sets up (writable `TMPDIR` for mksh heredocs). |
 | `compositor-hold` (`hold=on\|off`) | SessionActions | Pin the compositor running with no clients; `on` also starts it and waits until it answers. The integration suite runs pinned (notes/testing.md). |
 | `session-state` | SessionActions | One line per held session reason: `terminal <id>`, `command <label>`, `compositor <windows>`. |
-| `home-tab` (`tab` ∈ apps\|new\|<n>, optional `installId`) | HomeActions | Show that install's (or the open distro's) home on the apps tab, a new terminal tab (a plain shell, only for tests), or terminal tab n, in a live `MainActivity` (selecting a terminal pops the IME, as in the UI). Fails for a missing tab. Waits up to 3 s for a just-started `MainActivity`. |
-| `terminal-state` (optional `installId`, default the open distro) | HomeActions | Print `tabs:<n> selected:<apps\|i\|none>`: live terminal tabs, and the home's selection (`none` when that install's home isn't showing) (notes/terminal.md "Lifecycle"). |
+| `home-page` (`page` = a `Route.Kind` in lower case, optional `a`, `b`, `c`, `installId`) | HomeActions | Show that install's (or the open distro's) apps, or any other page, in a live `MainActivity` ([home.md](home.md)). Waits up to 3 s for a just-started one. |
+| `home-state` | HomeActions | Print `place:<place> page:<page> runs:<n>`, or `none` without a home. |
 | `terminal-open` (`installId`, `entryId`, optional `new=true`) | HomeActions | Open a tile that runs in a terminal the way a tap does, or with `new=true` as New window does (notes/terminal.md "Windows"). |
 | `terminal-windows` (optional `installId`) | HomeActions | One line per terminal window: `<id> <entry id> pid:<pid> visible:<true\|false>`; pid 0 while nothing runs in it. |
 | `session-exit` | SessionActions | Exit of every distro at once: kill everything in every rootfs. |
@@ -426,7 +426,7 @@ handler resolves the activity via `CompositorService.focusedActivity()`
 returning `false` becomes a non-zero broker exit instead of a silent skip.
 
 Cold-starting any of the app's entry points (MainActivity,
-InstallActivity, CompositorActivity) brings up the broker. Stopping the
+CompositorActivity) brings up the broker. Stopping the
 app (`am force-stop me.phie.tawc`) tears down the broker thread and
 any in-flight children. Children run in `untrusted_app` (same domain
 as the app) and PDEATHSIG-respect their parent on exit, so force-stop

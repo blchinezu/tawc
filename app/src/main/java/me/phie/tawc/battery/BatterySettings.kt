@@ -1,5 +1,6 @@
 package me.phie.tawc.battery
 
+import me.phie.tawc.Settings
 import org.json.JSONObject
 
 /** What happens to an app, from lightest to strictest. */
@@ -15,10 +16,9 @@ enum class PowerMode(val key: String) {
 }
 
 /**
- * Battery choices of one distro ([me.phie.tawc.install.Installation.battery])
- * or one app ([me.phie.tawc.launcher.EntryFields.battery]); see
- * notes/battery.md. Null: the distro's choice for an app, its browser's for a
- * website, the default for a distro.
+ * Battery choices for all of TAWC ([me.phie.tawc.levels.Everywhere.battery]),
+ * one distro ([me.phie.tawc.install.Installation.battery]) or one app ([me.phie.tawc.launcher.EntryFields.battery]); see
+ * notes/battery.md. Null: as the level above has it (notes/levels.md).
  */
 data class BatterySettings(
     val foreground: PowerMode? = null,
@@ -80,10 +80,10 @@ data class BatteryRules(
     val after: PowerMode get() = maxOf(chosenAfter, background)
 
     companion object {
-        /** [layers] from the strongest to the weakest: the app's, for a website its browser's, for a terminal the Terminal tile's and [BatterySettings.TERMINAL], the distro's. */
-        fun of(vararg layers: BatterySettings?): BatteryRules {
+        /** [layers] from the strongest to the weakest: the app's, for a website its browser's, for a terminal the Terminal tile's and [BatterySettings.TERMINAL], the distro's. Below them [everywhere]. */
+        fun of(vararg layers: BatterySettings?, everywhere: BatterySettings? = Settings.everywhere.battery): BatteryRules {
             fun <T> pick(default: T, value: (BatterySettings) -> T?): T =
-                layers.firstNotNullOfOrNull { it?.let(value) } ?: default
+                layers.firstNotNullOfOrNull { it?.let(value) } ?: everywhere?.let(value) ?: default
             val d = BatteryRules()
             return BatteryRules(
                 foreground = pick(d.foreground) { it.foreground },

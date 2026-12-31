@@ -58,7 +58,7 @@ the spawn carries on unprotected (the next acquire retries).
 - `SessionSummary.of` sorts the holds by distro. ZeroTier networks show in the notifications of the running distros linked to them, or of a linked one that isn't running. A display server without windows is named by no distro and keeps the last notification up for its second.
 - "TAWC running" (`SessionSummary.OWN`) is left for what belongs to no distro: a network linked to none, a display server started by nothing known, processes of an uninstalled distro.
 - A service has one foreground notification. It is one distro's (`carrier`, id `0x5e000000` and 24 bits of the id's hash; `startForeground` takes no tag); the others are plain ones. When the carrier's distro goes, the service moves to another's. Plain ones outlive a killed process, so they are removed when the app starts.
-- Swiping a terminal's card, or the home screen's with its tabs, hangs up the shells (`onTaskRemoved`, [terminal.md](terminal.md) "Swipe = closing the window"); what they leave behind shows as background processes.
+- Swiping a terminal's card hangs up its shell (`onTaskRemoved`, [terminal.md](terminal.md) "Swipe = closing the window"); what they leave behind shows as background processes.
 
 Android 14+ lets the user swipe ongoing notifications away and offers apps no way to refuse. The notification's delete intent (`ACTION_REPOST`) starts the service again, which posts it back at once, so it stays while anything runs (1.46.3). Not every device allows the swipe: the Lenovo tablet has `persist.sysui.notification.ongoing_dismissal=false`, so the repost can only be tested elsewhere (the S23).
 

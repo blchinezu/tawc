@@ -3,7 +3,7 @@ package me.phie.tawc.install
 import android.content.Context
 import me.phie.tawc.GraphicsBackend
 import me.phie.tawc.AppPaths
-import me.phie.tawc.Settings
+import me.phie.tawc.levels.Levels
 import java.io.File
 
 /**
@@ -69,7 +69,7 @@ class ChrootMethod(context: Context) : InstallationMethod {
             // [RootfsEnv]'s map, with PATH/locale further refined by
             // the distro's /etc/profile.
             val rootfsQ = Sh.quote(rootfs)
-            val envArgvQ = RootfsEnv.envArgv(RootfsEnv.Method.CHROOT, graphics ?: Settings.graphicsBackend)
+            val envArgvQ = RootfsEnv.envArgv(RootfsEnv.Method.CHROOT, graphics ?: Levels.driverOf(rootfs))
                 .joinToString(" ") { Sh.quote(it) }
             if (command != null) {
                 val cmdQ = Sh.quote(command)

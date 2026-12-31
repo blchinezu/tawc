@@ -43,7 +43,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * UI entry points wrap their start in [runWhenUnlocked], as with
  * [me.phie.tawc.zerotier.ZtGate]; the home screen shows its own locked
- * pane (MainActivity).
+ * pane ([me.phie.tawc.pages.AppsPage]).
  */
 object DistroLock {
     private const val TAG = "tawc"
@@ -223,9 +223,6 @@ object DistroLock {
     fun prepare(activity: Activity, ready: (Boolean) -> Unit) {
         if (hasScreenLock(activity) || LockPassword(activity).isSet) ready(true) else LockPasswordDialog.choose(activity) { ready(it != null) }
     }
-
-    /** "Lock with ...". */
-    fun toggleLabel(context: Context): Int = if (hasScreenLock(context)) R.string.lock_toggle_label else R.string.lock_toggle_label_password
 
     /**
      * Android's prompt: a strong biometric (fingerprint), or the PIN,

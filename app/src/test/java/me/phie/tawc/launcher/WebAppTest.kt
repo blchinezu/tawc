@@ -84,8 +84,6 @@ class WebAppTest {
 
         val fields = EntryFields(name = "A", exec = "x", web = full)
         assertEquals(fields, EntryFields.fromJson(JSONObject(fields.toJson().toString())))
-        assertEquals(full, EntryForm.of(fields, terminalDefault = false).shortcut(fields).web)
-        assertNull(EntryForm.of(EntryFields(exec = "x"), terminalDefault = false).shortcut(EntryFields()).web)
     }
 
     @Test

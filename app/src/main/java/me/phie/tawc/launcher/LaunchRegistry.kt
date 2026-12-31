@@ -123,7 +123,7 @@ class Launch internal constructor(
     graphics: Lazy<GraphicsChoice?>,
     chromium: Lazy<Boolean>,
     internal val timeoutMs: Long,
-    /** The entry's override, handed to the compositor at [LaunchRegistry.reserve]. */
+    /** What touch does where that isn't the app-wide choice, handed to the compositor at [LaunchRegistry.reserve]. */
     val pointerEmulation: PointerEmulation? = null,
     /** How the window starts; [StartFullscreen.APP] goes to the compositor
      *  at [LaunchRegistry.reserve], [StartFullscreen.BARS] is the splash
@@ -131,7 +131,7 @@ class Launch internal constructor(
     val fullscreen: StartFullscreen? = null,
     /** The link a browser was started for ([DefaultBrowser]), or null. */
     val link: String? = null,
-    /** The entry's "Show the keyboard at start" ([LauncherEntry.keyboardAtStart]). */
+    /** Its "Show the keyboard at start" ([me.phie.tawc.levels.RunChoices.keyboardAtStart]). */
     val keyboardAtStart: Boolean = false,
     scale: Lazy<WindowScale> = lazyOf(WindowScale.DEFAULT),
     /** The display its splash was started on. */

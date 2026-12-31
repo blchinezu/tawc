@@ -146,6 +146,7 @@ class CompositorService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
+        me.phie.tawc.launcher.OpenApps.windowsAre(emptyList())
         NativeBridge.nativeStopCompositor()
         compositorStopped()
         NativeBridge.detachService()
@@ -241,6 +242,7 @@ class CompositorService : Service() {
     }
 
     private fun windowsChanged(open: List<OpenWindow>) {
+        me.phie.tawc.launcher.OpenApps.windowsAre(open)
         windowsByDistro = open.mapNotNull { w ->
             w.installId.ifEmpty { LaunchRegistry.get(w.activityId)?.installId.orEmpty() }.ifEmpty { null }
         }.groupingBy { it }.eachCount()

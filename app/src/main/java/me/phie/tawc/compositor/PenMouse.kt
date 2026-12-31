@@ -2,7 +2,7 @@ package me.phie.tawc.compositor
 
 import android.view.MotionEvent
 
-/** The pen as a mouse ([me.phie.tawc.Settings.penAsMouse], notes/input.md "Pen"). */
+/** The pen as a mouse ([me.phie.tawc.levels.RunChoices.penAsMouse], notes/input.md "Pen"). */
 internal object PenMouse {
     /** A pen tool: its events drive the pointer while the setting is on. */
     fun isPenTool(toolType: Int): Boolean =

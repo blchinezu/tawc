@@ -27,7 +27,7 @@ internal object DevHooks {
         // Started here (not from MainActivity) so the broker is
         // available no matter which Activity / Service the cold-start
         // went through — the install + integration test flows often
-        // start at InstallActivity.
+        // start at LogScreenActivity.
         app.registerActivityLifecycleCallbacks(DevActivityTracker)
         ExecBroker.start(app)
         // Action handlers must register before any host connection;

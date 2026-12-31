@@ -44,6 +44,8 @@ data class EntryFields(
     val graphics: String? = null,
     /** [me.phie.tawc.PointerEmulation.key]. */
     val pointer: String? = null,
+    /** What the pen is ([me.phie.tawc.levels.RunChoices.penKey]). */
+    val pen: String? = null,
     /** [StartFullscreen.key]. */
     val fullscreen: String? = null,
     /** The screen stays on while the app's window is visible. */
@@ -52,7 +54,7 @@ data class EntryFields(
     val keyboardAtStart: Boolean? = null,
     /** The old "GPU (trial)" checkbox ([GraphicsChoice.of]); no longer written. */
     val zinkGpu: Boolean? = null,
-    /** The floating keyboard button ([KeyboardButtonMode.key]); unset is automatic. */
+    /** The floating keyboard button ([KeyboardButtonMode.key]). */
     val keyboardButton: String? = null,
     /** What differs from its distro's battery choices. */
     val battery: BatterySettings? = null,
@@ -72,6 +74,9 @@ data class EntryFields(
     val extra: Map<String, String> = emptyMap(),
 ) {
     val isEmpty: Boolean get() = this == EntryFields()
+
+    /** Everything as the program came, but still hidden (and with what this build doesn't know). */
+    fun reset() = EntryFields(hidden = hidden, extra = extra)
 
     /** Copy with [field] set to [value] (null clears it). Throws
      *  [IllegalArgumentException] for an unknown field or a value of
@@ -93,6 +98,7 @@ data class EntryFields(
             })
             "graphics" -> copy(graphics = str())
             "pointer" -> copy(pointer = str())
+            "pen" -> copy(pen = str())
             "fullscreen" -> copy(fullscreen = str())
             "keepScreenOn" -> copy(keepScreenOn = bool())
             "keyboardAtStart" -> copy(keyboardAtStart = bool())
@@ -121,6 +127,7 @@ data class EntryFields(
         env?.let { put("env", JSONObject(it.toSortedMap())) }
         graphics?.let { put("graphics", it) }
         pointer?.let { put("pointer", it) }
+        pen?.let { put("pen", it) }
         fullscreen?.let { put("fullscreen", it) }
         keepScreenOn?.let { put("keepScreenOn", it) }
         keyboardAtStart?.let { put("keyboardAtStart", it) }
@@ -138,7 +145,7 @@ data class EntryFields(
 
     companion object {
         val FIELDS = listOf(
-            "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "fullscreen",
+            "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "pen", "fullscreen",
             "keepScreenOn", "keyboardAtStart", "zinkGpu", "keyboardButton", "battery", "display", "web",
             "term", "ssh", "locked", "lockAgain", "hidden",
         )
@@ -162,6 +169,7 @@ data class EntryFields(
                 },
                 graphics = str("graphics"),
                 pointer = str("pointer"),
+                pen = str("pen"),
                 fullscreen = str("fullscreen"),
                 keepScreenOn = bool("keepScreenOn"),
                 keyboardAtStart = bool("keyboardAtStart"),
@@ -216,13 +224,6 @@ data class LauncherEntries(
 
     fun withOverride(id: String, fields: EntryFields): LauncherEntries =
         copy(overrides = if (fields.isEmpty) overrides - id else overrides + (id to fields))
-
-    /** Every override of [id] dropped except `hidden` (and fields this
-     *  build doesn't know). */
-    fun withoutOverrides(id: String): LauncherEntries {
-        val old = overrides[id] ?: return this
-        return withOverride(id, EntryFields(hidden = old.hidden, extra = old.extra))
-    }
 
     fun withShortcut(id: String, fields: EntryFields) = copy(shortcuts = shortcuts + (id to fields))
 

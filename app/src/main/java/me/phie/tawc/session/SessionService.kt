@@ -7,8 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -18,25 +18,28 @@ import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.ServiceCompat
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.phie.tawc.MainActivity
 import me.phie.tawc.R
 import me.phie.tawc.audio.AudioStack
+import me.phie.tawc.install.DistroColor
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessScanner
-import me.phie.tawc.terminal.TerminalSessions
 import me.phie.tawc.terminal.TerminalWindows
-import java.util.concurrent.atomic.AtomicBoolean
+import me.phie.tawc.ui.DoorDrawable
 
 /**
  * The one foreground service: up exactly while [SessionHolds] has a
@@ -61,7 +64,10 @@ class SessionService : Service() {
     private var carrier = SessionSummary.OWN
     /** The texts as posted. */
     private val posted = HashMap<String, String>()
-    private val labels = HashMap<String, String>()
+    /** A distro's name, color and badge. */
+    private class Face(val name: String, val color: Int, val badge: Icon?)
+
+    private val faces = HashMap<String, Face>()
     private var stopped = false
     private var wakeLock: PowerManager.WakeLock? = null
     /** Microphone and camera types carried now, and whether they were asked for on screen. */
@@ -76,6 +82,7 @@ class SessionService : Service() {
         ensureChannel()
         clearLeftovers(this)
         shown = parts()
+        publish()
         carrier = shown.keys.first()
         goForeground()
         scope.launch {
@@ -118,30 +125,20 @@ class SessionService : Service() {
 
     /**
      * Only an explicit removal (recents swipe) lands here, never a
-     * system kill. Swiping the home screen closes its tabs (installs), like
-     * closing desktop terminal windows. A terminal window's card closes that
-     * one, also when Android had already dropped its Activity.
+     * system kill. A terminal window's card closes that one, also when
+     * Android had already dropped its Activity. Swiping TAWC's home away
+     * closes nothing: installs go on ([me.phie.tawc.terminal.Runs]).
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         TerminalWindows.idOf(rootIntent)?.let(TerminalWindows::close)
-        if (!isHomeTask(rootIntent)) return
-        TerminalSessions.hangUp(TerminalSessions.allTabs())
-    }
-
-    /** The default-affinity task, where MainActivity lives (compositor
-     *  and launch trampolines use `taskAffinity=""`). */
-    private fun isHomeTask(rootIntent: Intent?): Boolean {
-        val component = rootIntent?.component ?: return false
-        return try {
-            packageManager.getActivityInfo(component, 0).taskAffinity == packageName
-        } catch (_: PackageManager.NameNotFoundException) {
-            false
-        }
     }
 
     override fun onDestroy() {
-        if (current === this) current = null
+        if (current === this) {
+            current = null
+            mutableRunning.value = emptyMap()
+        }
         SessionHolds.serviceStopped(this)
         SessionWake.serviceStopped(this)
         releaseLocks()
@@ -195,6 +192,7 @@ class SessionService : Service() {
                 // in between and be torn down unanswered.
                 if (all && count.isEmpty() && SessionHolds.serviceStopIfIdle(this@SessionService)) {
                     stopped = true
+                    mutableRunning.value = emptyMap()
                     SessionWake.serviceStopped(this@SessionService)
                     releaseLocks()
                     ServiceCompat.stopForeground(this@SessionService, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -312,7 +310,8 @@ class SessionService : Service() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         val parts = parts()
         shown = parts
-        labels.keys.retainAll(parts.keys)
+        publish()
+        faces.keys.retainAll(parts.keys)
         if (!parts.keys.containsAll(SessionWake.held.value)) SessionWake.retain(parts.keys)
         if (carrier !in parts) {
             val old = carrier
@@ -338,6 +337,11 @@ class SessionService : Service() {
         }
     }
 
+    private fun publish() {
+        val before = mutableRunning.value
+        mutableRunning.value = (shown - SessionSummary.OWN).mapValues { (id, s) -> Running(before[id]?.since ?: System.currentTimeMillis(), s) }
+    }
+
     private fun cancelPosted() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         for (key in posted.keys) nm.cancel(idOf(key))
@@ -346,16 +350,21 @@ class SessionService : Service() {
 
     private fun title(key: String): String {
         if (key == SessionSummary.OWN) return getString(R.string.session_notification_title)
-        val label = labels.getOrPut(key) {
-            InstallationStore(this).load(key)?.let(DistroRegistry::displayLabel) ?: key
-        }
-        return getString(R.string.session_notification_distro, label)
+        return getString(R.string.session_notification_distro, face(key).name)
+    }
+
+    private fun face(key: String): Face = faces.getOrPut(key) {
+        val inst = InstallationStore(this).load(key) ?: return@getOrPut Face(key, 0, null)
+        val name = DistroRegistry.displayLabel(inst)
+        val color = DistroColor.of(inst).tones(dark = false, black = false).main
+        val badge = Icon.createWithBitmap(DoorDrawable(color, Color.WHITE, DoorDrawable.letterOf(name)).toSquare((BADGE_DP * resources.displayMetrics.density).toInt()))
+        Face(name, color, badge)
     }
 
     /** Everything about [key]'s notification that can change. */
     private fun signature(key: String): String {
         val s = shown[key] ?: SessionSummary()
-        return listOf(title(key), describe(key, s), s.zerotier, key in SessionWake.held.value, isClosing(key)).joinToString("\n")
+        return listOf(title(key), if (key == SessionSummary.OWN) 0 else face(key).color, describe(key, s), s.zerotier, key in SessionWake.held.value, isClosing(key)).joinToString("\n")
     }
 
     private fun isClosing(key: String) = key in DistroClose.closing.value
@@ -376,6 +385,9 @@ class SessionService : Service() {
             .setDeleteIntent(servicePendingIntent(3, ACTION_REPOST, key))
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
+        if (key != SessionSummary.OWN) face(key).let {
+            if (it.badge != null) b.setColor(it.color).setLargeIcon(it.badge)
+        }
         // ZeroTier networks each get a line in the expanded view.
         if (summary.zerotier.isNotEmpty()) {
             b.style = Notification.BigTextStyle().bigText((listOf(text) + summary.zerotier).joinToString("\n"))
@@ -500,6 +512,24 @@ class SessionService : Service() {
             }
         }
 
+        /** A distro in which something runs. */
+        data class Running(val since: Long, val summary: SessionSummary)
+
+        private val mutableRunning = MutableStateFlow<Map<String, Running>>(emptyMap())
+
+        /** Those with a notification, by id. */
+        val running: StateFlow<Map<String, Running>> get() = mutableRunning
+
+        /** A distro has another name or color. Any thread. */
+        fun labelsChanged() {
+            Handler(Looper.getMainLooper()).post {
+                current?.let {
+                    it.faces.clear()
+                    it.notifyNow(again = true)
+                }
+            }
+        }
+
         /** Distros with a notification. Main thread. */
         fun shownDistros(): Set<String> {
             val s = current ?: return emptySet()
@@ -510,6 +540,7 @@ class SessionService : Service() {
         internal fun shownKeys(): Set<String> = current?.shown?.keys.orEmpty()
 
         private const val CHANNEL_ID = "tawc_session"
+        private const val BADGE_DP = 56
         private const val LEGACY_CHANNEL_ID = "tawc_compositor"
         private const val ACTION_EXIT = "me.phie.tawc.session.EXIT"
         private const val ACTION_WAKE = "me.phie.tawc.session.WAKE"

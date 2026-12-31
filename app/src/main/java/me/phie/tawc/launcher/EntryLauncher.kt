@@ -2,7 +2,10 @@ package me.phie.tawc.launcher
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -10,35 +13,38 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.GraphicsBackend
-import me.phie.tawc.Settings
 import me.phie.tawc.MainActivity
-import me.phie.tawc.PointerEmulation
 import me.phie.tawc.R
 import me.phie.tawc.Screens
+import me.phie.tawc.Settings
 import me.phie.tawc.compositor.CompositorActivity
 import me.phie.tawc.compositor.CompositorService
 import me.phie.tawc.compositor.NativeBridge
-import me.phie.tawc.install.RootfsEnv
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationMethod
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.LibhybrisInstallProvider
 import me.phie.tawc.install.MethodRunHelper
+import me.phie.tawc.install.RootfsEnv
 import me.phie.tawc.install.Sh
 import me.phie.tawc.install.TawcrootMethod
 import me.phie.tawc.install.UserRootfsSession
 import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.levels.Levels
+import me.phie.tawc.levels.RunChoices
+import me.phie.tawc.pages.Route
 import me.phie.tawc.syncthing.SyncthingActivity
 import me.phie.tawc.syncthing.SyncthingPage
+import me.phie.tawc.terminal.Run
+import me.phie.tawc.terminal.Runs
 import me.phie.tawc.terminal.TerminalPane
 import me.phie.tawc.terminal.TerminalWindow
 import me.phie.tawc.terminal.TerminalWindows
-import java.io.File
 
 /**
  * Shared fire-and-forget dispatch of a launcher entry into its rootfs —
  * the single point every launch surface goes through (the home
- * screen's [AppsPane] and pinned shortcuts via [ShortcutLaunchActivity]).
+ * screen's tiles and pinned shortcuts via [ShortcutLaunchActivity]).
  *
  * `Terminal=true` entries on tawcroot installs open a terminal window of
  * their own ([TerminalWindows]) with the entry's
@@ -46,8 +52,7 @@ import java.io.File
  * to /dev/null would be invisible. The terminal is tawcroot-only, so
  * proot/chroot keep the headless launch with a logcat warn; those
  * methods are debug-only. The Terminal tile opens a plain shell the same
- * way, an old Update packages pin a tab on the home screen
- * ([MainActivity.commandIntent]).
+ * way, an old Update packages pin starts a [Run] and shows its page.
  *
  * GUI entries open their window's task at once: a [CompositorActivity]
  * splash whose host is reserved for the program's first window
@@ -201,8 +206,7 @@ object EntryLauncher {
             method,
             rootfs,
             entry,
-            pointerEmulation = pointerEmulationFor(entry),
-            fullscreen = startFullscreenFor(entry),
+            run = Levels.forLaunch(inst, entry),
             link = link,
             beside = beside,
         )
@@ -255,8 +259,7 @@ object EntryLauncher {
                 withContext(Dispatchers.Main) {
                     launchGui(
                         appContext, inst.id, method, rootfs, plan.entry,
-                        pointerEmulation = pointerEmulationFor(entry),
-                        fullscreen = startFullscreenFor(entry),
+                        run = Levels.forLaunch(inst, entry, plan.from),
                         program = plan.program,
                         site = true,
                         beside = beside,
@@ -416,8 +419,7 @@ object EntryLauncher {
         rootfs: String,
         entry: LauncherEntry,
         timeoutMs: Long = LaunchRegistry.DEFAULT_TIMEOUT_MS,
-        pointerEmulation: PointerEmulation? = null,
-        fullscreen: StartFullscreen? = null,
+        run: RunChoices = RunChoices(),
         link: String? = null,
         /** What the notification calls it: a website runs in its browser, which stays for others. */
         program: String = entry.name,
@@ -437,11 +439,11 @@ object EntryLauncher {
         val launch = LaunchRegistry.create(
             installId, entry.id, name, entry.iconPath, entry.terminal,
             lazy { choiceFor(entry, chromium.value) }, chromium,
-            timeoutMs, pointerEmulation, fullscreen, link, entry.keyboardAtStart, scale, screen, site, opensDatabases(entry),
+            timeoutMs, run.pointer, run.fullscreen, link, run.keyboardAtStart == true, scale, screen, site, opensDatabases(entry),
         )
         // The splash starts fullscreen too; the compositor hears it from
         // the reservation, before the window can map.
-        if (fullscreen == StartFullscreen.APP) NativeBridge.presetActivityFullscreen(launch.id)
+        if (run.fullscreen == StartFullscreen.APP) NativeBridge.presetActivityFullscreen(launch.id)
         val splash = runCatching { Screens.start(appContext, CompositorActivity.windowIntent(appContext, launch.id), beside) }
             .onFailure { Log.w(TAG, "launch ${entry.id}: no splash: $it") }
             .isSuccess
@@ -595,7 +597,7 @@ object EntryLauncher {
         GraphicsChoice.of(entry.graphics, entry.zinkGpu, chromium, Settings.graphicsBackend)
 
     /**
-     * The route of [entry]'s launch (Edit program's "Graphics"). Vulkan,
+     * The route of [entry]'s launch (its "Graphics driver"). Vulkan,
      * picked or (no choice, [ChromiumVulkan.ON_BY_DEFAULT]) the default of
      * a Chromium-family program, takes [GpuRoute.CHROMIUM_VULKAN] where the
      * GPU has Vulkan 1.1. libhybris+zink takes [GpuRoute.ZINK] when
@@ -629,7 +631,7 @@ object EntryLauncher {
 
     /**
      * The backend a launch of [entry] on [gpu] spawns with: Zink on its
-     * route; the Settings driver (null) for a Zink choice that can't run
+     * route; the distro's driver (null) for a Zink choice that can't run
      * here or for Vulkan; else [entry]'s backend choice.
      */
     internal fun backendFor(gpu: GpuRoute, entry: LauncherEntry): GraphicsBackend? =
@@ -670,21 +672,13 @@ object EntryLauncher {
 
     /**
      * [entry]'s graphics override ([LauncherEntry.graphics]), or null
-     * for the global setting — also when the stored backend isn't in
+     * for its distro's driver, also when the stored backend isn't in
      * this build.
      */
     fun graphicsFor(entry: LauncherEntry): GraphicsBackend? = GraphicsBackend.fromKeyOrNull(entry.graphics)
 
-    /** [entry]'s pointer emulation, or null for the global setting. */
-    fun pointerEmulationFor(entry: LauncherEntry): PointerEmulation? =
-        PointerEmulation.fromKeyOrNull(entry.pointer) ?: WebApp.POINTER.takeIf { entry.web != null }
-
-    /** How [entry]'s window starts, or null for a normal window. */
-    fun startFullscreenFor(entry: LauncherEntry): StartFullscreen? =
-        StartFullscreen.fromKeyOrNull(entry.fullscreen)
-
     /** A tile that isn't a terminal window: one of TAWC's screens, or for an
-     *  old Update packages pin a tab on the home screen with the upgrade. */
+     *  old Update packages pin the upgrade's page. */
     private fun launchBuiltin(
         appContext: Context,
         inst: Installation,
@@ -701,8 +695,7 @@ object EntryLauncher {
             LauncherEntry.Builtin.TASKS -> {
                 Screens.start(
                     appContext,
-                    me.phie.tawc.tasks.TaskManagerActivity.intent(appContext, inst.id)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    MainActivity.pageIntent(appContext, Route(Route.Kind.PROCESSES, inst.id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
                 return
             }
@@ -733,9 +726,13 @@ object EntryLauncher {
             )
             return
         }
-        Screens.start(
-            appContext,
-            MainActivity.commandIntent(appContext, inst.id, exec, entry.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        Handler(Looper.getMainLooper()).post {
+            val run = Runs.start(appContext, inst.id, Run.Kind.UPDATE, appContext.getString(R.string.run_updating), exec)
+                ?: return@post
+            Screens.start(
+                appContext,
+                MainActivity.pageIntent(appContext, Route(Route.Kind.LOG, run.id.toString())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 }

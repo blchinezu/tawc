@@ -22,6 +22,7 @@ import me.phie.tawc.R
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.ui.Scaffold
 import me.phie.tawc.ui.buildChildScreen
+import me.phie.tawc.ui.look
 
 /**
  * Generic viewer for any [Operation] in [OperationsRegistry]. Looks up
@@ -186,8 +187,7 @@ class LogScreenActivity : TawcActivity() {
 
 /**
  * Activity-side cancel handler shared between [LogScreenActivity] and
- * any other view that hosts an [OperationLogPanel] (e.g.
- * [me.phie.tawc.install.InstallActivity]). Reads
+ * any other view that hosts an [OperationLogPanel]. Reads
  * [Operation.cancelConfirmation]; if non-null, shows a destructive
  * confirm dialog before invoking [Operation.cancel].
  */
@@ -203,7 +203,7 @@ internal fun AppCompatActivity.confirmAndCancel(op: Operation) {
         .setNegativeButton(confirm.keepLabel, null)
         .setPositiveButton(confirm.confirmLabel) { _, _ -> op.cancel() }
         .show()
-    dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.setTextColor(getColor(R.color.tawc_danger))
+    dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.setTextColor(look.bad)
     dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.let { btn ->
         btn.setTextColor(
             MaterialColors.getColor(btn, com.google.android.material.R.attr.colorOnSurfaceVariant)

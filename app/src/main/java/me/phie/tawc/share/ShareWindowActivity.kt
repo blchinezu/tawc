@@ -14,15 +14,16 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.lang.ref.WeakReference
 import me.phie.tawc.R
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.compositor.OpenWindow
 import me.phie.tawc.launcher.IconLoader
-import java.lang.ref.WeakReference
-import com.google.android.material.R as MaterialR
+import me.phie.tawc.ui.DialogHostActivity
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.look
 
 /**
  * The picker of [ScreenShares]: the Android screen, or which open Linux
@@ -30,7 +31,7 @@ import com.google.android.material.R as MaterialR
  * and offers a single app too. Leaving it any other way than by a pick
  * shares nothing.
  */
-class ShareWindowActivity : AppCompatActivity() {
+class ShareWindowActivity : DialogHostActivity() {
     private var requestId = 0
     /** Android's own dialog is up, or has handed the request on. */
     private var askingAndroid = false
@@ -95,7 +96,7 @@ class ShareWindowActivity : AppCompatActivity() {
     }
 
     private inner class Choices(choices: List<OpenWindow?>) : ArrayAdapter<OpenWindow?>(this, 0, choices) {
-        private val icons = IconLoader(lifecycleScope, px(ICON_DP))
+        private val icons = IconLoader(lifecycleScope, dp(ICON_DP))
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val row = convertView as? Row ?: Row()
@@ -119,30 +120,28 @@ class ShareWindowActivity : AppCompatActivity() {
     /** Icon, window title, and the app's name under it. */
     private inner class Row : LinearLayout(this) {
         val icon = ImageView(context)
-        val title = text(MaterialR.style.TextAppearance_Material3_BodyLarge, lines = 2)
-        val app = text(MaterialR.style.TextAppearance_Material3_BodySmall, lines = 1)
+        val title = text(16f, look.ink, lines = 2)
+        val app = text(13.5f, look.muted, lines = 1)
 
         init {
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = px(56)
-            setPadding(px(24), px(8), px(24), px(8))
-            addView(icon, LayoutParams(px(ICON_DP), px(ICON_DP)))
+            minimumHeight = dp(56)
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+            addView(icon, LayoutParams(dp(ICON_DP), dp(ICON_DP)))
             val texts = LinearLayout(context).apply {
                 orientation = VERTICAL
                 addView(title)
                 addView(app)
             }
-            addView(texts, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = px(16) })
+            addView(texts, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(16) })
         }
 
-        private fun text(style: Int, lines: Int) = TextView(context).apply {
-            setTextAppearance(style)
+        private fun text(sp: Float, color: Int, lines: Int) = TextView(context).apply {
+            look(sp, color)
             maxLines = lines
             ellipsize = TextUtils.TruncateAt.END
         }
     }
-
-    private fun px(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val EXTRA_REQUEST = "request"

@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +19,7 @@ import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.launcher.LaunchErrorActivity
 import me.phie.tawc.launcher.LauncherEntry
+import me.phie.tawc.ui.DialogHostActivity
 
 /**
  * Opens a distro's Syncthing page (notes/syncthing.md): transparent,
@@ -31,7 +31,7 @@ import me.phie.tawc.launcher.LauncherEntry
  * [EXTRA_GATED]. Without an install id (the notification), it opens the
  * one running Syncthing, or asks which.
  */
-class SyncthingActivity : AppCompatActivity() {
+class SyncthingActivity : DialogHostActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

@@ -1,32 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Dark-theme overrides. The accent shifts to a deeper orange in night mode;
-     danger stays the same deep red because white-on-deep-red works on
-     both light and dark surfaces. -->
+<!-- See values/colors.xml. The compositor clears to tawc_bg (render.rs BACKGROUND_COLOR): keep them the same. -->
 <resources>
-    <color name="tawc_accent">#B93710</color>
-    <color name="tawc_accent_container">#4A2416</color>
-    <color name="tawc_danger_text">#FF8A80</color>
-    <!-- Brighter green for dark mode so the "Installed" / "Deleted"
-         status reads cleanly on the dark surface. -->
-    <color name="tawc_success">#3BE646</color>
-    <!-- Brighter warning yellow for dark surfaces. -->
-    <color name="tawc_warning">#FFD54F</color>
-
-    <!-- Window background. Lifted off pure-black towards a neutral
-         dark grey so cards (which are darker) recess into the page.
-         Compositor's BACKGROUND_COLOR mirrors this — keep them in
-         sync. -->
-    <color name="tawc_window_bg">#1B1B22</color>
-
-    <!-- Card / panel surface. Darker than the window background — the
-         page is the "elevated" surface; cards are wells in it. -->
-    <color name="tawc_card_bg">#0D0D13</color>
-
-    <!-- Tonal (subdued) button colors — Cancel, Manage, Task manager.
-         Plain mid-grey, white text; visually subordinate to the accent
-         (which is the only chromatic button on the page). -->
-    <color name="tawc_tonal_bg">#3A363D</color>
-    <color name="tawc_on_tonal">#FFFFFF</color>
-    <!-- Checked home-drawer row (drawable/nav_item_bg). -->
-    <color name="tawc_nav_selected">#2C2932</color>
+    <color name="tawc_bg">#141518</color>
+    <color name="tawc_card">#1F2125</color>
+    <color name="tawc_card2">#2C2E34</color>
+    <color name="tawc_ink">#ECEDEF</color>
+    <color name="tawc_muted">#A5A9B1</color>
+    <color name="tawc_line">#33363C</color>
+    <color name="tawc_edge">#00000000</color>
+    <color name="tawc_accent">#FF7A40</color>
+    <color name="tawc_on_accent">#200B02</color>
+    <color name="tawc_accent_text">#FF9D72</color>
+    <color name="tawc_accent_soft">#4B2415</color>
+    <color name="tawc_ok">#6BD48C</color>
+    <color name="tawc_warn">#F0C35A</color>
+    <color name="tawc_bad">#FF9A91</color>
+    <color name="tawc_on_bad">#3B0805</color>
 </resources>

@@ -2,15 +2,10 @@
 <resources>
     <string name="app_name" translatable="false">TAWC</string>
 
-    <string name="title_install">Install</string>
-    <string name="title_install_distro">Install distro</string>
-    <string name="title_distro_info">Distro info</string>
     <string name="title_install_methods">Install methods</string>
     <string name="title_operation_log">Operation log</string>
-    <string name="title_settings">Settings</string>
-    <string name="title_task_manager">Task manager</string>
-    <string name="title_manage_binds">Storage binds</string>
-    <string name="title_directory_picker">Pick a directory</string>
+    <string name="title_manage_binds">Android folders</string>
+    <string name="title_directory_picker">Pick a folder</string>
     <string name="title_licenses">Licenses</string>
     <string name="licenses_covers_heading">Covers %1$d components</string>
     <string name="licenses_variant_heading">Text %1$d of %2$d — covers %3$d components</string>
@@ -19,50 +14,32 @@
     <string name="action_close">Close</string>
     <string name="action_delete">Delete</string>
     <string name="action_install">Install</string>
-    <string name="action_install_new_distro">Install new distro</string>
-    <string name="action_manage">Manage</string>
-    <string name="action_apps">Apps</string>
     <string name="action_clear_search">Clear search</string>
-    <string name="action_open_drawer">Open distro list</string>
     <string name="action_stop">Stop</string>
     <string name="action_stop_all">Stop all</string>
     <string name="action_stopping">Stopping&#8230;</string>
     <string name="action_collapse">Collapse</string>
     <string name="action_expand">Expand</string>
 
-    <string name="hint_search">Search</string>
 
-    <string name="home_drawer_item_state">%1$s · %2$s</string>
-    <string name="home_intro_blurb">Install a Linux distro to get started</string>
-    <string name="home_menu_description">More options</string>
-    <string name="home_more_actions">More actions</string>
-    <string name="home_state_view_log">%1$s (view log)</string>
     <string name="install_state_installing">installing&#8230;</string>
     <string name="install_state_uninstalling">uninstalling&#8230;</string>
     <string name="install_state_ready">ready</string>
     <string name="install_state_failed">failed</string>
     <string name="install_state_corrupt">metadata corrupt</string>
 
-    <string name="settings_graphics_driver">Graphics driver</string>
-    <string name="settings_keyboard_button">Keyboard button</string>
-    <string name="settings_keyboard_button_detail">A floating button over apps where the keyboard doesn\'t come up by itself. Drag it anywhere; each app keeps its place. Edit an app to always show it or never.</string>
-    <string name="settings_keyboard_button_opacity">Opacity: %1$d%%</string>
     <string name="graphics_backend_libhybris_detail">Best performance, some apps may not work</string>
     <string name="graphics_backend_libhybris_zink_detail">Desktop OpenGL</string>
     <string name="graphics_unstable">%1$s (unstable)</string>
     <string name="graphics_default">Default (%1$s)</string>
-    <string name="graphics_default_chromium_detail">Recognized as Chromium-based</string>
-    <string name="graphics_default_settings_detail">The graphics driver from Settings</string>
     <string name="graphics_vulkan">Vulkan</string>
     <string name="graphics_vulkan_detail">For Chromium, Chrome and Electron programs</string>
     <string name="graphics_backend_gfxstream_detail">(currently unsupported)</string>
     <string name="graphics_backend_cpu_detail">Slower, better compatibility</string>
-    <string name="settings_notifications">Notifications</string>
     <string name="settings_notifications_enabled">Show Linux app notifications</string>
     <string name="settings_notifications_detail">Firefox, Chromium and other apps post their notifications to Android. The distro needs dbus, and Firefox also needs libnotify.</string>
     <string name="settings_notifications_keep">Keep notifications after the distro stops</string>
     <string name="settings_notifications_keep_detail">Tapping one then starts its app again.</string>
-    <string name="settings_notifications_per_app">Per-app settings</string>
     <!-- Screen sharing (notes/screen-sharing.md) -->
     <string name="share_title">Share with %1$s</string>
     <string name="share_screen">Android screen</string>
@@ -74,7 +51,7 @@
     <string name="share_stop">Stop sharing</string>
     <string name="share_failed_title">Can\'t share</string>
     <string name="share_failed">Starting the video stream failed. Close the app and try again.</string>
-    <string name="share_no_pipewire">Sharing goes through PipeWire, which isn\'t running in this distro. Turn on Settings, Audio, \"Sound for Linux apps\", then start the app again. An older distro may also need PipeWire installed; that setting says what.</string>
+    <string name="share_no_pipewire">Sharing goes through PipeWire, which isn\'t running in this distro. Turn on \"Sound for Linux apps\" in Settings, then start the app again. An older distro may also need PipeWire installed; that setting says what.</string>
     <string name="linux_notif_group">Linux apps</string>
     <string name="linux_notif_unknown_app">Linux app</string>
     <string name="linux_notif_subtext">%1$s · %2$s</string>
@@ -83,24 +60,18 @@
     <string name="media_pause">Pause</string>
     <string name="media_next">Next</string>
     <string name="media_previous">Previous</string>
-    <string name="settings_audio">Audio</string>
     <string name="settings_audio_enabled">Sound for Linux apps</string>
     <string name="settings_audio_detail">Runs PipeWire in the distro while an app or terminal is open. Distros installed before this need: pipewire-pulse wireplumber libpulse0 (Debian) or pipewire-pulse wireplumber (Arch).</string>
-    <string name="settings_audio_output">Output: %1$s</string>
     <string name="settings_audio_mic">Microphone for Linux apps</string>
     <string name="settings_audio_mic_detail">Android asks for permission when a Linux app first records. The microphone is on only while an app records, also when you switch to another Android app.</string>
-    <string name="settings_audio_input">Microphone: %1$s</string>
     <string name="settings_audio_device_default">Android default</string>
     <string name="settings_audio_device_absent">Saved device (not connected)</string>
     <string name="settings_audio_mic_denied">Microphone permission denied, Linux apps will record silence</string>
-    <string name="settings_camera">Camera</string>
-    <string name="settings_camera_enabled">Camera for Linux apps</string>
-    <string name="settings_camera_detail">Linux apps see the front camera as /dev/video0 and the back camera as /dev/video1, turned upright for how the phone is held. Android asks for permission when an app first uses one. The camera is on only while an app uses it, also when you switch to another Android app.</string>
     <string name="settings_camera_denied">Camera permission denied</string>
     <string name="settings_permission_blocked">Android no longer asks about this. You can allow it in Android\'s settings for TAWC, under Permissions.</string>
     <string name="settings_permission_open">Open Android settings</string>
-    <string name="capture_mic_off">Microphone for Linux apps is off. You can turn it on in TAWC\'s Settings, Audio.</string>
-    <string name="capture_camera_off">Camera for Linux apps is off. You can turn it on in TAWC\'s Settings, Camera.</string>
+    <string name="capture_mic_off">Microphone for Linux apps is off. You can turn it on in TAWC\'s Settings, under Sound and microphone.</string>
+    <string name="capture_camera_off">Camera for Linux apps is off. You can turn it on in TAWC\'s Settings.</string>
     <string name="audio_device_phone_speaker">Phone speaker</string>
     <string name="audio_device_phone_mic">Phone microphone</string>
     <string name="audio_device_wired_headset">Wired headset</string>
@@ -111,104 +82,70 @@
     <string name="audio_device_hearing_aid">Hearing aid</string>
     <string name="audio_device_dock">Dock</string>
     <string name="audio_device_line">Line</string>
-    <string name="settings_compatibility">Compatibility</string>
-    <string name="settings_tint_buffers_by_type">Tint buffers based on type</string>
     <string name="settings_xwayland">Xwayland</string>
-    <string name="settings_pointer_emulation">Pointer emulation</string>
-    <string name="pointer_emulation_none">None</string>
-    <string name="pointer_emulation_none_detail">Apps see touch (makes GTK3 unhappy)</string>
-    <string name="pointer_emulation_hover">Hover</string>
-    <string name="pointer_emulation_hover_detail">Apps see touch, pointer follows. Hold, then move to drag</string>
-    <string name="pointer_emulation_full">Full</string>
-    <string name="pointer_emulation_full_detail">Touch converted to pointer</string>
-    <string name="settings_pen">Pen</string>
-    <string name="settings_pen_as_mouse">Use the pen as a mouse</string>
-    <string name="settings_pen_as_mouse_detail">Hovering moves the pointer and shows tooltips, the tip clicks, the side button with the tip right-clicks. Off: the pen works like a finger.</string>
-    <string name="settings_terminal_scale">Terminal scale: %1$s</string>
-    <string name="gui_scale_main">GUI scale, main screen: %1$s</string>
-    <string name="gui_scale_desk">GUI scale, main screen with keyboard and mouse: %1$s</string>
-    <string name="gui_scale_desk_automatic">One step smaller than without them (%1$s)</string>
-    <string name="gui_scale_desk_off">Off, as without them (%1$s)</string>
-    <string name="gui_scale_off">off</string>
-    <string name="gui_scale_external">GUI scale, external display: %1$s</string>
-    <string name="gui_scale_automatic">Automatic</string>
-    <string name="gui_scale_automatic_is">Automatic (%1$s)</string>
-    <string name="gui_scale_automatic_no_display">Automatic (no display connected)</string>
-    <string name="settings_gui_scale_detail">How large Linux apps are drawn. Automatic follows the display size set in Android. The one with keyboard and mouse is used while a keyboard and a mouse or touchpad are connected, both. The external display is a monitor or TV, for example with DeX: one value for all of them.</string>
-    <string name="settings_about">About</string>
-    <string name="settings_about_detail">%1$s v%2$s</string>
     <string name="settings_about_licenses">Licenses</string>
 
     <string name="install_help_methods">What\'s the difference?</string>
-    <string name="install_distro_label">Distro</string>
     <string name="install_no_supported_distro">(no distro available for this device)</string>
-    <string name="install_distro_other_show">&#9656; Other distros</string>
-    <string name="install_distro_other_hide">&#9662; Other distros</string>
     <string name="install_distro_other_note">Less tested and not officially supported</string>
     <string name="install_label_label">Label</string>
     <string name="install_label_empty">Label cannot be empty</string>
     <string name="install_label_invalid">Label must contain at least one letter or digit</string>
     <string name="install_already_installed_at">Already installed at %1$s</string>
     <string name="install_use_cache_proxy">Use local cache proxy</string>
-    <string name="install_external_binds_label">Storage binds: %1$d</string>
-    <string name="install_changeable_later">Can be changed later:</string>
-    <string name="install_binds_grant_title">All files access not granted</string>
-    <string name="install_binds_grant_message">A configured bind points at shared storage, which needs the \"All files access\" permission. Without it the distro will refuse to launch until access is granted or the bind is removed.</string>
-    <string name="install_binds_grant_grant">Grant access</string>
-    <string name="install_binds_grant_anyway">Install anyway</string>
+    <string name="install_binds_grant_title">TAWC may not read shared storage yet</string>
+    <string name="install_binds_grant_message">The Android folders you chose need Android\'s \"All files access\" permission. Without it the distro can\'t start.</string>
+    <string name="install_binds_grant_grant">Allow access</string>
 
-    <string name="manage_binds_intro">Binds allow Linux programs to access shared Android data.</string>
-    <string name="manage_binds_empty">No storage binds configured.</string>
-    <string name="manage_binds_grant_banner">All files access is not granted. Binds to shared storage will refuse to launch until it is.</string>
-    <string name="manage_binds_grant_button">Grant</string>
-    <string name="manage_binds_suggested">Suggested binds</string>
-    <string name="manage_binds_add">Add bind</string>
-    <string name="manage_binds_add_title">Add bind</string>
-    <string name="manage_binds_edit_title">Edit bind</string>
-    <string name="manage_binds_guest_label">Guest path (Linux)</string>
-    <string name="manage_binds_host_label">Host directory (Android)</string>
+    <string name="manage_binds_intro">What this distro sees of Android\'s shared storage, and where.</string>
+    <string name="manage_binds_empty">It sees none yet.</string>
+    <string name="manage_binds_grant_banner">TAWC may not read shared storage yet. Programs can\'t start with these folders until it may.</string>
+    <string name="manage_binds_grant_button">Allow access</string>
+    <string name="manage_binds_suggested">Suggested</string>
+    <string name="manage_binds_add">Add a folder</string>
+    <string name="manage_binds_add_title">Add a folder</string>
+    <string name="manage_binds_edit_title">Android folder</string>
+    <string name="manage_binds_guest_label">Where Linux sees it</string>
+    <string name="manage_binds_host_label">Android folder</string>
     <string name="manage_binds_browse">Browse&#8230;</string>
     <string name="manage_binds_read_only">Read-only</string>
-    <string name="manage_binds_host_missing">Host directory \'%1$s\' does not exist</string>
-    <string name="manage_binds_duplicate_guest">A bind for guest path \'%1$s\' already exists</string>
-    <string name="manage_binds_too_many">At most %1$d external binds are supported</string>
+    <string name="manage_binds_host_missing">There is no folder \'%1$s\'</string>
+    <string name="manage_binds_duplicate_guest">Something else is at \'%1$s\' already</string>
+    <string name="manage_binds_too_many">%1$d folders are the most</string>
     <!-- Number of files, their size. -->
     <plurals name="manage_binds_hidden">
-        <item quantity="one">Hides %1$d file (%2$s) in the distro\'s own folder. It still takes up space. To see it, remove the bind.</item>
-        <item quantity="other">Hides %1$d files (%2$s) in the distro\'s own folder. They still take up space. To see them, remove the bind.</item>
+        <item quantity="one">Hides %1$d file (%2$s) in the distro\'s own folder. It still takes up space. To see it, remove the Android folder.</item>
+        <item quantity="other">Hides %1$d files (%2$s) in the distro\'s own folder. They still take up space. To see them, remove the Android folder.</item>
     </plurals>
     <string name="manage_binds_hide_title">Hide files?</string>
     <!-- Path, number of files, their size. -->
     <plurals name="manage_binds_will_hide">
-        <item quantity="one">%1$s already has %2$d file (%3$s) in this distro. With the bind, programs see the Android folder instead. The file stays hidden and still takes up space.</item>
-        <item quantity="other">%1$s already has %2$d files (%3$s) in this distro. With the bind, programs see the Android folder instead. The files stay hidden and still take up space.</item>
+        <item quantity="one">%1$s already has %2$d file (%3$s) in this distro. Programs will see the Android folder instead. The file stays hidden and still takes up space.</item>
+        <item quantity="other">%1$s already has %2$d files (%3$s) in this distro. Programs will see the Android folder instead. The files stay hidden and still take up space.</item>
     </plurals>
     <string name="manage_binds_will_hide_synced">Syncthing syncs this folder. It may take files that are missing in the Android folder as deleted, and delete them on your other devices too. Copy them there first.</string>
     <string name="manage_binds_hide_go">Save anyway</string>
-    <string name="manage_binds_remove_title">Remove bind?</string>
+    <string name="manage_binds_remove_title">Remove this folder?</string>
     <!-- Path. -->
-    <string name="manage_binds_remove_synced">Syncthing kept %1$s in the distro\'s own folder before. Without the bind it syncs that folder again, as it is there now, and may change or delete files on your other devices. Pause the folder in Syncthing first.</string>
+    <string name="manage_binds_remove_synced">Syncthing kept %1$s in the distro\'s own folder before. Without the Android folder it syncs that one again, as it is there now, and may change or delete files on your other devices. Pause the folder in Syncthing first.</string>
     <!-- Distro. -->
     <string name="close_distro_title">Close %1$s?</string>
     <!-- List of programs. -->
-    <string name="close_distro_binds">Its binds can only be changed while nothing runs in it. Running now:\n\n%1$s\n\nSave your work first, everything in it is closed.</string>
+    <string name="close_distro_binds">Its Android folders can only be changed while nothing runs in it. Running now:\n\n%1$s\n\nSave your work first, everything in it is closed.</string>
     <string name="close_distro_go">Close all</string>
     <string name="close_distro_closing">Closing %1$s&#8230;</string>
-    <string name="close_distro_failed">Not everything in %1$s could be closed. The binds are unchanged.</string>
+    <string name="close_distro_failed">Not everything in %1$s could be closed. The Android folders are unchanged.</string>
     <string name="close_distro_busy">%1$s is busy right now. Try again in a moment.</string>
     <plurals name="close_distro_terminals">
         <item quantity="one">Terminal</item>
         <item quantity="other">%1$d terminals</item>
     </plurals>
     <string name="action_save">Save</string>
-    <string name="action_add">Add</string>
-    <string name="action_edit">Edit</string>
     <string name="action_remove">Remove</string>
 
-    <string name="dir_picker_use">Use this directory</string>
-    <string name="dir_picker_unreadable">(directory not readable)</string>
+    <string name="dir_picker_use">Use this folder</string>
+    <string name="dir_picker_unreadable">(folder not readable)</string>
     <string name="dir_picker_empty">(no subdirectories)</string>
-    <string name="install_method_label">Install method</string>
     <string name="install_method_tawcroot_recommended">tawcroot (recommended)</string>
     <string name="install_method_proot">proot</string>
     <string name="install_method_chroot_requires_root">chroot (requires root)</string>
@@ -220,29 +157,17 @@
     <string name="install_method_info_chroot_title">chroot (requires root, dev only)</string>
     <string name="install_method_info_chroot_body">Real Linux chroot via su. Fastest path with no syscall translation overhead, but only works on rooted devices (Magisk / Phh-style su). The chroot mounts /apex, /vendor and /system from Android so libhybris GPU drivers can resolve their dependencies. Available in debug builds; not shipped to release users.</string>
 
-    <string name="distro_info_row_label">Label:</string>
-    <string name="distro_info_row_distro">Distro:</string>
-    <string name="distro_info_row_architecture">Architecture:</string>
-    <string name="distro_info_row_method">Method:</string>
-    <string name="distro_info_row_bootstrap">Bootstrap:</string>
-    <string name="distro_info_row_state">State:</string>
-    <string name="distro_info_row_failure">Failure:</string>
-    <string name="distro_info_row_source">Source:</string>
-    <string name="distro_info_row_installed">Installed:</string>
-    <string name="distro_info_row_app_version_at_install">App version at install:</string>
-    <string name="distro_info_row_rootfs_path">Rootfs path:</string>
-    <string name="distro_info_row_size">Size:</string>
-    <string name="distro_info_row_external_binds">Storage binds:</string>
-    <string name="distro_info_row_hidden">Hidden by binds:</string>
+    <string name="distro_info_row_distro">Distro</string>
+    <string name="distro_info_row_architecture">Architecture</string>
+    <string name="distro_info_row_method">Method</string>
+    <string name="distro_info_row_source">Source</string>
+    <string name="distro_info_row_size">Size</string>
+    <string name="distro_info_row_hidden">Hidden by Android folders</string>
     <!-- Number of files, their size. -->
     <plurals name="distro_info_hidden">
-        <item quantity="one">%1$d file (%2$s), see Manage binds</item>
-        <item quantity="other">%1$d files (%2$s), see Manage binds</item>
+        <item quantity="one">%1$d file (%2$s)</item>
+        <item quantity="other">%1$d files (%2$s)</item>
     </plurals>
-    <string name="distro_info_manage_binds">Manage binds</string>
-    <string name="settings_distro_unavailable">Not available while the distro is installing, uninstalling or broken.</string>
-    <string name="settings_mirror_region">Package mirror: %1$s</string>
-    <string name="settings_mirror_region_title">Package mirror</string>
     <string name="settings_mirror_region_default">Default</string>
     <string name="settings_mirror_region_detail">Where this distro downloads packages from. A mirror near you can be faster, or reachable when the default is not.</string>
     <string name="settings_mirror_region_failed">Could not change the package mirror: %1$s</string>
@@ -253,37 +178,23 @@
     <string name="settings_mirror_region_no_method">the %1$s install method is not in this build</string>
     <string name="settings_cjk_title">Chinese text</string>
     <string name="settings_cjk_message">The mirror only changes where packages come from. To show Chinese text, install a CJK font:</string>
-    <string name="settings_cjk_message_apps">The mirror only changes where packages come from. To show Chinese text, install World fonts from Install apps, or run:</string>
+    <string name="settings_cjk_message_apps">The mirror only changes where packages come from. To show Chinese text, install World fonts under Install programs, or run:</string>
     <string name="settings_cjk_copy">Copy command</string>
     <string name="settings_cjk_copied">Command copied</string>
 
-    <!-- ando toggle (notes/ando.md): shared across the install form and
-         distro settings. -->
-    <string name="ando_toggle_label">Enable ando</string>
-    <string name="ando_toggle_description">ando lets programs inside this distro run Android commands outside the Linux environment.</string>
-    <string name="ando_toggle_enable_failed">Couldn\'t change the ando setting; the distro must be ready.</string>
     <string name="distro_info_unknown">unknown</string>
     <string name="distro_info_size_unavailable">not available</string>
     <string name="distro_info_computing">computing&#8230;</string>
-    <string name="action_copy_rootfs_path">Copy rootfs path</string>
     <string name="copied_to_clipboard">Copied to clipboard</string>
     <string name="tawc_refresh_failed">%1$s: failed to update TAWC files: %2$s</string>
-    <string name="distro_info_row_imported">Imported:</string>
+    <string name="distro_info_row_imported">Imported</string>
     <string name="distro_info_delete_title">Delete %1$s?</string>
-    <string name="distro_info_delete_message">This permanently deletes the rootfs at\n%1$s,\nincluding all files in your Linux home directory.</string>
+    <string name="distro_info_delete_message">Its programs, settings and files are deleted for good. The Android folders it sees stay as they are.</string>
 
-    <string name="launcher_loading_apps">Loading apps&#8230;</string>
     <string name="launcher_installation_not_found">Installation \'%1$s\' not found.</string>
-    <string name="launcher_no_launchable_apps">No launchable apps found in this rootfs.\nInstall GUI packages from a shell first.</string>
-    <string name="launcher_no_matches">No matches.</string>
-    <string name="launcher_hidden_count_hint">(%1$d hidden)</string>
-    <string name="launcher_menu_show_hidden">Show hidden (%1$d)</string>
-    <string name="launcher_menu_hide_hidden">Stop showing hidden</string>
     <string name="launcher_action_new_window">New window</string>
     <string name="launcher_action_split">Open in split screen</string>
     <string name="launcher_action_other_half">Open in the other half</string>
-    <string name="launcher_action_set_browser">Set as default browser</string>
-    <string name="launcher_action_unset_browser">Remove as default browser</string>
     <string name="browser_set">Links from Android now open in %1$s.</string>
     <string name="browser_unset">Links from Android no longer open in TAWC.</string>
     <string name="browser_not_android_title">Android uses another browser</string>
@@ -296,10 +207,8 @@
     <string name="open_link_browser_gone">The default browser is no longer installed. Long-press another browser in the apps list to set it as the default.</string>
     <string name="launcher_action_hide">Hide</string>
     <string name="launcher_action_unhide">Unhide</string>
-    <string name="launcher_action_edit">Edit</string>
     <string name="launcher_action_add_home">Add to home screen</string>
     <string name="launcher_action_uninstall">Uninstall</string>
-    <string name="uninstall_tab_label">Uninstall %1$s</string>
     <string name="uninstall_failed_prepare">Could not prepare the uninstall script.</string>
     <string name="shortcut_pin_unsupported">This launcher does not support pinned shortcuts.</string>
     <string name="shortcut_pin_updated">Updated the existing home-screen shortcut.</string>
@@ -320,105 +229,19 @@
     <string name="builtin_syncthing">Syncthing</string>
     <string name="builtin_debloater">Android Debloater</string>
     <string name="builtin_update">Upgrade packages</string>
-    <string name="builtin_add_entry">Add entry</string>
-    <string name="editor_title_new">Add entry</string>
-    <string name="editor_title_edit">Edit program</string>
     <string name="editor_field_name">Name</string>
     <string name="editor_field_exec">Command</string>
-    <string name="editor_field_icon">Icon</string>
     <string name="editor_field_terminal">Run in terminal</string>
     <string name="editor_save">Save</string>
     <string name="editor_delete">Delete</string>
-    <string name="editor_delete_confirm">Delete \'%1$s\'?</string>
     <string name="editor_reset">Reset</string>
     <string name="editor_reset_confirm">Reset \'%1$s\' to default? Your edits are discarded.</string>
-    <string name="editor_graphics">Graphics</string>
-    <string name="editor_graphics_zink_no_mesa">This distro has no Mesa EGL, so the program starts with the driver from Settings instead</string>
-    <string name="editor_override_pointer_emulation">Override pointer emulation</string>
-    <string name="desk_fullscreen">Fullscreen with keyboard and mouse</string>
-    <string name="desk_fullscreen_off_detail">A keyboard and mouse change nothing</string>
-    <string name="desk_fullscreen_app_detail">The app\'s own fullscreen mode too; F11 or Back leaves it</string>
-    <string name="settings_desk_fullscreen_detail">Apps hide Android\'s bars while a keyboard and a mouse or touchpad are connected, both. To see the bars, swipe from the edge. Not in a split screen or on an external display. Terminals only hide the bars.</string>
-    <string name="desk_fullscreen_detail">While a keyboard and a mouse or touchpad are connected, both. Not in a split screen or on an external display.</string>
-    <string name="desk_fullscreen_detail_terminal">While a keyboard and a mouse or touchpad are connected, both. Not in a split screen or on an external display. A terminal only hides the bars.</string>
-    <string name="editor_start_fullscreen">Start fullscreen</string>
-    <string name="start_fullscreen_off">Off</string>
-    <string name="start_fullscreen_off_detail">A normal window, with Android\'s bars</string>
-    <string name="start_fullscreen_bars">Hide Android bars</string>
-    <string name="start_fullscreen_bars_detail">The app fills the screen and keeps its toolbars</string>
-    <string name="start_fullscreen_app">Like F11</string>
-    <string name="start_fullscreen_app_detail">The app\'s own fullscreen mode too; Back leaves it</string>
-    <string name="editor_keyboard_button">Keyboard button</string>
-    <string name="keyboard_button_auto">Automatic</string>
-    <string name="keyboard_button_auto_detail">Shown where TAWC can\'t see the app\'s text fields</string>
-    <string name="keyboard_button_always">Always</string>
-    <string name="keyboard_button_always_detail">A floating button that brings up the keyboard</string>
-    <string name="keyboard_button_never">Never</string>
-    <string name="keyboard_button_never_detail">No button</string>
     <string name="keyboard_button_description">Show keyboard</string>
-    <string name="editor_keep_screen_on">Keep screen on</string>
-    <string name="editor_keep_screen_on_detail">While this app is on screen</string>
-    <!-- Battery saving (battery/BatteryActivity.kt) -->
-    <string name="battery_title">Battery and display</string>
-    <string name="battery_intro_distro">For every app of %1$s. An app can have its own choices: long-press it, Edit, Battery and display. What terminals do in the background is chosen there for the Terminal tile.</string>
-    <string name="battery_intro_app">Only for %1$s. What isn\'t chosen here follows its distro.</string>
-    <string name="battery_intro_browser">For %1$s and the websites that open in it. What isn\'t chosen here follows its distro.</string>
-    <string name="battery_intro_terminal">For %1$s and everything that runs in a terminal, like SSH connections. Those can have their own choices: long-press one, Edit, Battery and display. What isn\'t chosen here follows its distro.</string>
-    <string name="battery_intro_web">Only for %1$s. What isn\'t chosen here follows %2$s.</string>
-    <string name="battery_foreground">On screen</string>
-    <string name="battery_background">In the background, from 10 seconds after you leave</string>
-    <string name="battery_after_minutes">After a while in the background</string>
-    <string name="battery_after">Then</string>
-    <string name="battery_force_close">Force close</string>
-    <string name="battery_only_on_battery">Only while on battery</string>
-    <string name="battery_default">Distro default (%1$s)</string>
-    <!-- For a website: %1$s is its browser, like Zen Browser. -->
-    <string name="battery_default_browser">%1$s default (%2$s)</string>
-    <string name="battery_normal">Normal</string>
-    <string name="battery_normal_detail">Full speed</string>
-    <string name="battery_throttled">Throttled</string>
-    <string name="battery_throttled_front_detail">Slow cores, low priority and half the frame rate. Video and games may stutter.</string>
-    <string name="battery_throttled_back_detail">Slow cores, low priority, and running 0.3 seconds in every 3</string>
-    <string name="battery_pause">Pause</string>
-    <string name="battery_pause_detail">Stands still until you return: no CPU use, but no messages or notifications either</string>
-    <string name="battery_no_change">No change</string>
-    <string name="battery_no_change_detail">Stays as above</string>
-    <string name="battery_close">Close</string>
-    <string name="battery_close_detail">Asks the app to close. If it has a question, like unsaved work, it stays paused until you answer.</string>
-    <string name="battery_on">On</string>
-    <string name="battery_off">Off</string>
-    <string name="battery_force_on_detail">An app that doesn\'t close within 30 seconds is ended. Unsaved work is lost.</string>
-    <string name="battery_force_off_detail">An app that doesn\'t close stays paused</string>
-    <string name="battery_only_on_detail">While charging, everything runs normally</string>
-    <string name="battery_only_off_detail">Charging makes no difference</string>
-    <plurals name="battery_minutes">
-        <item quantity="one">%1$d minute</item>
-        <item quantity="other">%1$d minutes</item>
-    </plurals>
+    <!-- Energy (notes/battery.md) -->
     <string name="battery_left_alone">Apps are left alone during a call, while sound plays, while the screen is shared, and while they download or install something. Syncthing and terminal programs of the distro\'s own are never touched.</string>
     <string name="battery_terminal_detail">Left alone while something in it downloads or installs. Programs with windows started from a terminal count together with it. In the background terminals are throttled and stay open unless you choose otherwise: connections stay up and work goes on, but slowly. Choose Normal for work that is to go on at full speed. While a terminal is paused nothing arrives, and the other side of an SSH connection may end it.</string>
-    <string name="display_resolution">Resolution: %1$s</string>
-    <string name="display_percent">%1$d%%</string>
-    <string name="display_resolution_detail">Fewer pixels to draw: saves battery, looks softer, keeps the size of everything. Always 100% on an external display. X11 apps get it when they start; those open together share the resolution of the first one.</string>
-    <string name="display_min_rate">Minimum refresh rate: %1$s</string>
-    <string name="display_hz">%1$d Hz</string>
-    <string name="display_min_rate_detail">How slow the display may get while little or nothing moves. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
-    <string name="display_min_rate_detail_distro">How slow the display may get while little or nothing moves, also in the app list. Slow saves battery. Fast shows the first touch or letter after a pause a little sooner. Some devices ignore it.</string>
-    <string name="display_gui_scale_detail">How large everything in the app is. Some apps only pick up a change after a restart. The one with keyboard and mouse is used while a keyboard and a mouse or touchpad are connected, both. The external display is a monitor or TV, for example with DeX: one value for all of them.</string>
-    <string name="display_blur_recents">Blur in recent apps</string>
-    <string name="display_blur_recents_on_detail">The cards only show a blurred picture</string>
-    <string name="display_blur_recents_off_detail">The cards show the window as you left it</string>
-    <!-- 1.0 is the normal size. -->
-    <string name="display_text_scale">Text size: %1$s</string>
-    <string name="display_blur_recents_detail">The window blurs as soon as you leave it. The card of one you already left changes the next time you leave it.</string>
-    <string name="display_blur_recents_detail_distro">A window blurs as soon as you leave it; TAWC\'s own, with the app list, does too while this distro is open. The card of one you already left changes the next time you leave it.</string>
-    <string name="display_app_wide">Same as in Settings (%1$s)</string>
-    <string name="battery_save_failed">Can\'t be changed while the distro is busy.</string>
-    <string name="lock_toggle_label">Lock with fingerprint or screen lock</string>
-    <string name="lock_toggle_label_password">Lock with a password</string>
     <string name="lock_password_title">Lock password</string>
     <string name="lock_password_detail">Locked distros and tiles ask for it on a device without a fingerprint or screen lock. Sync brings it to your other devices. TAWC can\'t show or recover it.</string>
-    <string name="lock_password_set">Set or change password</string>
     <string name="lock_password_hint">Password</string>
     <string name="lock_password_repeat">Password again</string>
     <string name="lock_password_short">At least %1$d characters</string>
@@ -429,16 +252,11 @@
     <string name="lock_password_wait">Too many tries. Wait %1$d s.</string>
     <string name="lock_password_failed">Couldn\'t save the password</string>
     <string name="lock_password_once">This device has a screen lock now. TAWC asks for that instead once you typed the password here.</string>
-    <string name="lock_toggle_description">Opening this distro or one of its apps asks first, unless something from it is already running.</string>
-    <string name="lock_toggle_failed">The lock can\'t be changed while the distro is busy.</string>
-    <string name="lock_tile_detail">Opening it asks first, unless it is already open. Editing it always asks.</string>
-    <string name="lock_tile_detail_terminal">Opening it asks first, unless it is already open. Editing it always asks. SSH connections and other terminal programs have their own lock.</string>
     <string name="lock_again">Also ask when coming back to it</string>
     <string name="lock_again_detail">Each time its window was off the screen: behind another window, in the background, or with the screen off.</string>
     <string name="lock_cover">Locked. Tap to unlock.</string>
     <string name="lock_prompt_title">Unlock %1$s</string>
     <string name="lock_prompt_subtitle">Locked in TAWC</string>
-    <string name="lock_pane_message">This distro is locked.</string>
     <string name="lock_unlock">Unlock</string>
 
     <!-- KeePassXC's databases (notes/keepassxc.md) -->
@@ -481,7 +299,7 @@
     <string name="shortcut_program_gone">KeePassXC isn\'t installed in this distro any more, so its shortcut was removed.</string>
     <string name="type_question_title">Let %1$s type?</string>
     <!-- %1$s: the program, %2$s: the distro -->
-    <string name="type_question">%1$s wants to type into the other windows of %2$s, as for a password. You can change this in the settings of its tile.</string>
+    <string name="type_question">%1$s wants to type into the other windows of %2$s, as for a password. You can change this in its app settings.</string>
     <string name="type_allow">Allow</string>
     <string name="type_deny">Don\'t allow</string>
     <string name="type_allowed">May type into other windows</string>
@@ -492,36 +310,24 @@
     <string name="type_no_key">TAWC has no key for this.</string>
     <string name="type_no_text_field">This character isn\'t on a US keyboard, and the window takes no text now.</string>
     <string name="keepass_refused_toast">KeePassXC no longer takes the saved password of %1$s. Change it in its tile.</string>
-    <string name="editor_keyboard_at_start">Show the keyboard at start</string>
-    <string name="editor_keyboard_at_start_detail">When the app starts with a text field selected, the keyboard opens without a tap</string>
     <string name="editor_field_env">Environment variables</string>
-    <string name="editor_env_add">Add</string>
     <string name="editor_env_remove">Remove variable</string>
     <string name="editor_env_name_hint">NAME</string>
     <string name="editor_env_value_hint">value</string>
     <string name="editor_env_invalid">Letters, digits and _ only, not starting with a digit</string>
     <string name="editor_env_duplicate">Name used more than once</string>
-    <string name="editor_close">Close</string>
     <string name="editor_discard_confirm">Discard changes?</string>
     <string name="editor_discard">Discard</string>
     <string name="editor_keep_editing">Keep editing</string>
     <string name="editor_save_failed">Saving failed: %1$s</string>
     <string name="editor_delete_failed">Couldn\'t save the change.</string>
-    <string name="editor_icon_select">Select</string>
-    <string name="editor_icon_load">Load</string>
-    <string name="editor_icon_imported">Imported image</string>
-    <string name="editor_icon_clear">Remove icon</string>
-    <string name="editor_field_reset">Reset to the packaged value</string>
     <string name="editor_icon_import_failed">Couldn\'t import image: %1$s</string>
-    <string name="web_title_new">Add website</string>
-    <string name="web_title_edit">Edit website</string>
     <string name="web_address">Address</string>
     <string name="web_address_hint">example.com</string>
     <string name="web_address_invalid">Not a web address</string>
     <string name="web_vpn_address">Address on a VPN</string>
     <string name="web_vpn_hint">Same address</string>
     <string name="web_vpn_detail">Opened instead while this distro is on a VPN: one of its ZeroTier networks or another app\'s</string>
-    <string name="web_browser">Browser</string>
     <string name="web_browser_auto">Automatic (%1$s)</string>
     <string name="web_browser_auto_detail">The default browser if it is in this distro, else Firefox or Zen, else the first one here</string>
     <string name="web_no_browser">This distro has no browser. Install one first, for example Firefox.</string>
@@ -529,7 +335,6 @@
     <string name="web_kiosk_detail">No address bar, no tabs</string>
     <string name="web_reload">Reload after a pause</string>
     <string name="web_reload_detail">When you come back and the website was paused (10 seconds in the background or with the screen off), its page loads again. What was typed there may be lost.</string>
-    <string name="web_open_in_browser">Open in browser</string>
     <string name="web_icon_get">From the website</string>
     <string name="web_icon_searching">Looking for the website\'s icon&#8230;</string>
     <string name="web_icon_none">The website has no icon TAWC can use</string>
@@ -593,7 +398,6 @@
     <string name="install_progress_downloading_packages">Downloading packages (%1$d/%2$d): %3$s / %4$s</string>
     <string name="install_progress_extracting_packages">Extracting base system&#8230;</string>
     <string name="install_progress_second_stage">Configuring base system (dpkg)&#8230;</string>
-    <string name="install_bootstrap_label">Bootstrap (dev)</string>
     <string name="install_progress_configuring_chroot">Configuring chroot&#8230;</string>
     <string name="install_progress_initializing_package_manager">Initializing package manager&#8230;</string>
     <string name="install_progress_installing_base_packages">Installing base packages&#8230;</string>
@@ -617,7 +421,7 @@
     <string name="export_reject_state">distro is %1$s; only ready distros can be exported</string>
     <string name="export_reject_method">only tawcroot distros can be exported (got \'%1$s\')</string>
     <string name="import_reject_no_source">no archive to import</string>
-    <string name="import_reject_dir_exists">a directory for this id already exists</string>
+    <string name="import_reject_dir_exists">a folder for this id already exists</string>
     <string name="export_progress_stopping">Stopping programs&#8230;</string>
     <string name="export_progress_writing">Exporting: %1$s / %2$s</string>
     <string name="export_progress_done">Exported</string>
@@ -631,9 +435,7 @@
     <string name="import_cancel_confirm">Cancel import</string>
     <string name="import_cancel_keep">Keep importing</string>
 
-    <string name="action_export">Export</string>
     <string name="action_import">Import</string>
-    <string name="action_import_tarball">Import from tarball</string>
     <string name="export_dialog_title">Export %1$s?</string>
     <string name="export_dialog_message">Compresses and saves distro files and settings to shared device storage. The exported tarball can be shared or modified, and later imported into TAWC as a working distro.</string>
     <string name="export_dialog_delete_after">Delete after export</string>
@@ -659,28 +461,19 @@
     <string name="import_row_exported">Exported</string>
     <string name="import_row_from_app">From app</string>
     <string name="import_row_size">Size</string>
-    <string name="import_binds_dropped">This build can\'t access shared storage, so %1$d shared-storage bind(s) will be dropped.</string>
-    <string name="import_binds_grant">Some binds need all-files access, which isn\'t granted. The distro will refuse to start until you grant it or remove those binds.</string>
-    <string name="import_binds_missing">Bound folder %1$s doesn\'t exist on this phone. The distro will refuse to start until you create it or remove the bind under Manage binds.</string>
+    <string name="import_binds_dropped">This build can\'t access shared storage, so %1$d of its Android folders will be left out.</string>
+    <string name="import_binds_grant">Its Android folders need all-files access, which isn\'t granted. The distro can\'t start until you grant it or remove those folders.</string>
+    <string name="import_binds_missing">The Android folder %1$s doesn\'t exist on this device. The distro can\'t start until you create it or remove it under Android folders.</string>
     <string name="import_space_warning">Only %1$s free; this distro needs about %2$s.</string>
 
-    <string name="terminal_tab_home">Term %1$d</string>
-    <string name="terminal_close_tab">Close tab</string>
-    <string name="term_keys_bar_show">Show the keys below the terminal</string>
-    <string name="term_hide_bars">Hide Android\'s bars</string>
     <string name="term_keys_bar">Keys below the terminal</string>
-    <string name="term_android_bars">Android\'s bars</string>
-    <string name="term_keep_open">Keep the window open when it ends</string>
     <string name="term_at_end">When it ends</string>
     <string name="term_stays">Window stays open</string>
     <string name="term_closes">Window closes</string>
     <string name="term_ended">[Ended. Enter closes the window.]</string>
     <string name="term_shown">Shown</string>
     <string name="term_hidden">Hidden</string>
-    <!-- What the Terminal tile has chosen. -->
-    <string name="term_default">Terminal default (%1$s)</string>
     <string name="ssh_title_new">New SSH connection</string>
-    <string name="ssh_title_edit">Edit SSH connection</string>
     <string name="ssh_command">SSH command</string>
     <string name="ssh_command_hint" translatable="false">ssh me@box</string>
     <string name="ssh_password">Password</string>
@@ -751,12 +544,10 @@
     <string name="session_notification_keep_awake">Keep awake</string>
     <string name="session_notification_release_wake">Release wakelock</string>
     <string name="title_remote_access">Remote access</string>
-    <string name="action_remote_access">Remote access</string>
-    <string name="remote_intro">SSH into this device&#8230;</string>
     <string name="remote_relay_hint">https://sshyeet.com</string>
     <string name="remote_mode_local">Over local network</string>
     <string name="remote_mode_relay">From anywhere, via a relay</string>
-    <string name="remote_login">Public key from</string>
+    <string name="remote_login">Log in with</string>
     <string name="remote_login_secret">Generated passphrase</string>
     <string name="remote_login_paste">Paste key</string>
     <string name="remote_key_user_hint">%1$s username</string>
@@ -783,27 +574,17 @@
 
     <!-- ZeroTier networks (notes/zerotier.md) -->
     <string name="zt_title">ZeroTier</string>
-    <string name="zt_settings_none">No networks. Distros can use ZeroTier networks of their own, separate from the ZeroTier app.</string>
-    <plurals name="zt_settings_count">
-        <item quantity="one">%1$d network: %2$s</item>
-        <item quantity="other">%1$d networks: %2$s</item>
-    </plurals>
-    <string name="zt_settings_open">Manage networks</string>
     <plurals name="session_zerotier">
         <item quantity="one">%1$d ZeroTier network</item>
         <item quantity="other">%1$d ZeroTier networks</item>
     </plurals>
     <string name="zt_vpn_session">TAWC ZeroTier</string>
     <string name="zt_add_hint">Network ID (16 characters)</string>
-    <string name="zt_add">Add</string>
     <string name="zt_add_invalid">Not a new network ID: 16 characters, 0-9 and a-f.</string>
-    <string name="zt_no_networks">No networks yet. Add one by its network ID from ZeroTier Central.</string>
-    <string name="zt_node_title">This device</string>
     <string name="zt_node_line">Node ID %1$s, %2$s</string>
     <string name="zt_node_starting">Starting</string>
     <string name="zt_node_online">online</string>
     <string name="zt_node_offline">offline</string>
-    <string name="zt_copy_node">Copy node ID</string>
     <string name="zt_copied">Copied</string>
     <string name="zt_node_hint">TAWC is its own ZeroTier device, separate from the ZeroTier app. Authorize this node ID in ZeroTier Central for each network.</string>
     <string name="zt_state_connected">Connected</string>
@@ -814,7 +595,6 @@
     <string name="zt_state_contacting">Contacting the network</string>
     <string name="zt_state_not_connected">Not connected</string>
     <string name="zt_addresses">Addresses: %1$s</string>
-    <string name="zt_linked_distros">Distros that use this network</string>
     <string name="zt_no_distros">No distros installed.</string>
     <string name="zt_auto_disconnect">Disconnect when the last distro stops</string>
     <string name="zt_connect">Connect</string>
@@ -855,10 +635,8 @@
     <string name="zt_conflict_shutdown">Disconnecting shuts down %1$s.</string>
     <string name="zt_conflict_go">Disconnect %1$s</string>
     <string name="zt_why_replaced">replaced by %1$s</string>
-    <string name="zt_err_clash_own">This distro is linked to %1$s and %2$s, which can\'t be connected together (a network shared with all apps and one routing all traffic only for TAWC, or two shared ones routing all traffic). Unlink one in Settings, ZeroTier.</string>
-    <string name="zt_route_all">Route all traffic</string>
+    <string name="zt_err_clash_own">This distro is linked to %1$s and %2$s, which can\'t be connected together (a network shared with all apps and one routing all traffic only for TAWC, or two shared ones routing all traffic). Turn one off under Networks on the distro\'s page.</string>
     <string name="zt_route_all_hint">Everything the linked distros send goes through this network\'s exit node, or nowhere. Needs a default route (0.0.0.0/0 via the exit node) in ZeroTier Central.</string>
-    <string name="zt_block_ando">Block ando in linked distros</string>
     <string name="zt_block_ando_hint">Commands started with ando run as plain Android programs, outside the tunnel.</string>
     <string name="zt_applies_next">Changed while connected: reconnect the network to apply. Until then, a distro newly routing all traffic has no network at all.</string>
     <string name="zt_one_route_all">%1$s already routes all traffic through %2$s. A distro can use only one such network.</string>
@@ -907,8 +685,6 @@
     <string name="zt_wifi_why_location">Location is off</string>
     <string name="zt_wifi_why_not_checked">open TAWC to check</string>
     <string name="zt_state_wifi_off">Off on Wi-Fi %1$s</string>
-    <string name="zt_wifi_title">Off on these Wi-Fi networks</string>
-    <string name="zt_wifi_none">None.</string>
     <string name="zt_wifi_add">Add Wi-Fi network</string>
     <string name="zt_wifi_remove">Remove %1$s</string>
     <string name="zt_wifi_hint">While the phone is on one of these, this network stays off: distros start without it, and route-all ones go out directly. TAWC sees the Wi-Fi name only while it\'s open, so after a Wi-Fi change in the background the network stays on until you open TAWC. Connecting by hand overrides the list until the Wi-Fi changes.</string>
@@ -930,17 +706,7 @@
     <string name="zt_wifi_ask_title">Which Wi-Fi is this?</string>
     <string name="zt_wifi_ask_permission">%1$s stays off on some Wi-Fi networks, but TAWC can\'t see the name of this one without precise location.</string>
     <string name="zt_wifi_ask_location">%1$s stays off on some Wi-Fi networks, but TAWC can\'t see the name of this one while Location is off.</string>
-    <!-- Appearance (notes/appearance.md) -->
-    <string name="settings_appearance">Appearance</string>
-    <string name="appearance_follow">Follow Android</string>
-    <string name="appearance_follow_detail">Light or dark like the rest of the phone</string>
-    <string name="appearance_light">Light</string>
-    <string name="appearance_light_detail">TAWC and its Linux apps stay light</string>
-    <string name="appearance_dark">Dark</string>
-    <string name="appearance_dark_detail">TAWC and its Linux apps stay dark</string>
-
     <!-- Install apps (notes/app-installer.md) -->
-    <string name="install_apps_title">Install apps</string>
     <string name="install_apps_loading">Looking for installed apps&#8230;</string>
     <string name="install_apps_all_installed">Everything in this list is already installed.</string>
     <string name="install_apps_skip">Skip</string>
@@ -970,7 +736,7 @@
     <string name="syncthing_choose">Open Syncthing in</string>
     <string name="syncthing_starting">Starting Syncthing in %1$s</string>
     <string name="syncthing_failed_title">Syncthing</string>
-    <string name="syncthing_not_installed">Syncthing isn\'t installed in %1$s. Install it from Install apps.</string>
+    <string name="syncthing_not_installed">Syncthing isn\'t installed in %1$s. Install it under Install programs.</string>
     <string name="syncthing_tawcroot_only">Syncthing runs only in distros installed the default way.</string>
     <string name="syncthing_bad_config">Couldn\'t read Syncthing\'s settings (config.xml).</string>
     <string name="syncthing_port_taken">Something else answers at Syncthing\'s address %1$s.</string>
@@ -1092,7 +858,7 @@
     <string name="debloater_not_found">Wireless debugging is on, but TAWC doesn\'t find it. Switch it off and on in Android, then try again.</string>
     <string name="debloater_network_refused">Android didn\'t allow wireless debugging on this Wi-Fi.</string>
     <string name="debloater_no_wifi">Wireless debugging needs a Wi-Fi connection. Connect to one and try again.</string>
-    <string name="debloater_no_adb">adb isn\'t installed in this distro. Install Android Debloater from Install apps.</string>
+    <string name="debloater_no_adb">adb isn\'t installed in this distro. Install Android Debloater under Install programs.</string>
     <string name="debloater_forget">Forget the pairing</string>
     <string name="debloater_forget_text">TAWC deletes its key and takes itself off Android\'s list of paired devices. Before the next change it asks to pair again.</string>
     <string name="debloater_forgotten">Pairing forgotten</string>
@@ -1103,28 +869,19 @@
     <string name="debloater_about_text">Ratings and descriptions come from Universal Android Debloater Next Generation, a public list kept by volunteers (GPL-3.0). TAWC gets it from GitHub once a week, when you open this.\n\nDisabled apps stay on the device and keep their updates. Removed ones are gone for you, with their data; their original stays in the system, so removing frees little space. A system update can bring apps back: TAWC then says so here.</string>
 
     <!-- Sync between devices (notes/sync.md) -->
-    <string name="sync_title">Sync</string>
     <string name="sync_channel">Sync</string>
     <string name="sync_switch">Sync %1$s</string>
-    <string name="sync_intro">Keeps websites, tiles, apps, packages, repositories, ZeroTier networks, battery settings and the lock password the same on every device that shares this folder, also what you change or remove. Everything in it is encrypted. Something else has to carry the folder between devices, for example Syncthing.</string>
+    <string name="sync_intro">Keeps websites, tiles, apps, packages, repositories, ZeroTier networks, how apps run and the lock password the same on every device that shares this folder, also what you change or remove. Everything in it is encrypted. Something else has to carry the folder between devices, for example Syncthing.</string>
     <string name="sync_folder_title">Sync folder</string>
-    <string name="sync_folder_none">None chosen yet</string>
     <string name="sync_folder_in">%1$s in %2$s</string>
     <string name="sync_folder_detail">One folder can serve all distros of this device.</string>
-    <string name="sync_folder_choose">Choose folder</string>
     <string name="sync_folder_new">New folder</string>
     <string name="sync_folder_new_failed">Couldn\'t make that folder.</string>
     <string name="sync_folder_unlock">Unlock this distro to see its folders</string>
     <string name="sync_folder_bind">This folder is Android\'s: other Android apps with file access can\'t read what is synced, but can delete or damage it.</string>
     <string name="sync_share_title">Name in the folder</string>
     <string name="sync_share_detail">Distros with the same name in the folder are kept the same. Choose another distro\'s name to follow it.</string>
-    <string name="sync_share_change">Change name</string>
     <string name="sync_share_existing">Already in the folder:</string>
-    <string name="sync_installs_title">Apps from other devices</string>
-    <string name="sync_installs_auto">Install and uninstall by itself</string>
-    <string name="sync_installs_ask">Ask first</string>
-    <string name="sync_mobile_setting">Install over mobile data</string>
-    <string name="sync_mobile_setting_detail">For every distro on this device. Otherwise TAWC asks each time, and it always asks while roaming.</string>
     <string name="sync_passphrase_card">Encryption</string>
     <string name="sync_passphrase_yes">Everything in the sync folder is encrypted with your passphrase.</string>
     <string name="sync_passphrase_no">Another device has a different passphrase, so nothing from it arrives here. Type the same one on both.</string>
@@ -1163,7 +920,7 @@
     <string name="sync_preview_changed">Tiles that change here: %1$s</string>
     <string name="sync_preview_apps">Installed here: %1$s</string>
     <string name="sync_preview_networks">ZeroTier networks added here: %1$s</string>
-    <string name="sync_preview_settings">This distro\'s battery settings change to those of the other devices.</string>
+    <string name="sync_preview_settings">How apps run in this distro changes to what the other devices have.</string>
     <string name="sync_preview_nothing">Nothing new comes to this device.</string>
     <string name="sync_preview_sent">Goes to the other devices: %1$s</string>
     <string name="sync_preview_partly">Some things couldn\'t be looked at just now and follow later.</string>
@@ -1179,9 +936,7 @@
     <string name="sync_run_stopping">Stopping once the packages are in place&#8230;</string>
     <string name="sync_run_done">Done</string>
     <string name="sync_name_repo">repository %1$s</string>
-    <string name="sync_name_settings">battery settings</string>
-    <string name="sync_job_install">%1$s: %2$s</string>
-    <string name="sync_job_remove">Remove %1$s: %2$s</string>
+    <string name="sync_name_settings">how apps run</string>
     <string name="sync_job_unavailable">not available in this distro</string>
     <string name="sync_job_failed">failed</string>
     <string name="sync_job_skipped">not wanted on this device</string>

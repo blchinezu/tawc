@@ -47,11 +47,10 @@ use crate::window_fit::Area;
 use crate::placement::Layout;
 use crate::wlegl::{wlegl_buffer_data, BufferOrigin};
 
-/// TAWC dark window surface (#1B1B22) — matches the home/install/distro-info
-/// activities so the compositor's empty space looks like the rest of the app.
-/// Mirror any change here in `app/src/main/res/values-night/colors.xml`'s
-/// `tawc_window_bg`.
-const BACKGROUND_COLOR: Color32F = Color32F::new(0.1059, 0.1059, 0.1333, 1.0);
+/// The dark page of TAWC's own screens (#141518), so the compositor's empty
+/// space looks like the rest of the app. Mirror any change here in
+/// `app/src/main/res/values-night/colors.xml`'s `tawc_bg`.
+const BACKGROUND_COLOR: Color32F = Color32F::new(0.0784, 0.0824, 0.0941, 1.0);
 
 /// Whether to wash each surface in a debug colour identifying its
 /// buffer source (libhybris-AHB → lime, gfxstream-AHB → cyan,

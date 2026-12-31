@@ -1,6 +1,6 @@
 # Sync between devices
 
-Keeps a distro's websites, tiles, apps, packages, repositories, ZeroTier networks, battery settings and the lock password the same on every device, also changes and removals. Off by default, per distro (Settings, the distro's card, "Sync"). Code: `app/src/main/java/me/phie/tawc/sync/`.
+Keeps a distro's websites, tiles, apps, packages, repositories, ZeroTier networks, battery settings and the lock password the same on every device, also changes and removals. Off by default, per distro (its page, "Sync with other devices"). Code: `app/src/main/java/me/phie/tawc/sync/`.
 
 TAWC only reads and writes a folder. Something else carries it between devices, usually Syncthing in a distro; TAWC never starts that and never polls. It looks when a file in the folder or in the distro changes (`FileObserver`), when one of its screens comes up, when a network appears while something waits, and when a program ends while something waits for that. With sync off everywhere nothing of this runs.
 
@@ -40,7 +40,7 @@ Since 1.75.0 nothing in the folder is readable or believed without the passphras
 | `passwords:<id>` | the saved passwords of the SSH connection `tile:<id>`, encrypted once more |
 | `passphrase` | what the passphrase for those can be checked with |
 | `settings` | the distro's own battery choices, blur in recent apps and fullscreen with keyboard and mouse, in one (`SettingsSync`) |
-| `app:<catalog id>` | an app of Install apps, for every family |
+| `app:<catalog id>` | an app of the catalog, for every family |
 | `package:<distro key>:<name>` | a package the user installed |
 | `repo:<distro key>:<name>` | a repository with its keys |
 
@@ -81,7 +81,7 @@ Nothing is ever removed because something is missing:
 - The log is read on from where it was left. A replaced log says nothing about removals.
 - Repositories: TAWC's own, the ones the install scripts add, `file:` ones and any with a login stay out. pacman's keys go along; which ones and in what order doesn't count as a difference, or two devices would correct each other for ever.
 
-`SyncInstalls` does the rest, in the background and one distro at a time: removals, then repositories, then installs. A run is an operation (`sync:<id>`), so it has a progress notification with the log and Cancel. The scripts are those of Install apps without anyone to answer: [app-installer.md](app-installer.md), "Unattended runs".
+`SyncInstalls` does the rest, in the background and one distro at a time: removals, then repositories, then installs. A run is an operation (`sync:<id>`), so it has a progress notification with the log and Cancel. The scripts are those of the catalog without anyone to answer: [app-installer.md](app-installer.md), "Unattended runs".
 
 What an install waits for, in this order: the user's answer (when set to ask, or after Cancel), the distro being unlocked, changed networks, a network at all, the distro's ZeroTier network, consent for mobile data. Uninstalls wait until nothing of the app runs, which the files its programs have mapped tell (a command line only says `xterm`). After Exit nothing starts until the distro is opened again.
 

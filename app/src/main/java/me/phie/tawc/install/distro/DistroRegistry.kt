@@ -65,16 +65,6 @@ object DistroRegistry {
             .sortedByDescending { it.supported }
 
     /**
-     * The distros we actually support for users (see [Distro.supported]),
-     * installable on this host. The install form lists these directly;
-     * [otherForHost] goes behind an expander.
-     */
-    fun supportedForHost(): List<Distro> = availableForHost().filter { it.supported }
-
-    /** Host-installable distros that are shipped but not supported. */
-    fun otherForHost(): List<Distro> = availableForHost().filterNot { it.supported }
-
-    /**
      * Distro auto-selected for a fresh install on this host when the
      * caller doesn't specify one. First match wins — used by the
      * broker `install` action when the caller omits `distro=…`, and

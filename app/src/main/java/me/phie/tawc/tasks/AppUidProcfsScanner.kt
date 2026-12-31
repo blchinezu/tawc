@@ -39,7 +39,7 @@ internal object AppUidProcfsScanner {
      *   (with the slot id preserved on [ProcessInfo.orphanRootfsId]).
      *   Pass `null` to disable orphan detection.
      * @param ownPid Skip this pid in the walk (the calling app's own
-     *   pid) so the task manager never lists itself.
+     *   pid) so All processes never lists TAWC itself.
      * @param extraCmdlinePath Optional substring; processes whose
      *   `/proc/<pid>/cmdline` contains this are also included. Used
      *   by the install-cancel sweep to catch out-of-rootfs helpers

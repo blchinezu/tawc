@@ -6,7 +6,7 @@ Code: `app/src/main/java/me/phie/tawc/battery/` decides, `compositor/src/app_con
 
 ## Settings
 
-Settings, the distro's card, Battery and display; for one app: long-press it, Edit, Battery and display. For each setting on its own the first choice counts: the app's, for a website tile its browser's, the distro's, the default. (The browser's since 1.69.0; the website's screen says "Zen Browser default" instead of "Distro default". It is the browser the site was opened in, `WebApps.followed`.) So one chat site can be throttled while everything else is paused. There are no built-in exceptions for any app: the user makes them.
+"Background and battery" and "Display", for all of TAWC, a distro or an app ([levels.md](levels.md)). For each setting on its own the first choice counts: the app's, for a website tile its browser's, the distro's, TAWC's. (The browser's since 1.69.0, TAWC's own for all of them since 2.0.0. The browser is the one the site was opened in, `WebApps.followed`.) So one chat site can be throttled while everything else is paused. There are no built-in exceptions for any app: the user makes them.
 
 | Setting | Options | Default |
 |---|---|---|
@@ -17,10 +17,10 @@ Settings, the distro's card, Battery and display; for one app: long-press it, Ed
 | Only while on battery | on, off | off |
 | Resolution | 50% to 100% | 100% |
 | Minimum refresh rate (since 1.58.0) | the display's rates | 24 Hz (since 1.58.2, before its slowest) |
-| GUI scale, main screen | automatic, 0.5 to 4.0 | the app-wide one in Settings |
-| GUI scale, main screen with keyboard and mouse (since 1.78.0) | one step smaller, off, 0.5 to 4.0 | the app-wide one in Settings, which is one step smaller (off until 1.79.1) |
-| GUI scale, external display (since 1.61.0) | automatic, 0.5 to 4.0 | the app-wide one in Settings |
-| Fullscreen with keyboard and mouse (since 1.80.0) | off, hide Android bars, like F11 | the app-wide one in Settings, which is like F11 |
+| GUI scale, main screen | automatic, 0.5 to 4.0 | automatic |
+| GUI scale, main screen with keyboard and mouse (since 1.78.0) | one step smaller, off, 0.5 to 4.0 | one step smaller (off until 1.79.1) |
+| GUI scale, external display (since 1.61.0) | automatic, 0.5 to 4.0 | automatic |
+| Fullscreen with keyboard and mouse (since 1.80.0) | off, hide Android bars, like F11 | like F11 |
 | Blur in recent apps (since 1.60.0) | on, off | off |
 
 A distro's choice that equals the default isn't saved, so it follows a new default. Before 1.54.4 it was: a distro's saved 30 minutes without the `picked` mark counts as the default (`Installation.fromJson`). An app's own 30 minutes stay, there "Default" is a separate item.
@@ -40,7 +40,7 @@ Stored in `Installation.battery`/`display` and `EntryFields.battery`/`display`. 
 - **Left alone** (no slices, pause or close): while the microphone or a camera is in use, while sound plays (and 60 s after either; a stream that has been silent for 10 s is no sound, [audio.md](audio.md)), while a window or the screen is shared, while the app downloads or installs something. Whose call or sound it is isn't known, so it holds for every app, except those already paused: they can't be the ones. A share does wake them.
 - **Downloads and installs** are recognised by the files the app has open right before it would be paused or closed (`app_group::is_busy_file`: `*.part`, `*.crdownload`, `*.opdownload`, the locks of dpkg, apt and pacman), then again every 30 s while there is one. Uploads can't be seen this way.
 - **Apps with a sound device** (Easy Effects), recognised by the PipeWire device they offer (`SoundDevices`): slow cores and low priority only while other apps run, since pausing one stops everybody's sound. They close 60 s after the last other app. Without its window one goes on in the background (Easy Effects' service mode), so it is followed there too (`AppPower.windowless`), whoever closed the window, and ended with SIGTERM: it has nothing to ask or to lose. PipeWire is asked about every app that has its library loaded (a browser after its first screen share, too); without an answer the app counts as a device and PipeWire is asked again 30 s later. Its "no" is believed for 10 minutes, as long as the app has no new process: asking starts `pw-dump` in the distro, and a browser is paused many times a day.
-- **Never touched:** a program with a terminal in its session that isn't TAWC's own (so also an editor with a terminal open), what runs in the home screen's tabs (installs, upgrades), Syncthing, TAWC's own services.
+- **Never touched:** a program with a terminal in its session that isn't TAWC's own (so also an editor with a terminal open), TAWC's own runs (installs, updates), Syncthing, TAWC's own services.
 - **Keep awake** in the notification only holds the CPU lock ([session-service.md](session-service.md)). Apps in the background are paused all the same (user decision, 2026-12-23).
 - **Timers** stand still while the device sleeps; nothing here wakes it. Idle time is elapsed real time, so an app can be due right after a wake-up: closing waits another 5 s in case the user is coming back.
 
@@ -113,7 +113,7 @@ Each host has its own scale (`scale::WindowScale`). The Activity gives its Surfa
 
 ### Which GUI scale
 
-There is one for the main screen, one for it with keyboard and mouse (below) and one for every other display together (`Screen.external`), each with its own slider in Settings, in a distro's and in an app's Battery and display. For each kind of display on its own the first choice counts: the app's, its distro's, the one in Settings, then automatic. A choice is a number or automatic (`GuiScale.AUTOMATIC`, saved as `"auto"`; in the app-wide settings the key is just missing), so an app can be automatic below a distro with a fixed scale. `GuiScaleSlider` shows it: a checkbox for Automatic and, for a distro or app, one for the level above, each with the scale it stands for.
+There is one for the main screen, one for it with keyboard and mouse (below) and one for every other display together (`Screen.external`), each in the sheet of "App size" at every level. For each kind of display on its own the first choice counts: the app's, its distro's, the one in Settings, then automatic. A choice is a number or automatic (`GuiScale.AUTOMATIC`, saved as `"auto"`; in the app-wide settings the key is just missing), so an app can be automatic below a distro with a fixed scale. `GuiScaleSlider` shows it: a checkbox for Automatic and, for a distro or app, one for the level above, each with the scale it stands for.
 
 **Automatic** (since 1.61.0, `GuiScale.automatic`): Android's density / 160 in steps of 0.25, which makes things as large as in Android's own apps and follows Android's display size setting. It is held back so that the display's short side keeps 540 logical pixels (Zen needs 450), and an external display never goes below 1. Until 1.60.6 the default was a fixed 2.0: far too large on a monitor, and on a tablet too.
 

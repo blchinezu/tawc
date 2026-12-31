@@ -21,6 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import me.phie.tawc.R
+import me.phie.tawc.ui.look
 import me.phie.tawc.ui.tawcCard
 import me.phie.tawc.ui.tonalButton
 
@@ -74,7 +75,7 @@ class OperationLogPanel(private val activity: Activity) {
 
     init {
         val pad = (16 * activity.resources.displayMetrics.density).toInt()
-        val accent = activity.getColor(R.color.tawc_accent)
+        val accent = activity.look.accent
 
         view = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
 
@@ -106,7 +107,7 @@ class OperationLogPanel(private val activity: Activity) {
         logScroll.addView(logText)
         // Wrap the log in a card so it reads as its own panel against
         // the screen background — same fill/no-stroke treatment as the
-        // home screen's distro cards and the task manager.
+        // other cards.
         val logCard = activity.tawcCard().apply { addView(logScroll) }
         view.addView(logCard, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
@@ -170,8 +171,8 @@ class OperationLogPanel(private val activity: Activity) {
     }
 
     private fun applyProgress(p: OperationProgress) {
-        val danger = activity.getColor(R.color.tawc_danger)
-        val success = activity.getColor(R.color.tawc_success)
+        val danger = activity.look.bad
+        val success = activity.look.ok
         val defaultTextColor = MaterialColors.getColor(
             statusText, com.google.android.material.R.attr.colorOnSurface,
         )
@@ -193,9 +194,9 @@ class OperationLogPanel(private val activity: Activity) {
         closeButton.visibility =
             if (p.stage.isTerminal && onCloseClicked != null) View.VISIBLE else View.GONE
         // Accent on success (the natural next step); tonal on failure.
-        closeButton.backgroundTintList = ColorStateList.valueOf(activity.getColor(
-            if (p.stage == OperationStage.DONE) R.color.tawc_accent else R.color.tawc_tonal_bg
-        ))
+        closeButton.backgroundTintList = ColorStateList.valueOf(
+            if (p.stage == OperationStage.DONE) activity.look.accent else activity.look.card2
+        )
     }
 
     /**

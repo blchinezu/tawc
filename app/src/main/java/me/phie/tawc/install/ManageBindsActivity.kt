@@ -3,25 +3,19 @@ package me.phie.tawc.install
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
-import android.view.Gravity
+import android.text.format.Formatter
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
-import android.text.format.Formatter
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,12 +28,21 @@ import me.phie.tawc.R
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.session.DistroClose
+import me.phie.tawc.ui.ButtonKind
+import me.phie.tawc.ui.Sheet
+import me.phie.tawc.ui.ask
 import me.phie.tawc.ui.buildChildScreen
-import me.phie.tawc.ui.plainIconButton
-import me.phie.tawc.ui.primaryButton
-import me.phie.tawc.ui.tawcButtonSizePx
-import me.phie.tawc.ui.tawcCard
-import me.phie.tawc.ui.tonalButton
+import me.phie.tawc.ui.button
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.group
+import me.phie.tawc.ui.iconButton
+import me.phie.tawc.ui.input
+import me.phie.tawc.ui.label
+import me.phie.tawc.ui.look
+import me.phie.tawc.ui.note
+import me.phie.tawc.ui.row
+import me.phie.tawc.ui.subtitle
+import me.phie.tawc.ui.switchRow
 import me.phie.tawc.ui.verticalLp
 import org.json.JSONArray
 
@@ -47,10 +50,10 @@ import org.json.JSONArray
  * Add/edit/remove screen for an install's [ExternalBind] list
  * (notes/external-binds.md). Two callers, two modes:
  *
- *   - [EXTRA_INSTALL_ID] (from [DistroInfoActivity]): edits the
+ *   - [EXTRA_INSTALL_ID] (from a distro's page): edits the
  *     persisted metadata directly — every mutation saves through
  *     [InstallationStore].
- *   - [EXTRA_BINDS] (from [InstallActivity], pre-install): edits an
+ *   - [EXTRA_BINDS] (from [me.phie.tawc.pages.SetupPage], pre-install): edits an
  *     in-memory list and publishes every mutation via
  *     `setResult(RESULT_OK, [EXTRA_BINDS] = json)` so backing out at
  *     any point hands the caller the latest list.
@@ -77,7 +80,7 @@ class ManageBindsActivity : TawcActivity() {
 
     private lateinit var scaffold: me.phie.tawc.ui.Scaffold
     private lateinit var listColumn: LinearLayout
-    private lateinit var grantBanner: LinearLayout
+    private lateinit var grantBanner: View
 
     /** Host-path field of the currently open add/edit dialog, where the
      * directory picker's result lands. Null when no dialog is open. */
@@ -103,35 +106,24 @@ class ManageBindsActivity : TawcActivity() {
         if (installId == null) publishResult()
 
         scaffold = buildChildScreen(getString(R.string.title_manage_binds))
-        val pad = (16 * resources.displayMetrics.density).toInt()
-
-        scaffold.content.addView(
-            TextView(this).apply {
-                text = getString(R.string.manage_binds_intro)
-                textSize = 14f
-            },
-            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad),
+        installId?.let { id -> scaffold.toolbar.sub = store.load(id)?.let { DistroRegistry.displayLabel(it) } }
+        grantBanner = group(
+            row(getString(R.string.manage_binds_grant_button), getString(R.string.manage_binds_grant_banner), R.drawable.sym_folder_shared) {
+                AllFilesAccess.openSettings(this)
+            }.apply { detailColor = look.bad },
         )
-
-        grantBanner = buildGrantBanner(pad)
-        scaffold.content.addView(grantBanner, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad))
-
         listColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            // The list's bottom edge butts straight up against the
-            // "Add bind" button, so a card clipped mid-way there reads
-            // as hidden *behind* the button rather than scrolled off.
-            // Fade the clipped edge instead.
-            isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength((24 * resources.displayMetrics.density).toInt())
-            addView(listColumn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
-        scaffold.content.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-
         scaffold.content.addView(
-            primaryButton(getString(R.string.manage_binds_add)) { whenClosed { showEditDialog(null) } },
-            verticalLp(MATCH_PARENT, WRAP_CONTENT),
+            ScrollView(this).apply {
+                isVerticalFadingEdgeEnabled = true
+                setFadingEdgeLength(dp(24))
+                addView(listColumn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f),
+        )
+        scaffold.content.addView(
+            button(getString(R.string.manage_binds_add), ButtonKind.MAIN, R.drawable.sym_add) { whenClosed { showEditDialog(null) } },
+            verticalLp(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = dp(12) },
         )
 
         setContentView(scaffold.root)
@@ -166,14 +158,10 @@ class ManageBindsActivity : TawcActivity() {
     }
 
     private fun askToClose(inst: Installation, running: List<String>, change: () -> Unit) {
-        MaterialAlertDialogBuilder(this)
-            .setTitle(getString(R.string.close_distro_title, DistroRegistry.displayLabel(inst)))
-            .setMessage(getString(R.string.close_distro_binds, running.joinToString("\n")))
-            .setNegativeButton(R.string.action_cancel, null)
-            .setPositiveButton(R.string.close_distro_go) { _, _ ->
-                changeJob = lifecycleScope.launch { exclusively(inst.id) { if (close(it)) change() } }
-            }
-            .show()
+        ask(
+            getString(R.string.close_distro_title, DistroRegistry.displayLabel(inst)), getString(R.string.close_distro_binds, running.joinToString("\n")),
+            getString(R.string.close_distro_go), danger = true,
+        ) { changeJob = lifecycleScope.launch { exclusively(inst.id) { if (close(it)) change() } } }
     }
 
     /** [block] while the distro can't start anything. A close goes on to its end when this screen goes. */
@@ -253,12 +241,10 @@ class ManageBindsActivity : TawcActivity() {
             }
             if (shows != null) warnings += getString(R.string.manage_binds_remove_synced, old?.guestPath.orEmpty())
             if (warnings.isEmpty()) return@launch go()
-            MaterialAlertDialogBuilder(this@ManageBindsActivity)
-                .setTitle(if (hides != null) R.string.manage_binds_hide_title else R.string.manage_binds_remove_title)
-                .setMessage(warnings.joinToString("\n\n"))
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(if (new != null) R.string.manage_binds_hide_go else R.string.action_remove) { _, _ -> go() }
-                .show()
+            ask(
+                getString(if (hides != null) R.string.manage_binds_hide_title else R.string.manage_binds_remove_title), warnings.joinToString("\n\n"),
+                getString(if (new != null) R.string.manage_binds_hide_go else R.string.action_remove), danger = true,
+            ) { go() }
         }
     }
 
@@ -332,289 +318,75 @@ class ManageBindsActivity : TawcActivity() {
         )
     }
 
-    private fun buildGrantBanner(pad: Int): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        row.addView(
-            TextView(this).apply {
-                text = getString(R.string.manage_binds_grant_banner)
-                textSize = 14f
-                setTextColor(getColor(R.color.tawc_danger))
-            },
-            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
-        )
-        row.addView(
-            tonalButton(getString(R.string.manage_binds_grant_button)) {
-                AllFilesAccess.openSettings(this)
-            },
-            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = pad / 2 },
-        )
-        return row
-    }
-
     private fun updateGrantBanner() {
         val show = !AllFilesAccess.granted()
         grantBanner.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
     }
 
     private fun renderList() {
-        val pad = (16 * resources.displayMetrics.density).toInt()
         listColumn.removeAllViews()
+        listColumn.addView(subtitle(getString(R.string.manage_binds_intro)))
+        listColumn.addView(grantBanner, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = dp(10)))
         if (binds.isEmpty()) {
-            listColumn.addView(
-                TextView(this).apply {
-                    text = getString(R.string.manage_binds_empty)
-                    textSize = 14f
-                },
-                verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2),
-            )
+            listColumn.addView(note(getString(R.string.manage_binds_empty)).apply { setPadding(dp(6), dp(6), dp(6), dp(6)) })
+        } else {
+            listColumn.addView(group(*binds.mapIndexed { i, b -> bindRow(b, i) }.toTypedArray()))
         }
-        for ((index, bind) in binds.withIndex()) {
-            listColumn.addView(bindCard(bind, index, pad), verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
-        }
-        // Unbound common dirs (matched by guest path) trail the active
-        // list under a "Suggested binds" header as one-tap suggestions.
-        // Host dirs that verifiably don't exist are left out; without
-        // the grant they can't be stat'd, so all suggestions show.
+        // Folders that surely don't exist are left out. Without the permission
+        // nothing is known about them, so all are offered.
         val suggestions = AllFilesAccess.commonDirBinds().filter { common ->
             binds.none { it.guestPath == common.guestPath } &&
                 !AllFilesAccess.hostDirVerifiablyMissing(common.hostPath)
         }
-        if (suggestions.isNotEmpty()) {
-            listColumn.addView(
-                TextView(this).apply {
-                    text = getString(R.string.manage_binds_suggested)
-                    textSize = 14f
-                    setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
-                },
-                verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2).also { it.topMargin = pad / 2 },
-            )
-        }
-        for (common in suggestions) {
-            listColumn.addView(suggestionCard(common, pad), verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
-        }
-    }
-
-    /** Monospace path text with a small OS logo (Android host / Linux
-     * guest) on its left. */
-    private fun pathRow(
-        iconRes: Int,
-        path: String,
-        sizeSp: Float,
-        dim: Boolean,
-        selectable: Boolean,
-    ): LinearLayout {
-        val density = resources.displayMetrics.density
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        row.addView(
-            ImageView(this).apply {
-                setImageResource(iconRes)
-                imageTintList = ColorStateList.valueOf(
-                    MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant)
-                )
-            },
-            LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt()).apply {
-                marginEnd = (8 * density).toInt()
-            },
-        )
-        row.addView(
-            TextView(this).apply {
-                text = path
-                textSize = sizeSp
-                typeface = Typeface.MONOSPACE
-                if (dim) {
-                    setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
-                }
-                setTextIsSelectable(selectable)
-            },
-            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
-        )
-        return row
-    }
-
-    private fun readOnlyLabel(): TextView = TextView(this).apply {
-        text = getString(R.string.manage_binds_read_only)
-        textSize = 12f
-        val color = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant)
-        setTextColor(color)
-        // Lock occupies the same 16dp icon slot as the pathRow logos so
-        // the icon column and text column both line up.
-        val density = resources.displayMetrics.density
-        val lock = androidx.appcompat.content.res.AppCompatResources
-            .getDrawable(context, R.drawable.ic_lock)?.mutate()?.apply {
-                val size = (16 * density).toInt()
-                setBounds(0, 0, size, size)
-                setTint(color)
+        if (suggestions.isEmpty()) return
+        listColumn.addView(label(getString(R.string.manage_binds_suggested)))
+        listColumn.addView(group(*suggestions.map { b ->
+            row(b.guestPath, b.hostPath + if (b.readOnly) ", " + getString(R.string.manage_binds_read_only) else "", R.drawable.sym_add) {
+                val problem = validate(b, null)
+                if (problem != null) toast(problem) else replace(null, b)
             }
-        setCompoundDrawablesRelative(lock, null, null, null)
-        compoundDrawablePadding = (8 * density).toInt()
-        gravity = Gravity.CENTER_VERTICAL
+        }.toTypedArray()))
     }
 
-    private fun bindCard(bind: ExternalBind, index: Int, pad: Int): android.view.View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(pad, pad / 2, pad, pad / 2)
+    /** Where it is in the distro, over the Android folder it shows. */
+    private fun bindRow(bind: ExternalBind, index: Int): View =
+        row(bind.guestPath, bind.hostPath + if (bind.readOnly) ", " + getString(R.string.manage_binds_read_only) else "", R.drawable.sym_folder_shared) {
+            whenClosed { showEditDialog(index) }
+        }.apply {
+            hidden[bind]?.let {
+                below(note(resources.getQuantityString(R.plurals.manage_binds_hidden, it.files.toInt(), it.files.toInt(), Formatter.formatFileSize(context, it.bytes)), look.warn, 13.5f), 3)
+            }
+            trailing(iconButton(R.drawable.sym_delete, getString(R.string.manage_binds_remove, bind.guestPath), look.muted) { replace(bind, null) }, 48)
         }
-        // Guest (Linux) path over the Android path it's linked to,
-        // each tagged with its OS logo.
-        val paths = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        paths.addView(
-            pathRow(R.drawable.ic_linux_logo, bind.guestPath, 16f, dim = false, selectable = true),
-            verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 4),
-        )
-        paths.addView(
-            pathRow(R.drawable.ic_android_logo, bind.hostPath, 14f, dim = true, selectable = true),
-        )
-        if (bind.readOnly) {
-            paths.addView(readOnlyLabel())
-        }
-        hidden[bind]?.let {
-            paths.addView(TextView(this).apply {
-                text = resources.getQuantityString(
-                    R.plurals.manage_binds_hidden, it.files.toInt(), it.files.toInt(),
-                    Formatter.formatFileSize(context, it.bytes),
-                )
-                textSize = 13f
-                setTextColor(getColor(R.color.tawc_warning))
-            }, verticalLp(MATCH_PARENT, WRAP_CONTENT).also { lp -> lp.topMargin = pad / 4 })
-        }
-        row.addView(paths, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        val btnSize = tawcButtonSizePx()
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(
-            plainIconButton(R.drawable.ic_settings_gear, getString(R.string.action_edit)) {
-                whenClosed { showEditDialog(index) }
-            },
-            LinearLayout.LayoutParams(btnSize, btnSize).apply { marginEnd = pad / 4 },
-        )
-        buttons.addView(
-            plainIconButton(R.drawable.ic_delete, getString(R.string.action_remove)) {
-                replace(bind, null)
-            },
-            LinearLayout.LayoutParams(btnSize, btnSize),
-        )
-        row.addView(
-            buttons,
-            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = pad / 2 },
-        )
-        return tawcCard().apply { addView(row) }
-    }
-
-    /** One-tap suggestion for an unbound common dir: guest path plus
-     * an accent Add button. Adding carries the suggestion's default
-     * read-only-ness (flagged on the card). */
-    private fun suggestionCard(bind: ExternalBind, pad: Int): android.view.View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(pad, pad / 2, pad, pad / 2)
-        }
-        // No OS logo here: suggestions show only the guest path, and the
-        // bare text keeps them visually distinct from active binds.
-        val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        labels.addView(TextView(this).apply {
-            text = bind.guestPath
-            textSize = 16f
-            typeface = Typeface.MONOSPACE
-            setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
-        })
-        if (bind.readOnly) {
-            labels.addView(readOnlyLabel())
-        }
-        row.addView(labels, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        val btnSize = tawcButtonSizePx()
-        row.addView(
-            // Accent-tinted rather than accent-filled: it's the primary
-            // action on a suggestion row, but a filled square next to
-            // the plain edit/remove buttons reads as a different kind
-            // of control.
-            plainIconButton(
-                R.drawable.ic_add,
-                getString(R.string.action_add),
-                foregroundColor = R.color.tawc_accent,
-            ) {
-                val problem = validate(bind, null)
-                if (problem != null) {
-                    toast(problem)
-                    return@plainIconButton
-                }
-                replace(null, bind)
-            },
-            LinearLayout.LayoutParams(btnSize, btnSize).apply { marginStart = pad / 2 },
-        )
-        return tawcCard().apply { addView(row) }
-    }
 
     /** Add (`editIndex == null`) or edit (`editIndex` set) one bind. */
     private fun showEditDialog(editIndex: Int?) {
-        val pad = (16 * resources.displayMetrics.density).toInt()
         val existing = editIndex?.let { binds[it] }
 
-        fun pathField(initial: String?): EditText = EditText(this).apply {
-            setText(initial ?: "")
-            isSingleLine = true
+        // "URI" keeps keyboards from correcting it, without what a password brings along.
+        fun pathField(value: String?, hint: String): EditText = input(value.orEmpty(), hint, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 14f
-            // URI variation kills Gboard autocorrect (which ignores
-            // TYPE_TEXT_FLAG_NO_SUGGESTIONS) without the password
-            // semantics that made autofill services throw unlock
-            // prompts over this dialog.
-            inputType = InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_VARIATION_URI
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
 
-        val guestField = pathField(existing?.guestPath)
-        val hostField = pathField(existing?.hostPath)
-
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
-        }
-        column.addView(TextView(this).apply {
-            text = getString(R.string.manage_binds_guest_label)
-            textSize = 14f
-        })
-        column.addView(guestField, verticalLp(MATCH_PARENT, WRAP_CONTENT, bottomMargin = pad / 2))
-        column.addView(TextView(this).apply {
-            text = getString(R.string.manage_binds_host_label)
-            textSize = 14f
-        })
-        column.addView(hostField, verticalLp(MATCH_PARENT, WRAP_CONTENT))
-        column.addView(
-            tonalButton(getString(R.string.manage_binds_browse)) {
-                pickerTargetField = hostField
-                pickHostDir.launch(
-                    DirectoryPickerActivity.intentFor(this, hostField.text.toString().trim().ifEmpty { null })
-                )
-            },
-            verticalLp(WRAP_CONTENT, WRAP_CONTENT),
+        val guestField = pathField(existing?.guestPath, "~/Downloads")
+        val hostField = pathField(existing?.hostPath, "/sdcard/Download")
+        var readOnly = existing?.readOnly ?: false
+        val sheet = Sheet(this, getString(if (existing == null) R.string.manage_binds_add_title else R.string.manage_binds_edit_title))
+        sheet.add(label(getString(R.string.manage_binds_host_label))).add(hostField)
+        sheet.add(
+            group(
+                row(getString(R.string.manage_binds_browse), icon = R.drawable.sym_folder) {
+                    pickerTargetField = hostField
+                    pickHostDir.launch(DirectoryPickerActivity.intentFor(this, hostField.text.toString().trim().ifEmpty { null }))
+                },
+            ),
+            8,
         )
-        val readOnlyBox = CheckBox(this).apply {
-            text = getString(R.string.manage_binds_read_only)
-            isChecked = existing?.readOnly ?: false
-        }
-        column.addView(readOnlyBox, verticalLp(WRAP_CONTENT, WRAP_CONTENT))
-
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(getString(
-                if (existing == null) R.string.manage_binds_add_title else R.string.manage_binds_edit_title
-            ))
-            .setView(column)
-            .setNegativeButton(getString(R.string.action_cancel), null)
-            .setPositiveButton(getString(R.string.action_save), null)
-            .show()
-        // Validation needs to keep the dialog open on failure, so the
-        // positive button is wired manually instead of via the builder
-        // (whose listener always dismisses).
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setOnClickListener {
+        sheet.add(label(getString(R.string.manage_binds_guest_label))).add(guestField)
+        sheet.add(group(switchRow(getString(R.string.manage_binds_read_only), getString(R.string.manage_binds_read_only_detail), on = readOnly) { readOnly = it }), 14)
+        // It stays open while something is wrong.
+        sheet.add(button(getString(R.string.action_save), ButtonKind.MAIN) {
             val candidate = ExternalBind(
                 hostPath = hostField.text.toString().trim().let {
                     if (it.length > 1) it.trimEnd('/') else it
@@ -622,22 +394,23 @@ class ManageBindsActivity : TawcActivity() {
                 guestPath = expandGuestHome(guestField.text.toString().trim()).let {
                     if (it.length > 1) it.trimEnd('/') else it
                 },
-                readOnly = readOnlyBox.isChecked,
+                readOnly = readOnly,
             )
             val problem = validate(candidate, editIndex)
             if (problem != null) {
                 toast(problem)
-                return@setOnClickListener
+                return@button
             }
             warnThen(existing, candidate) {
                 // Something may have started while the dialog was open.
                 whenClosed {
                     if (editIndex == null) binds.add(candidate) else binds[editIndex] = candidate
                     commit()
-                    dialog.dismiss()
+                    sheet.close()
                 }
             }
-        }
+        }, 18)
+        sheet.show()
     }
 
     /** Expand a leading `~` in a typed guest path to the guest home.

@@ -6,24 +6,27 @@ import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
-import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
 import me.phie.tawc.R
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.ui.DialogHostActivity
+import me.phie.tawc.ui.Row
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.group
+import me.phie.tawc.ui.note
+import me.phie.tawc.ui.switchRow
 
 /**
  * Asks for the keys of a program's shortcuts, or whether it may type into
  * other windows ([Questions]); or shows both for a change, from the
- * program's edit screen ([edit]).
+ * program's page ([edit]).
  */
-class ProgramKeysActivity : AppCompatActivity() {
+class ProgramKeysActivity : DialogHostActivity() {
     private var questionId = 0
     private var answered = false
     private var dialog: AlertDialog? = null
@@ -37,12 +40,9 @@ class ProgramKeysActivity : AppCompatActivity() {
             val installId = intent.getStringExtra(EXTRA_INSTALL) ?: return finish()
             program = intent.getStringExtra(EXTRA_PROGRAM) ?: return finish()
             val keys = KeysStore.of(this, installId).load().of(program)
-            val types = CheckBox(this).apply {
-                setText(R.string.type_allowed)
-                isChecked = keys.types
-            }
+            val types = switchRow(getString(R.string.type_allowed), on = keys.types) {}
             return showKeys(installId, intent.getStringExtra(EXTRA_NAME) ?: program, keys.shortcuts, types) { new ->
-                GlobalShortcuts.save(applicationContext, installId, program, new, types.isChecked)
+                GlobalShortcuts.save(applicationContext, installId, program, new, types.checked)
             }
         }
         val question = Questions.shown(questionId)
@@ -64,16 +64,13 @@ class ProgramKeysActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showKeys(installId: String, name: String, shortcuts: List<Shortcut>, below: CheckBox?, save: (List<Shortcut>) -> Unit) {
-        val pad = px(24)
+    private fun showKeys(installId: String, name: String, shortcuts: List<Shortcut>, below: Row?, save: (List<Shortcut>) -> Unit) {
+        val pad = dp(24)
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, px(8), pad, 0)
+            setPadding(pad, dp(8), pad, 0)
         }
-        list.addView(TextView(this).apply {
-            text = getString(R.string.shortcut_intro, distroName(installId))
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
-        })
+        list.addView(note(getString(R.string.shortcut_intro, distroName(installId))))
         val others = KeysStore.of(this, installId).load()
         for (s in shortcuts) {
             val box = TextInputLayout(this).apply {
@@ -81,7 +78,7 @@ class ProgramKeysActivity : AppCompatActivity() {
                 boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
                 helperText = getString(R.string.shortcut_press)
                 endIconMode = TextInputLayout.END_ICON_CUSTOM
-                setEndIconDrawable(R.drawable.ic_delete)
+                setEndIconDrawable(R.drawable.sym_delete)
                 endIconContentDescription = getString(R.string.shortcut_remove)
             }
             val field = KeyComboField(box.context)
@@ -93,10 +90,10 @@ class ProgramKeysActivity : AppCompatActivity() {
             }
             box.setEndIconOnClickListener { field.combo = null }
             box.addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            list.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(16) })
+            list.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
             fields += s to field
         }
-        below?.let { list.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(8) }) }
+        below?.let { list.addView(group(it), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) }) }
         dialog = MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.shortcut_title, name))
             .setView(ScrollView(this).apply { addView(list) })
@@ -126,8 +123,6 @@ class ProgramKeysActivity : AppCompatActivity() {
             Questions.answer(questionId, if (Questions.shown(questionId) is Questions.Typing) false else Questions.Chosen.Cancelled)
         }
     }
-
-    private fun px(dp: Int) = (dp * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val EXTRA_QUESTION = "question"

@@ -28,7 +28,7 @@ Tess's Android Wayland Compositor (TAWC) is an Android app plus rootfs/build scr
 - Only commit, amend, tag, or push when explicitly asked. Git push may hang without user approval.
 - NEVER write anything to GitHub without explicit instructions. Do not open or comment on GitHub issues or PRs.
 - Do not run formatting tools (`cargo fmt`, `rustfmt`, etc.) unless explicitly asked.
-- Do not edit `app/icon.svg` unless explicitly asked: it is the hand-drawn source of the app icon. After an asked-for change run `scripts/gen-icon.sh` and commit the SVG plus all four generated files together ([notes/building.md](notes/building.md), "App icon").
+- Do not edit `app/icon.svg` unless explicitly asked: it is the hand-drawn source of the app icon. After an asked-for change run `scripts/gen-icon.sh` and commit the SVG plus all generated files together ([notes/building.md](notes/building.md), "App icon").
 - Keep prose, comments, errors, and commit messages short unless extra detail is genuinely useful.
 - Keep production logging sparse. Do not log per-frame work, per-input events, test-only milestones, or high-volume protocol chatter; prefer explicit query/debug surfaces for tests.
 

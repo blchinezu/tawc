@@ -22,8 +22,8 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.Sh
 import me.phie.tawc.notify.SessionBus
 import me.phie.tawc.ops.LogScreenActivity
+import me.phie.tawc.pages.Route
 import me.phie.tawc.tasks.ProcessScanner
-import me.phie.tawc.terminal.TerminalTabBar
 
 /**
  * Broker actions that drive compositor input from host tests, registered
@@ -717,7 +717,7 @@ internal object InputActions {
                     .filterIsInstance<LogScreenActivity>()
                     .forEach { it.finish() }
                 Settings.enterTestMode()
-                HomeActions.showTab(TerminalTabBar.APPS, null)
+                HomeActions.show(Route(Route.Kind.APPS), null)
                 NativeBridge.nativeSetTintBuffersByType(Settings.tintBuffersByType)
                 NativeBridge.nativeSetOutputScale(Settings.outputScale)
                 NativeBridge.nativeSetXwaylandEnabled(Settings.xwayland)

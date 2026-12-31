@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import androidx.appcompat.app.AppCompatDelegate
 import me.phie.tawc.Settings
+import me.phie.tawc.TawcActivity
 
 /**
  * [Settings.appearance] for TAWC's own screens; Linux apps follow the
@@ -17,9 +18,10 @@ object ThemeMode {
             when (Settings.appearance) {
                 Settings.Appearance.FOLLOW -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
                 Settings.Appearance.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
-                Settings.Appearance.DARK -> AppCompatDelegate.MODE_NIGHT_YES
+                Settings.Appearance.DARK, Settings.Appearance.BLACK -> AppCompatDelegate.MODE_NIGHT_YES
             },
         )
+        TawcActivity.lookChanged()
     }
 
     /**
@@ -29,8 +31,15 @@ object ThemeMode {
      */
     fun isDark(context: Context): Boolean = when (Settings.appearance) {
         Settings.Appearance.LIGHT -> false
-        Settings.Appearance.DARK -> true
+        Settings.Appearance.DARK, Settings.Appearance.BLACK -> true
         Settings.Appearance.FOLLOW -> systemDark(context)
+    }
+
+    /** Dark in effect, and with a black background. */
+    fun isBlack(context: Context): Boolean = when (Settings.appearance) {
+        Settings.Appearance.LIGHT, Settings.Appearance.DARK -> false
+        Settings.Appearance.BLACK -> true
+        Settings.Appearance.FOLLOW -> Settings.darkIsBlack && systemDark(context)
     }
 
     fun systemDark(context: Context): Boolean =

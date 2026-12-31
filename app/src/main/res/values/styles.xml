@@ -1,59 +1,153 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <!-- Default theme for Activities that show normal Android UI (home,
-         install, uninstall, distro info). Material3 DayNight gives us
-         automatic light/dark theming; the accent (colorPrimary) is a
-         warm orange that drives Install/Open buttons. Destructive
-         actions opt out of the accent and use @color/tawc_danger. -->
-    <style name="Theme.Tawc" parent="Theme.Material3.DayNight.NoActionBar">
+    <!-- TAWC's own screens (notes/appearance.md): Material 3 for dialogs, fields and
+         switches, with TAWC's colors. Rows, cards and buttons are drawn in
+         me.phie.tawc.ui. -->
+    <style name="Theme.Tawc.Base" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowNoTitle">true</item>
 
-        <item name="colorPrimary">@color/tawc_accent</item>
-        <item name="colorOnPrimary">@color/tawc_on_tonal</item>
-        <item name="colorPrimaryContainer">@color/tawc_accent</item>
-        <item name="colorOnPrimaryContainer">@color/tawc_on_tonal</item>
+        <item name="tawcBg">@color/tawc_bg</item>
+        <item name="tawcCard">@color/tawc_card</item>
+        <item name="tawcCard2">@color/tawc_card2</item>
+        <item name="tawcInk">@color/tawc_ink</item>
+        <item name="tawcMuted">@color/tawc_muted</item>
+        <item name="tawcLine">@color/tawc_line</item>
+        <item name="tawcEdge">@color/tawc_edge</item>
+        <item name="tawcAccent">@color/tawc_accent</item>
+        <item name="tawcOnAccent">@color/tawc_on_accent</item>
+        <item name="tawcAccentText">@color/tawc_accent_text</item>
+        <item name="tawcAccentSoft">@color/tawc_accent_soft</item>
+        <item name="tawcOk">@color/tawc_ok</item>
+        <item name="tawcWarn">@color/tawc_warn</item>
+        <item name="tawcBad">@color/tawc_bad</item>
+        <item name="tawcOnBad">@color/tawc_on_bad</item>
 
-        <item name="colorError">@color/tawc_danger</item>
-        <item name="colorOnError">@color/tawc_on_danger</item>
+        <item name="colorPrimary">?attr/tawcAccent</item>
+        <item name="colorOnPrimary">?attr/tawcOnAccent</item>
+        <item name="colorPrimaryContainer">?attr/tawcAccentSoft</item>
+        <item name="colorOnPrimaryContainer">?attr/tawcAccentText</item>
+        <item name="colorSecondary">?attr/tawcMuted</item>
+        <item name="colorOnSecondary">?attr/tawcBg</item>
+        <item name="colorSecondaryContainer">?attr/tawcCard2</item>
+        <item name="colorOnSecondaryContainer">?attr/tawcInk</item>
+        <item name="colorTertiary">?attr/tawcAccentText</item>
+        <item name="colorOnTertiary">?attr/tawcBg</item>
+        <item name="colorTertiaryContainer">?attr/tawcCard2</item>
+        <item name="colorOnTertiaryContainer">?attr/tawcInk</item>
+        <item name="colorError">?attr/tawcBad</item>
+        <item name="colorOnError">?attr/tawcOnBad</item>
 
-        <!-- Override the Material3 default surface so the page is a
-             muted grey rather than near-white/near-black. Cards then
-             pick the opposite extreme (white in light mode, near-black
-             in dark) to read as their own surface. -->
-        <item name="android:windowBackground">@color/tawc_window_bg</item>
-        <item name="colorSurface">@color/tawc_window_bg</item>
+        <item name="colorSurface">?attr/tawcBg</item>
+        <!-- No orange over what lies higher. -->
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="colorOnSurface">?attr/tawcInk</item>
+        <item name="colorSurfaceVariant">?attr/tawcCard2</item>
+        <item name="colorOnSurfaceVariant">?attr/tawcMuted</item>
+        <item name="colorSurfaceContainerLowest">?attr/tawcBg</item>
+        <item name="colorSurfaceContainerLow">?attr/tawcBg</item>
+        <item name="colorSurfaceContainer">?attr/tawcCard</item>
+        <item name="colorSurfaceContainerHigh">?attr/tawcCard</item>
+        <item name="colorSurfaceContainerHighest">?attr/tawcCard2</item>
+        <item name="colorOutline">?attr/tawcMuted</item>
+        <item name="colorOutlineVariant">?attr/tawcLine</item>
+        <item name="android:textColorPrimary">?attr/tawcInk</item>
+        <item name="android:textColorSecondary">?attr/tawcMuted</item>
+        <item name="colorControlNormal">?attr/tawcMuted</item>
+        <item name="colorControlActivated">?attr/tawcAccent</item>
 
-        <!-- Tint the system bars to the window surface so the
-             accent doesn't bleed into the status bar. windowLightStatusBar
-             flips icons to dark for light mode; values-night/styles.xml
-             overrides it back to false for dark mode. -->
-        <item name="android:statusBarColor">?attr/colorSurface</item>
-        <item name="android:navigationBarColor">?attr/colorSurface</item>
+        <item name="android:windowBackground">?attr/tawcBg</item>
+        <item name="android:colorBackground">?attr/tawcBg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Tawc.Dialog</item>
+        <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Tawc.Sheet</item>
+        <item name="android:popupMenuStyle">@style/Widget.Tawc.PopupMenu</item>
+        <item name="popupMenuStyle">@style/Widget.Tawc.PopupMenu</item>
+    </style>
+
+    <style name="Theme.Tawc" parent="Theme.Tawc.Base">
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
 
-    <style name="TextAppearance.Tawc.HomeTitle" parent="TextAppearance.Material3.TitleLarge">
-        <item name="android:textSize">24sp</item>
-        <item name="android:textStyle">bold</item>
+    <!-- On top of a dark Theme.Tawc: a black page, cards told apart by a thin outline. -->
+    <style name="ThemeOverlay.Tawc.Black" parent="">
+        <item name="tawcBg">@color/tawc_black_bg</item>
+        <item name="tawcCard">@color/tawc_black_card</item>
+        <item name="tawcCard2">@color/tawc_black_card2</item>
+        <item name="tawcInk">@color/tawc_black_ink</item>
+        <item name="tawcMuted">@color/tawc_black_muted</item>
+        <item name="tawcLine">@color/tawc_black_line</item>
+        <item name="tawcEdge">@color/tawc_black_edge</item>
+        <item name="tawcAccent">@color/tawc_black_accent</item>
+        <item name="tawcOnAccent">@color/tawc_black_on_accent</item>
+        <item name="tawcAccentText">@color/tawc_black_accent_text</item>
+        <item name="tawcAccentSoft">@color/tawc_black_accent_soft</item>
+        <item name="tawcOk">@color/tawc_black_ok</item>
+        <item name="tawcWarn">@color/tawc_black_warn</item>
+        <item name="tawcBad">@color/tawc_black_bad</item>
+        <item name="tawcOnBad">@color/tawc_black_on_bad</item>
     </style>
 
-    <!-- Home drawer and ⋮ popup: the app's neutral surfaces instead of
-         Material3's lavender containers. Applied as overlays so dialogs
-         keep their look. -->
-    <style name="ThemeOverlay.Tawc.Surfaces" parent="">
-        <item name="colorSurfaceContainerLow">@color/tawc_card_bg</item>
-        <item name="colorSurfaceContainer">@color/tawc_card_bg</item>
-        <item name="colorSecondaryContainer">@color/tawc_accent_container</item>
-        <item name="colorOnSecondaryContainer">@color/tawc_on_tonal</item>
-        <item name="navigationViewStyle">@style/Widget.Tawc.NavigationView</item>
+    <!-- What Android shows while TAWC starts, once the look is black. -->
+    <style name="Theme.Tawc.BlackStart" parent="Theme.Tawc">
+        <item name="android:windowBackground">@color/tawc_black_bg</item>
     </style>
 
-    <!-- Selected row: neutral fill plus a left accent strip
-         (drawable/nav_item_bg), not Material3's tinted pill. -->
-    <style name="Widget.Tawc.NavigationView" parent="Widget.Material3.NavigationView">
-        <item name="itemBackground">@drawable/nav_item_bg</item>
+    <style name="ThemeOverlay.Tawc.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.Tawc.Dialog</item>
+        <item name="buttonBarPositiveButtonStyle">@style/Widget.Tawc.DialogButton</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Widget.Tawc.DialogButton</item>
+        <item name="buttonBarNeutralButtonStyle">@style/Widget.Tawc.DialogButton</item>
+        <item name="colorPrimary">?attr/tawcAccent</item>
+        <item name="android:colorBackground">?attr/tawcCard</item>
+        <item name="colorSurface">?attr/tawcCard</item>
+    </style>
+
+    <style name="ShapeAppearance.Tawc.Dialog" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerSize">28dp</item>
+    </style>
+
+    <style name="Widget.Tawc.DialogButton" parent="Widget.Material3.Button.TextButton.Dialog">
+        <item name="android:textColor">?attr/tawcAccentText</item>
+    </style>
+
+    <style name="ThemeOverlay.Tawc.Sheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.Tawc.Sheet</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="enableEdgeToEdge">true</item>
+    </style>
+
+    <style name="Widget.Tawc.Sheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="backgroundTint">?attr/tawcBg</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.Tawc.Sheet</item>
+        <item name="android:maxWidth">640dp</item>
+        <item name="paddingBottomSystemWindowInsets">false</item>
+    </style>
+
+    <style name="ShapeAppearance.Tawc.Sheet" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">30dp</item>
+        <item name="cornerSizeTopRight">30dp</item>
+    </style>
+
+    <!-- The sheet of a wide window: in its middle. The window draws nothing itself. -->
+    <style name="ThemeOverlay.Tawc.CenterSheet" parent="">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@style/MaterialAlertDialog.Material3.Animation</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+    </style>
+
+    <style name="Widget.Tawc.PopupMenu" parent="Widget.Material3.PopupMenu">
+        <item name="android:popupBackground">@drawable/menu_bg</item>
     </style>
 
     <!-- Host theme for activities that only show a dialog
@@ -63,8 +157,6 @@
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowAnimationStyle">@null</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
     <!-- A terminal window: black up to every edge, also in light mode. -->

@@ -2,7 +2,6 @@ package me.phie.tawc.lock
 
 import android.app.Activity
 import android.app.Application
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
@@ -12,12 +11,19 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import me.phie.tawc.R
+import me.phie.tawc.install.DistroColor
+import me.phie.tawc.install.InstallationStore
+import me.phie.tawc.ui.DoorDrawable
+import me.phie.tawc.ui.DoorSize
+import me.phie.tawc.ui.doorView
+import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.look
+import me.phie.tawc.ui.symbol
 
 /**
  * For the window of a tile that asks each time it comes back
@@ -151,11 +157,13 @@ internal class LockCover(
     }
 
     private fun build(): View {
-        fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
-        fun text(value: CharSequence, size: Float) = TextView(activity).apply {
+        // Black like the bars around it, whatever TAWC's look.
+        val inst = guard?.let { InstallationStore(activity).load(it.installId) }
+        val color = (inst?.let(DistroColor::of) ?: DistroColor.SLATE).tones(dark = true, black = true).main
+        val door = activity.doorView(DoorDrawable(color, Color.BLACK, "", activity.symbol(R.drawable.sym_lock)), DoorSize.L)
+        fun text(value: CharSequence, size: Float, color: Int, weight: Int) = TextView(activity).apply {
             text = value
-            textSize = size
-            setTextColor(Color.WHITE)
+            look(size, color, weight)
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(24), dp(12), dp(24), 0)
         }
@@ -163,12 +171,9 @@ internal class LockCover(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.BLACK)
-            addView(ImageView(activity).apply {
-                setImageResource(R.drawable.ic_lock)
-                imageTintList = ColorStateList.valueOf(Color.WHITE)
-            }, LinearLayout.LayoutParams(dp(56), dp(56)))
-            addView(text(guard?.tile?.name.orEmpty(), 18f), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(text(activity.getString(R.string.lock_cover), 14f), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(door)
+            addView(text(guard?.tile?.name.orEmpty(), 19f, Color.WHITE, 600), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(text(activity.getString(R.string.lock_cover), 14.5f, 0xFFB6B1A8.toInt(), 400), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             isFocusable = true
             isFocusableInTouchMode = true
             setOnClickListener { ask(byItself = false) }

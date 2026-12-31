@@ -1,6 +1,6 @@
 # KeePassXC: fingerprint and Auto-Type
 
-TAWC can keep the passwords of KeePassXC's databases and hand them over after a fingerprint, or after TAWC's lock password on a device without a fingerprint reader. Since 1.76.0. For KeePassXC only (`me.phie.tawc.keepass`), off until the user saves a password: in its tile's editor, "Open with fingerprint" or "Open with the lock password".
+TAWC can keep the passwords of KeePassXC's databases and hand them over after a fingerprint, or after TAWC's lock password on a device without a fingerprint reader. Since 1.76.0. For KeePassXC only (`me.phie.tawc.keepass`), off until the user saves a password: on its page, under Safety.
 
 ## What the user sees
 

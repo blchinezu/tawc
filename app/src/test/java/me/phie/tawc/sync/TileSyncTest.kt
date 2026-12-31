@@ -89,7 +89,7 @@ class TileSyncTest {
         assertEquals("Code", a.store.shortcuts["tawc:app:git"]?.name)
         assertEquals(EntryFields(fullscreen = "on", battery = BatterySettings(afterMinutes = 5)), a.store.overrides["zen"])
 
-        a.edit { it.withoutShortcut("tawc:app:top").withoutOverrides("zen") }
+        a.edit { it.withoutShortcut("tawc:app:top").reset("zen") }
         settle(a, b)
         assertEquals(listOf("Code"), b.names())
         assertNull(b.store.overrides["zen"])
@@ -103,7 +103,7 @@ class TileSyncTest {
         val b = Device("bbbbbb", f)
         val all = mapOf(
             "name" to "Site", "comment" to "c", "exec" to "zen https://a.example", "terminal" to false, "icon" to "web",
-            "iconFile" to a.icon("cat"), "env" to mapOf("A" to "b"), "graphics" to "cpu", "pointer" to "full", "fullscreen" to "on",
+            "iconFile" to a.icon("cat"), "env" to mapOf("A" to "b"), "graphics" to "cpu", "pointer" to "full", "pen" to "finger", "fullscreen" to "on",
             "keepScreenOn" to true, "keyboardAtStart" to true, "zinkGpu" to true, "keyboardButton" to "always",
             "battery" to BatterySettings(afterMinutes = 5),
             "display" to DisplaySettings(80, 1.75f, 2f, 1.25f, 60, true, 1.5f, DeskFullscreen.BARS),
@@ -306,7 +306,7 @@ class TileSyncTest {
         a.sync()
         b.sync()
         assertEquals(EntryFields(name = "Files", web = web), b.store.overrides["tawc:syncthing"])
-        a.edit { it.withoutOverrides("tawc:syncthing") }
+        a.edit { it.reset("tawc:syncthing") }
         a.sync()
         b.sync()
         assertNull(b.store.overrides["tawc:syncthing"])
@@ -379,3 +379,5 @@ class TileSyncTest {
         }
     }
 }
+
+private fun LauncherEntries.reset(id: String) = withOverride(id, overrides.getValue(id).reset())

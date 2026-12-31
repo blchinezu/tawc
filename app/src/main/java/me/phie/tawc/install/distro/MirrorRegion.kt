@@ -1,7 +1,7 @@
 package me.phie.tawc.install.distro
 
 /**
- * One package-mirror preset the Settings distro card offers.
+ * One package-mirror preset a distro's page offers.
  *
  * [servers] are mirror bases in priority order; the distro appends its
  * repository path (`/$arch/$repo` for ALARM, `/current/<arch>` for

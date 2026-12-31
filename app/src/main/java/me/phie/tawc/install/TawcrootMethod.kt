@@ -3,7 +3,7 @@ package me.phie.tawc.install
 import android.content.Context
 import me.phie.tawc.AppPaths
 import me.phie.tawc.GraphicsBackend
-import me.phie.tawc.Settings
+import me.phie.tawc.levels.Levels
 import me.phie.tawc.compositor.CompositorService
 import java.io.File
 import java.io.IOException
@@ -361,7 +361,7 @@ class TawcrootMethod(context: Context) : InstallationMethod {
         add("--")
         addAll(RootfsEnv.envArgv(
             RootfsEnv.Method.TAWCROOT,
-            graphics ?: Settings.graphicsBackend,
+            graphics ?: Levels.driverOf(rootfs),
             shell,
             chdir = false,
         ))

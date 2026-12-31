@@ -9,7 +9,8 @@ import android.content.Intent
 import me.phie.tawc.R
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.distro.DistroRegistry
-import me.phie.tawc.zerotier.ZeroTierActivity
+import me.phie.tawc.pages.AnyPageActivity
+import me.phie.tawc.pages.Route
 
 /**
  * The "Sync" channel: questions before installs, and what the user should
@@ -64,21 +65,21 @@ object SyncAlerts {
 
     fun paused(context: Context, inst: Installation, why: SyncStatus.Paused) = show(
         context, id(PAUSED, inst.id), context.getString(R.string.sync_paused_title, DistroRegistry.displayLabel(inst)),
-        context.getString(why.text), SyncActivity.intent(context, inst.id),
+        context.getString(why.text), AnyPageActivity.intent(context, Route(Route.Kind.SYNC, inst.id)),
     )
 
     fun clearPaused(context: Context, distro: String) = cancel(context, id(PAUSED, distro))
 
     fun failed(context: Context, inst: Installation, names: List<String>) = show(
         context, id(FAILED, inst.id), context.getString(R.string.sync_failed_title, DistroRegistry.displayLabel(inst)),
-        names.joinToString(), SyncActivity.intent(context, inst.id),
+        names.joinToString(), AnyPageActivity.intent(context, Route(Route.Kind.SYNC, inst.id)),
     )
 
     fun routeEnded(context: Context, inst: Installation) {
         val label = DistroRegistry.displayLabel(inst)
         show(
             context, id(ROUTE, inst.id), context.getString(R.string.sync_route_ended_title, label),
-            context.getString(R.string.sync_route_ended, label), Intent(context, ZeroTierActivity::class.java),
+            context.getString(R.string.sync_route_ended, label), AnyPageActivity.intent(context, Route(Route.Kind.NETWORKS)),
         )
     }
 
@@ -92,7 +93,7 @@ object SyncAlerts {
         )
         show(
             context, id, context.getString(R.string.sync_node_title, label), context.getString(R.string.sync_node_text, node),
-            Intent(context, ZeroTierActivity::class.java),
+            AnyPageActivity.intent(context, Route(Route.Kind.NETWORKS)),
             Notification.Action.Builder(null, context.getString(R.string.sync_node_copy), copy).build(),
         )
     }

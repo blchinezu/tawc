@@ -83,6 +83,8 @@ class TawcApplication : Application() {
         me.phie.tawc.syncthing.SyncthingService.install(this)
         // After ZeroTier: its networks are synced too (notes/sync.md).
         me.phie.tawc.sync.SyncEngine.init(this)
+        me.phie.tawc.install.Distros.init(this)
+        me.phie.tawc.launcher.AppLists.init(this)
         // A Syncthing still running when a TAWC screen first opens gets its
         // notification back; none is ever started here (notes/syncthing.md).
         // ZeroTier's Wi-Fi lists read the Wi-Fi's name while a screen is up.

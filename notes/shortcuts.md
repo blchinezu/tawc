@@ -8,7 +8,7 @@ Linux programs can have key combinations that work while the user is in another 
 - **The user chooses the keys**, once per program, in TAWC's dialog (`ProgramKeysActivity`). A program may propose some; they are only filled in. They need Ctrl, Alt or Super, or are F1 to F12. Cancel is remembered as "none", so the dialog doesn't come at each start of the program.
 - **One combination, one program.** Giving it to another takes it from the first; the dialog says so.
 - **Typing needs a permission**, once per program. A refusal isn't kept: the next try asks again.
-- **To change either**: the program's tile editor, "Shortcut in other windows". It is there once the program has asked for something.
+- **To change either**: the program's page, "Shortcut in other windows". It is there once the program has asked for something.
 - Physical and on-screen keyboards only, no button. The keys are Android key codes, places on the keyboard, so the layout doesn't matter.
 
 Kept in `<distros>/<id>/shortcuts.json` (`KeysStore`) by the program's name: not synced, not in exports, deleted with the distro.

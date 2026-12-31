@@ -175,7 +175,7 @@ Void glibc.
 - **Bootstrap:** the ~30 MB non-snap `ubuntu-base` tarball from cdimage, verified through its PGP-signed `SHA256SUMS` (notes/installation.md "Ubuntu: signed checksum manifest").
 - **arm64 is on `ports`, not `archive`:** `Ubuntu2404Aarch64` uses `ports.ubuntu.com/ubuntu-ports`, `Ubuntu2404X86_64` `archive.ubuntu.com/ubuntu`; the image's own `ubuntu.sources` (archive host) is deleted. Suites `noble noble-updates noble-security` (no backports), components `main universe` (`systemd-standalone-*` are universe-only). Every `AptCommon.DEFAULT_BASE_PACKAGES` entry exists in noble arm64 (checked 2026-12-19).
 - **Snap is hostile to this rootfs, so `snapd` is pinned out** (`Pin-Priority: -1`, `/etc/apt/preferences.d/00-tawc-blocked`). Its postinst needs `CAP_SETFCAP`, tawcroot is fake root, and the failed postinst leaves dpkg half-configured so every later apt run fails; snaps also need systemd and loop mounts. The pin makes Ubuntu's snap stubs (`firefox`, `chromium-browser`, which pre-depend on snapd) fail up front with "no installation candidate" instead.
-- **Browsers:** Install apps' Firefox comes from Mozilla's apt repo on Ubuntu (notes/app-installer.md); Chromium has no non-snap package in noble, so it is not offered there. Zen works as on Debian.
+- **Browsers:** The catalog's Firefox comes from Mozilla's apt repo on Ubuntu (notes/app-installer.md); Chromium has no non-snap package in noble, so it is not offered there. Zen works as on Debian.
 - None of Ubuntu's other value-adds (HWE kernels, cloud images, Pro) apply to us.
 
 ### Pop!_OS / Mint / Zorin / elementary
