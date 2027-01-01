@@ -13,6 +13,7 @@
 #include "path.h"
 #include "path_scratch.h"
 #include "raw_sys.h"
+#include "remote.h"
 #include "syscalls_fs.h"
 #include "syscalls_fs_internal.h"
 #include "sysnr.h"
@@ -76,6 +77,9 @@ static long handle_path_xattr(const tawcroot_syscall_args *args,
 		xattr_writes(args->nr) ? TAWCROOT_PATH_INTENT_WRITE
 				       : TAWCROOT_PATH_INTENT_READ, &t);
 	if (e) return e;
+	/* A remote folder's would stay in the cache. */
+	if (xattr_writes(args->nr) && tawcroot_remote_fd(t.fd))
+		return TAWC_EOPNOTSUPP;
 	char tok[TAWCROOT_LINK_TOKEN_MAX];
 	if (nofollow && tawcroot_fs_emulated_leaf(&t, tok)) {
 		long rv = xattr_at(args, scratch, tawcroot_store_link_fd, tok);

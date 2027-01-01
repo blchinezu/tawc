@@ -27,7 +27,7 @@ TAWC installs a real Linux distro inside an Android app: Debian, Arch or Ubuntu.
   </tr>
   <tr>
     <td valign="top"><b>Websites as apps</b><br>Any website gets its own icon and window, without an address bar.</td>
-    <td valign="top"><b>Terminal and SSH</b><br>One tap opens a shell, here or on another machine, with your saved password.</td>
+    <td valign="top"><b>Terminal and SSH</b><br>One tap opens a shell, here or on another machine, and its folders show up in your file manager.</td>
     <td valign="top"><b>Keyboard, mouse, touch, pen</b><br>With a keyboard and mouse, programs get smaller and use the whole screen.</td>
   </tr>
   <tr>

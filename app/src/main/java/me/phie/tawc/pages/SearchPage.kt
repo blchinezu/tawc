@@ -217,6 +217,7 @@ class SearchPage(host: PageHost, route: Route) : Page(host, route) {
             here?.takeIf { terminal }?.let { Place(R.string.distro_sync, R.string.place_distros, R.drawable.sym_sync, "syncthing passphrase devices", to(Route.Kind.SYNC, it)) },
             here?.takeIf { terminal }?.let { Place(R.string.distro_remote, R.string.place_distros, R.drawable.sym_lan, "ssh relay login", to(Route.Kind.REMOTE, it)) },
             here?.let { Place(R.string.distro_folders, R.string.search_folders, R.drawable.sym_folder_shared, "bind mounts binds storage sdcard downloads files", to(Route.Kind.DISTRO, it)) },
+            here?.takeIf { terminal }?.let { Place(R.string.title_folders, R.string.search_remote_folders, R.drawable.sym_dns, "ssh sftp sshfs mount nas server network drive files", to(Route.Kind.FOLDERS, it)) },
             here?.let { Place(R.string.distro_mirror, R.string.place_distros, R.drawable.sym_cloud, "package mirror region", to(Route.Kind.DISTRO, it)) },
             here?.let { Place(R.string.distro_ando, R.string.distro_ando_detail, R.drawable.sym_android, "ando", to(Route.Kind.DISTRO, it)) },
         )

@@ -1,5 +1,6 @@
 package me.phie.tawc.sync
 
+import me.phie.tawc.folders.FolderStore
 import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.zerotier.ZtNetwork
 import java.io.File
@@ -27,6 +28,7 @@ class SyncPass(
     private val passphrase: Passphrase,
     private val passwordRounds: Int = PasswordBox.ROUNDS,
     private val lock: LockStore = LockStore { it },
+    private val folders: FolderStore,
     /** Null: the packages can't be looked at now. */
     private val inventory: (known: Set<String>, logs: Map<String, String>) -> Inventory?,
 ) {
@@ -60,6 +62,8 @@ class SyncPass(
         val iconsMissing: Boolean,
         /** [SyncFolder.Contents.shut]. */
         val shut: Set<String>,
+        /** The remote folders; [FolderSync.Result.wanted] is still to be done. */
+        val folders: FolderSync.Result?,
         /** How the passwords of SSH tiles stand; null: not looked at. */
         val passwords: PasswordSync.Result?,
     )
@@ -107,6 +111,14 @@ class SyncPass(
             )
         }
 
+        val tileKeys = state.applied.mapNotNull { (k, a) -> a.localId?.takeIf { k.startsWith(SyncKey.TILE) }?.let { it to k } }.toMap()
+        val folderSync = FolderSync(config.device, now, folders.editedAt(id).takeIf { it > 0 } ?: now, joining, tileKeys)
+            .merge(folders.load(id), state.items, state.applied, remote)
+        state = state.copy(
+            items = state.items.filterKeys { !FolderSync.handles(it) } + folderSync.items,
+            applied = state.applied.filterKeys { !FolderSync.handles(it) } + folderSync.applied,
+        )
+
         val lockNow = listOfNotNull(state.items[SyncKey.LOCK], remote[SyncKey.LOCK]).maxByOrNull { it.version }.let { if (dry) it else lock.newest(it) }
         if (lockNow != null) state = state.copy(items = state.items + (SyncKey.LOCK to lockNow))
 
@@ -147,7 +159,7 @@ class SyncPass(
 
         // What this distro has no use for, and kinds of a newer TAWC: passed on.
         val rest = remote.filter { (k, item) ->
-            !TileSync.handles(k) && !PasswordSync.handles(k) && k != SyncKey.ZEROTIER && k != SyncKey.SETTINGS && k != SyncKey.LOCK && !SyncKey.isInstallable(k, distro) && item.newerThan(state.items[k])
+            !TileSync.handles(k) && !PasswordSync.handles(k) && !FolderSync.handles(k) && k != SyncKey.ZEROTIER && k != SyncKey.SETTINGS && k != SyncKey.LOCK && !SyncKey.isInstallable(k, distro) && item.newerThan(state.items[k])
         }
         if (rest.isNotEmpty()) state = state.copy(items = state.items + rest)
 
@@ -171,6 +183,7 @@ class SyncPass(
             shut = contents.shut,
             iconsMissing = state.applied.values.any { it.waitsForIcon != null },
             passwords = passwords,
+            folders = folderSync,
         )
     }
 

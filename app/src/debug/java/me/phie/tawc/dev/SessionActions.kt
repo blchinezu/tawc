@@ -60,6 +60,7 @@ internal object SessionActions {
                         is Reason.Command -> "command ${r.label}"
                         is Reason.Compositor -> "compositor ${r.windowCount}"
                         is Reason.Remote -> "remote ${r.distroId} ${r.clients}"
+                        is Reason.Folders -> "folders ${r.distroId}"
                         is Reason.ZeroTier -> "zerotier ${r.networks.size}"
                     },
                 )

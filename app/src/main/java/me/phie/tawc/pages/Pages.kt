@@ -13,6 +13,7 @@ fun makePage(host: PageHost, route: Route): Page = when (route.kind) {
     Route.Kind.SYNC -> SyncPage(host, route)
     Route.Kind.REMOTE -> RemotePage(host, route)
     Route.Kind.STORAGE -> StoragePage(host, route)
+    Route.Kind.FOLDERS -> FoldersPage(host, route)
     Route.Kind.INSTALL_APPS -> InstallAppsPage(host, route)
     Route.Kind.SETUP -> SetupPage(host, route)
     Route.Kind.NETWORKS -> NetworksPage(host, route)

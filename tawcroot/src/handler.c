@@ -19,6 +19,7 @@
 #include "handler.h"
 #include "io.h"
 #include "raw_sys.h"
+#include "remote.h"
 #include "dispatch.h"
 #include "errno_neg.h"
 #include "filter_build.h"
@@ -109,7 +110,7 @@ static void sigsys_handler(int sig, siginfo_t *info, void *ucontext)
 	 * covers a rewound call Android traps (no loop) and unregistered
 	 * numbers; see dispatch.h. */
 	int foreign = info->si_errno != (int)TAWCROOT_TRAP_DATA;
-	long rv = foreign ? TAWC_ENOSYS : tawcroot_dispatch_call(&args, uc);
+	long rv = foreign ? TAWC_ENOSYS : tawcroot_remote_dispatch(&args, uc);
 #ifdef TAWCROOT_TRACE
 	{
 		/* Build the trace line into a stack buffer and emit in one

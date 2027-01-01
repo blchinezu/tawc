@@ -116,9 +116,10 @@ class TawcrootMethod(context: Context) : InstallationMethod {
     /**
      * [direct]: goes out as if the distro had no ZeroTier networks
      * (tawcroot `-d`, notes/sync.md); its other programs stay as they are.
+     * [folders]: with its remote folders.
      */
-    fun startInside(rootfs: String, command: String?, graphics: GraphicsBackend?, direct: Boolean): Process {
-        val externalBinds = externalBindsFor(rootfs)
+    fun startInside(rootfs: String, command: String?, graphics: GraphicsBackend?, direct: Boolean, folders: Boolean = true): Process {
+        val externalBinds = externalBindsFor(rootfs) + if (folders) foldersFor(rootfs) else emptyList()
         val assetBinds = assetBinds()
         val andoHostDir = store.andoHostDir(rootfs)
         val tmpdir = prepareSpawn(rootfs, assetBinds, externalBinds)
@@ -245,7 +246,7 @@ class TawcrootMethod(context: Context) : InstallationMethod {
     )
 
     fun spawnEnvelope(rootfs: String, graphics: GraphicsBackend? = null): SpawnEnvelope {
-        val externalBinds = externalBindsFor(rootfs)
+        val externalBinds = externalBindsFor(rootfs) + foldersFor(rootfs)
         val assetBinds = assetBinds()
         val andoHostDir = store.andoHostDir(rootfs)
         val tmpdir = prepareSpawn(rootfs, assetBinds, externalBinds)
@@ -312,7 +313,9 @@ class TawcrootMethod(context: Context) : InstallationMethod {
         }
         // After the mkdirs, so bound standard folders count as present.
         runCatching {
-            UserDirs.apply(File(rootfs), externalBinds, android.os.Environment.getExternalStorageDirectory().absolutePath)
+            // Remote folders are in the sidebar as disks.
+            val shown = externalBinds.filterNot { "/${me.phie.tawc.folders.FolderStore.DIR}/" in it.hostPath }
+            UserDirs.apply(File(rootfs), shown, android.os.Environment.getExternalStorageDirectory().absolutePath)
         }.onFailure { android.util.Log.w("tawc", "user dirs: $rootfs failed", it) }
         File(tawcShare).mkdirs()
         File("$tawcShare/xtmp/.X11-unix").mkdirs()
@@ -383,6 +386,17 @@ class TawcrootMethod(context: Context) : InstallationMethod {
      * lands in an app-private stand-in dir would be data loss at
      * uninstall time.
      */
+    /**
+     * Remote folders (notes/remote-folders.md), mounted or not: a program
+     * sees one that is mounted later too. tawcroot knows by the source that
+     * it has to ask TAWC about what is in there.
+     */
+    private fun foldersFor(rootfs: String): List<ExternalBind> {
+        val id = store.idForRootfs(rootfs) ?: return emptyList()
+        val folders = me.phie.tawc.folders.FolderStore(store)
+        return folders.load(id).map { ExternalBind(folders.tree(id, it.id).path, it.at, it.readOnly) }
+    }
+
     private fun externalBindsFor(rootfs: String): List<ExternalBind> {
         val id = store.idForRootfs(rootfs) ?: return emptyList()
         val binds = store.load(id)?.externalBinds ?: emptyList()

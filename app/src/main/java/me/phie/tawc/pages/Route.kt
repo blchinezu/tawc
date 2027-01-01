@@ -28,6 +28,7 @@ data class Route(val kind: Kind, val a: String = "", val b: String = "", val c: 
         SYNC(Place.DISTROS),
         REMOTE(Place.DISTROS),
         STORAGE(Place.DISTROS),
+        FOLDERS(Place.DISTROS),
         /** b: a program to have ticked, or [InstallAppsPage.WELCOME] after an install. */
         INSTALL_APPS(null),
         SETUP(Place.DISTROS),
@@ -61,7 +62,7 @@ data class Route(val kind: Kind, val a: String = "", val b: String = "", val c: 
     /** The distro it is about. */
     val distro: String?
         get() = when (kind) {
-            Kind.APP, Kind.RUN, Kind.DISTRO, Kind.SYNC, Kind.REMOTE, Kind.STORAGE, Kind.INSTALL_APPS, Kind.NETWORKS, Kind.PROCESSES -> a.ifEmpty { null }
+            Kind.APP, Kind.RUN, Kind.DISTRO, Kind.SYNC, Kind.REMOTE, Kind.STORAGE, Kind.FOLDERS, Kind.INSTALL_APPS, Kind.NETWORKS, Kind.PROCESSES -> a.ifEmpty { null }
             else -> null
         }
 

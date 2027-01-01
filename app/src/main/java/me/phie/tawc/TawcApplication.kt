@@ -81,6 +81,8 @@ class TawcApplication : Application() {
         me.phie.tawc.debloat.DebloatLink.init(this)
         me.phie.tawc.update.Updates.init(this)
         me.phie.tawc.battery.AppPower.init(this)
+        // After ZeroTier, whose networks may be the way there.
+        me.phie.tawc.folders.Folders.init(this)
         me.phie.tawc.syncthing.SyncthingService.install(this)
         // After ZeroTier: its networks are synced too (notes/sync.md).
         me.phie.tawc.sync.SyncEngine.init(this)
@@ -100,6 +102,7 @@ class TawcApplication : Application() {
                 me.phie.tawc.zerotier.ZeroTier.onScreenResumed()
                 me.phie.tawc.session.Capture.onActivityResumed(activity)
                 me.phie.tawc.sync.SyncEngine.onScreenResumed()
+                me.phie.tawc.folders.Folders.onScreenResumed()
             }
             override fun onActivityPaused(activity: android.app.Activity) {
                 me.phie.tawc.zerotier.ZeroTier.onScreenPaused()

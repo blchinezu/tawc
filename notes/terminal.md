@@ -18,7 +18,7 @@ Since 1.74.0; before, terminals were tabs of the home screen. A window of its ow
 
 ## SSH connections
 
-A tile that opens a terminal on another machine (Apps, "+", SSH connection). `EntryFields.ssh` (`SshTile`) has the commands as the user would type them:
+A tile that opens a terminal on another machine (Apps, "+", SSH connection). Remote folders use its login ([remote-folders.md](remote-folders.md)). `EntryFields.ssh` (`SshTile`) has the commands as the user would type them:
 
 ```json
 "ssh": { "command": "ssh me@box", "vpn": { "command": "ssh box", "entry": "ssh me@gate" }, "run": "screen -dr" }

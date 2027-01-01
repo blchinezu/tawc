@@ -14,6 +14,7 @@
 #include "linkstore.h"
 #include "path.h"
 #include "path_scratch.h"
+#include "remote.h"
 #include "raw_sys.h"
 #include "shm.h"
 #include "syscalls_fs.h"
@@ -131,6 +132,7 @@ static long linkat_empty_path(struct tawcroot_path_scratch *scratch,
 					  TAWCROOT_PATH_PARENT_CREATE,
 					  TAWCROOT_PATH_INTENT_WRITE, &tnew);
 	if (e) return e;
+	if (tawcroot_remote_fd(tnew.fd)) return TAWC_EXDEV;
 	const char *npath = tawcroot_fs_arg(&tnew);
 	/* The store-path compares need an open store. */
 	(void)tawcroot_linkstore_latent_upgrade();
@@ -239,6 +241,10 @@ static long handle_linkat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	const char *opath = tawcroot_fs_arg(&told);
 	const char *npath = tawcroot_fs_arg(&tnew);
 
+	/* No hard links over SFTP that the other names would know of. */
+	if (tawcroot_remote_fd(told.fd) || tawcroot_remote_fd(tnew.fd))
+		return tawcroot_remote_fd(told.fd) && tawcroot_remote_fd(tnew.fd) ? TAWC_EPERM : TAWC_EXDEV;
+
 	/* RO-bind source: EXDEV even for a same-fs bind, where the host
 	 * link would succeed with writable content — a deliberate
 	 * divergence (path-translation.md "Read-only binds"). */
@@ -314,6 +320,8 @@ static long handle_unlinkat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	/* The kernel's errnos for "/" (rmdir(".") would be EINVAL). */
 	if (t.is_root)
 		return (flag & AT_REMOVEDIR) ? TAWC_EBUSY : TAWC_EISDIR;
+	if (tawcroot_remote_fd(t.fd))
+		return tawcroot_remote_call(TAWC_ROP_UNLINK, t.fd, t.path, 0, (uint32_t)flag, 0, 0);
 	char tok[TAWCROOT_LINK_TOKEN_MAX];
 	if (!(flag & AT_REMOVEDIR) && tawcroot_fs_emulated_leaf(&t, tok))
 		return tawcroot_link_del(tok, t.fd, t.path);
@@ -353,6 +361,8 @@ static long handle_symlinkat(const tawcroot_syscall_args *args,
 					  TAWCROOT_PATH_PARENT_CREATE,
 					  TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
+	if (tawcroot_remote_fd(t.fd) && !t.is_root)
+		return tawcroot_remote_call(TAWC_ROP_SYMLINK, t.fd, t.path, tgt, 0, 0, 0);
 	return TAWC_RAW(TAWC_SYS_symlinkat, (long)tgt, t.fd,
 			(long)tawcroot_fs_arg(&t), 0, 0, 0);
 }
@@ -378,6 +388,14 @@ static long do_renameat(int olddirfd, const char *oldpath,
 	/* Root operands go to the kernel as "." (EBUSY / EEXIST). */
 	const char *opath = tawcroot_fs_arg(&told);
 	const char *npath = tawcroot_fs_arg(&tnew);
+
+	int ro = tawcroot_remote_fd(told.fd), rn = tawcroot_remote_fd(tnew.fd);
+	if (ro || rn) {
+		if (told.fd != tnew.fd) return TAWC_EXDEV;
+		if (told.is_root || tnew.is_root) return TAWC_EBUSY;
+		return tawcroot_remote_call(TAWC_ROP_RENAME, told.fd, told.path,
+					    tnew.path, rflags, 0, 0);
+	}
 
 	/* Plain replace of an emulated name: two names of one cluster is
 	 * POSIX's same-inode no-op; otherwise CLOBBER (rename under the

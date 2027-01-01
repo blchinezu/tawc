@@ -157,13 +157,14 @@ tawcroot_path_result tawcroot_path_translate_under(const char *guest_path,
 
 /* Bind table, one entry per `-b src:dst[:ro]`. Fixed size: no malloc
  * reachable from the handler. */
-#define TAWCROOT_MAX_BINDS 32
+#define TAWCROOT_MAX_BINDS 40
 
 struct tawcroot_bind {
 	int    src_fd;     /* O_PATH | O_DIRECTORY of the host src, reserved */
 	int    keep;       /* what an exec hands on for it (fdtab.h) */
 	int    read_only;
 	int    active;     /* 0: dropped by a chroot; routes nothing */
+	uint32_t remote;   /* a remote folder: its device minor (remote.h) */
 	size_t dst_len;
 	char   dst[256];   /* folded, current-root-relative, no leading '/' */
 	size_t src_len;    /* 0: no src (never matches in reverse) */
@@ -186,6 +187,7 @@ struct tawcroot_view_snap {
 		char dst[256];
 		int  read_only;
 		int  keep;
+		uint32_t remote;
 	} binds[TAWCROOT_MAX_BINDS];
 };
 void tawcroot_view_snapshot(struct tawcroot_view_snap *out);

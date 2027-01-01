@@ -222,6 +222,15 @@
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 
+        <!-- Questions about a remote folder: who it is, a password, a machine's key. -->
+        <activity
+            android:name=".folders.FolderAskActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tawc.DialogHost"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
+
         <activity
             android:name=".syncthing.SyncthingActivity"
             android:exported="false"

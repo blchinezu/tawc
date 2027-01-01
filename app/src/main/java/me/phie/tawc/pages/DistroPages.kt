@@ -25,6 +25,8 @@ import me.phie.tawc.R
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.apps.AppCatalog
 import me.phie.tawc.AndoBrokers
+import me.phie.tawc.folders.FolderStore
+import me.phie.tawc.folders.Folders
 import me.phie.tawc.install.BindShadow
 import me.phie.tawc.install.DistroColor
 import me.phie.tawc.install.Distros
@@ -194,6 +196,7 @@ class DistroPage(host: PageHost, route: Route) : Page(host, route) {
     private var sync: Row? = null
     private var remote: Row? = null
     private var folders: Row? = null
+    private var remoteFolders: Row? = null
     private var mirror: Row? = null
     private var lock: Row? = null
     private var ando: Row? = null
@@ -206,6 +209,8 @@ class DistroPage(host: PageHost, route: Route) : Page(host, route) {
         follow(SessionWake.held) { render() }
         follow(RemoteSession.state) { render() }
         follow(OperationsRegistry.ops) { render() }
+        follow(FolderStore.changed) { render() }
+        follow(Folders.states) { render() }
         scope.launch {
             levelChanges().collectLatest { Levels.load(context, Level.Distro(id))?.let { run?.show(it) } }
         }
@@ -273,9 +278,10 @@ class DistroPage(host: PageHost, route: Route) : Page(host, route) {
                 null
             }
             mirror = if (distro?.mirrorRegions?.isNotEmpty() == true) context.row(str(R.string.distro_mirror), icon = R.drawable.sym_cloud) { pickMirror() } else null
+            remoteFolders = context.row(str(R.string.title_folders), icon = R.drawable.sym_dns, go = true) { open(Route(Route.Kind.FOLDERS, id)) }.takeIf { terminal }
             if (install != null || folders != null || mirror != null) {
                 scroll.add(context.label(str(R.string.distro_files)))
-                scroll.add(context.group(install, folders, mirror))
+                scroll.add(context.group(install, folders, remoteFolders, mirror))
             }
 
             scroll.add(context.label(str(R.string.distro_safety)))
@@ -362,6 +368,7 @@ class DistroPage(host: PageHost, route: Route) : Page(host, route) {
         folders?.detail = inst.externalBinds.size.let { n ->
             if (n == 0) str(R.string.distro_networks_none) else context.resources.getQuantityString(R.plurals.distro_folders_count, n, n, DistroRegistry.displayLabel(inst))
         }
+        remoteFolders?.detail = FoldersPage.summary(context, inst)
         mirror?.detail = DistroRegistry.forInstallation(inst)?.resolveMirrorRegion(inst.mirrorRegion)?.label ?: str(R.string.settings_mirror_region_default)
         lock?.checked = inst.locked
         lock?.detail = str(if (DistroLock.hasScreenLock(context)) R.string.distro_lock_screen else R.string.distro_lock_password)
@@ -531,6 +538,7 @@ class StoragePage(host: PageHost, route: Route) : Page(host, route) {
     private val store = InstallationStore(host.activity)
     private var size: Row? = null
     private var hidden: Row? = null
+    private var copies: Row? = null
     private var measuring: kotlinx.coroutines.Job? = null
 
     override fun create(): View {
@@ -543,7 +551,8 @@ class StoragePage(host: PageHost, route: Route) : Page(host, route) {
             visibility = View.GONE
             detailColor = context.look.warn
         }
-        scroll.add(context.group(size, hidden), 10)
+        copies = context.row(str(R.string.folders_copies)).apply { visibility = View.GONE }
+        scroll.add(context.group(size, hidden, copies), 10)
         scroll.add(context.label(str(R.string.storage_system)))
         scroll.add(
             context.group(
@@ -585,7 +594,10 @@ class StoragePage(host: PageHost, route: Route) : Page(host, route) {
         measuring = scope.launch {
             // Stops with the page: `du` over a distro is a lot of work.
             val bytes = runInterruptible(Dispatchers.IO) { store.computeSizeBytes(inst.id) }
-            size?.detail = if (bytes < 0) str(R.string.distro_info_unknown) else Formatter.formatFileSize(context, bytes)
+            val cached = runInterruptible(Dispatchers.IO) { store.computeFolderCopiesBytes(inst.id) }
+            copies?.detail = str(R.string.folders_copies_detail, Formatter.formatFileSize(context, cached))
+            copies?.visibility = if (cached > 1_000_000) View.VISIBLE else View.GONE
+            size?.detail = if (bytes < 0) str(R.string.distro_info_unknown) else Formatter.formatFileSize(context, (bytes - cached).coerceAtLeast(0))
             // Part of the size, though the distro doesn't show it.
             val found = runInterruptible(Dispatchers.IO) { BindShadow.all(store.rootfsDir(inst.id), inst.externalBinds).values }
             if (found.isEmpty()) return@launch

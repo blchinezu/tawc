@@ -24,6 +24,7 @@ reports. The registry itself never touches Android (JVM-unit-tested);
 | `Command(label, distroId)` | around the process in `UserRootfsSession.startInside` (launcher headless launch, `RunCommandOp`, broker `RUNINSIDE`) | a waiter thread on process exit |
 | `Compositor(windowCount, byDistro)` | `CompositorService`, when `nativeStartCompositor` spawned a thread | `onCompositorStopped` |
 | `Remote(distroId, clients)` | `RemoteSession.start` (remote access, [remote-access.md](remote-access.md)); client count updated from the agent's status | the agent ending (Stop, TTL, failure, Exit, uninstall) |
+| `Folders(distroId)` | a remote folder is mounted ([remote-folders.md](remote-folders.md)); "n remote folders mounted" in the distro's notification | it is ejected, a minute after nothing else runs in the distro at the latest |
 | `ZeroTier(networks)` | a network is wanted; each with its text and the distros linked to it | the last one disconnected |
 
 Terminal holds live in `TerminalSessions`, not the pane: sessions outlive it. An SSH window between two connections holds nothing. Command holds follow the `Process`, so no caller cooperates.
@@ -64,7 +65,7 @@ Android 14+ lets the user swipe ongoing notifications away and offers apps no wa
 
 ## Exit
 
-**Closing one distro** (`DistroClose.close`; the notification's Exit, a bind change, a route-all network going away): Remote access ends, terminals hang up and their windows close, programs get SIGTERM (and SIGCONT, a paused one would not see it), Syncthing its own shutdown. After at most 5 s TAWC's helpers (audio stack, session bus) are stopped by their owners, which would restart them otherwise, and `killAllInRootfs` ends the rest. The distro is marked in `DistroBusy` meanwhile, so nothing starts in it, and its notification says "Closing…" without buttons. The other distros go on.
+**Closing one distro** (`DistroClose.close`; the notification's Exit, a bind change, a route-all network going away): Remote access ends, terminals hang up and their windows close, programs get SIGTERM (and SIGCONT, a paused one would not see it), Syncthing its own shutdown. After at most 5 s TAWC's helpers (audio stack, session bus) are stopped by their owners, which would restart them otherwise, and `killAllInRootfs` ends the rest. Then its remote folders are ejected, which may wait for uploads ("n files are still being uploaded" in the notification, [remote-folders.md](remote-folders.md)). The distro is marked in `DistroBusy` meanwhile, so nothing starts in it, and its notification says "Closing…" without buttons. The other distros go on.
 
 - Launches of that distro are told first (`LaunchRegistry.ending`), so a program ended in its first seconds doesn't come back as "exited with code 143" in a window of its own.
 - The audio stack is one for all distros ([audio.md](audio.md)): when the closed one ran it, it starts again in another distro in use.

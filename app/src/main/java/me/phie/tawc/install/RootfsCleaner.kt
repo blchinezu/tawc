@@ -3,6 +3,7 @@ package me.phie.tawc.install
 import me.phie.tawc.keepass.KeePassStore
 import me.phie.tawc.shortcuts.KeysStore
 import me.phie.tawc.tasks.ProcessScanner
+import me.phie.tawc.folders.FolderStore
 import me.phie.tawc.terminal.SshPasswords
 import java.io.File
 import java.io.IOException
@@ -153,7 +154,8 @@ object RootfsCleaner {
         // method ever ran; notes/tawcroot/link-emulation.md), the
         // launcher store and icon cache (notes/launcher.md), sync's
         // settings and state (notes/sync.md), the passwords of SSH tiles
-        // (notes/terminal.md), the ando
+        // (notes/terminal.md), what is set up and copied of remote folders
+        // (notes/remote-folders.md), the ando
         // broker dir (socket + dir, present iff ando was ever enabled;
         // notes/ando.md), any half-written `metadata.json.tmp`, then
         // `metadata.json`, then `rmdir`. `find -depth` leaves
@@ -170,7 +172,7 @@ object RootfsCleaner {
                 // mirror, debootstrap copy) — present iff a packages
                 // install failed before its own cleanup ran.
                 appendLine("[ ! -d ${Sh.quote("$installPath/bootstrap-work")} ] || find ${Sh.quote("$installPath/bootstrap-work")} -xdev -depth -delete >/dev/null")
-                for (dir in listOf("tawcroot", "launcher", "icon-cache", "sync")) {
+                for (dir in listOf("tawcroot", "launcher", "icon-cache", "sync", FolderStore.DIR)) {
                     appendLine("[ ! -d ${Sh.quote("$installPath/$dir")} ] || find ${Sh.quote("$installPath/$dir")} -xdev -depth -delete")
                 }
                 appendLine("rm -f ${Sh.quote("$installPath/ando/ando.sock")}")
@@ -179,7 +181,7 @@ object RootfsCleaner {
                 for (f in listOf("netpolicy", "netpolicy.tmp", "netpolicy-direct", "netpolicy-direct.tmp")) {
                     appendLine("rm -f ${Sh.quote("$installPath/$f")}")
                 }
-                for (f in listOf(SshPasswords.FILE, "${SshPasswords.FILE}.tmp", KeePassStore.FILE, "${KeePassStore.FILE}.tmp", KeysStore.FILE, "${KeysStore.FILE}.tmp")) appendLine("rm -f ${Sh.quote("$installPath/$f")}")
+                for (f in listOf(SshPasswords.FILE, "${SshPasswords.FILE}.tmp", KeePassStore.FILE, "${KeePassStore.FILE}.tmp", KeysStore.FILE, "${KeysStore.FILE}.tmp", FolderStore.FILE, "${FolderStore.FILE}.tmp")) appendLine("rm -f ${Sh.quote("$installPath/$f")}")
                 appendLine("rm -f ${Sh.quote("$installPath/metadata.json.tmp")}")
                 appendLine("rm -f ${Sh.quote("$installPath/metadata.json")}")
                 appendLine("rmdir ${Sh.quote(installPath)}")

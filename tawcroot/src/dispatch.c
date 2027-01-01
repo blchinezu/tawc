@@ -17,6 +17,7 @@
 #include "identity.h"
 #include "io.h"
 #include "raw_sys.h"
+#include "remote.h"
 #include "seqlock.h"
 #include "syscalls_control.h"
 #include "exec_handler.h"
@@ -30,7 +31,7 @@
 
 static tawcroot_handler_fn g_dispatch[TAWCROOT_DISPATCH_MAX];
 
-#define MAX_PREDS 40
+#define MAX_PREDS 48
 static struct {
 	int                nr;
 	tawcroot_trap_pred p;
@@ -148,6 +149,7 @@ void tawcroot_dispatch_init(void)
 	tawcroot_wait_register();
 	tawcroot_ipc_register();
 	tawcroot_uts_register();
+	tawcroot_remote_register();
 
 	/* close traps only at or above the reserved floor (fdtab.h): the
 	 * closefrom loops of fork+exec callers stay off the handler, and

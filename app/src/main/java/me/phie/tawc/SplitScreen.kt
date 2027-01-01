@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import me.phie.tawc.ui.DialogHostActivity
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
@@ -72,6 +73,12 @@ internal object SplitScreen {
 
     /** The screen or window in use, if it is one half of a split screen: what it opens belongs there. */
     fun half(): Activity? = used?.get()?.takeIf { !it.isDestroyed && isHalf(it) }
+
+    /** The screen or window in use, for a question that belongs to it; null if none is shown. */
+    fun front(): Activity? {
+        fun fits(a: Activity) = a in shown && !a.isFinishing && !a.isDestroyed && a !is DialogHostActivity
+        return used?.get()?.takeIf(::fits) ?: shown.firstOrNull(::fits)
+    }
 
     /** How [activity], TAWC's home, can open a window beside itself; null if it can't. */
     fun offer(activity: Activity): Offer? = when {

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.update
 import me.phie.tawc.R
 import me.phie.tawc.audio.AudioStack
 import me.phie.tawc.compositor.NativeBridge
+import me.phie.tawc.folders.Folders
 import me.phie.tawc.install.ChrootMethod
 import me.phie.tawc.install.Installation
 import me.phie.tawc.install.InstallationStore
@@ -34,6 +35,8 @@ internal object DistroClose {
     /** Programs get this long to end when asked to. */
     private const val GRACE_MS = 5_000L
     private const val LOOK_MS = 250L
+    /** For uploads, before an update of TAWC goes on. */
+    private const val ANDROID_WAITS_MS = 5_000L
 
     private val state = MutableStateFlow<Set<String>>(emptySet())
     /** Distros being closed now, for their notifications. */
@@ -88,6 +91,8 @@ internal object DistroClose {
         if (RemoteSession.state.value.distroId == inst.id) RemoteSession.stopNow()
         askToEnd(context, inst)
         await(context, listOf(inst))
+        // What they saved there is still on its way.
+        Folders.close(inst.id)
         // Last, and by their owners, which would start them again.
         val hadAudio = AudioStack.stopFor(rootfs)
         runCatching { SessionBus.forget(inst.id)?.get(GRACE_MS, TimeUnit.MILLISECONDS) }
@@ -111,6 +116,7 @@ internal object DistroClose {
     fun endPrograms(context: Context, installs: List<Installation>) {
         for (inst in installs) askToEnd(context, inst)
         await(context, installs)
+        Folders.close(null, ANDROID_WAITS_MS)
     }
 
     private fun askToEnd(context: Context, inst: Installation) {

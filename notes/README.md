@@ -7,6 +7,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [building.md](building.md) - host packages, env vars, vendored deps, component builds, APK assembly.
 - [installation.md](installation.md) - in-app installer, distro state machine, install methods, shipped rootfs files, integrity policy.
 - [external-binds.md](external-binds.md) - per-install binds of host dirs (e.g. shared storage) into the rootfs; all-files-access gating.
+- [remote-folders.md](remote-folders.md) - folders of other machines over SSH in a distro and in the sidebar of Files: what the user sees, the copies, how tawcroot asks the app, the connection.
 - [testing.md](testing.md) - integration-test layout, backend pins, test deps, debug app, input injection.
 - [performance.md](performance.md) - frame pacing, launch and power: numbers, what was tried with its verdict, how to measure.
 - [cache-proxy.md](cache-proxy.md) - dev mirror cache behavior and safety rules.

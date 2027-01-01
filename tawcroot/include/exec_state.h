@@ -21,10 +21,10 @@ extern "C" {
 #endif
 
 #define TAWCROOT_EXEC_STATE_MAGIC   0x4358454Cu  /* 'LEXC' */
-#define TAWCROOT_EXEC_STATE_VERSION 14
+#define TAWCROOT_EXEC_STATE_VERSION 15
 /* Must hold the whole bind table (TAWCROOT_MAX_BINDS; asserted in
  * exec_handler.c). */
-#define TAWCROOT_EXEC_STATE_MAX_BINDS 32
+#define TAWCROOT_EXEC_STATE_MAX_BINDS 40
 
 /* Open fds handed to the re-exec besides exec_fd and ipc_fd, so it need
  * not open the same paths again: each is an fd, or TAWCROOT_FD_OPEN /

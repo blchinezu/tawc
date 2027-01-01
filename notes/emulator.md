@@ -416,14 +416,7 @@ rootless one even if the rooted one is already on `emulator-5554`.
 Bare `stop` with no variant stops whichever TAWC AVDs are currently
 running (both, if both are up).
 
-`start` always runs the emulator windowed against an X display. There's
-no headless mode — the window is the easiest way to see what's actually
-happening. If `DISPLAY` is unset or points at an unreachable `:0`,
-`start` auto-picks a usable X socket from `/tmp/.X11-unix/X*` owned by
-the current uid (typically `:1` under an Xwayland-on-Wayland session)
-and prints `==> using DISPLAY=:N`. The emulator's bundled Qt only ships
-the xcb plugin, so a real X (or Xwayland) socket is required; if none
-is reachable the script errors out instead of launching.
+`start` runs the emulator in a window on an X display, the easiest way to see what's happening. If `DISPLAY` is unset or points at an unreachable `:0`, it picks a usable X socket from `/tmp/.X11-unix/X*` owned by the current uid (typically `:1` under an Xwayland-on-Wayland session) and prints `==> using DISPLAY=:N`. The bundled Qt only ships the xcb plugin, so without one the script errors out. `--headless` needs no display: no window, GL in software.
 
 `stop` does `adb emu kill` against the AVD's actual serial so quickboot
 saves cleanly, falls back to SIGTERM, and finally SIGKILLs after a 30s

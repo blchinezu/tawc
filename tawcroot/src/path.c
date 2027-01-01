@@ -17,6 +17,7 @@
 #include "path_walk.h"
 #include "path_scratch.h"
 #include "proc_shadow.h"
+#include "remote.h"
 #include "raw_sys.h"
 #include "rescue.h"
 #include "seqlock.h"
@@ -473,6 +474,7 @@ static void view_snapshot_once(struct tawcroot_view_snap *out)
 		memcpy(out->binds[nb].dst, b->dst, sizeof b->dst);
 		out->binds[nb].read_only = b->read_only;
 		out->binds[nb].keep = b->keep;
+		out->binds[nb].remote = b->remote;
 		nb++;
 	}
 	out->n_binds = nb;
@@ -646,6 +648,7 @@ long tawcroot_path_add_bind_from(const char *src_host, const char *dst_guest,
 				       inherited != TAWCROOT_FD_NOSTAT);
 		if (e < 0) return e;
 	}
+	b->remote    = tawcroot_remote_add(b->src);
 	b->read_only = read_only ? 1 : 0;
 	b->active    = 1;
 	b->dst_len   = n;
@@ -701,6 +704,10 @@ long tawcroot_open_in_view(const char *guest_path)
 	if (e == TAWC_ENOENT) return e;
 	if (e == 0 && !S_ISREG(sx.stx_mode) && !S_ISDIR(sx.stx_mode))
 		return TAWC_EACCES;
+	/* The whole file: a program is mapped executable. */
+	if (tawcroot_remote_fd(base))
+		return tawcroot_remote_open(base, p, base, p,
+					    O_RDONLY | O_CLOEXEC, 0, 1);
 	return tawc_openat(base, p, O_RDONLY | O_CLOEXEC, 0);
 }
 

@@ -100,7 +100,7 @@ Binds travel with an exported distro (in its `metadata.json`), but their **conte
 
 ## Changing binds: the distro is closed first
 
-A bind counts from the next spawn: what already runs keeps the binds it started with, TAWC's own helpers (session bus, audio stack, gvfsd) included. A program that runs on writes into the distro's own folder of that name, which is out of sight as soon as it is restarted. So `ManageBindsActivity` changes nothing while something runs in the distro (1.72.0): Add, Edit, Remove, a suggestion's Add and the dialog's Save all go through `whenClosed`.
+A bind counts from the next spawn: what already runs keeps the binds it started with, TAWC's own helpers (session bus, audio stack, gvfsd) included. A program that runs on writes into the distro's own folder of that name, which is out of sight as soon as it is restarted. So `ManageBindsActivity` changes nothing while something runs in the distro (1.72.0): Add, Edit, Remove, a suggestion's Add and the dialog's Save all go through `WhenClosed`. Remote folders ([remote-folders.md](remote-folders.md)) are binds too and do the same.
 
 - Something of the user's runs: "Close <distro>?" lists it by name (`DistroClose.running`: windows, terminals, Syncthing, Remote access, other programs) and offers "Close all" ([session-service.md](session-service.md) "Exit"). Cancel changes nothing.
 - Only TAWC's helpers run: they are closed without a question.

@@ -204,10 +204,11 @@ class SyncPage(host: PageHost, route: Route) : Page(host, route) {
             st == null -> lines += str(R.string.sync_state_starting)
             paused != null -> lines += str(R.string.sync_state_paused, str(paused.text))
             else -> {
-                if (st.jobs.isEmpty() && !st.networksWait) lines += str(R.string.sync_state_done, DateFormat.format("HH:mm", Date(st.lookedAt)))
+                if (st.jobs.isEmpty() && !st.networksWait && !st.foldersWait) lines += str(R.string.sync_state_done, DateFormat.format("HH:mm", Date(st.lookedAt)))
                 lines += if (st.devices.isEmpty()) str(R.string.sync_state_alone) else str(R.string.sync_state_devices, st.devices.joinToString())
                 if (st.tooNew) lines += str(R.string.sync_state_too_new)
                 if (st.networksWait) lines += str(R.string.sync_state_networks)
+                if (st.foldersWait) lines += str(R.string.sync_state_folders)
             }
         }
         val card = context.card()

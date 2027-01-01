@@ -18,6 +18,7 @@
 #include "ipc.h"
 #include "linkstore.h"
 #include "path.h"
+#include "remote.h"
 #include "rescue.h"
 #include "resume.h"
 #include "raw_syscall_host.h"
@@ -160,6 +161,7 @@ void th_view_teardown_impl(TestCtx *test_ctx, th_view *v)
 		tawcroot_reserved_fds[i] = TAWCROOT_RESERVED_FD_NONE;
 	tawcroot_n_reserved_fds = 0;
 	tawcroot_n_binds = 0;
+	tawcroot_remote_on = 0;
 	tawcroot_gamepad_on = 0;
 	tawcroot_rootfs_fd = -1;
 	tawcroot_root_ro = 0;
@@ -215,7 +217,7 @@ long th_sys_impl(TestCtx *test_ctx, long nr, long a, long b, long c,
 	 * the SIGSYS handler calls, and the DAC-override retry lives
 	 * there (rescue.h). */
 	th_sys_rounds = 0;
-	long rv = tawcroot_dispatch_call(&args, &uc);
+	long rv = tawcroot_remote_dispatch(&args, &uc);
 	/* Play the guest side of a rewind or handoff: issue what the frame
 	 * now holds (through the raw hook, like any raw call), then either
 	 * return it (rewound: the guest's own call) or hand it to the

@@ -16,18 +16,14 @@ import android.widget.ScrollView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.install.distro.DistroRegistry
-import me.phie.tawc.session.DistroClose
 import me.phie.tawc.ui.ButtonKind
 import me.phie.tawc.ui.Sheet
 import me.phie.tawc.ui.ask
@@ -75,8 +71,7 @@ class ManageBindsActivity : TawcActivity() {
     private var hidden = emptyMap<ExternalBind, BindShadow.Hidden>()
     private var hiddenJob: Job? = null
 
-    /** A change being checked or made; one at a time. */
-    private var changeJob: Job? = null
+    private val closed by lazy { installId?.let { WhenClosed(this, lifecycleScope, it, R.string.close_distro_binds, ::finish) } }
 
     private lateinit var scaffold: me.phie.tawc.ui.Scaffold
     private lateinit var listColumn: LinearLayout
@@ -137,72 +132,8 @@ class ManageBindsActivity : TawcActivity() {
         findHidden()
     }
 
-    /**
-     * Run [change] with nothing running in the distro, and nothing starting
-     * meanwhile. Asks before it closes something of the user's; TAWC's own
-     * helpers, which hold the old binds too, just go.
-     */
-    private fun whenClosed(change: () -> Unit) {
-        val id = installId ?: return change()
-        if (changeJob?.isActive == true) return
-        changeJob = lifecycleScope.launch {
-            exclusively(id) { inst ->
-                val running = withContext(Dispatchers.IO) { DistroClose.running(applicationContext, inst) }
-                if (running.isEmpty()) {
-                    if (withContext(Dispatchers.IO) { DistroClose.isClosed(applicationContext, inst) } || close(inst)) change()
-                } else {
-                    askToClose(inst, running, change)
-                }
-            }
-        }
-    }
-
-    private fun askToClose(inst: Installation, running: List<String>, change: () -> Unit) {
-        ask(
-            getString(R.string.close_distro_title, DistroRegistry.displayLabel(inst)), getString(R.string.close_distro_binds, running.joinToString("\n")),
-            getString(R.string.close_distro_go), danger = true,
-        ) { changeJob = lifecycleScope.launch { exclusively(inst.id) { if (close(it)) change() } } }
-    }
-
-    /** [block] while the distro can't start anything. A close goes on to its end when this screen goes. */
-    private suspend fun exclusively(id: String, block: suspend (Installation) -> Unit) {
-        val inst = withContext(Dispatchers.IO) { store.load(id) }
-        // As in [commit]: an installer's processes aren't ours to end.
-        if (inst == null || !changeable(inst)) return finish()
-        if (!DistroBusy.mark(id, DistroBusy.BINDS)) {
-            toast(getString(R.string.close_distro_busy, DistroRegistry.displayLabel(inst)))
-            return
-        }
-        try {
-            block(inst)
-        } finally {
-            DistroBusy.clear(id)
-        }
-    }
-
-    /** False, and says so, if something stayed. */
-    private suspend fun close(inst: Installation): Boolean {
-        val name = DistroRegistry.displayLabel(inst)
-        val progress = lifecycleScope.launch {
-            delay(PROGRESS_AFTER_MS)
-            val dialog = MaterialAlertDialogBuilder(this@ManageBindsActivity)
-                .setMessage(getString(R.string.close_distro_closing, name))
-                .setCancelable(false)
-                .show()
-            try {
-                awaitCancellation()
-            } finally {
-                dialog.dismiss()
-            }
-        }
-        try {
-            val closed = withContext(Dispatchers.IO) { DistroClose.close(applicationContext, inst) }
-            if (!closed) toast(getString(R.string.close_distro_failed, name))
-            return closed
-        } finally {
-            progress.cancel()
-        }
-    }
+    /** [change] with nothing running in the distro, which for a new one is always so. */
+    private fun whenClosed(change: () -> Unit) = closed?.run { change() } ?: change()
 
     /** Add [new] or remove [old], the other being null. */
     private fun replace(old: ExternalBind?, new: ExternalBind?) = whenClosed {
@@ -263,9 +194,6 @@ class ManageBindsActivity : TawcActivity() {
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
-    private fun changeable(inst: Installation) =
-        inst.state == Installation.State.READY || inst.state == Installation.State.FAILED
-
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_BINDS, ExternalBind.toJsonArray(binds).toString())
@@ -294,7 +222,7 @@ class ManageBindsActivity : TawcActivity() {
             // edit under a per-id lock, so the gate and the write are
             // atomic against other in-process writers.
             val saved = store.update(id) { current ->
-                if (changeable(current)) current.copy(externalBinds = binds.toList()) else null
+                if (WhenClosed.changeable(current)) current.copy(externalBinds = binds.toList()) else null
             }
             if (saved == null) {
                 // Uninstalled or mid-mutation underneath us — bail
@@ -447,7 +375,6 @@ class ManageBindsActivity : TawcActivity() {
         /** Edit a JSON bind list in memory; result carries the same key. */
         const val EXTRA_BINDS = "binds"
 
-        private const val PROGRESS_AFTER_MS = 300L
         private const val KEY_BINDS = "tawc.managebinds.binds"
 
         fun intentForInstall(context: Context, installId: String): Intent =

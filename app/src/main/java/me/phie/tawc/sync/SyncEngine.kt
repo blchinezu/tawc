@@ -31,6 +31,8 @@ import me.phie.tawc.apps.AppUninstall
 import me.phie.tawc.apps.CatalogApp
 import me.phie.tawc.battery.AppPower
 import me.phie.tawc.battery.WindowScale
+import me.phie.tawc.folders.FolderStore
+import me.phie.tawc.folders.Folders
 import me.phie.tawc.install.AllFilesAccess
 import me.phie.tawc.install.DistroBusy
 import me.phie.tawc.install.Installation
@@ -45,6 +47,7 @@ import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.launcher.WebApps
 import me.phie.tawc.lock.DistroLock
 import me.phie.tawc.lock.LockPassword
+import me.phie.tawc.notify.SessionBus
 import me.phie.tawc.session.SessionHolds
 import me.phie.tawc.tasks.GuestServices
 import me.phie.tawc.tasks.ProcessScanner
@@ -72,6 +75,8 @@ data class SyncStatus(
     val holds: Map<String, SyncHold> = emptyMap(),
     /** Changed networks wait until nothing runs in the distro. */
     val networksWait: Boolean = false,
+    /** Remote folders do too. */
+    val foldersWait: Boolean = false,
     val question: SyncQuestion? = null,
     val passphrase: Shared = Shared.YES,
     /** Entry ids of SSH tiles whose passwords wait for the passphrase. */
@@ -120,6 +125,7 @@ object SyncEngine {
     private lateinit var app: Context
     private lateinit var store: InstallationStore
     private lateinit var launcher: LauncherStore
+    private lateinit var folders: FolderStore
     private lateinit var installs: SyncInstalls
     private lateinit var passphrase: Passphrase.Store
     private lateinit var lockPassword: LockPassword
@@ -178,6 +184,7 @@ object SyncEngine {
         app = context.applicationContext
         store = InstallationStore(app)
         launcher = LauncherStore(app)
+        folders = FolderStore(store)
         passphrase = Passphrase.Store(app)
         lockPassword = LockPassword(app)
         installs = SyncInstalls(app, store, { catalog }, ::change, ::kick) { _changes.update { it + 1 } }
@@ -230,6 +237,7 @@ object SyncEngine {
         }
         listening = scope.launch {
             launch { LauncherStore.writes.drop(1).collect { kick() } }
+            launch { FolderStore.changed.drop(1).collect { kick() } }
             launch { ZeroTier.state.map { s -> s.networks to (s.inTunnel to s.wifiOff.keys) }.distinctUntilChanged().drop(1).collect { kick() } }
             // A program that ended may have been in the way.
             launch { SessionHolds.reasons.map { it.size }.distinctUntilChanged().drop(1).collect { if (waits()) kick(2_000) } }
@@ -244,7 +252,7 @@ object SyncEngine {
         runCatching { cm.registerNetworkCallback(request, callback) }.onSuccess { networkCallback = callback }
     }
 
-    private fun waits() = _status.value.values.any { it.jobs.isNotEmpty() || it.networksWait }
+    private fun waits() = _status.value.values.any { it.jobs.isNotEmpty() || it.networksWait || it.foldersWait }
 
     /** Looks at every distro with sync on, after [delayMs]; several calls are one look. */
     fun kick(delayMs: Long = 1_000) {
@@ -355,6 +363,7 @@ object SyncEngine {
                 networksWait = true
             }
         }
+        val foldersWait = result.folders?.wanted != null && !applyFolders(inst, slot, result.folders)
         result.apps?.let { slot.jobs = it.jobs }
         val jobs = slot.jobs
         val seen = when {
@@ -368,7 +377,7 @@ object SyncEngine {
         _status.update {
             it + (id to SyncStatus(
                 devices = result.devices, tooNew = result.tooNew, jobs = jobs, holds = seen.holds,
-                networksWait = networksWait, question = seen.question,
+                networksWait = networksWait, foldersWait = foldersWait, question = seen.question,
                 passphrase = when {
                     (result.shut - typed.replaces).isNotEmpty() || result.passwords?.state == PasswordSync.State.OTHER_PASSPHRASE -> SyncStatus.Shared.NO
                     result.shut.isNotEmpty() -> SyncStatus.Shared.NOT_YET
@@ -391,6 +400,7 @@ object SyncEngine {
         inst.id, slot.config, files(inst.id), SyncFolder(share, slot.config.device, typed), launcher,
         deviceName = "${deviceName()} (${DistroRegistry.displayLabel(inst)})",
         distro = distro.key, now = System.currentTimeMillis(), networks = networks,
+        folders = folders,
         settings = { change ->
             store.update(inst.id) { i ->
                 if (i.state != Installation.State.READY) return@update null
@@ -416,7 +426,7 @@ object SyncEngine {
         val sb = StringBuilder()
         share.listFiles().orEmpty().filter { !it.name.startsWith(".") }.sortedBy { it.name }.forEach { sb.append(of(it)).append('\n') }
         sb.append(of(launcher.file(slot.id))).append('\n').append(networks?.hashCode()).append('\n')
-        sb.append(DistroSettings.of(inst)).append('\n')
+        sb.append(DistroSettings.of(inst)).append(folders.load(slot.id)).append('\n')
         sb.append(of(launcher.passwords(slot.id).file)).append(' ').append(passphrase.stamp).append(' ').append(lockPassword.stamp).append('\n')
         // After Exit or a run something else may hold, without a file changing.
         if (source != null) sb.append(packagesStamp(source))
@@ -513,6 +523,31 @@ object SyncEngine {
         val now = ZeroTier.networksFor(inst.id)
         change(inst.id) { it.copy(applied = it.applied + (SyncKey.ZEROTIER to ZtSync.appliedNow(now, item))) }
         if (plan.endsRouteAll) SyncAlerts.routeEnded(app, inst) else if (now.any { it.routeAll }) SyncAlerts.clearRouteEnded(app, inst.id)
+        return true
+    }
+
+    // --- Remote folders --------------------------------------------------------
+
+    /** Gives [inst] the folders that [r] wants, unless something runs there that would go on with the old ones; then false. */
+    private fun applyFolders(inst: Installation, slot: Slot, r: FolderSync.Result): Boolean {
+        val wanted = r.wanted ?: return true
+        val now = folders.load(inst.id)
+        val gone = now.filter { f -> wanted.none { it.id == f.id } }
+        val moves = gone.isNotEmpty() || wanted.any { w -> !w.sameBind(now.firstOrNull { it.id == w.id }) }
+        if (moves) {
+            if (installs.isRunning(inst.id) || ProcessScanner.busyInstalls(app, listOf(inst)).isNotEmpty()) return false
+            if (Folders.isMounted(inst.id)) {
+                // Ejected by itself in a minute.
+                kick(70_000)
+                return false
+            }
+            // Programs it starts would have the old ones.
+            SessionBus.forget(inst.id)?.get()
+        }
+        slot.stamp = null
+        folders.update(inst.id) { wanted }
+        for (f in gone) Folders.removed(inst.id, f)
+        change(inst.id) { s -> s.copy(applied = s.applied.filterKeys { !FolderSync.handles(it) } + r.then) }
         return true
     }
 
@@ -727,12 +762,12 @@ object SyncEngine {
         fun named(tiles: List<String>?) = tiles.orEmpty().map { scanned[it] ?: it }.sorted()
         val sentApps = r.apps?.sent.orEmpty().map { k -> AppSync.Job(k, r.state.items.getValue(k), null) }
         Preview(
-            tiles = named(r.tiles?.added),
+            tiles = named(r.tiles?.added) + r.folders?.added.orEmpty(),
             changed = named(r.tiles?.changed),
             apps = jobs.map { SyncNames.of(app, it, catalog) }.sortedBy { it.lowercase() },
             networks = r.networks.orEmpty().filter { it.id !in have }.map { it.label },
             settings = r.settings?.changed == true,
-            sent = named(r.tiles?.sent) + sentApps.map { SyncNames.of(app, it, catalog) }.sortedBy { it.lowercase() } +
+            sent = named(r.tiles?.sent) + r.folders?.sent.orEmpty() + sentApps.map { SyncNames.of(app, it, catalog) }.sortedBy { it.lowercase() } +
                 (if (r.networksSent) networks.orEmpty().map { it.label } else emptyList()) +
                 listOfNotNull(app.getString(R.string.sync_name_settings).takeIf { r.settings?.sent == true }),
             devices = r.devices,

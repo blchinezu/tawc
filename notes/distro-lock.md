@@ -61,3 +61,4 @@ Recents keeps no picture of MainActivity while the open distro is locked (`setRe
 - Spawns that don't come from the UI: Linux programs starting others, the debug exec broker, ssh logins while Remote access already runs.
 - Notifications: they only exist while the distro runs.
 - An imported export doesn't carry the lock.
+- Remote folders have a question of their own when they are mounted ([remote-folders.md](remote-folders.md)), also in a distro without a lock. One just answered counts for the folders that are always mounted (`DistroLock.answered`).

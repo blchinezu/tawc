@@ -18,7 +18,7 @@ guest thread rewriting its buffer mid-call can't change what we resolve.
 
 The "current root view" is process-global (`include/path.h`): the
 rootfs O_PATH fd and its kernel-canonical host path, a read-only bit,
-the bind table (up to 32 `-b src:dst[:ro]`, each a reserved O_PATH src
+the bind table (up to 40 `-b src:dst[:ro]`, each a reserved O_PATH src
 fd plus folded dst and canonical src), and the walk's memory (well-known links, last directories).
 `chroot(2)` swaps it (§"chroot emulation"). All internal fds are
 reserved (`include/fdtab.h`) so the guest can't close or reuse them.
@@ -650,3 +650,14 @@ Errno fidelity:
 
 Like all of tawcroot this is accident containment with kernel-shaped
 errors; kernel enforcement is plans/tawcroot-landlock.md's territory.
+
+## Remote binds
+
+A bind whose source has `/tawc-remote/` in it is a remote folder ([../remote-folders.md](../remote-folders.md)): the source holds the app's copies, and `remote.c` asks the app before a path in it is used.
+
+- The walk routes it like any bind. A handler whose route ends in one calls `tawcroot_remote_*`: if the last answer for that path is older than its lease (up to 3 s), the call becomes a handoff that sends the request and polls for the answer in guest context, so signals work as for other blocking calls. Then the whole call starts again and finds the answer, by the question's text: one that has to be asked again within a call needs other arguments.
+- `tawcroot_remote_open` opens what the app said is ready and looks whether the contents really are there (`TAWC_REMOTE_HOLLOW_NS`). `/proc/self/fd/<n>` of a remote file asks like its own name.
+- Changes (`unlink`, `mkdir`, `rename`, `symlink`, `chmod`, dates, `truncate`, creating) are the app's: it does them on both sides and the result is the call's.
+- An open may be answered with a descriptor (large files). Such ones are known by their kind, and `fstat`, `lseek`, locks, `/proc/self/fd` and maps the kernel refuses are covered.
+- Hard links, FIFOs and devices are `EPERM`; a rename into or out of it is `EXDEV`, as for any bind.
+- `mountinfo` and `mounts` get a line with the type `fuse.sshfs` and a root that names the folder, so GIO itself shows nothing and Files only shows TAWC's entry.

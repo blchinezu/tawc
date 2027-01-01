@@ -46,6 +46,7 @@
 #define TAWC_SYS_fchown              __NR_fchown
 #define TAWC_SYS_fchownat            __NR_fchownat
 #define TAWC_SYS_fcntl               __NR_fcntl
+#define TAWC_SYS_flock               __NR_flock
 #define TAWC_SYS_fgetxattr           __NR_fgetxattr
 #define TAWC_SYS_flistxattr          __NR_flistxattr
 #define TAWC_SYS_fremovexattr        __NR_fremovexattr

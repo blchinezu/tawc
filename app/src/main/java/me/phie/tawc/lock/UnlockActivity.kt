@@ -47,6 +47,7 @@ class UnlockActivity : DialogHostActivity() {
             }
             val title = getString(R.string.lock_prompt_title, tile?.name ?: DistroRegistry.displayLabel(inst))
             DistroLock.authenticate(this@UnlockActivity, title, databasesOf = inst.id.takeIf { asked?.databases == true }) { ok ->
+                if (ok) DistroLock.noteAnswer(inst.id)
                 finishWith(ok, inst.id, tile)
             }
         }

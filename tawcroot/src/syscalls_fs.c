@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include <sys/stat.h>
+#include <time.h>
 
 #include "dispatch.h"
 #include "errno_neg.h"
@@ -25,6 +26,7 @@
 #include "path.h"
 #include "path_scratch.h"
 #include "proc_shadow.h"
+#include "remote.h"
 #include "raw_sys.h"
 #include "rescue.h"
 #include "resume.h"
@@ -91,6 +93,8 @@ static long translate_abs(const char *abs, size_t known, uint32_t view,
 	out->ro      = r.ro;
 	out->missing = r.missing;
 	out->found   = r.found;
+	if (tawcroot_remote_fd(r.base_fd))
+		return tawcroot_remote_prepare(r.base_fd, suffix, mode);
 	return 0;
 }
 
@@ -535,6 +539,22 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	/* "." for a root: AT_EMPTY_PATH on openat is 6.6+. */
 	const char *p = tawcroot_fs_arg(&t);
 
+	if (tawcroot_remote_fd(t.fd)) {
+		if ((flags & TAWC_O_TMPFILE) == TAWC_O_TMPFILE)
+			return TAWC_EOPNOTSUPP;
+		long r = tawcroot_remote_open(t.fd, t.path, t.fd, p, flags, mode, 0);
+		return erofs_creat_retry && r == TAWC_ENOENT ? TAWC_EROFS : r;
+	}
+	/* By its /proc name: an O_PATH fd got no contents yet, and a change
+	 * needs asking as much as by the file's own name. */
+	if (tawcroot_remote_on && !(flags & (O_PATH | O_DIRECTORY))) {
+		int n = tawcroot_proc_self_fd_num(
+			tawcroot_view_below(t.fd, t.path, "proc"));
+		long r = n < 0 ? TAWC_ENOSYS
+			       : tawcroot_remote_reopen(n, t.fd, p, flags, mode);
+		if (r != TAWC_ENOSYS) return r;
+	}
+
 	/* Linkable O_TMPFILE (without O_EXCL) is created in the store's
 	 * tmp/ so a later linkat can publish it by rename. O_EXCL stays a
 	 * passthrough (exact nlink 0, linkat ENOENT); no store (EAGAIN)
@@ -586,6 +606,20 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 			fd = tawc_openat(t.fd, p, flags, mode);
 	}
 
+	/* One of the app's streams opened again by its /proc name. */
+	if (fd == TAWC_EACCES && tawcroot_remote_on && !(flags & O_PATH)) {
+		int n = tawcroot_proc_self_fd_num(
+			tawcroot_view_below(t.fd, t.path, "proc"));
+		char l[64];
+		if (n >= 0 && tawcroot_remote_proxy_link(n, l, sizeof l)) {
+			const int64_t a[4] = { 1, 0, 0, 0 };
+			long r = tawcroot_remote_call(TAWC_ROP_FDPATH, -1, l, 0, 0, a, 0);
+			if (r > 0 && !(flags & O_CLOEXEC))
+				(void)tawc_fcntl((int)r, F_SETFD, 0);
+			return r;
+		}
+	}
+
 	/* Plain O_NOFOLLOW reacts to ELOOP: an emulated name opens its
 	 * object keeping O_NOFOLLOW (a symlink object still ELOOPs). */
 	if (fd == TAWC_ELOOP && (flags & O_NOFOLLOW)) {
@@ -623,6 +657,13 @@ static long handle_readlinkat(const tawcroot_syscall_args *args,
 					  TAWCROOT_PATH_NOFOLLOW,
 					  TAWCROOT_PATH_INTENT_READ, &t);
 	if (e) return e;
+	if (tawcroot_remote_fd(t.fd) && !t.is_root) {
+		/* The cache's own text only leads as far as the folder. */
+		const struct tawc_remote_rep *rep;
+		long r = tawcroot_remote_call(TAWC_ROP_READLINK, t.fd, t.path, 0,
+					      0, 0, &rep);
+		return r < 0 ? r : link_out(buf, size, rep->data, rep->len);
+	}
 
 	/* /proc magic links: exe is the guest's exec path, not
 	 * libtawcroot.so; cwd is reverse-translated (ENOENT outside the
@@ -686,6 +727,16 @@ static long handle_readlinkat(const tawcroot_syscall_args *args,
 	/* /proc/<pid>/fd/<n> of an in-view fd names a host path:
 	 * reverse-translate (Bun's realpath). Sockets, pipes and memfds
 	 * pass verbatim. */
+	if (tawcroot_remote_on && link_cls == TAWCROOT_PROC_LINK_FD && n > 0 &&
+	    (lnk[n] = 0, tawc_starts_with(lnk, "/mnt/appfuse/"))) {
+		const struct tawc_remote_rep *rep;
+		long r = tawcroot_remote_call(TAWC_ROP_FDPATH, -1, lnk, 0, 0, 0, &rep);
+		if (r == TAWC_REMOTE_WAIT) return r;
+		if (r == 0) {
+			n = (long)tawc_strlen(rep->data);
+			memcpy(lnk, rep->data, (size_t)n + 1);
+		}
+	}
 	if (link_cls == TAWCROOT_PROC_LINK_FD && n > 0 && lnk[0] == '/') {
 		char *guest = scratch->buf[2];
 		long gn = tawcroot_host_path_to_guest_abs(
@@ -791,6 +842,10 @@ static long handle_mkdirat(const tawcroot_syscall_args *args, ucontext_t *uc)
 					  TAWCROOT_PATH_PARENT_CREATE,
 					  TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
+	if (tawcroot_remote_fd(t.fd) && !t.is_root) {
+		const int64_t ra[4] = { args->c, 0, 0, 0 };
+		return tawcroot_remote_call(TAWC_ROP_MKDIR, t.fd, t.path, 0, 0, ra, 0);
+	}
 	return TAWC_RAW(TAWC_SYS_mkdirat, t.fd, (long)tawcroot_fs_arg(&t),
 			args->c, 0, 0, 0);
 }
@@ -832,6 +887,12 @@ static long handle_mknodat(const tawcroot_syscall_args *args, ucontext_t *uc)
 					  TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
 	const char *p = tawcroot_fs_arg(&t);
+	if (tawcroot_remote_fd(t.fd)) {
+		const int64_t a[4] = { mode, 0, 0, 0 };
+		return S_ISREG(mode) || !(mode & S_IFMT)
+			? tawcroot_remote_call(TAWC_ROP_CREATE, t.fd, t.path, 0, 0, a, 0)
+			: TAWC_EPERM;
+	}
 	long rv = TAWC_RAW(TAWC_SYS_mknodat, t.fd, (long)p, args->c, args->d,
 			   0, 0);
 	unsigned int ifmt = mode & S_IFMT;
@@ -861,6 +922,10 @@ static long handle_fchmodat(const tawcroot_syscall_args *args, ucontext_t *uc)
 					  TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
 	const char *p = tawcroot_fs_arg(&t);
+	if (tawcroot_remote_fd(t.fd)) {
+		const int64_t a[4] = { args->c, 0, 0, 0 };
+		return tawcroot_remote_call(TAWC_ROP_CHMOD, t.fd, t.path, 0, 0, a, 0);
+	}
 	long rv = tawcroot_rescue_chmod(t.fd, p, (unsigned int)args->c);
 	struct stat st;
 	/* A denied lookup is the DAC rescue's; only a refusal to change a
@@ -880,6 +945,11 @@ static long handle_fchmod(const tawcroot_syscall_args *args, ucontext_t *uc)
 	int fd = (int)args->a;
 	if (tawcroot_fd_is_reserved(fd)) return TAWC_EBADF;
 	if (tawcroot_fs_fd_in_ro_bind(fd, 1)) return TAWC_EROFS;
+	if (tawcroot_remote_on) {
+		const int64_t a[4] = { args->b, 0, 0, 0 };
+		long r = tawcroot_remote_by_fd(TAWC_ROP_CHMOD, fd, a);
+		if (r != TAWC_ENOSYS) return r;
+	}
 	return fake_root_swallow(TAWC_RAW(TAWC_SYS_fchmod, fd, args->b,
 					  0, 0, 0, 0));
 }
@@ -935,6 +1005,8 @@ static long handle_fchownat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	if (e) return e;
 	int sflags = (flags & AT_SYMLINK_NOFOLLOW) |
 		     (t.is_root ? AT_EMPTY_PATH : 0);
+	/* The login on the other machine owns what it makes there. */
+	if (tawcroot_remote_fd(t.fd)) return 0;
 	/* A real NOFOLLOW chown of an emulated name targets the object; the
 	 * fake-root probe is right against the name itself. */
 	char tok[TAWCROOT_LINK_TOKEN_MAX];
@@ -951,6 +1023,19 @@ static long handle_fchownat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	long rv = TAWC_RAW(TAWC_SYS_fstatat, t.fd, (long)t.path,
 			   (long)&probe, sflags, 0, 0);
 	return rv < 0 ? rv : 0;
+}
+
+static long remote_times(const tawcroot_syscall_args *args, int64_t a[4])
+{
+	struct timespec ts[2] = { { 0, UTIME_NOW }, { 0, UTIME_NOW } };
+	if (args->c && tawc_copy_from_guest(ts, sizeof ts,
+					    (void *)(uintptr_t)args->c) < 0)
+		return TAWC_EFAULT;
+	a[0] = ts[0].tv_sec;
+	a[1] = ts[0].tv_nsec;
+	a[2] = ts[1].tv_sec;
+	a[3] = ts[1].tv_nsec;
+	return 0;
 }
 
 /* AT_SYMLINK_NOFOLLOW drives translation too, or pacman's symlink
@@ -973,6 +1058,12 @@ static long handle_utimensat(const tawcroot_syscall_args *args,
 			if (tawcroot_fd_is_reserved(dirfd)) return TAWC_EBADF;
 			if (tawcroot_fs_fd_in_ro_bind(dirfd, 0))
 				return TAWC_EROFS;
+			if (tawcroot_remote_on && dirfd >= 0) {
+				int64_t a[4];
+				long r = remote_times(args, a);
+				if (!r) r = tawcroot_remote_by_fd(TAWC_ROP_UTIMES, dirfd, a);
+				if (r != TAWC_ENOSYS) return r;
+			}
 			long rv = TAWC_RAW(TAWC_SYS_utimensat, dirfd,
 					   gpath ? (long)"" : 0, args->c,
 					   flags, 0, 0);
@@ -994,6 +1085,13 @@ static long handle_utimensat(const tawcroot_syscall_args *args,
 					  follow_mode(flags & AT_SYMLINK_NOFOLLOW),
 					  TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
+	if (tawcroot_remote_fd(t.fd)) {
+		int64_t a[4];
+		e = remote_times(args, a);
+		return e ? e : tawcroot_remote_call(
+			TAWC_ROP_UTIMES, t.fd, t.path, 0,
+			(uint32_t)(flags & AT_SYMLINK_NOFOLLOW), a, 0);
+	}
 	/* NOFOLLOW times on an emulated name land on the shared object. */
 	char tok[TAWCROOT_LINK_TOKEN_MAX];
 	if ((flags & AT_SYMLINK_NOFOLLOW) &&
@@ -1021,6 +1119,11 @@ static long handle_inotify_add_watch(const tawcroot_syscall_args *args,
 					  follow_mode(mask & 0x02000000U
 						      /*IN_DONT_FOLLOW*/),
 					  TAWCROOT_PATH_INTENT_READ, &t);
+	if (!e && tawcroot_remote_fd(t.fd)) {
+		/* The app looks there by itself from now on. */
+		long r = tawcroot_remote_call(TAWC_ROP_WATCH, t.fd, t.path, 0, 0, 0, 0);
+		if (r < 0) return r;
+	}
 	if (!e) e = tawcroot_fs_proc_path(scratch, t.fd, tawcroot_fs_arg(&t));
 	if (e) return e;
 	return TAWC_RAW(TAWC_SYS_inotify_add_watch, args->a,
@@ -1039,6 +1142,10 @@ static long handle_truncate(const tawcroot_syscall_args *args,
 					  (const char *)(uintptr_t)args->a,
 					  TAWCROOT_PATH_FOLLOW,
 					  TAWCROOT_PATH_INTENT_WRITE, &t);
+	if (!e && tawcroot_remote_fd(t.fd)) {
+		const int64_t a[4] = { args->b, 0, 0, 0 };
+		return tawcroot_remote_call(TAWC_ROP_TRUNCATE, t.fd, t.path, 0, 0, a, 0);
+	}
 	if (!e) e = tawcroot_fs_proc_path(scratch, t.fd, tawcroot_fs_arg(&t));
 	if (e) return e;
 	return TAWC_RAW(TAWC_SYS_truncate, (long)scratch->buf[2], args->b,
@@ -1068,6 +1175,16 @@ static long handle_statfs(const tawcroot_syscall_args *args, ucontext_t *uc)
 					  TAWCROOT_PATH_INTENT_READ, &t);
 	if (e) return e;
 	struct tawc_statfs64 local;
+	if (tawcroot_remote_fd(t.fd)) {
+		const struct tawc_remote_rep *rep;
+		long r = tawcroot_remote_call(TAWC_ROP_STATFS, t.fd, t.path, 0, 0, 0, &rep);
+		if (r < 0) return r;
+		if (rep->len < sizeof local) return TAWC_EIO;
+		memcpy(&local, rep->data, sizeof local);
+		if (t.ro) local.f_flags |= TAWC_ST_RDONLY;
+		long c = tawc_copy_to_guest(out, &local, sizeof local);
+		return c < 0 ? c : 0;
+	}
 	/* /dev/shm is the memfd mount: its numbers come from a probe
 	 * memfd (Python's multiprocessing heap checks free space). */
 	const char *shm_name;

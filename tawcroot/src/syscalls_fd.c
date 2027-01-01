@@ -16,6 +16,7 @@
 #include "linkstore.h"
 #include "path.h"
 #include "path_scratch.h"
+#include "remote.h"
 #include "raw_sys.h"
 #include "rescue.h"
 #include "resume.h"
@@ -23,6 +24,7 @@
 #include "sysnr.h"
 #include "tawc_string.h"
 #include "tawc_uapi.h"
+#include "usercopy.h"
 #include "v4l2_emu.h"
 
 int    tawcroot_reserved_fds[TAWCROOT_MAX_RESERVED_FDS];
@@ -330,7 +332,17 @@ static long handle_fcntl(const tawcroot_syscall_args *args, ucontext_t *uc)
 					  TAWC_HANDOFF_POST_NONE, 0, 0);
 		if (h != TAWC_EAGAIN) return h;
 	}
-	return TAWC_RAW(TAWC_SYS_fcntl, fd, op, a3, 0, 0, 0);
+	long rv = TAWC_RAW(TAWC_SYS_fcntl, fd, op, a3, 0, 0, 0);
+	char l[64];
+	if (rv == TAWC_EACCES && tawcroot_remote_on &&
+	    ((op >= 5 && op <= 7) || (op >= 36 && op <= 38)) &&
+	    tawcroot_remote_proxy_link(fd, l, sizeof l)) {
+		short unlck = F_UNLCK;   /* l_type comes first */
+		if (op == 5 || op == 36)
+			return tawc_copy_to_guest((void *)(uintptr_t)a3, &unlck, 2) < 0 ? TAWC_EFAULT : 0;
+		return 0;
+	}
+	return rv;
 }
 
 /* Listings of /proc/<pid>/fd drop reserved fds: close() fakes success

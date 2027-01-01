@@ -98,6 +98,8 @@ internal object DistroExporter {
         Handler(Looper.getMainLooper()).post {
             for (s in TerminalSessions.list(id)) s.kill()
         }
+        // Their last changes go to the other machines, and nothing of them into the export.
+        me.phie.tawc.folders.Folders.close(id)
         val installDir = store.installationDir(id)
         val rootfs = store.rootfsDir(id).absolutePath
         ProcessScanner.killAllInRootfs(

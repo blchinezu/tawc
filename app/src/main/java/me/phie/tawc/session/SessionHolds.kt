@@ -18,6 +18,8 @@ sealed interface Reason {
         /** [distros]: those linked to it. */
         data class Network(val line: String, val distros: Set<String>)
     }
+    /** A remote folder of [distroId] is mounted. Shown in its notification, but nobody's reason to stay: it goes when nothing else runs there. */
+    data class Folders(val distroId: String) : Reason
 }
 
 /** One acquired [Reason]. [release] is idempotent and thread-safe. */
@@ -136,6 +138,8 @@ data class SessionSummary(
     val remoteClients: Int = 0,
     /** One line per connected ZeroTier network. */
     val zerotier: List<String> = emptyList(),
+    /** Mounted remote folders. */
+    val folders: Int = 0,
 ) {
     companion object {
         /** The key of what belongs to no distro. No distro id is empty. */
@@ -159,6 +163,7 @@ data class SessionSummary(
                         for ((id, n) in r.byDistro) if (n > 0) add(id) { it.copy(windows = it.windows + n) }
                     is Reason.Remote ->
                         add(r.distroId) { it.copy(remote = true, remoteClients = it.remoteClients + r.clients) }
+                    is Reason.Folders -> add(r.distroId) { it.copy(folders = it.folders + 1) }
                     is Reason.ZeroTier -> {}
                 }
             }

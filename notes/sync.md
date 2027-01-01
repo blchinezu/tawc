@@ -38,6 +38,7 @@ Since 1.75.0 nothing in the folder is readable or believed without the passphras
 | `zerotier` | all networks linked to the distro, in one |
 | `lock` | the lock password, as a slow hash ([distro-lock.md](distro-lock.md)) |
 | `passwords:<id>` | the saved passwords of the SSH connection `tile:<id>`, encrypted once more |
+| `folder:<id>` | a remote folder ([remote-folders.md](remote-folders.md)): the key of its tile, both places, its two choices. Applied once nothing of the distro runs |
 | `passphrase` | what the passphrase for those can be checked with |
 | `settings` | the distro's own battery choices, blur in recent apps and fullscreen with keyboard and mouse, in one (`SettingsSync`) |
 | `app:<catalog id>` | an app of the catalog, for every family |

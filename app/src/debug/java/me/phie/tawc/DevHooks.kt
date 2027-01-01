@@ -3,6 +3,7 @@ package me.phie.tawc
 import android.app.Application
 import me.phie.tawc.dev.DevActivityTracker
 import me.phie.tawc.dev.ExecBroker
+import me.phie.tawc.dev.FolderActions
 import me.phie.tawc.dev.GamepadActions
 import me.phie.tawc.dev.HomeActions
 import me.phie.tawc.dev.InputActions
@@ -40,6 +41,7 @@ internal object DevHooks {
         LauncherActions.registerAll()
         HomeActions.registerAll()
         RemoteActions.registerAll()
+        FolderActions.registerAll()
         GamepadActions.registerAll()
     }
 }

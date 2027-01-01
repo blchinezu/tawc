@@ -34,6 +34,7 @@ mod pointer_capture;
 mod pointer_focus;
 mod protocol;
 mod remote_jni;
+mod folders_jni;
 mod zerotier_jni;
 mod wlegl;
 mod clipboard;

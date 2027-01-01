@@ -15,6 +15,7 @@
 #include "linkstore.h"
 #include "path_scratch.h"
 #include "proc_shadow.h"
+#include "remote.h"
 #include "raw_sys.h"
 #include "rescue.h"
 #include "shm.h"
@@ -218,6 +219,49 @@ static void set_nlink(struct statx *sx, unsigned long n)
 	sx->stx_mask |= STATX_NLINK;
 }
 
+
+/* What a file of a remote folder shows of the one on the other machine: a
+ * file system of its own, and room taken that the cache doesn't take. A
+ * change of the cache's (contents that arrived) is none of the file's. */
+static void remote_numbers(uint32_t minor, struct statx *sx)
+{
+	sx->stx_dev_major = 0;
+	sx->stx_dev_minor = minor;
+	if (S_ISREG(sx->stx_mode))
+		sx->stx_blocks = (sx->stx_size + 511) / 512;
+	sx->stx_ctime = sx->stx_mtime;
+}
+
+/* After an fstat of `fd`: 1 when it has nothing to do with a remote
+ * folder, else the finished answer. A stream of the app's gets the
+ * numbers of the file it reads. */
+static long remote_stat_fd(int fd, unsigned int mask, struct statx *sx,
+			   int sx_mode)
+{
+	TAWCROOT_PATH_SCRATCH_AUTO(s);
+	char *p = s->buf[0];
+	if (sx->stx_nlink == 0 && S_ISREG(sx->stx_mode) &&
+	    tawcroot_remote_proxy_link(fd, p, 64)) {
+		const struct tawc_remote_rep *rep;
+		long r = tawcroot_remote_call(TAWC_ROP_FDPATH, -1, p, 0, 0, 0, &rep);
+		if (r < 0) return r;
+		r = stat_raw(AT_FDCWD, rep->data, AT_SYMLINK_NOFOLLOW, mask, sx, sx_mode);
+		if (r < 0) return r;
+		for (size_t i = 0; i < tawcroot_n_binds; i++) {
+			const struct tawcroot_bind *b = &tawcroot_binds[i];
+			if (b->remote && tawcroot_host_path_under(
+				    rep->data, rep->len, b->src, b->src_len))
+				remote_numbers(b->remote, sx);
+		}
+		return 0;
+	}
+	if (!S_ISREG(sx->stx_mode) && !S_ISDIR(sx->stx_mode)) return 1;
+	int base = tawcroot_remote_below(fd, p);
+	if (base < 0) return 1;
+	remote_numbers(tawcroot_remote_fd(base), sx);
+	return 0;
+}
+
 /* fd-based stats of an open link OBJECT report the sidecar count too:
  * GNU tar registers hardlinks from the fstat of the fd it opened. Only
  * S_ISREG/S_ISLNK fds with kernel nlink 1 on the store's fs pay the
@@ -228,6 +272,10 @@ static long stat_fd(int fd, const char *p, int flags, unsigned int mask,
 	if (tawcroot_fd_is_reserved(fd)) return TAWC_EBADF;
 	long rv = stat_raw(fd, p, flags, mask, sx, sx_mode);
 	if (rv) return rv;
+	if (tawcroot_remote_on) {
+		long r = remote_stat_fd(fd, mask, sx, sx_mode);
+		if (r <= 0) return r;
+	}
 	char tok[TAWCROOT_LINK_TOKEN_MAX];
 	/* A game controller (a socket, or an fd on its marker) is a char
 	 * device; only sockets and marker-sized files pay a syscall. */
@@ -301,6 +349,8 @@ static long stat_core(int dirfd, const char *gpath, int flags,
 	if (t.is_root) leaf.flags |= AT_EMPTY_PATH;
 	e = tawcroot_leaf_stat(&leaf, t.fd, p);
 	if (e) return e;
+	uint32_t remote = tawcroot_remote_fd(t.fd);
+	if (remote) remote_numbers(remote, sx);
 	/* A game controller's marker reads as its char device. */
 	if (tawcroot_gamepad_statx_at(t.fd, p, sx)) {
 		tawcroot_statx_fill_mnt_id(t.fd, p, mask, sx);

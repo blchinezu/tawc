@@ -365,6 +365,7 @@
     <string name="sync_row_install">To install: %1$s</string>
     <string name="sync_row_remove">To remove: %1$s</string>
     <string name="search_update">All packages of this distro</string>
+    <string name="search_remote_folders">Folders of other machines in Files</string>
     <string name="search_folders">Which Android folders this distro sees</string>
     <string name="search_networks">ZeroTier</string>
     <string name="sync_folder_of">In which distro</string>

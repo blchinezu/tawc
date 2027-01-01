@@ -47,6 +47,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object DistroLock {
     private const val TAG = "tawc"
+    /** No distro id has one. */
+    private const val ANSWER = "answer "
 
     /** A tile, which may have a lock of its own ([me.phie.tawc.launcher.EntryFields.locked]). */
     class Tile(
@@ -83,6 +85,13 @@ object DistroLock {
     fun grant(id: String) {
         grants += id
     }
+
+    /** The user just said who they are for [installId] or a tile of it: that counts for its remote folders too. */
+    fun noteAnswer(installId: String) {
+        grants += ANSWER + installId
+    }
+
+    fun answered(installId: String): Boolean = ANSWER + installId in grants
 
     fun grantTile(installId: String, tileId: String) {
         grants += keyOf(installId, tileId)
@@ -266,8 +275,13 @@ object DistroLock {
      * button, another app, screen off), but not for a rotation, which
      * starts the next one right after.
      */
-    val foregroundTracker = object : Application.ActivityLifecycleCallbacks {
-        private var started = 0
+    val foregroundTracker = ForegroundTracker()
+
+    class ForegroundTracker internal constructor() : Application.ActivityLifecycleCallbacks {
+        @Volatile private var started = 0
+
+        /** One of TAWC's screens or windows is on the display. Any thread. */
+        val isInFront: Boolean get() = started > 0
 
         override fun onActivityStarted(activity: Activity) {
             started++

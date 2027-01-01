@@ -16,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.phie.tawc.R
+import me.phie.tawc.folders.FolderStore
+import me.phie.tawc.folders.RemoteFolder
 import me.phie.tawc.SplitScreen
 import me.phie.tawc.TawcActivity
 import me.phie.tawc.apps.AppCatalog
@@ -226,8 +228,12 @@ class TileActions(
 
     /** Deletes a website, SSH connection or own command. */
     fun confirmDelete(distro: String, entry: LauncherEntry, done: () -> Unit = {}) {
+        // They stay in the settings, but need another tile.
+        val folders = FolderStore(activity).load(distro).filter { it.tile == entry.id }.sortedWith(RemoteFolder.BY_NAME)
+        val text = activity.getString(R.string.tile_delete_text) +
+            if (folders.isEmpty()) "" else "\n\n" + activity.resources.getQuantityString(R.plurals.folders_tile_used, folders.size, folders.joinToString(", ") { it.name })
         activity.ask(
-            activity.getString(R.string.tile_delete_title, entry.name.ifEmpty { entry.id }), activity.getString(R.string.tile_delete_text),
+            activity.getString(R.string.tile_delete_title, entry.name.ifEmpty { entry.id }), text,
             activity.getString(R.string.editor_delete), danger = true,
         ) {
             scope.launch {

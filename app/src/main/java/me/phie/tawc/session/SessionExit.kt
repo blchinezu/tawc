@@ -8,6 +8,7 @@ import android.system.OsConstants
 import android.util.Log
 import me.phie.tawc.audio.AudioStack
 import me.phie.tawc.compositor.CompositorService
+import me.phie.tawc.folders.Folders
 import me.phie.tawc.install.ChrootMethod
 import me.phie.tawc.install.DistroBusy
 import me.phie.tawc.install.Installation
@@ -40,7 +41,13 @@ internal object SessionExit {
         val app = context.applicationContext
         val why = app.getString(me.phie.tawc.R.string.zt_why_exit)
         if (distroId == SessionSummary.OWN) {
-            if (othersRunning(distroId).isEmpty()) killEverything(app) else ZeroTier.disconnectUnlinked(why)
+            if (othersRunning(distroId).isNotEmpty()) return ZeroTier.disconnectUnlinked(why)
+            if (!Folders.isAnyMounted) return killEverything(app)
+            // Still over the networks that go next.
+            thread(name = "tawc-folders-exit", isDaemon = true) {
+                Folders.close(null)
+                Handler(Looper.getMainLooper()).post { killEverything(app) }
+            }
             return
         }
         // Being closed or exported already.

@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Remote folders (notes/remote-folders.md). -->
+<resources>
+    <string name="title_folders">Remote folders</string>
+    <string name="folders_intro">Folders of other machines, over your SSH tiles. They are in the sidebar of Files: a tap mounts one, the eject button uploads what is left and ends it.</string>
+    <string name="folders_needs_tile">A remote folder uses the login of an SSH tile, and there is none yet. The tile can be hidden afterwards.</string>
+    <string name="folders_new_tile">New SSH connection</string>
+    <string name="folders_new_tile_detail">Its tile can be hidden afterwards</string>
+    <string name="folders_add">Add a remote folder</string>
+    <string name="folders_edit">Remote folder</string>
+    <string name="folders_tile">Machine</string>
+    <string name="folders_tile_pick">Pick an SSH tile</string>
+    <string name="folders_tile_gone">Its SSH tile is gone. Pick another one.</string>
+    <string name="folders_path">Folder on that machine</string>
+    <string name="folders_path_hint">~ (where a login starts)</string>
+    <string name="folders_at">Folder in this distro</string>
+    <string name="folders_always">Always mount at start</string>
+    <string name="folders_always_detail">With the first app or terminal you open. One question for all of them.</string>
+    <string name="folders_read_only_detail">Programs can\'t change anything on the other machine</string>
+    <string name="folders_bad_place">Not there. Use a folder like ~/Media.</string>
+    <!-- Path. -->
+    <string name="folders_in_the_way">%1$s is another Android or remote folder already. One can\'t be inside the other.</string>
+    <string name="folders_state_always">Mounts at start</string>
+    <string name="folders_state_mounting">Connecting&#8230;</string>
+    <string name="folders_state_mounted">Mounted</string>
+    <string name="folders_state_ejecting">Ejecting&#8230;</string>
+    <string name="folders_mount">Mount %1$s</string>
+    <string name="folders_eject">Eject %1$s</string>
+    <!-- Names, a number. -->
+    <string name="folders_summary_mounted">%1$s (%2$d mounted)</string>
+    <plurals name="folders_unsent_now">
+        <item quantity="one">%1$d file is on its way to the other machine</item>
+        <item quantity="other">%1$d files are on their way to the other machine</item>
+    </plurals>
+    <plurals name="folders_unsent_later">
+        <item quantity="one">%1$d file isn\'t on the other machine yet. It goes there with the next mount.</item>
+        <item quantity="other">%1$d files aren\'t on the other machine yet. They go there with the next mount.</item>
+    </plurals>
+    <!-- Number of files, why. -->
+    <plurals name="folders_failed_files">
+        <item quantity="one">%1$d file couldn\'t be saved on the other machine: %2$s. It is still here.</item>
+        <item quantity="other">%1$d files couldn\'t be saved on the other machine: %2$s. They are still here.</item>
+    </plurals>
+    <!-- File, folder, what the file from here is called now. -->
+    <string name="folders_conflict">%1$s was changed on %2$s as well. Yours is there as %3$s.</string>
+    <!-- File, folder, why. -->
+    <string name="folders_file_failed">%1$s couldn\'t be saved on %2$s: %3$s. It is still here.</string>
+    <!-- Number of files, folder. -->
+    <plurals name="folders_unsent_closed">
+        <item quantity="one">%1$d file didn\'t get to %2$s in time. It goes there with the next mount.</item>
+        <item quantity="other">%1$d files didn\'t get to %2$s in time. They go there with the next mount.</item>
+    </plurals>
+    <plurals name="folders_session">
+        <item quantity="one">%1$d remote folder mounted</item>
+        <item quantity="other">%1$d remote folders mounted</item>
+    </plurals>
+    <plurals name="folders_session_closing">
+        <item quantity="one">Closing&#8230; %1$d file is still being uploaded</item>
+        <item quantity="other">Closing&#8230; %1$d files are still being uploaded</item>
+    </plurals>
+    <string name="folders_why_access">this login may not write there</string>
+    <string name="folders_why_read_only">it can only be read</string>
+    <string name="folders_why_refused">it refused them, maybe its disk is full</string>
+    <string name="folders_again">Try again</string>
+    <!-- Name of the folder. -->
+    <string name="folders_move_title">Another place for %1$s?</string>
+    <!-- Number of files, where they were meant to go, where they would go now. -->
+    <plurals name="folders_move">
+        <item quantity="one">%1$d changed file never got to:\n%2$s\n\nUpload it here instead?\n%3$s\n\nIf not, the folder isn\'t mounted and the file stays.</item>
+        <item quantity="other">%1$d changed files never got to:\n%2$s\n\nUpload them here instead?\n%3$s\n\nIf not, the folder isn\'t mounted and the files stay.</item>
+    </plurals>
+    <string name="folders_move_yes">Upload</string>
+    <!-- Number of files, path, size. -->
+    <plurals name="folders_will_hide">
+        <item quantity="one">%2$s already has %1$d file (%3$s) in this distro. Programs will see the remote folder instead. The file stays hidden and still takes up space.</item>
+        <item quantity="other">%2$s already has %1$d files (%3$s) in this distro. Programs will see the remote folder instead. The files stay hidden and still take up space.</item>
+    </plurals>
+    <string name="folders_remove_title">Remove %1$s?</string>
+    <string name="folders_remove_text">Nothing is deleted on the other machine.</string>
+    <!-- Number of files, path. -->
+    <plurals name="folders_remove_unsent">
+        <item quantity="one">%1$d file never got there. It stays here, in %2$s.</item>
+        <item quantity="other">%1$d files never got there. They stay here, in %2$s.</item>
+    </plurals>
+    <plurals name="folders_kept">
+        <item quantity="one">%1$d file is now in %2$s</item>
+        <item quantity="other">%1$d files are now in %2$s</item>
+    </plurals>
+    <!-- Their names. -->
+    <plurals name="folders_tile_used">
+        <item quantity="one">The remote folder %1$s uses this tile. It can\'t be mounted until you pick another tile for it.</item>
+        <item quantity="other">The remote folders %1$s use this tile. They can\'t be mounted until you pick another tile for them.</item>
+    </plurals>
+    <string name="folders_copies">Copies of remote folders</string>
+    <string name="folders_copies_detail">%1$s. They go when the folder is ejected.</string>
+    <!-- List of programs. -->
+    <string name="close_distro_folders">Its remote folders can only be added, moved or removed while nothing runs in it. Running now:\n\n%1$s\n\nSave your work first, everything in it is closed.</string>
+    <string name="folders_no_tile">The SSH tile of this folder is gone. Pick another one in the folder\'s settings.</string>
+    <string name="folders_no_ssh">This distro has no ssh program yet. Tap the SSH tile once: TAWC offers to install it.</string>
+    <string name="folders_command">TAWC can only use an SSH tile whose command starts with \"ssh\" and names the machine. This one is: %1$s</string>
+    <string name="folders_declined">Not connected: a question wasn\'t answered.</string>
+    <string name="folders_no_answer">The other machine doesn\'t answer.</string>
+    <string name="folders_ejected">It was ejected meanwhile.</string>
+    <string name="folders_ejecting">It is being ejected. Try again in a moment.</string>
+    <string name="folders_gone">This folder isn\'t set up in TAWC any more.</string>
+    <string name="folders_missing">That folder doesn\'t exist on the other machine.</string>
+    <string name="folders_not_a_folder">That isn\'t a folder on the other machine.</string>
+    <string name="folders_no_access">The other machine doesn\'t let this login into that folder.</string>
+    <string name="folders_in_use">A program still has a file in it open.</string>
+    <plurals name="folders_unsent_eject">
+        <item quantity="one">%1$d file isn\'t on the other machine yet.</item>
+        <item quantity="other">%1$d files aren\'t on the other machine yet.</item>
+    </plurals>
+    <string name="folders_failed">%1$s wasn\'t mounted. %2$s</string>
+    <string name="folders_unlock">Mount %1$s</string>
+    <string name="folders_key_title">Is this the right machine?</string>
+    <string name="folders_key">This distro connects to it for the first time.\n\n%1$s</string>
+    <string name="folders_key_yes">Connect</string>
+    <string name="folders_wrong">That wasn\'t right</string>
+</resources>

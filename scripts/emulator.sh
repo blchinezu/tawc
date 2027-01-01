@@ -14,7 +14,7 @@
 # Override the AVD name with TAWC_AVD=<name>.
 #
 # Usage:
-#   scripts/emulator.sh start [rooted|rootless] [--cold] [--wipe-data]
+#   scripts/emulator.sh start [rooted|rootless] [--cold] [--wipe-data] [--headless]
 #   scripts/emulator.sh stop  [rooted|rootless]
 #
 # `start` is idempotent: if the AVD is already running it just (re-)applies
@@ -63,7 +63,7 @@ resolve_variant() {
 running_pid() {
     local avd=$1
     # pgrep exits 1 on no match; don't let pipefail turn that into set -e.
-    { pgrep -af '/qemu-system-(x86_64|aarch64) ' || true; } | awk -v avd="$avd" '
+    { pgrep -af '/qemu-system-(x86_64|aarch64)(-headless)? ' || true; } | awk -v avd="$avd" '
         index($0, "-avd " avd) {print $1; exit}
     '
 }
@@ -229,12 +229,15 @@ cmd_start() {
     # snapshot save on exit must now copy 2 GB instead of relying on the file
     # mapping. Worth it.
     local args=(-avd "$AVD_NAME" -no-audio -no-boot-anim -feature -QuickbootFileBacked)
+    local headless=0
     for arg in "$@"; do
         case "$arg" in
             --cold) args+=(-no-snapshot-load) ;;
             # Factory-reset userdata; also regrows /data to the config's
             # disk.dataPartition.size. Must be stopped first.
             --wipe-data) args+=(-wipe-data) ;;
+            # No window and no X display; GL in software.
+            --headless) args+=(-no-window -gpu swiftshader_indirect); headless=1 ;;
             *) echo "ERROR: unknown arg: $arg" >&2; usage 1 ;;
         esac
     done
@@ -254,7 +257,9 @@ cmd_start() {
     # unset or points at an unreachable :0, scan /tmp/.X11-unix/ for a socket
     # owned by the current uid (typically :1 under an Xwayland-on-Wayland
     # session) and export DISPLAY to that.
-    if [ -z "${DISPLAY:-}" ] || ! command -v xset >/dev/null 2>&1 || ! xset q >/dev/null 2>&1; then
+    if [ "$headless" = "1" ]; then
+        :
+    elif [ -z "${DISPLAY:-}" ] || ! command -v xset >/dev/null 2>&1 || ! xset q >/dev/null 2>&1; then
         for sock in /tmp/.X11-unix/X*; do
             [ -e "$sock" ] || continue
             [ "$(stat -c %u "$sock")" = "$(id -u)" ] || continue
@@ -266,7 +271,7 @@ cmd_start() {
             fi
         done
     fi
-    if ! xset q >/dev/null 2>&1; then
+    if [ "$headless" = "0" ] && ! xset q >/dev/null 2>&1; then
         echo "ERROR: no reachable X display; emulator needs one." >&2
         echo "       On Wayland, start an Xwayland-capable session as your user." >&2
         exit 1

@@ -35,6 +35,12 @@ static const struct {
 	{ "gamepad.c", "recvfrom", 1, "MSG_DONTWAIT" },
 	{ "gamepad.c", "sendto", 1, "MSG_DONTWAIT" },
 	{ "handler.c", "write", 1, "TAWCROOT_TRACE line to stderr" },
+	{ "remote.c", "connect", 1, "abstract socket, accepted at once" },
+	{ "remote.c", "sendto", 1, "MSG_DONTWAIT" },
+	{ "remote.c", "recvmsg", 1, "MSG_DONTWAIT" },
+	{ "remote.c", "ppoll", 2, "5 ms; the fallback of a handoff without "
+				  "a slot, which the app answers in time" },
+	{ "remote.c", "flock", 1, "LOCK_NB; waiting is a handoff" },
 	/* The broker is its own process, never a handler. */
 	{ "ipc_broker.c", "accept4", 1, "broker" },
 	{ "ipc_broker.c", "epoll_pwait", 1, "broker" },

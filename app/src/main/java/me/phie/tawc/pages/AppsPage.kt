@@ -315,6 +315,7 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
                 return@launch
             }
             DistroLock.authenticate(activity, str(R.string.lock_prompt_title, DistroRegistry.displayLabel(inst))) { ok ->
+                if (ok) DistroLock.noteAnswer(inst.id)
                 if (ok) unlocked(inst) else unlocking = false
             }
         }

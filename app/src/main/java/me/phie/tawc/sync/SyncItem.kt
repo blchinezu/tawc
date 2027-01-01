@@ -50,6 +50,8 @@ object SyncKey {
     const val PASSWORDS = "passwords:"
     /** How to tell the passphrase for those, one for the whole share. */
     const val PASSPHRASE = "passphrase"
+    /** A folder of another machine, by the id it got where it was added ([FolderSync]). */
+    const val FOLDER = "folder:"
     /** An app of Install apps, by its catalog id. */
     const val APP = "app:"
     /** `package:<distro key>:<name>`. */

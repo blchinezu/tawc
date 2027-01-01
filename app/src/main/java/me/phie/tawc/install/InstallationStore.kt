@@ -208,7 +208,16 @@ class InstallationStore(context: Context) {
     fun computeSizeBytes(id: String): Long {
         val dir = installationDir(id)
         if (!dir.exists()) return 0L
-        val needsRoot = load(id)?.method == Installation.METHOD_CHROOT
+        return duBytes(dir, load(id)?.method == Installation.METHOD_CHROOT)
+    }
+
+    /** Local copies of remote folders, part of [computeSizeBytes]. Blocks too. */
+    fun computeFolderCopiesBytes(id: String): Long {
+        val dir = me.phie.tawc.folders.FolderStore(this).copies(id)
+        return if (dir.exists()) duBytes(dir, false).coerceAtLeast(0) else 0
+    }
+
+    private fun duBytes(dir: File, needsRoot: Boolean): Long {
         val cmd = "du -sk '${dir.absolutePath}' 2>/dev/null | awk '{print \$1}'"
         val output: String = if (needsRoot) {
             // ProcessBuilder("su").start() throws IOException with

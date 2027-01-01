@@ -466,6 +466,69 @@ static long mnt_emit(const struct mnt_line *l, int mountinfo,
 	return e;
 }
 
+static long out_str(char *out, size_t cap, size_t *off, const char *s)
+{
+	return out_write(out, cap, off, s, tawc_strlen(s));
+}
+
+static long out_dec(char *out, size_t cap, size_t *off, long v)
+{
+	char b[24];
+	size_t n = 0;
+	(void)tawc_str_append_dec(b, sizeof b, &n, v);
+	return out_write(out, cap, off, b, n);
+}
+
+/* A remote folder (remote.h) as what it is, so that programs know
+ * reading it costs a transfer (GLib goes by this type). Its root isn't
+ * "/": file managers list only such mounts, and TAWC's own entry for it
+ * is there already. */
+static long mnt_emit_remote(int mountinfo, const char *dst, uint32_t minor,
+			    int ro, const struct mnt_line *root, int nth,
+			    char *at, char *out, size_t cap, size_t *off)
+{
+	size_t n = 0;   /* `at`: TAWCROOT_PATH_SCRATCH_SIZE, far more than dst */
+	at[n++] = '/';
+	for (const char *p = dst; *p; p++) {
+		if (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\\') {
+			at[n++] = '\\';
+			at[n++] = '0';
+			at[n++] = (char)('0' + ((*p >> 3) & 7));
+			at[n++] = (char)('0' + (*p & 7));
+			if (*p == '\\') at[n - 3] = '1';
+		} else {
+			at[n++] = *p;
+		}
+	}
+	at[n] = 0;
+	const char *opts = ro ? "ro,nosuid,nodev,relatime" : "rw,nosuid,nodev,relatime";
+	long e;
+	if (!mountinfo) {
+		e = out_str(out, cap, off, "ssh:");
+		if (!e) e = out_str(out, cap, off, at);
+		if (!e) e = out_str(out, cap, off, " ");
+		if (!e) e = out_str(out, cap, off, at);
+		if (!e) e = out_str(out, cap, off, " fuse.sshfs ");
+		if (!e) e = out_str(out, cap, off, opts);
+		if (!e) e = out_str(out, cap, off, " 0 0\n");
+		return e;
+	}
+	e = out_dec(out, cap, off, 1000000 + nth);
+	if (!e) e = out_str(out, cap, off, " ");
+	if (!e) e = root ? out_write(out, cap, off, root->f[0], root->n[0])
+			 : out_str(out, cap, off, "1");
+	if (!e) e = out_str(out, cap, off, " 0:");
+	if (!e) e = out_dec(out, cap, off, (long)minor);
+	if (!e) e = out_str(out, cap, off, " /folder ");
+	if (!e) e = out_str(out, cap, off, at);
+	if (!e) e = out_str(out, cap, off, " ");
+	if (!e) e = out_str(out, cap, off, opts);
+	if (!e) e = out_str(out, cap, off, " - fuse.sshfs ssh:");
+	if (!e) e = out_str(out, cap, off, at);
+	if (!e) e = out_str(out, cap, off, ro ? " ro\n" : " rw\n");
+	return e;
+}
+
 long tawcroot_proc_mounts_rewrite(int mountinfo, const char *in, size_t in_len,
 				  char *out, size_t out_cap)
 {
@@ -518,6 +581,13 @@ long tawcroot_proc_mounts_rewrite(int mountinfo, const char *in, size_t in_len,
 			     tawcroot_host_path_in_ro_bind(l.f[at], l.n[at]),
 			     0, out, out_cap, &off);
 	}
+	for (size_t i = 0; i < view->n_binds && !e; i++)
+		if (view->binds[i].remote)
+			e = mnt_emit_remote(mountinfo, view->binds[i].dst,
+					    view->binds[i].remote,
+					    view->binds[i].read_only,
+					    root_at ? &root : &cover, (int)i,
+					    guest, out, out_cap, &off);
 done:
 	(void)tawc_munmap((void *)(uintptr_t)region, sizeof *view);
 	return e ? e : (long)off;

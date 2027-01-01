@@ -60,6 +60,7 @@
 #include "path.h"
 #include "path_scratch.h"
 #include "raw_sys.h"
+#include "remote.h"
 #include "net_policy.h"
 #include "rtnl_emu.h"
 #include "syscalls_socket.h"
@@ -376,6 +377,8 @@ static long translate_unix_sockaddr(const struct guest_sa *in,
 		persist ? TAWCROOT_PATH_INTENT_WRITE
 			: TAWCROOT_PATH_INTENT_READ);
 	if (r.err) return r.err;
+	/* No sockets on another machine, as with sshfs. */
+	if (persist && tawcroot_remote_fd(r.base_fd)) return TAWC_EPERM;
 
 	un_out->sun_family = AF_UNIX_FAMILY;
 	/* The base fd's host prefix (the rootfs or a bind src), else

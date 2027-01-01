@@ -134,7 +134,7 @@
     <string name="close_distro_binds">Its Android folders can only be changed while nothing runs in it. Running now:\n\n%1$s\n\nSave your work first, everything in it is closed.</string>
     <string name="close_distro_go">Close all</string>
     <string name="close_distro_closing">Closing %1$s&#8230;</string>
-    <string name="close_distro_failed">Not everything in %1$s could be closed. The Android folders are unchanged.</string>
+    <string name="close_distro_failed">Not everything in %1$s could be closed. Nothing was changed.</string>
     <string name="close_distro_busy">%1$s is busy right now. Try again in a moment.</string>
     <plurals name="close_distro_terminals">
         <item quantity="one">Terminal</item>
@@ -241,7 +241,7 @@
     <string name="battery_left_alone">Apps are left alone during a call, while sound plays, while the screen is shared, and while they download or install something. Syncthing and terminal programs of the distro\'s own are never touched.</string>
     <string name="battery_terminal_detail">Left alone while something in it downloads or installs. Programs with windows started from a terminal count together with it. In the background terminals are throttled and stay open unless you choose otherwise: connections stay up and work goes on, but slowly. Choose Normal for work that is to go on at full speed. While a terminal is paused nothing arrives, and the other side of an SSH connection may end it.</string>
     <string name="lock_password_title">Lock password</string>
-    <string name="lock_password_detail">Locked distros and tiles ask for it on a device without a fingerprint or screen lock. Sync brings it to your other devices. TAWC can\'t show or recover it.</string>
+    <string name="lock_password_detail">Locked distros, tiles and remote folders ask for it on a device without a fingerprint or screen lock. Sync brings it to your other devices. TAWC can\'t show or recover it.</string>
     <string name="lock_password_hint">Password</string>
     <string name="lock_password_repeat">Password again</string>
     <string name="lock_password_short">At least %1$d characters</string>
@@ -905,6 +905,7 @@
     <string name="sync_state_alone">No other device is in the folder yet.</string>
     <string name="sync_state_devices">Synced with: %1$s</string>
     <string name="sync_state_too_new">One of the devices has a newer TAWC. Update this one to get its changes.</string>
+    <string name="sync_state_folders">The remote folders change once nothing runs in this distro.</string>
     <string name="sync_state_networks">The ZeroTier networks change once nothing runs in this distro.</string>
     <string name="sync_state_done">Everything is up to date (%1$s).</string>
     <string name="sync_paused_title">Sync of %1$s is paused</string>

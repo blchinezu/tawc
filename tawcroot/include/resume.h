@@ -64,6 +64,7 @@ enum {
 	TAWC_HANDOFF_POST_MSGRCV,
 	TAWC_HANDOFF_POST_SEMOP,
 	TAWC_HANDOFF_POST_ACCEPT,     /* syscalls_socket.c (net policy) */
+	TAWC_HANDOFF_POST_REMOTE,     /* remote.c */
 	TAWC_HANDOFF_POST_COUNT_ = 16,
 };
 

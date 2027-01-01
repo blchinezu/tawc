@@ -181,6 +181,27 @@ object EntryLauncher {
             }
             return null
         }
+        // Folders of other machines that its first program brings along (notes/remote-folders.md).
+        var job: Job? = null
+        me.phie.tawc.folders.FolderGate.runFirst(appContext, inst) {
+            job = start(appContext, inst, entry, method, opensTerminal, running, link, login, inBrowser, beside)
+        }
+        return job
+    }
+
+    /** The end of [launch], with everything asked and connected. */
+    private fun start(
+        appContext: Context,
+        inst: Installation,
+        entry: LauncherEntry,
+        method: InstallationMethod,
+        opensTerminal: Boolean,
+        running: Boolean,
+        link: String?,
+        login: WebApps.Login?,
+        inBrowser: Boolean,
+        beside: Boolean,
+    ): Job? {
         if (opensTerminal) {
             openTerminal(appContext, inst, entry, link, beside)
             return null

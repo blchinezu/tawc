@@ -2,6 +2,8 @@ package me.phie.tawc.sync
 
 import me.phie.tawc.battery.BatterySettings
 import me.phie.tawc.battery.PowerMode
+import me.phie.tawc.folders.FolderStore
+import me.phie.tawc.folders.RemoteFolder
 import me.phie.tawc.install.ExternalBind
 import me.phie.tawc.launcher.EntryFields
 import me.phie.tawc.launcher.LauncherEntries
@@ -49,6 +51,7 @@ class SyncPassTest {
             { emptyMap() }, { _, _, _ -> false }, seal,
         )
         var passphrase = Passphrase(RIGHT)
+        val folders = FolderStore { File(root, it) }
         val lock = LockPassword(File(root, "lock-password"), rounds = 1000)
         val folder get() = SyncFolder(File(shared, config.share), config.device, passphrase, rounds = 1000)
         var networks: List<ZtNetwork>? = emptyList()
@@ -101,7 +104,7 @@ class SyncPassTest {
             return SyncPass(
                 "d", config, files, folder, launcher, name, distro, clock, networks,
                 { change -> change(settings, settingsAt).let { if (it != settings) pick(it) } },
-                passphrase, passwordRounds = 1000, lock = { theirs -> lock.newest(theirs) { true } },
+                passphrase, passwordRounds = 1000, lock = { theirs -> lock.newest(theirs) { true } }, folders = folders,
             ) { known, logs -> Inventory.read(source, known, logs, null) }.run(dry).also { if (!dry) last = it }
         }
 
@@ -720,5 +723,21 @@ class SyncPassTest {
         assertEquals(mapOf("vlc" to listOf("a", "b")), r.removes)
         assertEquals(listOf("x", "y"), r.takes)
         assertFalse(RunReport("").downloading)
+    }
+
+    @Test fun remoteFoldersGoWithTheirTile() {
+        val a = Device("a")
+        val b = Device("b")
+        a.launcher.update("d") { e, _ -> e.withShortcut("shortcut:box", EntryFields(name = "Box", ssh = SshTile(SshRoute("ssh box")))) }
+        // Takes the id that the tile has on the other device.
+        b.launcher.update("d") { e, _ -> e.withShortcut("shortcut:box", EntryFields(name = "Something", exec = "true")) }
+        a.folders.update("d") { it + RemoteFolder("f1", "shortcut:box", "/srv", "/root/Srv", always = true) }
+        a.sync()
+        carry(a, b)
+        b.sync()
+        val wanted = b.last!!.folders!!.wanted!!.single()
+        assertEquals("Box", b.launcher.load("d")!!.shortcuts.getValue(wanted.tile).name)
+        assertFalse(wanted.tile == "shortcut:box")
+        assertTrue(wanted.always)
     }
 }

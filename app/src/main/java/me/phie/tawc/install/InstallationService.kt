@@ -1353,6 +1353,7 @@ class InstallationService : Service() {
             me.phie.tawc.remote.RemoteSession.stopFor(id)
             me.phie.tawc.zerotier.ZeroTier.forgetDistro(id)
             me.phie.tawc.notify.SessionBus.forget(id)
+            me.phie.tawc.folders.Folders.forget(id)
             me.phie.tawc.notify.LinuxNotifications.forgetDistro(id)
             val i = Intent(context, InstallationService::class.java)
                 .setAction(ACTION_UNINSTALL)

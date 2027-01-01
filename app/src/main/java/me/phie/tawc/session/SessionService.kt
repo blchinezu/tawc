@@ -33,6 +33,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.phie.tawc.MainActivity
 import me.phie.tawc.R
 import me.phie.tawc.audio.AudioStack
+import me.phie.tawc.folders.Folders
 import me.phie.tawc.install.DistroColor
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
@@ -101,6 +102,9 @@ class SessionService : Service() {
         }
         scope.launch {
             DistroClose.closing.collect { if (!stopped) notifyNow() }
+        }
+        scope.launch {
+            Folders.uploading.collect { if (!stopped) notifyNow() }
         }
         scope.launch {
             SessionHolds.reasons.collect { if (!stopped) onReasons(it) }
@@ -415,7 +419,10 @@ class SessionService : Service() {
     }
 
     private fun describe(key: String, s: SessionSummary): String {
-        if (isClosing(key)) return getString(R.string.session_closing)
+        if (isClosing(key)) {
+            val left = Folders.uploading.value[key] ?: return getString(R.string.session_closing)
+            return resources.getQuantityString(R.plurals.folders_session_closing, left, left)
+        }
         val parts = ArrayList<String>()
         val paused = me.phie.tawc.battery.AppPower.pausedWindows.value[key] ?: me.phie.tawc.battery.AppPower.Paused()
         fun withPaused(all: String, count: Int, n: Int) =
@@ -446,6 +453,7 @@ class SessionService : Service() {
         if (parts.isEmpty() && s.zerotier.isNotEmpty()) {
             parts += resources.getQuantityString(R.plurals.session_zerotier, s.zerotier.size, s.zerotier.size)
         }
+        if (parts.isEmpty() && s.folders > 0) parts += resources.getQuantityString(R.plurals.folders_session, s.folders, s.folders)
         // Only a windowless compositor (e.g. serving a clipboard client).
         if (parts.isEmpty()) parts += getString(R.string.session_display_server)
         if (key in SessionWake.held.value) parts += getString(R.string.session_awake)
