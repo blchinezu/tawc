@@ -760,14 +760,15 @@ object SyncEngine {
         // A changed tile without a name of its own is known by its id only.
         val scanned by lazy { runCatching { LauncherEntry.scan(store.rootfsDir(id).path) }.getOrDefault(emptyList()).associate { it.id to it.name } }
         fun named(tiles: List<String>?) = tiles.orEmpty().map { scanned[it] ?: it }.sorted()
+        fun groups(names: List<String>?) = names.orEmpty().map { app.getString(R.string.sync_name_group, it) }.sorted()
         val sentApps = r.apps?.sent.orEmpty().map { k -> AppSync.Job(k, r.state.items.getValue(k), null) }
         Preview(
-            tiles = named(r.tiles?.added) + r.folders?.added.orEmpty(),
+            tiles = named(r.tiles?.added) + groups(r.groups?.added) + r.folders?.added.orEmpty(),
             changed = named(r.tiles?.changed),
             apps = jobs.map { SyncNames.of(app, it, catalog) }.sortedBy { it.lowercase() },
             networks = r.networks.orEmpty().filter { it.id !in have }.map { it.label },
             settings = r.settings?.changed == true,
-            sent = named(r.tiles?.sent) + r.folders?.sent.orEmpty() + sentApps.map { SyncNames.of(app, it, catalog) }.sortedBy { it.lowercase() } +
+            sent = named(r.tiles?.sent) + groups(r.groups?.sent) + r.folders?.sent.orEmpty() + sentApps.map { SyncNames.of(app, it, catalog) }.sortedBy { it.lowercase() } +
                 (if (r.networksSent) networks.orEmpty().map { it.label } else emptyList()) +
                 listOfNotNull(app.getString(R.string.sync_name_settings).takeIf { r.settings?.sent == true }),
             devices = r.devices,

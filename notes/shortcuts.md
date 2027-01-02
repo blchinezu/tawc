@@ -11,7 +11,7 @@ Linux programs can have key combinations that work while the user is in another 
 - **To change either**: the program's page, "Shortcut in other windows". It is there once the program has asked for something.
 - Physical and on-screen keyboards only, no button. The keys are Android key codes, places on the keyboard, so the layout doesn't matter.
 
-Kept in `<distros>/<id>/shortcuts.json` (`KeysStore`) by the program's name: not synced, not in exports, deleted with the distro.
+Kept in `<distros>/<id>/shortcuts.json` (`KeysStore`) by the program's name: not synced, not in exports, deleted with the distro. The answer about the location ([location.md](location.md)) is there too.
 
 ## The portals
 

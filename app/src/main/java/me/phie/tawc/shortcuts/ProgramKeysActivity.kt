@@ -8,12 +8,14 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
 import me.phie.tawc.R
 import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.distro.DistroRegistry
+import me.phie.tawc.location.PhoneLocation
 import me.phie.tawc.ui.DialogHostActivity
 import me.phie.tawc.ui.Row
 import me.phie.tawc.ui.dp
@@ -22,9 +24,9 @@ import me.phie.tawc.ui.note
 import me.phie.tawc.ui.switchRow
 
 /**
- * Asks for the keys of a program's shortcuts, or whether it may type into
- * other windows ([Questions]); or shows both for a change, from the
- * program's page ([edit]).
+ * Asks for the keys of a program's shortcuts, whether it may type into
+ * other windows, or whether it may know where the phone is ([Questions]);
+ * or shows the first two for a change, from the program's page ([edit]).
  */
 class ProgramKeysActivity : DialogHostActivity() {
     private var questionId = 0
@@ -32,6 +34,16 @@ class ProgramKeysActivity : DialogHostActivity() {
     private var dialog: AlertDialog? = null
     private val fields = ArrayList<Pair<Shortcut, KeyComboField>>()
     private var program = ""
+    /** Android asks now, or has been asked. */
+    private var atAndroid = false
+    private var couldExplain = false
+
+    private val android = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val ok = PhoneLocation.permitted(this)
+        if (!ok && !couldExplain && !canExplain()) PhoneLocation.sayNotPermitted(applicationContext)
+        answer(ok)
+        finish()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +62,7 @@ class ProgramKeysActivity : DialogHostActivity() {
         when (val q = question) {
             is Questions.Keys -> showKeys(q.installId, q.name, q.shortcuts, null) { answer(Questions.Chosen.Saved(it)) }
             is Questions.Typing -> showTyping(q)
+            is Questions.Location -> if (q.allowed) askAndroid() else showLocation(q)
             null -> finish()
         }
     }
@@ -63,6 +76,35 @@ class ProgramKeysActivity : DialogHostActivity() {
             .setOnDismissListener { finish() }
             .show()
     }
+
+    private fun showLocation(q: Questions.Location) {
+        fun keep(yes: Boolean) = KeysStore.of(applicationContext, q.installId).update(q.program) { it.copy(location = yes) }
+        dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.location_question_title, q.name))
+            .setMessage(getString(R.string.location_question, q.name, distroName(q.installId)))
+            .setPositiveButton(R.string.type_allow) { _, _ ->
+                keep(true)
+                askAndroid()
+            }
+            .setNegativeButton(R.string.type_deny) { _, _ ->
+                keep(false)
+                answer(false)
+            }
+            .setOnDismissListener { if (!atAndroid) finish() }
+            .show()
+    }
+
+    private fun askAndroid() {
+        if (PhoneLocation.permitted(this)) {
+            answer(true)
+            return finish()
+        }
+        atAndroid = true
+        couldExplain = canExplain()
+        android.launch(PhoneLocation.PERMISSIONS)
+    }
+
+    private fun canExplain() = PhoneLocation.PERMISSIONS.any(::shouldShowRequestPermissionRationale)
 
     private fun showKeys(installId: String, name: String, shortcuts: List<Shortcut>, below: Row?, save: (List<Shortcut>) -> Unit) {
         val pad = dp(24)
@@ -120,7 +162,7 @@ class ProgramKeysActivity : DialogHostActivity() {
         dialog?.dismiss()
         // Left without an answer.
         if (questionId != 0 && !answered && !isChangingConfigurations) {
-            Questions.answer(questionId, if (Questions.shown(questionId) is Questions.Typing) false else Questions.Chosen.Cancelled)
+            Questions.answer(questionId, if (Questions.shown(questionId) is Questions.Keys) Questions.Chosen.Cancelled else false)
         }
     }
 

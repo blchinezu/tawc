@@ -1,0 +1,240 @@
+From: tawc
+Origin: own
+
+A window that can't get as small as the display is made larger than it, and
+its picture scaled down (window_fit.rs). X has no input outside of its screen:
+a touch there counted at the screen's edge, so the lower and right part of
+such a window was dead. Now the screen is at least as large as all windows
+together. The monitor the clients see only follows the windows of the one in
+front, or the menus of the others would open out of view. Both a moment later,
+since a window may start at a size it doesn't keep.
+--- a/hw/xwayland/xwayland-output.c
++++ b/hw/xwayland/xwayland-output.c
+@@ -122,6 +122,24 @@ output_handle_mode(void *data, struct wl_output *wl_output, uint32_t flags,
+     xwl_output->refresh = refresh;
+ }
+ 
++/**
++ * The size of an output in logical space, or how far the windows of the
++ * client in front reach when that is further: its menus then open where they
++ * belong. Only for an output at the origin, where TAWC has its windows.
++ */
++static void
++output_get_size(struct xwl_output *xwl_output, int *width, int *height)
++{
++    struct xwl_screen *xwl_screen = xwl_output->xwl_screen;
++
++    *width = xwl_output->width;
++    *height = xwl_output->height;
++    if (xwl_output->xdg_output && xwl_output->x == 0 && xwl_output->y == 0) {
++        *width = max(*width, xwl_screen->front_width);
++        *height = max(*height, xwl_screen->front_height);
++    }
++}
++
+ /**
+  * Decides on the maximum expanse of an output in logical space (i.e. in the
+  * Wayland compositor plane) respective to some fix width and height values. The
+@@ -147,6 +165,10 @@ output_get_new_size(struct xwl_output *xwl_output, int *width, int *height)
+ 
+     if (*height < xwl_output->y + output_height)
+         *height = xwl_output->y + output_height;
++
++    /* X has no input outside of its screen. */
++    *width = max(*width, xwl_output->xwl_screen->windows_width);
++    *height = max(*height, xwl_output->xwl_screen->windows_height);
+ }
+ 
+ static int
+@@ -642,11 +664,9 @@ apply_output_change(struct xwl_output *xwl_output)
+      */
+     if (xwl_output->xdg_output == NULL
+         || xwl_output->rotation & (RR_Rotate_0 | RR_Rotate_180)) {
+-        mode_width = xwl_output->width;
+-        mode_height = xwl_output->height;
++        output_get_size(xwl_output, &mode_width, &mode_height);
+     } else {
+-        mode_width = xwl_output->height;
+-        mode_height = xwl_output->width;
++        output_get_size(xwl_output, &mode_height, &mode_width);
+     }
+     if (xwl_output->randr_output) {
+         /* Build a fresh modes array using the current refresh rate */
+@@ -690,6 +710,79 @@ apply_output_change(struct xwl_output *xwl_output)
+     maybe_update_fullscreen_state(xwl_output);
+ }
+ 
++static CARD32
++output_follow_windows(OsTimerPtr timer, CARD32 time, void *data)
++{
++    struct xwl_screen *xwl_screen = data;
++    struct xwl_output *xwl_output = xwl_screen_get_first_output(xwl_screen);
++    int width = 0, height = 0, front_width = 0, front_height = 0;
++    ClientPtr front = NULL;
++    WindowPtr window, client_window;
++    Bool changed;
++
++    if (!xwl_output || !xwl_screen->screen->root)
++        return 0;
++
++    /* From the topmost down. Menus and the like don't count. */
++    for (window = xwl_screen->screen->root->firstChild; window; window = window->nextSib) {
++        int right = window->drawable.x + window->drawable.width;
++        int bottom = window->drawable.y + window->drawable.height;
++
++        if (!window->realized || window->overrideRedirect ||
++            window->drawable.class != InputOutput)
++            continue;
++        client_window = window_get_client_toplevel(window);
++        if (!client_window)
++            continue;
++        if (!front)
++            front = wClient(client_window);
++        if (front == wClient(client_window)) {
++            front_width = max(front_width, right);
++            front_height = max(front_height, bottom);
++        }
++        width = max(width, right);
++        height = max(height, bottom);
++    }
++
++    /* Nothing new for the clients while all of it is within the output. */
++    changed = max(width, xwl_output->width) != max(xwl_screen->windows_width, xwl_output->width) ||
++        max(height, xwl_output->height) != max(xwl_screen->windows_height, xwl_output->height) ||
++        max(front_width, xwl_output->width) != max(xwl_screen->front_width, xwl_output->width) ||
++        max(front_height, xwl_output->height) != max(xwl_screen->front_height, xwl_output->height);
++    xwl_screen->windows_width = width;
++    xwl_screen->windows_height = height;
++    xwl_screen->front_width = front_width;
++    xwl_screen->front_height = front_height;
++    if (changed)
++        apply_output_change(xwl_output);
++
++    return 0;
++}
++
++static void
++output_follow_windows_soon(struct xwl_screen *xwl_screen)
++{
++    if (xwl_screen->rootless)
++        xwl_screen->windows_timer = TimerSet(xwl_screen->windows_timer, 0,
++                                             XWL_WINDOWS_SETTLE_MS,
++                                             output_follow_windows, xwl_screen);
++}
++
++/* To be called when [window] comes, goes, or changes its size or place. */
++void
++xwl_output_check_windows(struct xwl_screen *xwl_screen, WindowPtr window)
++{
++    if (window->parent && !window->parent->parent)
++        output_follow_windows_soon(xwl_screen);
++}
++
++void
++xwl_output_forget_windows(struct xwl_screen *xwl_screen)
++{
++    TimerFree(xwl_screen->windows_timer);
++    xwl_screen->windows_timer = NULL;
++}
++
+ void
+ xwl_output_set_name(struct xwl_output *xwl_output, const char *name)
+ {
+@@ -748,6 +841,7 @@ output_handle_done(void *data, struct wl_output *wl_output)
+     if (xwl_output->xdg_output_done || !xwl_output->xdg_output ||
+         zxdg_output_v1_get_version(xwl_output->xdg_output) >= 3)
+         apply_output_change(xwl_output);
++    output_follow_windows_soon(xwl_screen);
+ }
+ 
+ static void
+--- a/hw/xwayland/xwayland-output.h
++++ b/hw/xwayland/xwayland-output.h
+@@ -81,6 +81,14 @@ struct xwl_emulated_mode {
+ 
+ Bool xwl_screen_init_output(struct xwl_screen *xwl_screen);
+ 
++/* How long windows and output must stay as they are before it follows them:
++ * a window may start at a size it doesn't keep. */
++#define XWL_WINDOWS_SETTLE_MS 100
++
++void xwl_output_check_windows(struct xwl_screen *xwl_screen, WindowPtr window);
++
++void xwl_output_forget_windows(struct xwl_screen *xwl_screen);
++
+ void xwl_output_set_name(struct xwl_output *xwl_output, const char *name);
+ 
+ Bool xwl_screen_init_randr_fixed(struct xwl_screen *xwl_screen);
+--- a/hw/xwayland/xwayland-screen.c
++++ b/hw/xwayland/xwayland-screen.c
+@@ -243,6 +243,7 @@ xwl_close_screen(ScreenPtr screen)
+ #ifdef XWL_HAS_GLAMOR
+     xwl_dmabuf_feedback_destroy(&xwl_screen->default_feedback);
+ #endif
++    xwl_output_forget_windows(xwl_screen);
+     DeleteCallback(&PropertyStateCallback, xwl_property_callback, screen);
+ #ifdef XACE
+     XaceDeleteCallback(XACE_PROPERTY_ACCESS, xwl_access_property_callback, screen);
+--- a/hw/xwayland/xwayland-screen.h
++++ b/hw/xwayland/xwayland-screen.h
+@@ -153,6 +153,12 @@ struct xwl_screen {
+ #endif
+     const char *output_name;
+ 
++    /* How far the clients' windows reach, and those of the one in front
++     * (xwl_output_check_windows) */
++    int windows_width, windows_height;
++    int front_width, front_height;
++    OsTimerPtr windows_timer;
++
+     uint32_t present_capabilities;
+ 
+ #ifdef TAWC
+--- a/hw/xwayland/xwayland-window.c
++++ b/hw/xwayland/xwayland-window.c
+@@ -508,7 +508,7 @@ get_single_input_output_child(WindowPtr window)
+     return input_output_child;
+ }
+ 
+-static WindowPtr
++WindowPtr
+ window_get_client_toplevel(WindowPtr window)
+ {
+     assert(window);
+@@ -1579,6 +1579,8 @@ xwl_realize_window(WindowPtr window)
+     if (!ret)
+         return FALSE;
+ 
++    xwl_output_check_windows(xwl_screen, window);
++
+     if (xwl_screen->rootless) {
+         /* We do not want the COW to be mapped when rootless in Xwayland */
+         if (window == comp_screen->pOverlayWin) {
+@@ -1774,6 +1776,8 @@ xwl_unrealize_window(WindowPtr window)
+     xwl_screen->UnrealizeWindow = screen->UnrealizeWindow;
+     screen->UnrealizeWindow = xwl_unrealize_window;
+ 
++    xwl_output_check_windows(xwl_screen, window);
++
+     if (xwl_window) {
+         if (window == xwl_window->toplevel) {
+             unregister_damage(window);
+@@ -1884,6 +1888,8 @@ xwl_config_notify(WindowPtr window,
+     xwl_screen->ConfigNotify = screen->ConfigNotify;
+     screen->ConfigNotify = xwl_config_notify;
+ 
++    xwl_output_check_windows(xwl_screen, window);
++
+     return ret;
+ }
+ 
+--- a/hw/xwayland/xwayland-window.h
++++ b/hw/xwayland/xwayland-window.h
+@@ -124,6 +124,7 @@ Bool is_surface_from_xwl_window(struct wl_surface *surface);
+ void xwl_window_update_property(struct xwl_window *xwl_window,
+                                 PropertyStateRec *propstate);
+ Bool xwl_window_is_toplevel(WindowPtr window);
++WindowPtr window_get_client_toplevel(WindowPtr window);
+ void xwl_window_check_resolution_change_emulation(struct xwl_window *xwl_window);
+ void xwl_window_rootful_update_title(struct xwl_window *xwl_window);
+ void xwl_window_rootful_update_fullscreen(struct xwl_window *xwl_window,

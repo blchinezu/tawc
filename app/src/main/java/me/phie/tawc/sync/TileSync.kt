@@ -147,8 +147,8 @@ class TileSync(
                 continue
             }
             var fields = EntryFields.fromJson(body.optJSONObject("fields") ?: JSONObject())
-            // Of most entries TAWC brings itself only the hiding can be changed.
-            if (!own && id != null && LauncherEntry.Builtin.fromId(id)?.editable == false) fields = EntryFields(hidden = fields.hidden)
+            // Of most entries TAWC brings itself only their place on Apps can be changed.
+            if (!own && id != null && LauncherEntry.Builtin.fromId(id)?.editable == false) fields = EntryFields(group = fields.group, hidden = fields.hidden)
             val target = id ?: idFor(store, body, fields)
             val haveIcon = have?.iconFile?.let(iconHash)
             val wanted = (body.opt("icon") as? String)?.ifEmpty { null }

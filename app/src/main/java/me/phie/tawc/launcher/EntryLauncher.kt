@@ -561,14 +561,15 @@ object EntryLauncher {
             "export XDG_ACTIVATION_TOKEN=$t DESKTOP_STARTUP_ID=$t; "
         } ?: "")
         // Probe the program, not a leading `env K=V` in a packaged Exec.
-        val argv0 = execArgv0(DesktopEntryFile.splitExec(exec).command) ?: return "$env$exec$tail"
+        val command = DesktopEntryFile.splitExec(exec).command
+        val argv0 = execArgv0(command) ?: return "$env$exec$tail"
         val pak = "chrome_100_percent.pak"
         val ozone = Regex("--ozone-platform(?:-hint)?=(\\S+)", RegexOption.IGNORE_CASE).find(exec)?.groupValues?.get(1)
         val gpuChromium = if (gpu == GpuRoute.CHROMIUM_VULKAN && (ozone == null || ozone.equals("x11", true))) {
             val x11 = (if (ozone == null) " --ozone-platform=x11" else "") +
                 if (exec.contains("disable-high-precision-scrolling")) "" else " --disable-high-precision-scrolling"
             " [ -n \"\$_tawc_vkx\" ] && { export HYBRIS_VULKANPLATFORM=x11 LD_AUDIT=${ChromiumVulkan.GUEST_AUDIT};" +
-                " _tawc_ns=\"\$_tawc_ns $CHROMIUM_VULKAN_FLAGS$x11\"; };"
+                " _tawc_ns=\"\$_tawc_ns $CHROMIUM_VULKAN_FLAGS$x11\" _tawc_f=$CHROMIUM_VULKAN_FEATURES\${_tawc_f:+,\$_tawc_f}; };"
         } else {
             ""
         }
@@ -579,8 +580,14 @@ object EntryLauncher {
                 "_p=$(readlink -f -- \"\$_p\") && " +
                 "{ [ -e \"\${_p%/*}/$pak\" ] || [ -e \"/usr/lib/\${_p##*/}/$pak\" ]; }"
         }
-        val probe = "_tawc_ns=; if $chromium; then _tawc_ns=\"$NO_SANDBOX\";$gpuChromium $CLEAR_CHROMIUM_LOCKS fi; "
-        return "$env$probe$exec \$_tawc_ns$tail"
+        val name = argv0.substringAfterLast('/')
+        val probe = "_tawc_ns=; if $chromium; then _tawc_ns=\"$NO_SANDBOX\" _tawc_f=;${locationFeature(argv0, name)}$gpuChromium" +
+            " [ -z \"\$_tawc_f\" ] || { ${ownFeatures(command, name)} _tawc_ns=\"\$_tawc_ns --enable-features=\${_o:+\$_o,}\$_tawc_f\"; };" +
+            " $CLEAR_CHROMIUM_LOCKS fi; "
+        // Behind a closing "--" (Arch's Signal) they would be taken for files.
+        val program = exec.trimEnd().removeSuffix(" --")
+        val dashes = if (exec.trimEnd() == program) "" else " --"
+        return "$env$probe$program \$_tawc_ns$dashes$tail"
     }
 
     /** `--no-sandbox`, and `--test-type`, which keeps Chromium from
@@ -588,6 +595,34 @@ object EntryLauncher {
      *  It also skips its other startup infobars (default browser, API
      *  keys, session restore); Electron ignores it. */
     internal const val NO_SANDBOX = "--no-sandbox --test-type"
+
+    /** Makes websites learn the location from TAWC's portal
+     *  (notes/location.md); on Linux, Chromium leaves that off. */
+    internal const val CHROMIUM_LOCATION = "LocationProviderManager:LocationProviderManagerMode/PlatformOnly"
+
+    /** Older ones crash when a website asks (crrev.com/c/8780936). */
+    private const val CHROMIUM_LOCATION_SINCE = 162
+
+    private val CHROMIUM_BROWSER = Regex("chromium(-browser)?|(google-)?chrome(-(stable|beta|unstable))?")
+
+    /** Only for browsers: another program may not know `--version` and start. */
+    private fun locationFeature(argv0: String, name: String): String =
+        if (!CHROMIUM_BROWSER.matches(name)) "" else {
+            " _v=\$(${Sh.quote(argv0)} --version 2>/dev/null); _v=\${_v%%.*};" +
+                " [ \"\${_v##* }\" -ge $CHROMIUM_LOCATION_SINCE ] 2>/dev/null && _tawc_f=$CHROMIUM_LOCATION;"
+        }
+
+    private const val FEATURE = "[A-Za-z0-9_,:/.<-]"
+
+    /** Sets `_o` to the features the user turned on for the Chromium [name]:
+     *  in its [command], or in the files that Debian's and Arch's read. Only
+     *  the last `--enable-features` counts, and TAWC's comes last. */
+    private fun ownFeatures(command: String, name: String): String {
+        Regex("--enable-features=($FEATURE+)").findAll(command).lastOrNull()?.let { return "_o='${it.groupValues[1]}';" }
+        return "_o=\$(sed -n 's|^[^#]*--enable-features=\\($FEATURE*\\).*|\\1|p' " +
+            "\"\${XDG_CONFIG_HOME:-\$HOME/.config}\"/${Sh.quote("$name-flags.conf")}" +
+            (if (name == "chromium") " /etc/chromium.d/*" else "") + " 2>/dev/null | tail -n 1);"
+    }
 
     /** Drops profile locks (`SingletonLock -> <hostname>-<pid>`) left under
      *  another hostname: before 1.41 it was `localhost`, and an import or an
@@ -607,7 +642,9 @@ object EntryLauncher {
      *  never matches the ARGB visual Chromium picks under TAWC's
      *  compositing window manager, so GL compositing falls back to software. */
     internal const val CHROMIUM_VULKAN_FLAGS =
-        "--use-gl=angle --use-angle=vulkan --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan --touch-events=enabled"
+        "--use-gl=angle --use-angle=vulkan --touch-events=enabled"
+
+    private const val CHROMIUM_VULKAN_FEATURES = "Vulkan,VulkanFromANGLE,DefaultANGLEVulkan"
 
     /** libhybris's Vulkan platform with XCB/Xlib surfaces (Wayland too). */
     private const val X11_VK_PLATFORM = "${LibhybrisInstallProvider.GUEST_PLUGIN_DIR}/vulkanplatform_x11.so"

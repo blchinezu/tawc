@@ -111,7 +111,7 @@ class FirefoxDefaultsTest {
                     "pref(\"gfx.webrender.compositor\", false);",
                     "pref(\"media.hardware-video-encoding.enabled\", false);",
                     "pref(\"media.av1.enabled\", false);",
-                    "pref(\"network.captive-portal-service.enabled\", false);",
+                    "pref(\"network.captive-portal-service.enabled\", false);", "pref(\"widget.use-xdg-desktop-portal.location\", 1);",
                 ),
                 prefs,
             )

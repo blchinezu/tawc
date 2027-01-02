@@ -16,6 +16,7 @@ Firefox renders via the libhybris Wayland EGL platform against Android's GPU dri
 - `dom.ipc.processPrelaunch.fission.number` 1 instead of 3, Firefox for Android's value: spare content processes kept ready for the next site.
 - `media.av1.enabled` false (since 1.54.0): sites that have several formats, YouTube first, then send VP9 or H.264, which cost less to decode in software. A video that exists only as AV1 doesn't play; `about:config` sets it back.
 - `network.captive-portal-service.enabled` false (since 1.54.0): only the browser's own periodic check for Wi-Fi login pages and its "log in to this network" bar. Android does the same check and shows its own notice; the login pages themselves open as before.
+- `widget.use-xdg-desktop-portal.location` 1 (since 2.5.0): websites learn the phone's location from TAWC ([location.md](location.md)).
 - `gfx.webrender.pbo-uploads` false, only on Mali GPUs (`FirefoxDefaults.isMali`, since 1.54.0): video frames go to the GPU without a detour through a buffer.
 
 `MOZ_DISABLE_WAYLAND_PROXY=1` (`RootfsEnv`, since 1.54.0) leaves out Mozilla's own process-internal relay between the browser and the Wayland socket. It exists for compositors that stop reading; TAWC's sockets hold 4 MB (`roomy_socket`).

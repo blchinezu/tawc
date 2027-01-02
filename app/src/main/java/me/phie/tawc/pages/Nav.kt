@@ -116,7 +116,7 @@ class Ways(var place: Place = Place.APPS) {
 /**
  * Shows the pages of [ways]: one at a time on a narrow window; from
  * [me.phie.tawc.ui.WIDE_DP] on a place's list with its details beside it, and
- * an app's page beside the apps.
+ * an app's or group's page beside the apps.
  */
 class Nav(
     override val activity: TawcActivity,
@@ -269,7 +269,7 @@ class Nav(
             inList = Route.of(place)
             inMain = stack.lastOrNull() ?: usual(place) ?: Route.of(place)
             if (inMain == inList) inList = null
-        } else if (place == Place.APPS && stack.firstOrNull()?.kind == Route.Kind.APP) {
+        } else if (place == Place.APPS && stack.firstOrNull()?.besideApps == true) {
             inMain = Route.of(place)
             inSide = stack.last()
         } else {

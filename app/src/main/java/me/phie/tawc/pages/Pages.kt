@@ -8,6 +8,8 @@ fun makePage(host: PageHost, route: Route): Page = when (route.kind) {
     Route.Kind.SETTINGS -> SettingsPage(host, route)
     Route.Kind.SEARCH -> SearchPage(host, route)
     Route.Kind.APP -> if (route.c.isEmpty()) AppPage(host, route) else TileFormPage(host, route)
+    Route.Kind.GROUP -> GroupPage(host, route)
+    Route.Kind.GROUPS -> GroupsPage(host, route)
     Route.Kind.RUN -> RunSettingsPage(host, route)
     Route.Kind.DISTRO -> DistroPage(host, route)
     Route.Kind.SYNC -> SyncPage(host, route)

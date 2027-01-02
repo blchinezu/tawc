@@ -68,6 +68,12 @@ class KeyComboTest {
         store.update("a") { it.copy(types = true) }
         store.update("a") { it.copy(types = false) }
         assertFalse(file.exists())
+        // No is an answer too.
+        store.update("zen") { it.copy(location = false) }
+        assertEquals(false, DistroKeys.parse(file.readText())!!.of("zen").location)
+        assertNull(store.load().of("firefox").location)
+        store.update("zen") { it.copy(location = null) }
+        assertFalse(file.exists())
         assertEquals(DistroKeys(), store.load())
     }
 }

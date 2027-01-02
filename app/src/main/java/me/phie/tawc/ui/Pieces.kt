@@ -329,8 +329,19 @@ class Chip(context: Context, text: CharSequence, lead: View? = null, soft: Int =
         show()
     }
 
-    fun trailing(view: View, width: Int, height: Int = width) {
-        addView(view, LayoutParams(dp(width), dp(height)).also { it.marginStart = dp(9) })
+    fun trailing(view: View, width: Int, height: Int = width, gap: Int = 9) {
+        addView(view, LayoutParams(dp(width), dp(height)).also { it.marginStart = dp(gap) })
+    }
+
+    /** As wide as its row, with what is [trailing] at the end of it. */
+    fun spread() {
+        word.layoutParams = LayoutParams(0, WRAP_CONTENT, 1f)
+    }
+
+    /** Cuts the word off at [width] dp. */
+    fun maxText(width: Int) {
+        word.maxWidth = dp(width)
+        word.ellipsize = TextUtils.TruncateAt.END
     }
 
     private fun show() {

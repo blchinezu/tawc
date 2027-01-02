@@ -38,6 +38,7 @@ Start here when looking for durable project context. `AGENTS.md` keeps only alwa
 - [syncthing.md](syncthing.md) - Syncthing per distro from a tile: setup, ports, the logged-in link, its own notification, stopping.
 - [keepassxc.md](keepassxc.md) - KeePassXC's databases open with the fingerprint or the lock password: when it asks, how they are handed over and kept. Its global Auto-Type.
 - [shortcuts.md](shortcuts.md) - key combinations of Linux programs that work in other windows, and programs that type into them: the GlobalShortcuts and RemoteDesktop portals.
+- [location.md](location.md) - the phone's location for Linux browsers: the Location portal.
 - [debloater.md](debloater.md) - Android Debloater: the list, the adb connection to the device itself, pairing, Wireless debugging, ratings.
 - [apk-install.md](apk-install.md) - Installing Android apps over adb: "Open with", from Files in a distro, bundles, Google's check; TAWC's own update check.
 - [sync.md](sync.md) - Tiles, apps, packages, repositories and ZeroTier networks kept the same between devices through a folder: format, merging, background installs.

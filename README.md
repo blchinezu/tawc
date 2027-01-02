@@ -15,7 +15,7 @@
   <img src="docs/images/tawc.webp" width="900" alt="TAWC on a tablet and a phone">
 </p>
 
-TAWC installs a real Linux distro inside an Android app: Debian, Arch or Ubuntu. Its programs open next to your Android apps, with sound, camera, notifications and your keyboard. It is a fork of [wmww/tawc](https://github.com/wmww/tawc), Tess's Android Wayland Compositor, made for daily use.
+TAWC installs a real Linux distro inside an Android app: Debian, Arch or Ubuntu. Its programs open next to your Android apps, with sound, camera, location, notifications and your keyboard. It is a fork of [wmww/tawc](https://github.com/wmww/tawc), Tess's Android Wayland Compositor, made for daily use.
 
 ## Features
 
@@ -46,7 +46,7 @@ TAWC installs a real Linux distro inside an Android app: Debian, Arch or Ubuntu.
 
 <table>
   <tr>
-    <td width="25%" align="center" valign="top"><img src="docs/images/apps.webp" alt="Apps"><br><sub><b>Apps</b><br>Websites, programs, terminals</sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/images/apps.webp" alt="Apps"><br><sub><b>Apps</b><br>Grouped as you like</sub></td>
     <td width="25%" align="center" valign="top"><img src="docs/images/distro.webp" alt="A distro's page"><br><sub><b>Distros</b><br>One page for each</sub></td>
     <td width="25%" align="center" valign="top"><img src="docs/images/firefox-3d.webp" alt="Firefox with a 3D page"><br><sub><b>Firefox</b><br>3D on the phone's GPU</sub></td>
     <td width="25%" align="center" valign="top"><img src="docs/images/settings.webp" alt="Settings"><br><sub><b>Settings</b><br>Light, dark and black</sub></td>

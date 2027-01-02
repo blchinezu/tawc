@@ -28,6 +28,10 @@ internal object Questions {
     /** May it type into other windows? */
     class Typing(override val installId: String, override val program: String, override val name: String) : Question<Boolean>()
 
+    /** May it know where the phone is? [allowed]: it may, and only Android has to be asked (again). */
+    class Location(override val installId: String, override val program: String, override val name: String, val allowed: Boolean) :
+        Question<Boolean>()
+
     sealed interface Chosen {
         class Saved(val shortcuts: List<Shortcut>) : Chosen
         data object Cancelled : Chosen

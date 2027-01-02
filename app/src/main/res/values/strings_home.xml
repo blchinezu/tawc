@@ -21,6 +21,8 @@
 
     <!-- Apps -->
     <string name="apps_search">Search apps and settings</string>
+    <string name="apps_search_short">Search</string>
+    <string name="apps_pick_distro">%1$s, choose a distro</string>
     <string name="apps_add">Add to %1$s</string>
     <string name="apps_websites">Websites</string>
     <string name="apps_programs">Programs</string>
@@ -38,6 +40,9 @@
     <string name="apps_show_log">Show the log</string>
     <string name="apps_open_distro">Open its page</string>
     <string name="run_step_name_open">%1$s, open</string>
+    <string name="apps_group_empty">No tiles in it yet</string>
+    <string name="apps_group_hidden">Its tiles are hidden</string>
+    <string name="apps_group_choose">Tap to choose some</string>
     <string name="tile_browser_tab">Open as a browser tab</string>
     <string name="tile_settings">App settings</string>
 
@@ -53,6 +58,37 @@
     <string name="add_ssh_detail">A terminal on another machine</string>
     <string name="add_command">Own command</string>
     <string name="add_command_detail">Anything %1$s can run</string>
+    <string name="add_group">Group</string>
+    <string name="add_group_detail">A title of your own for the tiles you pick</string>
+
+    <!-- Groups of tiles -->
+    <string name="group_new">New group</string>
+    <string name="group_edit">Edit group</string>
+    <string name="group_rename">Rename</string>
+    <string name="group_rename_detail">Leave it empty for %1$s.</string>
+    <string name="group_name_hint">Home, Work, Games</string>
+    <string name="group_taken">Another group has this name.</string>
+    <string name="group_delete_text">Only the group goes. Its tiles stay, each back with its kind.</string>
+    <string name="group_search">Search tiles</string>
+    <string name="group_inside">In this group</string>
+    <string name="group_others">Other tiles</string>
+    <string name="group_tiles">Its tiles</string>
+    <string name="group_in">In %1$s</string>
+    <string name="group_in_hidden">In %1$s, hidden</string>
+    <string name="group_hidden">Hidden</string>
+    <string name="group_pick">Move to group</string>
+    <string name="group_usual">By its kind</string>
+    <string name="groups_title">Groups</string>
+    <string name="groups_arrange">Arrange groups</string>
+    <string name="groups_text">Drag a group to where it belongs. A tap changes it.</string>
+    <string name="group_no_tiles">No tiles, so it doesn\'t show</string>
+    <string name="group_own_no_tiles">No tiles</string>
+    <plurals name="group_count">
+        <item quantity="one">%1$d tile</item>
+        <item quantity="other">%1$d tiles</item>
+    </plurals>
+    <string name="group_up">Move up</string>
+    <string name="group_down">Move down</string>
 
     <!-- Search -->
     <string name="search_try">Try</string>
@@ -206,6 +242,8 @@
     <string name="app_lock_terminal">Fingerprint, screen lock or the lock password. SSH connections and other terminal programs have their own.</string>
     <string name="app_keepass_detail">Its databases, without typing their password</string>
     <string name="app_keys_detail">Works while another window is in front</string>
+    <string name="app_on_apps">On Apps</string>
+    <string name="app_group">Group</string>
     <string name="app_hidden">Hide from Apps</string>
     <string name="app_hidden_detail">The search still finds it</string>
     <string name="app_reset">As it came</string>

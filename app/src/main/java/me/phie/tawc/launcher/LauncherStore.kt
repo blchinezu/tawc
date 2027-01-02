@@ -17,6 +17,7 @@ import me.phie.tawc.terminal.SshPasswords
 import me.phie.tawc.terminal.SshSecrets
 import me.phie.tawc.terminal.SshTile
 import me.phie.tawc.terminal.TerminalChoices
+import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
@@ -70,13 +71,15 @@ data class EntryFields(
     val locked: Boolean? = null,
     /** With [locked]: so does coming back to its window ([me.phie.tawc.lock.LockCover]). */
     val lockAgain: Boolean? = null,
+    /** The user's own [TileGroup] it is in; null, or one that is gone: the one of its kind. */
+    val group: String? = null,
     val hidden: Boolean? = null,
     val extra: Map<String, String> = emptyMap(),
 ) {
     val isEmpty: Boolean get() = this == EntryFields()
 
-    /** Everything as the program came, but still hidden (and with what this build doesn't know). */
-    fun reset() = EntryFields(hidden = hidden, extra = extra)
+    /** Everything as the program came, but where it is on Apps (and what this build doesn't know). */
+    fun reset() = EntryFields(group = group, hidden = hidden, extra = extra)
 
     /** Copy with [field] set to [value] (null clears it). Throws
      *  [IllegalArgumentException] for an unknown field or a value of
@@ -111,6 +114,7 @@ data class EntryFields(
             "ssh" -> copy(ssh = value?.let { it as? SshTile ?: bad(field, it) })
             "locked" -> copy(locked = bool())
             "lockAgain" -> copy(lockAgain = bool())
+            "group" -> copy(group = str())
             "hidden" -> copy(hidden = bool())
             else -> throw IllegalArgumentException("unknown entry field '$field'")
         }
@@ -140,6 +144,7 @@ data class EntryFields(
         ssh?.let { put("ssh", it.toJson()) }
         locked?.let { put("locked", it) }
         lockAgain?.let { put("lockAgain", it) }
+        group?.let { put("group", it) }
         hidden?.let { put("hidden", it) }
     }
 
@@ -147,7 +152,7 @@ data class EntryFields(
         val FIELDS = listOf(
             "name", "comment", "exec", "terminal", "icon", "iconFile", "env", "graphics", "pointer", "pen", "fullscreen",
             "keepScreenOn", "keyboardAtStart", "zinkGpu", "keyboardButton", "battery", "display", "web",
-            "term", "ssh", "locked", "lockAgain", "hidden",
+            "term", "ssh", "locked", "lockAgain", "group", "hidden",
         )
 
         private fun bad(field: String, value: Any?): Nothing =
@@ -182,6 +187,7 @@ data class EntryFields(
                 ssh = SshTile.fromJson(o.optJSONObject("ssh")),
                 locked = bool("locked"),
                 lockAgain = bool("lockAgain"),
+                group = str("group"),
                 hidden = bool("hidden"),
                 extra = buildMap { for (k in o.keys()) if (k !in FIELDS) put(k, jsonText(o.get(k))) },
             )
@@ -205,19 +211,21 @@ data class LauncherEntries(
     val shortcuts: Map<String, EntryFields> = emptyMap(),
     /** The SSH tile that was last saved with an entry machine ([lastEntryMachine]). */
     val lastEntry: String? = null,
+    /** The groups of Apps in their order; empty until one was made, moved or renamed. Read [allGroups]. */
+    val groups: List<TileGroup> = emptyList(),
     /** Unknown top-level keys, as JSON text. */
     val extra: Map<String, String> = emptyMap(),
 ) {
     /**
      * Set [field] of [id] to [value] (null clears it): in the shortcut
-     * when [id] is one, else in its override. Built-ins take `hidden`
-     * only, but for an [LauncherEntry.Builtin.editable] one. An override
-     * left empty is dropped.
+     * when [id] is one, else in its override. Built-ins take `hidden` and
+     * `group` only, but for an [LauncherEntry.Builtin.editable] one. An
+     * override left empty is dropped.
      */
     fun withField(id: String, field: String, value: Any?): LauncherEntries {
         shortcuts[id]?.let { return copy(shortcuts = shortcuts + (id to it.with(field, value))) }
-        require(LauncherEntry.Builtin.fromId(id)?.editable != false || field == "hidden") {
-            "built-in '$id' takes hidden only"
+        require(LauncherEntry.Builtin.fromId(id)?.editable != false || field == "hidden" || field == "group") {
+            "built-in '$id' takes hidden and group only"
         }
         return withOverride(id, (overrides[id] ?: EntryFields()).with(field, value))
     }
@@ -228,6 +236,31 @@ data class LauncherEntries(
     fun withShortcut(id: String, fields: EntryFields) = copy(shortcuts = shortcuts + (id to fields))
 
     fun withoutShortcut(id: String) = copy(shortcuts = shortcuts - id)
+
+    /** Every group of Apps in its order. */
+    val allGroups: List<TileGroup> get() = TileGroup.arranged(groups, groups.map { it.id })
+
+    /** Renames the group [id], or adds it before all others. */
+    fun withGroup(id: String, name: String?): LauncherEntries {
+        val all = allGroups
+        val new = TileGroup(id, name)
+        return copy(groups = if (all.any { it.id == id }) all.map { if (it.id == id) new else it } else listOf(new) + all)
+    }
+
+    /** Deletes one of the user's own; its tiles are back with those of their kind. */
+    fun withoutGroup(id: String): LauncherEntries =
+        copy(groups = allGroups.filter { it.id != id || !it.own }).inGroup((overrides + shortcuts).filterValues { it.group == id }.keys, null)
+
+    fun withGroupOrder(order: List<String>): LauncherEntries = copy(groups = TileGroup.arranged(allGroups, order))
+
+    /** Puts [tiles] into the group [id] of the user's own; null: with those of their kind. */
+    fun inGroup(tiles: Collection<String>, id: String?): LauncherEntries =
+        // A tile of the user's own may be gone meanwhile, deleted on another device.
+        tiles.filter { it in shortcuts || !it.startsWith(SHORTCUT_PREFIX) }.fold(this) { s, tile -> s.withField(tile, "group", id) }
+
+    /** With the tiles of each group in the one that took its place. */
+    fun regrouped(into: Map<String, String>): LauncherEntries =
+        into.entries.fold(this) { s, (from, to) -> s.inGroup((s.overrides + s.shortcuts).filterValues { it.group == from }.keys, to) }
 
     /** [lockedAs]: the name of its tile, if that has a lock. */
     class LastEntry(val login: SshLogin, val lockedAs: String?)
@@ -263,6 +296,9 @@ data class LauncherEntries(
         put("version", version)
         put("migrated", migrated)
         lastEntry?.let { put("lastEntry", it) }
+        if (groups.isNotEmpty()) {
+            put("groups", JSONArray().apply { for (g in groups) put(JSONObject().put("id", g.id).apply { g.name?.let { put("name", it) } }) })
+        }
         put("overrides", JSONObject().apply { for ((k, v) in overrides.toSortedMap()) put(k, v.toJson()) })
         put("shortcuts", JSONObject().apply { for ((k, v) in shortcuts.toSortedMap()) put(k, v.toJson()) })
     }.toString(2)
@@ -270,7 +306,7 @@ data class LauncherEntries(
     companion object {
         const val VERSION = 1
         const val SHORTCUT_PREFIX = "tawc:app:"
-        private val KEYS = setOf("version", "migrated", "overrides", "shortcuts", "lastEntry")
+        private val KEYS = setOf("version", "migrated", "overrides", "shortcuts", "lastEntry", "groups")
 
         /** Throws [IllegalArgumentException] for a newer [version] or
          *  text that isn't a JSON object. */
@@ -293,6 +329,13 @@ data class LauncherEntries(
                 overrides = map("overrides"),
                 shortcuts = map("shortcuts"),
                 lastEntry = o.opt("lastEntry") as? String,
+                groups = o.optJSONArray("groups")?.let { a ->
+                    (0 until a.length()).mapNotNull { i ->
+                        val g = a.optJSONObject(i) ?: return@mapNotNull null
+                        TileGroup((g.opt("id") as? String)?.ifEmpty { null } ?: return@mapNotNull null, (g.opt("name") as? String)?.let(TileGroup::cleanName))
+                            .takeIf { it.name != null || !it.own }
+                    }
+                }.orEmpty(),
                 extra = buildMap {
                     for (k in o.keys()) if (k !in KEYS) put(k, EntryFields.jsonText(o.get(k)))
                 },

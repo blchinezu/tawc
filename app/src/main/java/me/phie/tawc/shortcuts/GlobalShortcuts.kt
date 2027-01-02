@@ -9,6 +9,8 @@ import me.phie.tawc.battery.AppPower
 import me.phie.tawc.compositor.NativeBridge
 import me.phie.tawc.keepass.KeePassAutoType
 import me.phie.tawc.keepass.KeePassXc
+import me.phie.tawc.launcher.DesktopEntryFile
+import me.phie.tawc.launcher.EntryLauncher
 import me.phie.tawc.notify.PortalShortcut
 import me.phie.tawc.notify.ShortcutKeeper
 import me.phie.tawc.notify.WantedShortcut
@@ -45,6 +47,10 @@ internal object GlobalShortcuts {
     /** Whose shortcut a key that is down was. */
     private val down = HashMap<Int, Pair<Live, String>>()
     @Volatile private var softAt = 0L
+
+    /** The name the program of the command line [exec] goes by in [KeysStore]. */
+    fun programOf(exec: String): String? =
+        EntryLauncher.execArgv0(DesktopEntryFile.splitExec(exec).command)?.substringAfterLast('/')?.take(NAME_LENGTH)
 
     /** Nothing can be kept for it. */
     fun unknown(pid: Int) {

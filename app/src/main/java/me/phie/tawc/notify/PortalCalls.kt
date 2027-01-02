@@ -5,8 +5,9 @@ import java.io.File
 
 /**
  * What the portals that answer through requests and sessions have in common
- * ([ScreenCastPortal], [GlobalShortcutsPortal], [RemoteDesktopPortal]): a
- * method returns a request's path, and a signal on it brings the answer.
+ * ([ScreenCastPortal], [GlobalShortcutsPortal], [RemoteDesktopPortal],
+ * [LocationPortal]): a method returns a request's path, and a signal on it
+ * brings the answer.
  */
 internal class PortalCalls(private val conn: DBusConnection) {
     private var counter = 0

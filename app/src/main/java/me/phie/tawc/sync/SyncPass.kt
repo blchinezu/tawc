@@ -48,6 +48,8 @@ class SyncPass(
         /** The first sync with this folder. */
         val joining: Boolean,
         val tiles: TileSync.Result?,
+        /** The groups the tiles are in. */
+        val groups: GroupSync.Result?,
         /** The networks the distro is to have instead of what it has. */
         val networks: List<ZtNetwork>?,
         val apps: AppSync.Result?,
@@ -77,29 +79,35 @@ class SyncPass(
         var state = if (joining) SyncState(config.place) else old!!
 
         var tiles: TileSync.Result? = null
+        var groups: GroupSync.Result? = null
         launcher.edit(id) { store ->
             // The store is gone: nobody deleted those tiles one by one.
-            val lost = store.editedAt == null && state.applied.any { (k, a) -> a.here && TileSync.handles(k) }
+            val lost = store.editedAt == null && state.applied.any { (k, a) -> a.here && (TileSync.handles(k) || GroupSync.handles(k)) }
+            val g = GroupSync(config.device, now, store.editedAt ?: now, joining || lost)
+                .merge(store.entries, state.items, if (lost) emptyMap() else state.applied, remote)
+            groups = g
             val r = TileSync(
                 config.device, now, store.editedAt ?: now, joining || lost,
                 iconHash = { name -> hashOf(store.icon(name)) },
                 takeIcon = { hash, slug -> if (dry) null else folder.icon(hash)?.let { store.addIcon(it, slug) } },
-            ).merge(store.entries, state.items, if (lost) emptyMap() else state.applied, remote)
+            ).merge(g.store, state.items, if (lost) emptyMap() else state.applied, remote)
             tiles = r
             state = state.copy(
-                items = state.items.filterKeys { !TileSync.handles(it) } + r.items,
-                applied = state.applied.filterKeys { !TileSync.handles(it) } + r.applied,
+                items = state.items.filterKeys { !TileSync.handles(it) && !GroupSync.handles(it) } + r.items + g.items,
+                applied = state.applied.filterKeys { !TileSync.handles(it) && !GroupSync.handles(it) } + r.applied + g.applied,
             )
             if (dry) return@edit
             // The share may have lost one: every device puts back what it has.
             val wanted = TileSync.icons(r.items)
-            for (name in r.store.referencedIcons()) {
+            // That is a change of its own, which the next look sends.
+            val next = r.store.regrouped(g.moved)
+            for (name in next.referencedIcons()) {
                 val hash = hashOf(store.icon(name)) ?: continue
                 if (hash in wanted) folder.putIcon(hash) { store.icon(name).readBytes() }
             }
-            if (r.store != store.entries) {
-                files.ahead(state, r.store.toJson())
-                store.write(r.store)
+            if (next != store.entries) {
+                files.ahead(state, next.toJson())
+                store.write(next)
             }
         }
 
@@ -159,7 +167,7 @@ class SyncPass(
 
         // What this distro has no use for, and kinds of a newer TAWC: passed on.
         val rest = remote.filter { (k, item) ->
-            !TileSync.handles(k) && !PasswordSync.handles(k) && !FolderSync.handles(k) && k != SyncKey.ZEROTIER && k != SyncKey.SETTINGS && k != SyncKey.LOCK && !SyncKey.isInstallable(k, distro) && item.newerThan(state.items[k])
+            !TileSync.handles(k) && !GroupSync.handles(k) && !PasswordSync.handles(k) && !FolderSync.handles(k) && k != SyncKey.ZEROTIER && k != SyncKey.SETTINGS && k != SyncKey.LOCK && !SyncKey.isInstallable(k, distro) && item.newerThan(state.items[k])
         }
         if (rest.isNotEmpty()) state = state.copy(items = state.items + rest)
 
@@ -174,6 +182,7 @@ class SyncPass(
             state = state,
             joining = joining,
             tiles = tiles,
+            groups = groups,
             networks = wantedNetworks,
             apps = apps,
             settings = changed,

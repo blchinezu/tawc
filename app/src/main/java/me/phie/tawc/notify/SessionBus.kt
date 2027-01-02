@@ -18,6 +18,7 @@ import me.phie.tawc.install.InstallationStore
 import me.phie.tawc.install.MethodRunHelper
 import me.phie.tawc.session.SessionHolds
 import me.phie.tawc.share.ScreenShares
+import me.phie.tawc.location.PhoneLocation
 import me.phie.tawc.shortcuts.GlobalShortcuts
 import me.phie.tawc.shortcuts.Typing
 import me.phie.tawc.tasks.GuestServices
@@ -318,7 +319,8 @@ internal object SessionBus {
                     val screenCast = ScreenCastPortal(conn, ScreenShares.forDistro(bus.distroId, bus.rootfs))
                     val shortcuts = GlobalShortcutsPortal(conn, GlobalShortcuts.keeper(app, bus.distroId))
                     val remote = RemoteDesktopPortal(conn, Typing(app, bus.distroId))
-                    val portal = SettingsPortal(conn, screenCast, shortcuts, remote) { LinuxAppearance.portalValues(app) }
+                    val location = LocationPortal(conn, PhoneLocation.locator(app, bus.distroId))
+                    val portal = SettingsPortal(conn, screenCast, shortcuts, remote, location) { LinuxAppearance.portalValues(app) }
                     val ibus = IbusPortal(conn)
                     val screenSaver = ScreenSaver(conn) { NativeBridge.setKeepScreenOnPids(bus.distroId, it) }
                     val apks = me.phie.tawc.apk.ApkOpener(conn) { me.phie.tawc.apk.ApkOpener.ask(app, bus.distroId, bus.rootfs, it) }
@@ -334,6 +336,7 @@ internal object SessionBus {
                             screenCast.senderGone(it)
                             shortcuts.senderGone(it)
                             remote.senderGone(it)
+                            location.senderGone(it)
                             ibus.senderGone(it)
                             screenSaver.senderGone(it)
                         },
@@ -353,6 +356,7 @@ internal object SessionBus {
                         screenCast.closeAll()
                         shortcuts.closeAll()
                         remote.closeAll()
+                        location.closeAll()
                         ibus.close()
                         media.close()
                         screenSaver.close()

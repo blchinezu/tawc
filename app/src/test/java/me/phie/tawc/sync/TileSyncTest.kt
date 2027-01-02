@@ -108,7 +108,7 @@ class TileSyncTest {
             "battery" to BatterySettings(afterMinutes = 5),
             "display" to DisplaySettings(80, 1.75f, 2f, 1.25f, 60, true, 1.5f, DeskFullscreen.BARS),
             "web" to WebApp("https://a.example", vpnUrl = "https://b.example", browser = "zen", kiosk = true, siteIcon = true, reload = true),
-            "term" to TerminalChoices(hideBars = true), "ssh" to SshTile(SshRoute("ssh box")), "locked" to true, "lockAgain" to true, "hidden" to true,
+            "term" to TerminalChoices(hideBars = true), "ssh" to SshTile(SshRoute("ssh box")), "locked" to true, "lockAgain" to true, "group" to "h", "hidden" to true,
         )
         assertEquals(EntryFields.FIELDS.toSet(), all.keys)
         val full = all.entries.fold(EntryFields()) { e, (k, v) -> e.with(k, v) }

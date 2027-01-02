@@ -43,12 +43,14 @@ data class LauncherEntry(
     /** Effective store icon file name (`launcher/icons/`), or empty. */
     val iconFile: String = "",
     val source: Source = Source.DESKTOP,
-    /** Store fields applied over the scanned file (`hidden` excluded). */
+    /** Store fields applied over the scanned file (`hidden` and `group` excluded). */
     val overridden: Set<String> = emptySet(),
     /** Scanned value of each overridden `name`/`comment`/`exec`/`icon`
      *  (and `terminal`, as `"true"`/`"false"`). */
     val packaged: Map<String, String> = emptyMap(),
     val hidden: Boolean = false,
+    /** [EntryFields.group], by [list] and [find]. */
+    val group: String? = null,
     /** Exported before [exec] at launch. */
     val env: Map<String, String> = emptyMap(),
     /** The Graphics choice's [GraphicsChoice.key], or null for Default. */
@@ -97,7 +99,7 @@ data class LauncherEntry(
         iconFile = fields.iconFile.orEmpty(),
         iconPath = iconPath,
         packaged = mapOf("name" to name, "icon" to ""),
-        overridden = fields.toJson().keys().asSequence().toSet() - "hidden",
+        overridden = fields.toJson().keys().asSequence().toSet() - setOf("hidden", "group"),
         pointer = fields.pointer,
         fullscreen = fields.fullscreen,
         keepScreenOn = fields.keepScreenOn,
@@ -175,7 +177,7 @@ data class LauncherEntry(
 
         /** [kind] as [inst] has it: an [Builtin.editable] one with what the user changed. Blocking. */
         fun builtinIn(context: Context, inst: Installation, kind: Builtin, store: LauncherEntries? = LauncherStore(context).load(inst.id)): LauncherEntry {
-            val plain = builtin(context, kind, store?.isHidden(kind.id) == true)
+            val plain = builtin(context, kind, store?.isHidden(kind.id) == true).copy(group = store?.fields(kind.id)?.group)
             val fields = store?.overrides?.get(kind.id)?.takeIf { kind.editable } ?: return plain
             val launcher = LauncherStore(context)
             val iconPath = fields.iconFile?.let { File(launcher.iconsDir(inst.id), it).path }
@@ -218,19 +220,20 @@ data class LauncherEntry(
             val launcher = LauncherStore(context)
             val store = launcher.load(inst.id)
             val builtins = builtinsFor(context, inst, store)
-            return withBuiltins(withoutSyncthingLaunchers(scanAndSync(launcher.rootfs(inst.id)), builtins), builtins)
+            return withBuiltins(withoutSyncthingLaunchers(scanAndSync(launcher.rootfs(inst.id), store), builtins), builtins)
         }
 
         /** The merged entry [id] of [inst] (built-ins excluded), or null.
          *  Side effects and blocking like [list]. */
         fun find(context: Context, inst: Installation, id: String): LauncherEntry? {
             val launcher = LauncherStore(context)
-            launcher.load(inst.id)
-            return scanAndSync(launcher.rootfs(inst.id)).firstOrNull { it.id == id }
+            val store = launcher.load(inst.id)
+            return scanAndSync(launcher.rootfs(inst.id), store).firstOrNull { it.id == id }
         }
 
-        private fun scanAndSync(rootfs: File): List<LauncherEntry> {
-            val entries = scan(rootfs.path)
+        private fun scanAndSync(rootfs: File, store: LauncherEntries?): List<LauncherEntry> {
+            // The scanner has no use for groups.
+            val entries = scan(rootfs.path).map { e -> store?.fields(e.id)?.group?.let { e.copy(group = it) } ?: e }
             runCatching { FileDefaults.apply(rootfs, entries) }
                 .onFailure { Log.w("tawc", "launcher: default apps for files in $rootfs failed", it) }
             return entries

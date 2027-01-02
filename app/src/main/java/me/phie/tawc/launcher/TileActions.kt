@@ -3,13 +3,8 @@ package me.phie.tawc.launcher
 import android.content.Intent
 import android.os.SystemClock
 import android.provider.Settings
-import android.graphics.drawable.InsetDrawable
-import android.text.SpannableString
-import android.text.style.ForegroundColorSpan
 import android.util.Log
-import android.view.Gravity
 import android.view.View
-import android.widget.PopupMenu
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,10 +25,9 @@ import me.phie.tawc.install.distro.DistroRegistry
 import me.phie.tawc.syncthing.Syncthing
 import me.phie.tawc.terminal.Run
 import me.phie.tawc.terminal.Runs
+import me.phie.tawc.ui.MenuRow
 import me.phie.tawc.ui.ask
-import me.phie.tawc.ui.dp
-import me.phie.tawc.ui.look
-import me.phie.tawc.ui.symbol
+import me.phie.tawc.ui.menu
 
 /** What can be done with a distro's tiles, on every page that shows them. */
 class TileActions(
@@ -43,6 +37,8 @@ class TileActions(
     private val askBrowser: (Intent) -> Unit,
     /** Opens the page of a tile; null: that is where one is. */
     private val settings: ((String, LauncherEntry) -> Unit)?,
+    /** Makes a group that starts with a tile. */
+    private val newGroup: (String, LauncherEntry) -> Unit = { _, _ -> },
     /** Shows an uninstall that was started. */
     private val showRun: (Int) -> Unit,
 ) {
@@ -55,55 +51,38 @@ class TileActions(
         EntryLauncher.launch(activity.applicationContext, inst, entry, newWindow, inBrowser = inBrowser, beside = beside)
     }
 
-    private class Item(val icon: Int, val label: Int, val group: Int = 0, val danger: Boolean = false, val run: () -> Unit)
-
     /** The menu of [entry]'s tile at [anchor]. */
     fun menu(anchor: View, distro: String, entry: LauncherEntry) {
         scope.launch {
             // Reads the package database the first time.
             val remove = withContext(Dispatchers.IO) { uninstallOf(distro, entry) }
             if (!anchor.isAttachedToWindow) return@launch
-            val popup = PopupMenu(activity, anchor, Gravity.CENTER)
-            popup.setForceShowIcon(true)
-            val items = items(distro, entry, remove)
-            items.forEachIndexed { i, item ->
-                val color = if (item.danger) activity.look.bad else activity.look.ink
-                val text = SpannableString(activity.getString(item.label)).apply { setSpan(ForegroundColorSpan(color), 0, length, 0) }
-                popup.menu.add(item.group, i, i, text).setIcon(
-                    // The menu puts it right at its edge.
-                    InsetDrawable(activity.symbol(item.icon, if (item.danger) color else activity.look.muted), activity.dp(12), 0, 0, 0),
-                )
-            }
-            androidx.core.view.MenuCompat.setGroupDividerEnabled(popup.menu, true)
-            popup.setOnMenuItemClickListener {
-                items[it.itemId].run()
-                true
-            }
-            popup.show()
+            activity.menu(anchor, items(distro, entry, remove))
         }
     }
 
-    private fun items(distro: String, entry: LauncherEntry, remove: String?): List<Item> {
+    private fun items(distro: String, entry: LauncherEntry, remove: String?): List<MenuRow> {
         val builtin = entry.builtin
         val term = builtin == LauncherEntry.Builtin.TERM
         val syncthing = builtin == LauncherEntry.Builtin.SYNCTHING
         return listOfNotNull(
             // A tap brings a running app's window forward; this starts it again.
-            Item(R.drawable.sym_add, R.string.launcher_action_new_window) { launch(distro, entry, newWindow = true) }
+            MenuRow(R.drawable.sym_add, R.string.launcher_action_new_window) { launch(distro, entry, newWindow = true) }
                 .takeIf { (builtin == null || term) && entry.web == null && EntryLauncher.isRunning(distro, entry.id) },
             // Android's own split screen menu pairs apps, and all windows here are TAWC's.
             SplitScreen.offer(activity)?.takeIf { builtin == null || term || syncthing }?.let {
                 val label = if (it == SplitScreen.Offer.ENTER) R.string.launcher_action_split else R.string.launcher_action_other_half
-                Item(R.drawable.sym_splitscreen_right, label) { launch(distro, entry, beside = true) }
+                MenuRow(R.drawable.sym_splitscreen_right, label) { launch(distro, entry, beside = true) }
             },
-            Item(R.drawable.sym_open_in_new, R.string.tile_browser_tab) { launch(distro, entry, inBrowser = true) }.takeIf { entry.web != null || syncthing },
-            Item(R.drawable.sym_home, R.string.launcher_action_add_home) { pin(distro, entry) }.takeIf { builtin == null || builtin.pinnable },
-            Item(R.drawable.sym_stop_circle, R.string.syncthing_action_stop) { stopSyncthing(distro) }.takeIf { syncthing && Syncthing.isRunning(distro) },
-            settings?.let { open -> Item(R.drawable.sym_settings, R.string.tile_settings, 1) { open(distro, entry) }.takeIf { builtin == null || builtin.editable } },
-            if (entry.hidden) Item(R.drawable.sym_visibility, R.string.launcher_action_unhide, 1) { hide(distro, entry, false) }
-            else Item(R.drawable.sym_visibility_off, R.string.launcher_action_hide, 1) { hide(distro, entry, true) },
-            remove?.let { Item(R.drawable.sym_delete, R.string.launcher_action_uninstall, 1, danger = true) { uninstall(distro, entry, it) } },
-            Item(R.drawable.sym_delete, R.string.editor_delete, 1, danger = true) { confirmDelete(distro, entry) }
+            MenuRow(R.drawable.sym_open_in_new, R.string.tile_browser_tab) { launch(distro, entry, inBrowser = true) }.takeIf { entry.web != null || syncthing },
+            MenuRow(R.drawable.sym_home, R.string.launcher_action_add_home) { pin(distro, entry) }.takeIf { builtin == null || builtin.pinnable },
+            MenuRow(R.drawable.sym_stop_circle, R.string.syncthing_action_stop) { stopSyncthing(distro) }.takeIf { syncthing && Syncthing.isRunning(distro) },
+            settings?.let { open -> MenuRow(R.drawable.sym_settings, R.string.tile_settings, 1) { open(distro, entry) }.takeIf { builtin == null || builtin.editable } },
+            MenuRow(R.drawable.sym_grid_view, R.string.group_pick, 1) { move(distro, entry) },
+            if (entry.hidden) MenuRow(R.drawable.sym_visibility, R.string.launcher_action_unhide, 1) { hide(distro, entry, false) }
+            else MenuRow(R.drawable.sym_visibility_off, R.string.launcher_action_hide, 1) { hide(distro, entry, true) },
+            remove?.let { MenuRow(R.drawable.sym_delete, R.string.launcher_action_uninstall, 1, danger = true) { uninstall(distro, entry, it) } },
+            MenuRow(R.drawable.sym_delete, R.string.editor_delete, 1, danger = true) { confirmDelete(distro, entry) }
                 .takeIf { entry.source == LauncherEntry.Source.SHORTCUT },
         )
     }
@@ -130,6 +109,20 @@ class TileActions(
     fun hide(distro: String, entry: LauncherEntry, hidden: Boolean) {
         AppLists.change(distro, entry.id) { it.copy(hidden = hidden) }
         change(distro) { e -> e.withField(entry.id, "hidden", if (hidden) true else null) }
+    }
+
+    /** Asks for the group [entry] is to be in. */
+    fun move(distro: String, entry: LauncherEntry) {
+        scope.launch {
+            val store = withContext(Dispatchers.IO) { LauncherStore(activity).load(distro) } ?: return@launch
+            if (activity.isDestroyed) return@launch
+            activity.pickGroup(
+                entry.name.ifEmpty { entry.id }, store.allGroups, TileGroup.Kind.of(entry), store.fields(entry.id)?.group, { newGroup(distro, entry) },
+            ) { group ->
+                AppLists.change(distro, entry.id) { it.copy(group = group) }
+                change(distro) { e -> e.inGroup(listOf(entry.id), group) }
+            }
+        }
     }
 
     private fun change(distro: String, change: (LauncherEntries) -> LauncherEntries) {

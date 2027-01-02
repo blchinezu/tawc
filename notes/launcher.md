@@ -45,7 +45,7 @@ Each distro's programs, from the `.desktop` files inside its rootfs and TAWC's o
    `UserRootfsSession.startInside`, reading the merged output through
    `MethodRunHelper.collectProcess` for the program's whole lifetime (a
    full pipe would block it).
-   `EntryLauncher.guiCommand` prefixes a guest-side probe: if argv0 resolves (`command -v` + `readlink -f`) next to `chrome_100_percent.pak`, or `/usr/lib/<name>/` has one, it appends `--no-sandbox --test-type` (`NO_SANDBOX`). Chromium-family apps (Chromium, ChatGPT) refuse to run as root without `--no-sandbox` and ignore `ELECTRON_DISABLE_SANDBOX`; `--test-type` (1.40.0) stops Chromium's "You are using an unsupported command-line flag" infobar, and with it its other startup infobars (default browser, API keys, session restore). The other way, a `CommandLineFlagSecurityWarningsEnabled` policy in the guest, would hide only that one (not tried). Checked on the tablet (1.40.0, 2026-12-20): no infobar, and a page's "Leave site?" question still comes up on Ctrl+W; the "Restore pages?" bubble after a crash is not an infobar and still shows. The same prefix removes profile locks (`~/.config/*/SingletonLock`, also one level deeper) that name another hostname and a process that is gone: Chromium takes them for another computer's and shows a question instead of starting. They come from before the distros had a hostname of their own (`localhost` then), or from an import or an edited `/etc/hostname`. Seen and fixed on the S23, 2026-12-23.
+   `EntryLauncher.guiCommand` prefixes a guest-side probe: if argv0 resolves (`command -v` + `readlink -f`) next to `chrome_100_percent.pak`, or `/usr/lib/<name>/` has one, it appends `--no-sandbox --test-type` (`NO_SANDBOX`). They go before a closing `--` (Arch's `signal-desktop -- %u`), behind which they would be taken for files. Chromium-family apps (Chromium, ChatGPT) refuse to run as root without `--no-sandbox` and ignore `ELECTRON_DISABLE_SANDBOX`; `--test-type` (1.40.0) stops Chromium's "You are using an unsupported command-line flag" infobar, and with it its other startup infobars (default browser, API keys, session restore). The other way, a `CommandLineFlagSecurityWarningsEnabled` policy in the guest, would hide only that one (not tried). Checked on the tablet (1.40.0, 2026-12-20): no infobar, and a page's "Leave site?" question still comes up on Ctrl+W; the "Restore pages?" bubble after a crash is not an infobar and still shows. The same prefix removes profile locks (`~/.config/*/SingletonLock`, also one level deeper) that name another hostname and a process that is gone: Chromium takes them for another computer's and shows a question instead of starting. They come from before the distros had a hostname of their own (`localhost` then), or from an import or an edited `/etc/hostname`. Seen and fixed on the S23, 2026-12-23.
    `UserRootfsSession` holds a session reason while the process lives.
    The pane clears the query and drops the IME (a 500 ms debounce stops
    a hardware Enter's key event + editor action double-launching); the
@@ -280,7 +280,7 @@ tests in `tests/integration/tests/launcher.rs`.
 `LauncherEntry.Builtin` entries are synthesized Kotlin-side
 (`builtinsFor` + `withBuiltins`, unit-tested) after the scan, not
 `.desktop` files. Ids carry a reserved `tawc:` prefix (scanned ids with
-it are dropped), so hide state (a `hidden` override) and pin ids work unchanged and the query matches them like any entry. That is the only field a built-in takes, and none has settings, except (`Builtin.editable`) Syncthing's (since 1.70.0), a website app but for its address ([syncthing.md](syncthing.md) "The tile"), and the Terminal's (since 1.74.0), whose settings all terminals follow ([terminal.md](terminal.md) "Windows").
+it are dropped), so hide state (a `hidden` override) and pin ids work unchanged and the query matches them like any entry. That and `group` are the only fields a built-in takes, and none has settings, except (`Builtin.editable`) Syncthing's (since 1.70.0), a website app but for its address ([syncthing.md](syncthing.md) "The tile"), and the Terminal's (since 1.74.0), whose settings all terminals follow ([terminal.md](terminal.md) "Windows").
 
 | Entry | Id | Action | Offered | Pin |
 |---|---|---|---|---|
@@ -327,7 +327,8 @@ The store is app-owned, so it works for every method (chroot too),
 travels with export/import (notes/installation.md "Export / import")
 and goes away on uninstall.
 
-- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `keyboardAtStart`, `zinkGpu`, `keyboardButton`, `battery` and `display` (objects, [battery.md](battery.md)), `term` and `ssh` (objects, [terminal.md](terminal.md)), `locked` and `lockAgain` ([distro-lock.md](distro-lock.md) "Tiles"), `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
+- **Fields** (same for both maps, all optional): `name`, `comment`, `exec`, `terminal`, `icon` (theme name or in-rootfs path), `iconFile` (under `icons/`, wins over `icon`), `env` (exported at launch, not spliced into Exec), `graphics`, `pointer`, `fullscreen`, `keepScreenOn`, `keyboardAtStart`, `zinkGpu`, `keyboardButton`, `battery` and `display` (objects, [battery.md](battery.md)), `term` and `ssh` (objects, [terminal.md](terminal.md)), `locked` and `lockAgain` ([distro-lock.md](distro-lock.md) "Tiles"), `group` (id of one of the user's own groups), `hidden`. Unknown fields and top-level keys are kept on rewrite (`EntryFields.extra`), so an older app doesn't drop a newer one's data; wrongly typed known fields are dropped. A `version` newer than 1 is refused: Kotlin won't load or write the store, Rust ignores it.
+- **Groups** (`groups`, top level, since 2.3.0): the groups of Apps in their order, each with an `id` and maybe a `name`; `websites`, `programs` and `terminals` are the automatic ones. Missing until one was made, moved or renamed. Read `LauncherEntries.allGroups`. Rust knows neither these nor the field `group`: Kotlin adds it to the scanned entries (`LauncherEntry.list`, `find`). [home.md](home.md) "Groups".
 - **Overrides** apply field by field over the scanned entry; the rest
   still comes from the live file, so package upgrades reach it. An
   override whose entry is gone is kept and does nothing (it comes back
@@ -337,7 +338,7 @@ and goes away on uninstall.
   they can't collide. A shortcut replaces a scanned entry with the same
   id (migrated v3 entries keep their old slug id). Exec is required;
   name defaults to Exec.
-- **Built-ins** take `hidden` only (`withField` refuses the rest); Syncthing's takes all, with a `web` object without `url`, and so does the Terminal's.
+- **Built-ins** take `hidden` and `group` only (`withField` refuses the rest); Syncthing's takes all, with a `web` object without `url`, and so does the Terminal's.
 - **Writes**: `LauncherStore.update(id) { store, iconFile -> … }`, a
   read-modify-write under a process-global per-install lock, atomic
   temp-file rename, never creating a slot that has no `metadata.json`.
@@ -401,10 +402,11 @@ with `"migrated": 1`; idempotent.
 - **SSH connection** (`ssh`, `SshFields`): the commands, a password for each, "Connect differently on VPN", "Through an entry machine" and "Then run". A saved password can be replaced or cleared, but not looked at. A box that is ticked fills what is empty below it (`SshLogin.or`, a password only for the same command): "Connect differently on VPN" with the machine above, "Through an entry machine" with the one typed for the other way, else the one last saved in this distro (`LauncherEntries.lastEntry` names its tile). Never another distro's, which may be locked. Passwords are kept apart ([terminal.md](terminal.md) "SSH connections").
 - **What runs in a terminal:** the row of keys, staying open at the end. All but the Terminal tile itself follow that one.
 - **Safety:** the lock, asking again; KeePassXC's databases; the shortcut in other windows.
+- **On Apps:** the group, Hide.
 
 Rules (`TileEdit`, pure, `TileEditTest`):
 
-- **Scanned entry:** a field shows its effective value. One that differs from the packaged one (trimmed) is stored as an override; a blank name or command means the packaged one. "As it came" drops every override but the hide state. `comment`, `hidden` and unknown fields are kept.
+- **Scanned entry:** a field shows its effective value. One that differs from the packaged one (trimmed) is stored as an override; a blank name or command means the packaged one. "As it came" drops every override but the hide state and the group. `comment`, `hidden` and unknown fields are kept.
 - **Shortcut** (`tawc:app:...`): read from its store record, not from the scan, whose name fallback to Exec must not be saved back. Deleting it also disables its icon on Android's home screen (`EntryShortcuts.disablePin`); one made again under the same slug and pinned again enables it. A new one of one's own runs in a terminal unless changed, as most are.
 - **Environment variables:** an invalid name, or one used twice, can't be saved. At launch `EntryLauncher.envPrefix` exports them shell-quoted and skips invalid names.
 - Switches and choices are stored at once, text with Save, each through `LauncherStore.update` on one thread that outlives the page. A store that is gone or from a newer TAWC says so and changes nothing.

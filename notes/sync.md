@@ -35,6 +35,8 @@ Since 1.75.0 nothing in the folder is readable or believed without the passphras
 | --- | --- |
 | `tile:<id>` | a website or tile of the user's own |
 | `change:<entry id>` | what the user changed about another tile |
+| `group:<id>` | the name of a group of Apps; of an automatic one only once it was renamed |
+| `groups` | the order of the groups, in one |
 | `zerotier` | all networks linked to the distro, in one |
 | `lock` | the lock password, as a slow hash ([distro-lock.md](distro-lock.md)) |
 | `passwords:<id>` | the saved passwords of the SSH connection `tile:<id>`, encrypted once more |
@@ -47,9 +49,17 @@ Since 1.75.0 nothing in the folder is readable or believed without the passphras
 
 An icon picked from a theme goes by name, so it shows where that distro has it; pictures (a website's own, loaded ones) go as files. `exec` of a website is only a fallback: the browser is chosen at each start.
 
-Of the tiles TAWC brings itself only the hiding is synced, but all of Syncthing's settings (since 1.70.0) and the Terminal's (since 1.74.0). A tile's battery choices, blur, fullscreen with keyboard and mouse and lock are part of it, as is everything else in its form (`TileSyncTest.everySettingOfATileIsSyncedButWhatFitsOneScreen` fails for a new field that isn't). A synced change of the pointer emulation or keyboard button reaches open windows too. A website follows its browser's and those the distro's, so with all three synced it is treated the same everywhere. The settings item came after the others (1.69.6): a distro without a trace of it puts both sides together, as in a first sync. The battery page loads again when sync changed something (`SyncEngine.changes`), as a pick saves all its choices.
+Of the tiles TAWC brings itself only the hiding and the group are synced, but all of Syncthing's settings (since 1.70.0) and the Terminal's (since 1.74.0). A tile's battery choices, blur, fullscreen with keyboard and mouse and lock are part of it, as is everything else in its form (`TileSyncTest.everySettingOfATileIsSyncedButWhatFitsOneScreen` fails for a new field that isn't). A synced change of the pointer emulation or keyboard button reaches open windows too. A website follows its browser's and those the distro's, so with all three synced it is treated the same everywhere. The settings item came after the others (1.69.6): a distro without a trace of it puts both sides together, as in a first sync. The battery page loads again when sync changed something (`SyncEngine.changes`), as a pick saves all its choices.
 
-What stays on the device: scaling, resolution, text size, refresh rate, everything app-wide but the lock password (also the pointer emulation of tiles without a choice), the distro's own lock, ando, binds and mirror, the default browser, SSH keys, the passwords of KeePassXC's databases ([keepassxc.md](keepassxc.md)), pins on Android's home screen (a pinned tile's picture follows), logins, the ZeroTier identity and what is connected.
+What stays on the device: scaling, resolution, text size, refresh rate, everything app-wide but the lock password (also the pointer emulation of tiles without a choice), the distro's own lock, ando, binds and mirror, the default browser, SSH keys, what programs were allowed (shortcuts, typing, location), the passwords of KeePassXC's databases ([keepassxc.md](keepassxc.md)), pins on Android's home screen (a pinned tile's picture follows), logins, the ZeroTier identity and what is connected.
+
+## Groups
+
+The groups of Apps ([home.md](home.md) "Groups"), since 2.3.0 (`GroupSync`, pure, `GroupSyncTest`). What is in a group is a field of the tiles; the names and the order have items of their own, so a group added on one device and another one moved on the other are both kept. A device nobody arranged anything on says nothing about the order.
+
+- **The same name on two devices** is one group: when they join, the local one takes the id of the other; made later on both apart, the one with the lower id stays. The tiles of the other are moved in the same look (`LauncherEntries.regrouped`), which the next one sends as changes of those tiles.
+- **A group the order doesn't have yet** comes first, on every device alike, and isn't sent as another order.
+- **Older versions** keep and pass on both items and the field, and show their three groups as before.
 
 ## Passwords
 

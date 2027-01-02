@@ -50,6 +50,10 @@ object SyncKey {
     const val PASSWORDS = "passwords:"
     /** How to tell the passphrase for those, one for the whole share. */
     const val PASSPHRASE = "passphrase"
+    /** The name of a group of Apps, by its id ([GroupSync]). */
+    const val GROUP = "group:"
+    /** The order of those, in one. */
+    const val GROUPS = "groups"
     /** A folder of another machine, by the id it got where it was added ([FolderSync]). */
     const val FOLDER = "folder:"
     /** An app of Install apps, by its catalog id. */

@@ -32,18 +32,20 @@ class EntryLauncherTest {
         link: String? = null,
         gpu: EntryLauncher.GpuRoute = EntryLauncher.GpuRoute.NONE,
         root: File = tmp.newFolder(),
+        name: String = "app",
+        version: String = "",
     ): String {
         val out = File(root, "args")
         val real = File(root, "opt/app/app").apply {
             parentFile!!.mkdirs()
             writeText(
-                "#!/bin/sh\necho \"${'$'}{TAWC_T:+${'$'}TAWC_T }$*${'$'}{LD_PRELOAD:+ preload=${'$'}LD_PRELOAD}\" > '${out.path}'\n",
+                "#!/bin/sh\n[ \"$1\" = --version ] && { echo '$version'; exit; }\necho \"${'$'}{TAWC_T:+${'$'}TAWC_T }$*${'$'}{LD_PRELOAD:+ preload=${'$'}LD_PRELOAD}\" > '${out.path}'\n",
             )
             setExecutable(true)
         }
         if (chromium) File(real.parentFile, "chrome_100_percent.pak").writeText("")
         val bin = File(root, "bin").apply { mkdirs() }
-        Files.createSymbolicLink(File(bin, "app").toPath(), real.toPath())
+        Files.createSymbolicLink(File(bin, name).toPath(), real.toPath())
         val script = "PATH=${bin.path}:/usr/bin:/bin; " + EntryLauncher.guiCommand(exec, link = link, gpu = gpu)
         val proc = ProcessBuilder("bash", "-c", script).apply {
             environment()["HOME"] = root.path
@@ -55,6 +57,36 @@ class EntryLauncherTest {
 
     @Test
     fun chromiumGetsNoSandbox() = assertEquals("--x --no-sandbox --test-type", argsSeen(chromium = true))
+
+    /** Chromium takes only the last `--enable-features`. */
+    @Test
+    fun chromiumLocation() {
+        val location = EntryLauncher.CHROMIUM_LOCATION
+        fun seen(version: String, args: String = "", root: File = tmp.newFolder()) =
+            argsSeen(chromium = true, exec = "chromium $args", root = root, name = "chromium", version = version)
+        val plain = "--no-sandbox --test-type"
+        assertEquals("$plain --enable-features=$location", seen("Chromium 162.0.8255.0 "))
+        assertEquals("$plain --enable-features=$location", seen("Google Chrome 1000.1.2.3"))
+        assertEquals(plain, seen("Chromium 161.0.8219.4 built on Debian GNU/Linux forky/sid"))
+        assertEquals(plain, seen(""))
+        // A program that only carries Chromium isn't run to ask it.
+        assertEquals("--x $plain", argsSeen(chromium = true, version = "Chromium 162.0.1.2"))
+
+        val own = "--enable-features=Z '--enable-features=A,B<C:d/e'"
+        assertEquals("--enable-features=Z --enable-features=A,B<C:d/e $plain --enable-features=A,B<C:d/e,$location", seen("Chromium 162.0.1.2", own))
+        val root = tmp.newFolder()
+        File(root, ".config").mkdirs()
+        File(root, ".config/chromium-flags.conf").writeText("# --enable-features=Off\n--x --enable-features=Mine,Other --y\n")
+        assertEquals("$plain --enable-features=Mine,Other,$location", seen("Chromium 162.0.1.2", root = root))
+    }
+
+    /** Behind "--" they would be files (Arch's Signal). */
+    @Test
+    fun chromiumFlagsGoBeforeAClosingDoubleDash() {
+        assertEquals("--no-sandbox --test-type --", argsSeen(chromium = true, exec = "app --"))
+        assertEquals("--no-sandbox --test-type -- sgnl://x", argsSeen(chromium = true, exec = "app --", link = "sgnl://x"))
+        assertEquals("--", argsSeen(chromium = false, exec = "app --"))
+    }
 
     /** A lock of a process that is gone, under a hostname the distro no
      *  longer has, goes; every other lock is Chromium's own business. */
@@ -111,6 +143,7 @@ class EntryLauncherTest {
         // The GTK module comes from RootfsEnv for every program now.
         assertEquals(false, auto.contains("GTK_IM_MODULE"))
         assertEquals(true, auto.contains("${EntryLauncher.CHROMIUM_VULKAN_FLAGS} --ozone-platform=x11 --disable-high-precision-scrolling"))
+        assertEquals(true, auto.contains("_tawc_f=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan\${_tawc_f:+,\$_tawc_f}"))
         // Another ozone platform can't present through Vulkan here.
         assertEquals(false, EntryLauncher.guiCommand("app --ozone-platform=wayland", gpu = route).contains("LD_AUDIT"))
         // An Exec's own x11 pick is kept, not repeated.

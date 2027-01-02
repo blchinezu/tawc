@@ -303,6 +303,14 @@
     <string name="type_allow">Allow</string>
     <string name="type_deny">Don\'t allow</string>
     <string name="type_allowed">May type into other windows</string>
+    <!-- %1$s: the program -->
+    <string name="location_question_title">Let %1$s see your location?</string>
+    <!-- %1$s: the program, %2$s: the distro -->
+    <string name="location_question">%1$s in %2$s wants to know where this device is. A browser still asks you for each website. You can change this in its app settings.</string>
+    <string name="location_allowed">May see your location</string>
+    <string name="location_allowed_detail">Only while its window is on the screen</string>
+    <string name="location_off">Location is switched off in Android.</string>
+    <string name="location_not_permitted">Android doesn\'t let TAWC see the location. Allow it in TAWC\'s app info, under Permissions.</string>
     <!-- Shown by the Linux program that types -->
     <string name="type_not_allowed">TAWC isn\'t allowed to type for this program.</string>
     <string name="type_no_window">There is no other window of this distro to type into.</string>
@@ -938,6 +946,7 @@
     <string name="sync_run_done">Done</string>
     <string name="sync_name_repo">repository %1$s</string>
     <string name="sync_name_settings">how apps run</string>
+    <string name="sync_name_group">the group %1$s</string>
     <string name="sync_job_unavailable">not available in this distro</string>
     <string name="sync_job_failed">failed</string>
     <string name="sync_job_skipped">not wanted on this device</string>

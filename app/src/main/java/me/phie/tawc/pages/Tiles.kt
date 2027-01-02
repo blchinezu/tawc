@@ -2,6 +2,7 @@ package me.phie.tawc.pages
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.drawable.InsetDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -10,32 +11,19 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import me.phie.tawc.R
 import me.phie.tawc.launcher.AppIcon
 import me.phie.tawc.launcher.AppIcons
 import me.phie.tawc.launcher.LauncherEntry
+import me.phie.tawc.launcher.TileGroup
 import me.phie.tawc.ui.dp
 import me.phie.tawc.ui.focusRing
 import me.phie.tawc.ui.label
 import me.phie.tawc.ui.look
 import me.phie.tawc.ui.pressable
-
-/** The three groups the tiles are in. */
-internal enum class TileGroup(val title: Int) {
-    WEBSITES(R.string.apps_websites),
-    PROGRAMS(R.string.apps_programs),
-    TERMINALS(R.string.apps_terminals);
-
-    companion object {
-        fun of(e: LauncherEntry): TileGroup = when {
-            e.web != null -> WEBSITES
-            e.terminal -> TERMINALS
-            else -> PROGRAMS
-        }
-    }
-}
 
 /** An app's tile: its icon over its name. */
 @SuppressLint("ViewConstructor")
@@ -76,11 +64,17 @@ internal class TileView(context: Context) : LinearLayout(context) {
  * between views that take a whole line.
  */
 @SuppressLint("ViewConstructor")
-internal class TileGrid(context: Context, private val tap: (LauncherEntry) -> Unit, private val menu: (View, LauncherEntry) -> Unit) : RecyclerView(context) {
+internal class TileGrid(
+    context: Context,
+    private val tap: (LauncherEntry) -> Unit,
+    private val menu: (View, LauncherEntry) -> Unit,
+    private val groupMenu: (View, TileGroup) -> Unit,
+) : RecyclerView(context) {
     sealed class Item {
         /** Shown as it is; [bleed]: up to the edges of the page. */
         class Fixed(val view: View, val bleed: Boolean = false, val top: Int = 0) : Item()
-        class Label(val text: String) : Item()
+        /** The name of the group of the tiles below it. */
+        class Label(val group: TileGroup, val text: String) : Item()
         class Tile(val entry: LauncherEntry, val open: Boolean) : Item()
     }
 
@@ -127,7 +121,7 @@ internal class TileGrid(context: Context, private val tap: (LauncherEntry) -> Un
 
         private fun same(a: Item, b: Item): Boolean = when (a) {
             is Item.Fixed -> b is Item.Fixed && a.view === b.view
-            is Item.Label -> b is Item.Label && a.text == b.text
+            is Item.Label -> b is Item.Label && a.group == b.group && a.text == b.text
             is Item.Tile -> b is Item.Tile && a.open == b.open && a.entry == b.entry
         }
 
@@ -142,7 +136,14 @@ internal class TileGrid(context: Context, private val tap: (LauncherEntry) -> Un
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder = when (viewType) {
             TILE -> Holder(TileView(context).apply { layoutParams = LayoutParams(MATCH_PARENT, WRAP_CONTENT) })
-            LABEL -> Holder(LinearLayout(context).apply { layoutParams = line(0, false) })
+            LABEL -> Holder(LinearLayout(context).apply {
+                layoutParams = line(0, false)
+                // The space above belongs to the tiles before it.
+                background = InsetDrawable(context.pressable(0, 12f), 0, dp(12), 0, 0)
+                foreground = InsetDrawable(context.focusRing(12f), 0, dp(12), 0, 0)
+                isFocusable = true
+                ViewCompat.setAccessibilityHeading(this, true)
+            })
             else -> {
                 val item = list.first { it is Item.Fixed && it.view.id == viewType } as Item.Fixed
                 (item.view.parent as? ViewGroup)?.removeView(item.view)
@@ -162,6 +163,14 @@ internal class TileGrid(context: Context, private val tap: (LauncherEntry) -> Un
                 is Item.Label -> (holder.view as LinearLayout).apply {
                     removeAllViews()
                     addView(context.label(i.text), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                    setOnLongClickListener {
+                        groupMenu(it, i.group)
+                        true
+                    }
+                    setOnContextClickListener {
+                        groupMenu(it, i.group)
+                        true
+                    }
                 }
                 is Item.Tile -> (holder.view as TileView).apply {
                     show(i.entry, i.open)

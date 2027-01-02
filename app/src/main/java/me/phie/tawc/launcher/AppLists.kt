@@ -32,6 +32,7 @@ object AppLists {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val lists = HashMap<String, MutableStateFlow<List<LauncherEntry>?>>()
+    private val groups = HashMap<String, MutableStateFlow<List<TileGroup>>>()
     private val reading = HashMap<String, Job>()
     private lateinit var app: Context
 
@@ -48,17 +49,23 @@ object AppLists {
     /** Null until they were read first. */
     fun of(id: String): StateFlow<List<LauncherEntry>?> = flow(id)
 
+    /** The groups those are in, as the user arranged them. */
+    fun groups(id: String): StateFlow<List<TileGroup>> = groupFlow(id)
+
+    private fun groupFlow(id: String) = groups.getOrPut(id) { MutableStateFlow(TileGroup.USUAL) }
+
     private fun flow(id: String) = lists.getOrPut(id) { MutableStateFlow(null) }
 
     fun refresh(id: String) {
         // What an older reading found may be from before a change.
         reading[id]?.cancel()
         reading[id] = scope.launch {
-            val list = withContext(Dispatchers.IO) {
+            val (list, arranged) = withContext(Dispatchers.IO) {
                 AppIcons.dropStale()
-                val inst = InstallationStore(app).load(id)?.takeIf { it.state == Installation.State.READY } ?: return@withContext null
-                runCatching { LauncherEntry.list(app, inst) }.getOrNull()
+                val inst = InstallationStore(app).load(id)?.takeIf { it.state == Installation.State.READY } ?: return@withContext null to null
+                runCatching { LauncherEntry.list(app, inst) }.getOrNull() to LauncherStore(app).load(id)?.allGroups
             }
+            if (arranged != null) groupFlow(id).value = arranged
             if (list != null) flow(id).value = list
             if (watched?.first == id) follow(id)
         }
@@ -68,6 +75,11 @@ object AppLists {
     fun change(id: String, entry: String, to: (LauncherEntry) -> LauncherEntry) {
         val f = flow(id)
         f.value = f.value?.map { if (it.id == entry) to(it) else it }
+    }
+
+    /** [change] for the groups. */
+    fun changeGroups(id: String, to: (List<TileGroup>) -> List<TileGroup>) {
+        groupFlow(id).let { it.value = to(it.value) }
     }
 
     /** Who follows which distro's files now. */

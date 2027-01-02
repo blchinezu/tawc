@@ -32,7 +32,7 @@ import org.json.JSONObject
  * entries are filtered out unless `showHidden=true` (the UI's
  * "Show hidden" toggle), and includes the built-ins. Each element is
  * `{id, name, exec, terminal, icon, iconFile, iconPath, path, shadows,
- * source, overridden, packaged, env, graphics, pointer, hidden, builtin}`
+ * source, overridden, packaged, env, graphics, pointer, group, hidden, builtin}`
  * — `iconPath` is the resolved on-device PNG (empty when nothing
  * resolved), which is how icon-resolution tests see what `launcher.rs`
  * picked.
@@ -164,6 +164,7 @@ internal object LauncherActions {
                     put("keyboardAtStart", e.keyboardAtStart)
                     put("zinkGpu", e.zinkGpu ?: JSONObject.NULL)
                     put("browser", e.browser)
+                    put("group", e.group ?: "")
                     put("hidden", e.hidden)
                     put("builtin", e.builtin != null)
                 })

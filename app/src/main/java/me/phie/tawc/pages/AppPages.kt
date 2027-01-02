@@ -47,13 +47,16 @@ import me.phie.tawc.launcher.LauncherEntry
 import me.phie.tawc.launcher.LauncherStore
 import me.phie.tawc.launcher.TileActions
 import me.phie.tawc.launcher.TileEdit
+import me.phie.tawc.launcher.TileGroup
 import me.phie.tawc.launcher.WebApp
 import me.phie.tawc.launcher.WebApps
+import me.phie.tawc.launcher.pickGroup
 import me.phie.tawc.levels.Chain
 import me.phie.tawc.levels.Level
 import me.phie.tawc.levels.Levels
 import me.phie.tawc.levels.TileKind
 import me.phie.tawc.lock.DistroLock
+import me.phie.tawc.location.PhoneLocation
 import me.phie.tawc.shortcuts.GlobalShortcuts
 import me.phie.tawc.shortcuts.KeysStore
 import me.phie.tawc.shortcuts.ProgramKeysActivity
@@ -98,6 +101,7 @@ private class Tile(
     val inst: Installation,
     val entry: LauncherEntry,
     val fields: EntryFields,
+    val groups: List<TileGroup>,
     val chain: Chain,
     /** For a website. */
     val browsers: List<LauncherEntry>,
@@ -108,6 +112,8 @@ private class Tile(
     val above: TerminalLook?,
     /** The program's name in [KeysStore], if it was given anything there. */
     val keys: String?,
+    /** Whether it may see where the phone is; null: it never asked. */
+    val location: Boolean?,
 ) {
     val builtin get() = entry.builtin
     val isSite get() = builtin == LauncherEntry.Builtin.SYNCTHING || fields.web != null
@@ -118,7 +124,7 @@ private class Tile(
     val shape: Any
         get() = listOf(
             inst.label, builtin, entry.source, entry.iconPath, entry.name, isSite, browserReloads, fields.ssh != null, fields.ssh?.vpn != null,
-            chain.kind, fields.locked == true, keys, KeePassXc.runs(entry.exec), entry.browser, entry.overridden.isNotEmpty(), fields.env.isNullOrEmpty(),
+            chain.kind, fields.locked == true, keys, location != null, KeePassXc.runs(entry.exec), entry.browser, entry.overridden.isNotEmpty(), fields.env.isNullOrEmpty(),
         )
 }
 
@@ -145,7 +151,7 @@ class AppPage(host: PageHost, route: Route) : Page(host, route) {
         actions.reportBrowser()
         load()
     }
-    private val actions: TileActions = TileActions(activity, scope, { askBrowser.launch(it) }, null) { open(Route(Route.Kind.LOG, it.toString())) }
+    private val actions: TileActions = TileActions(activity, scope, { askBrowser.launch(it) }, null, { distro, e -> open(GroupPage.fresh(distro, tile = e.id)) }) { open(Route(Route.Kind.LOG, it.toString())) }
 
     private var look: IconSheet? = null
     private val pickIcon = asks("icon", ActivityResultContracts.StartActivityForResult()) { result ->
@@ -208,14 +214,14 @@ class AppPage(host: PageHost, route: Route) : Page(host, route) {
         val site = builtin == LauncherEntry.Builtin.SYNCTHING || fields.web != null
         val browsers = if (site) WebApp.browsers(LauncherEntry.list(context, inst)) else emptyList()
         val browser = if (site) WebApps.browserFor(rootfs, browsers, distro, fields.web?.browser) else null
-        val command = EntryLauncher.execArgv0(DesktopEntryFile.splitExec(entry.exec).command)?.substringAfterLast('/')?.take(GlobalShortcuts.NAME_LENGTH)
-        val allowed = if (site || fields.ssh != null) null else command?.let { KeysStore.of(context, distro).load().of(it) }
+        val allowed = if (site || fields.ssh != null) null else GlobalShortcuts.programOf(entry.exec)?.let { KeysStore.of(context, distro).load().of(it) }
         return Tile(
-            inst, entry, fields, chain, browsers, browser,
+            inst, entry, fields, kept.allGroups, chain, browsers, browser,
             browserReloads = browser != null && WebApp.kindOf(rootfs, browser.exec) == WebApp.Kind.GECKO,
             secrets = if (fields.ssh != null) store.passwords(distro).get(id) else SshSecrets(),
             above = if (builtin == LauncherEntry.Builtin.TERM) null else TerminalLook.of(kept.fields(LauncherEntry.Builtin.TERM.id)?.term),
             keys = allowed?.takeIf { it.shortcuts.isNotEmpty() || it.types }?.name,
+            location = allowed?.location,
         )
     }
 
@@ -261,6 +267,7 @@ class AppPage(host: PageHost, route: Route) : Page(host, route) {
         run = RunPageRows(this, context, Level.Tile(distro, id), ::open).also { scroll.add(it.group) }
 
         safety(t)
+        onApps()
         remove(t)
     }
 
@@ -416,20 +423,49 @@ class AppPage(host: PageHost, route: Route) : Page(host, route) {
                 activity.startActivity(ProgramKeysActivity.edit(activity, distro, program, t.name))
             }
         }
-        scroll.add(context.group(lock, again, keepass, keys))
+        val location = if (t.location == null) null else {
+            live(context.switchRow(str(R.string.location_allowed), str(R.string.location_allowed_detail), R.drawable.sym_location_on) { on -> allowLocation(t, on) }) {
+                checked = it.location == true
+            }
+        }
+        scroll.add(context.group(lock, again, keepass, keys, location))
+    }
+
+    private fun allowLocation(t: Tile, on: Boolean) {
+        val program = GlobalShortcuts.programOf(t.entry.exec) ?: return
+        val app = activity.applicationContext
+        scope.launch {
+            withContext(Dispatchers.IO) { KeysStore.of(app, distro).update(program) { it.copy(location = on) } }
+            if (!on) PhoneLocation.takenBack(distro, program)
+            load()
+        }
+    }
+
+    private fun onApps() {
+        scroll.add(context.label(str(R.string.app_on_apps)))
+        scroll.add(
+            context.group(
+                live(context.row(str(R.string.app_group), icon = R.drawable.sym_grid_view) { tile?.let { actions.move(distro, it.entry) } }) { now ->
+                    value = now.groups.first { it.id == TileGroup.of(now.entry, now.groups) }.title(context)
+                },
+                live(context.switchRow(str(R.string.app_hidden), str(R.string.app_hidden_detail), R.drawable.sym_visibility_off) { on -> tile?.let { actions.hide(distro, it.entry, on) } }) { checked = it.entry.hidden || it.fields.hidden == true },
+            ),
+        )
     }
 
     private fun remove(t: Tile) {
-        scroll.add(context.label(str(R.string.app_remove)))
         val shortcut = t.entry.source == LauncherEntry.Source.SHORTCUT
         val row = context.row(str(R.string.launcher_action_uninstall), icon = R.drawable.sym_delete, danger = true) {
             uninstallCommand?.let { command -> tile?.let { actions.uninstall(distro, it.entry, command) } }
         }.apply { visibility = View.GONE }
         uninstall = row
+        val reset = !shortcut && t.entry.overridden.isNotEmpty()
+        val label = context.label(str(R.string.app_remove))
+        if (!shortcut && !reset) label.visibility = View.GONE
+        scroll.add(label)
         scroll.add(
             context.group(
-                live(context.switchRow(str(R.string.app_hidden), str(R.string.app_hidden_detail), R.drawable.sym_visibility_off) { on -> tile?.let { actions.hide(distro, it.entry, on) } }) { checked = it.entry.hidden || it.fields.hidden == true },
-                context.row(str(R.string.app_reset), str(R.string.app_reset_detail), R.drawable.sym_undo) { reset() }.takeIf { !shortcut && t.entry.overridden.isNotEmpty() },
+                context.row(str(R.string.app_reset), str(R.string.app_reset_detail), R.drawable.sym_undo) { reset() }.takeIf { reset },
                 context.row(str(R.string.app_delete, t.name), icon = R.drawable.sym_delete, danger = true) {
                     tile?.let { actions.confirmDelete(distro, it.entry) { host.drop(route) } }
                 }.takeIf { shortcut },
@@ -439,6 +475,7 @@ class AppPage(host: PageHost, route: Route) : Page(host, route) {
         if (!shortcut) scope.launch {
             uninstallCommand = withContext(Dispatchers.IO) { actions.uninstallOf(distro, t.entry) }
             uninstall?.visibility = if (uninstallCommand == null) View.GONE else View.VISIBLE
+            if (uninstallCommand != null) label.visibility = View.VISIBLE
         }
     }
 
@@ -712,6 +749,9 @@ class TileFormPage(host: PageHost, route: Route) : Page(host, route) {
     private var written: (Context, Installation, String) -> Unit = { _, _, _ -> }
     private var secrets: () -> SshSecrets = { SshSecrets() }
 
+    /** One of the user's own groups, for a new tile. */
+    private var group: String? = null
+
     override fun create(): View {
         scroll = column()
         val inst = InstallationStore(context).load(distro)
@@ -738,10 +778,29 @@ class TileFormPage(host: PageHost, route: Route) : Page(host, route) {
         return scroll
     }
 
-    private fun finish() {
+    private fun finish(groupKind: () -> TileGroup.Kind) {
+        if (id.isEmpty()) scope.launch {
+            val groups = withContext(Dispatchers.IO) { store.load(distro) }?.allGroups.orEmpty()
+            // Without one of their own there is nothing to choose.
+            if (groups.none { it.own }) return@launch
+            lateinit var row: Row
+            fun name() = groups.first { if (group == null) it.kind == groupKind() else it.id == group }.title(context)
+            row = context.row(str(R.string.app_group), icon = R.drawable.sym_grid_view, value = name()) {
+                context.pickGroup(null, groups, groupKind(), group, null) {
+                    group = it
+                    row.value = name()
+                }
+            }
+            kindChanged = { row.value = name() }
+            val at = scroll.column.indexOfChild(save)
+            scroll.column.addView(context.group(row), at, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).also { it.topMargin = context.dp(20) })
+        }
         scroll.add(save, 20)
         check()
     }
+
+    /** What it would be without a group of its own. */
+    private var kindChanged: () -> Unit = {}
 
     private fun check() {
         save.isEnabled = ready()
@@ -795,7 +854,7 @@ class TileFormPage(host: PageHost, route: Route) : Page(host, route) {
             s.withShortcut(new, EntryFields(name = newName(), exec = plain, terminal = false, web = web))
         }
         written = { app, on, new -> LauncherEntry.find(app, on, new)?.let { WebApps.fetchMissingIcon(app, on, it) } }
-        finish()
+        finish { TileGroup.Kind.WEBSITES }
         address.requestFocus()
     }
 
@@ -806,12 +865,15 @@ class TileFormPage(host: PageHost, route: Route) : Page(host, route) {
         // Mostly programs of the terminal: others come with a tile of their own.
         var terminal = true
         scroll.add(context.label(""))
-        scroll.add(context.group(context.switchRow(str(R.string.editor_field_terminal), str(R.string.app_terminal_detail), R.drawable.sym_terminal, true) { terminal = it }))
+        scroll.add(context.group(context.switchRow(str(R.string.editor_field_terminal), str(R.string.app_terminal_detail), R.drawable.sym_terminal, true) {
+            terminal = it
+            kindChanged()
+        }))
         ready = { exec.text.isNotBlank() }
         dirty = { exec.text.isNotBlank() || name.text.isNotBlank() }
         newName = { name.text.toString().trim().ifEmpty { exec.text.toString().trim() } }
         write = { s, new -> s.withShortcut(new, EntryFields(name = name.text.toString().trim().ifEmpty { null }, exec = exec.text.toString().trim(), terminal = terminal)) }
-        finish()
+        finish { if (terminal) TileGroup.Kind.TERMINALS else TileGroup.Kind.PROGRAMS }
         exec.requestFocus()
     }
 
@@ -844,7 +906,7 @@ class TileFormPage(host: PageHost, route: Route) : Page(host, route) {
                 s.withShortcut(new, TileEdit.ssh(base, tile)).let { if (tile.hasEntry) it.copy(lastEntry = new) else it }
             }
             written = { app, on, new -> WebApps.refreshPin(app, on, new) }
-            finish()
+            finish { TileGroup.Kind.TERMINALS }
         }
     }
 
@@ -854,13 +916,15 @@ class TileFormPage(host: PageHost, route: Route) : Page(host, route) {
         val app = context.applicationContext
         val typed = secrets()
         val wanted = newName()
+        val into = group
         saving.launch {
             var saved: String? = null
             val result = withContext(writes) {
                 runCatching {
                     store.update(distro) { s, _ ->
                         if (id.isNotEmpty() && id !in s.shortcuts) return@update null
-                        write(s, id.ifEmpty { s.newShortcutId(wanted) }.also { saved = it })
+                        val at = id.ifEmpty { s.newShortcutId(wanted) }.also { saved = it }
+                        write(s, at).let { if (into == null) it else it.inGroup(listOf(at), into) }
                     }
                 }
             }

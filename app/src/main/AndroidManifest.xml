@@ -10,7 +10,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- ZeroTier's Wi-Fi lists (notes/zerotier.md): Android shows the
          Wi-Fi's name only with precise location; asked for only when a
-         Wi-Fi name is added. Never in the background. -->
+         Wi-Fi name is added. Also for Linux programs (notes/location.md),
+         asked for when the first one may see it. Never in the background. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -404,7 +405,8 @@
             android:taskAffinity="" />
 
         <!-- Asks for the keys of a program's shortcuts, or whether it may
-             type into other windows (notes/shortcuts.md). -->
+             type into other windows (notes/shortcuts.md), and whether it may
+             see the location (notes/location.md). -->
         <activity
             android:name=".shortcuts.ProgramKeysActivity"
             android:exported="false"

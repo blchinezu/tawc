@@ -1237,6 +1237,14 @@ The parked glibc-built Xwayland approach was dropped; see "Why bionic" above.
   `02-tawc-step3-ahb-present.patch`. Design in "TAWC-DRI frame
   pacing" above.
 
+### Windows larger than the display
+
+Since 2.4.1 (`06-tawc-screen-holds-windows.patch`). A window whose minimum size doesn't fit is configured larger than the display and its picture scaled down ([rendering.md](rendering.md), "Window Management"). X has no input outside of its screen: Xwayland pressed every touch and click beyond the display's size to its edge, so the lower and right part of such a window was dead (Grayjay, 900 points wide on a phone of 540). Any X11 program with a large minimum size was affected, and one with a smaller GUI scale than the display's.
+
+Now the X screen is at least as large as all toplevels together. The RandR monitor, which programs go by when they place menus, only follows the toplevels of the client in front: otherwise a large window in the background would let another program's menus open out of view. Both follow 100 ms after the last change of a window or the output, since a window may start at a size it doesn't keep.
+
+Tested 2027-01-02 on the PC with the same server built natively and a small Wayland compositor in C: taps and clicks all over a 900x1950 window on a 540x1170 output, turning the output, a second program in front, closing each.
+
 ### X11 client scale (HiDPI)
 
 Since 1.28.0 (from misiku's fork) Xwayland's Wayland client scale follows the GUI scale: `TawcState::x11_scale`, set in `start_xwayland` before Xwayland binds the outputs. There is one for all X11 windows, while every window has its own scale since 1.48.x ([battery.md](battery.md) "Resolution and GUI scale"), and most X11 apps read it only when they start. So it is the scale of the app being launched (`x11_start_scale`; else the app-wide one), stays while X11 windows are open, and changes with the app-wide setting only if the open X11 windows agree on one (`follow_x11_scale`). A window whose own scale differs has its picture scaled, with the right size. Its X screen is then the physical size, the XWM configures X windows in physical pixels (logical times the scale) and Smithay maps their buffers and input back to logical, so X11 apps draw sharp instead of being scaled up. `advertise_dpi` tells the apps the scale: XSETTINGS `Xft/DPI`, `Gdk/WindowScalingFactor` (rounded) and `Gdk/UnscaledDPI` for GTK, and the root `RESOURCE_MANAGER` `Xft.dpi` for Xft, Qt and Chromium. Java reads none of them: it gets `J2D_UISCALE`, the scale as a whole number, in its environment (`RootfsEnv.javaScale`; the app's own scale when started from the app list). Setting `RESOURCE_MANAGER` needs `X11Wm::set_resource_manager`, a small smithay addition (misiku's smithay commit acee12a). Before the host registers, a mapped toplevel is configured to the output's logical size instead of its own (misiku 7efb7da6), so its first frame isn't drawn at the app's chosen size.

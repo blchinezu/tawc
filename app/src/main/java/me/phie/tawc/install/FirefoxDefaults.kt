@@ -89,6 +89,9 @@ internal object FirefoxDefaults {
         // Android looks for Wi-Fi login pages itself and says so; this check is a
         // request every minute at first. The pages open as before.
         pref("network.captive-portal-service.enabled", false);
+        // Ask TAWC where the phone is when a website wants to know. Without an answer
+        // the browser asks Google, which can only guess from the internet address.
+        pref("widget.use-xdg-desktop-portal.location", 1);
     """.trimIndent() + "\n"
 
     /**

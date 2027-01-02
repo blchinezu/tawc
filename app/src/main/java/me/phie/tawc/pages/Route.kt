@@ -20,6 +20,10 @@ data class Route(val kind: Kind, val a: String = "", val b: String = "", val c: 
         SEARCH(null),
         /** a: distro, b: entry; c: a [NewTile] to be typed in, a new one without b. */
         APP(Place.APPS),
+        /** a: distro, b: one of the user's own groups, a new one without; c: a tile a new one starts with. */
+        GROUP(Place.APPS),
+        /** All groups of the apps; a: distro. */
+        GROUPS(Place.APPS),
         /** a: distro or "", b: entry or "", c: [RunPage.key]. */
         RUN(null),
 
@@ -62,9 +66,12 @@ data class Route(val kind: Kind, val a: String = "", val b: String = "", val c: 
     /** The distro it is about. */
     val distro: String?
         get() = when (kind) {
-            Kind.APP, Kind.RUN, Kind.DISTRO, Kind.SYNC, Kind.REMOTE, Kind.STORAGE, Kind.FOLDERS, Kind.INSTALL_APPS, Kind.NETWORKS, Kind.PROCESSES -> a.ifEmpty { null }
+            Kind.APP, Kind.GROUP, Kind.GROUPS, Kind.RUN, Kind.DISTRO, Kind.SYNC, Kind.REMOTE, Kind.STORAGE, Kind.FOLDERS, Kind.INSTALL_APPS, Kind.NETWORKS, Kind.PROCESSES -> a.ifEmpty { null }
             else -> null
         }
+
+    /** On a wide window it is a pane beside the apps. */
+    val besideApps: Boolean get() = kind == Kind.APP || kind == Kind.GROUP || kind == Kind.GROUPS
 
     fun encode(): String = JSONArray(listOf(kind.name, a, b, c)).toString()
 

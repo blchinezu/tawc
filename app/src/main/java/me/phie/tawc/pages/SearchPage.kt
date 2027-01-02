@@ -77,7 +77,7 @@ internal object SearchWords {
 class SearchPage(host: PageHost, route: Route) : Page(host, route) {
     private val askBrowser: ActivityResultLauncher<Intent> = asks("browser", ActivityResultContracts.StartActivityForResult()) { actions.reportBrowser() }
     private val actions: TileActions = TileActions(
-        activity, scope, { askBrowser.launch(it) }, { distro, e -> open(Route.app(distro, e.id)) }, { open(Route(Route.Kind.LOG, it.toString())) },
+        activity, scope, { askBrowser.launch(it) }, { distro, e -> open(Route.app(distro, e.id)) }, { distro, e -> open(GroupPage.fresh(distro, tile = e.id)) }, { open(Route(Route.Kind.LOG, it.toString())) },
     )
     private lateinit var field: SearchField
     private lateinit var scroll: PageColumn
@@ -211,6 +211,7 @@ class SearchPage(host: PageHost, route: Route) : Page(host, route) {
             Place(R.string.set_about, 0, R.drawable.sym_info, "version license licenses", to(Route.Kind.ABOUT)),
             Place(R.string.running_processes, R.string.running_processes_detail, R.drawable.sym_memory, "task manager tasks cpu ram kill", to(Route.Kind.PROCESSES)),
             Place(R.string.distros_add, R.string.place_distros, R.drawable.sym_add, "install new distro debian ubuntu arch linux", to(Route.Kind.SETUP)),
+            here?.let { Place(R.string.groups_title, R.string.place_apps, R.drawable.sym_grid_view, "group tiles category folder arrange order sort websites programs terminals", to(Route.Kind.GROUPS, it)) },
             here?.let { Place(R.string.distro_storage, R.string.place_distros, R.drawable.sym_storage, "distro info size disk usage space", to(Route.Kind.STORAGE, it)) },
             here?.takeIf { terminal }?.let { Place(R.string.distro_install, R.string.distro_install_detail, R.drawable.sym_apps, "packages apps software", to(Route.Kind.INSTALL_APPS, it)) },
             here?.takeIf { terminal }?.let { id -> Place(R.string.distro_update, R.string.search_update, R.drawable.sym_update, "upgrade packages apt pacman") { DistroPage.update(activity, id) { open(Route(Route.Kind.LOG, it.toString())) } } },

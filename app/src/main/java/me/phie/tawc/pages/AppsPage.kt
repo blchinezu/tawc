@@ -5,11 +5,13 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.TextView
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,11 +29,13 @@ import me.phie.tawc.launcher.AppLists
 import me.phie.tawc.launcher.LauncherEntry
 import me.phie.tawc.launcher.OpenApps
 import me.phie.tawc.launcher.TileActions
+import me.phie.tawc.launcher.TileGroup
 import me.phie.tawc.lock.DistroLock
 import me.phie.tawc.ops.LogScreenActivity
 import me.phie.tawc.ui.ButtonKind
 import me.phie.tawc.ui.Chip
 import me.phie.tawc.ui.DoorSize
+import me.phie.tawc.ui.Row
 import me.phie.tawc.ui.Sheet
 import me.phie.tawc.ui.Strip
 import me.phie.tawc.ui.button
@@ -40,6 +44,7 @@ import me.phie.tawc.ui.door
 import me.phie.tawc.ui.doorView
 import me.phie.tawc.ui.dot
 import me.phie.tawc.ui.dp
+import me.phie.tawc.ui.dropDown
 import me.phie.tawc.ui.emptyState
 import me.phie.tawc.ui.focusRing
 import me.phie.tawc.ui.group
@@ -56,12 +61,21 @@ import me.phie.tawc.update.Updates
 class AppsPage(host: PageHost, route: Route) : Page(host, route) {
     private val askBrowser: ActivityResultLauncher<Intent> = asks("browser", ActivityResultContracts.StartActivityForResult()) { actions.reportBrowser() }
     private val actions: TileActions = TileActions(
-        activity, scope, { askBrowser.launch(it) }, { distro, e -> openApp(distro, e) }, { open(Route(Route.Kind.LOG, it.toString())) },
+        activity, scope, { askBrowser.launch(it) }, { distro, e -> openApp(distro, e) }, { distro, e -> open(GroupPage.fresh(distro, tile = e.id)) }, { open(Route(Route.Kind.LOG, it.toString())) },
     )
 
+    private val groupActions = GroupActions(activity) { open(it) }
+
+    /** What stands in for the tiles of a group that shows none, by group. */
+    private val hints = HashMap<String, Row>()
+
     private val chips by lazy { Strip(context, 6, 16) }
+    private val findWord by lazy { TextView(context) }
     private val find by lazy { findRow() }
-    private val head by lazy { LinearLayout(context).apply { clipChildren = false } }
+    private val head by lazy { LinearLayout(context).apply {
+            clipChildren = false
+            gravity = Gravity.CENTER_VERTICAL
+        } }
     private val hiddenRow by lazy {
         context.row("", icon = R.drawable.sym_visibility) {
             showHidden = !showHidden
@@ -70,7 +84,10 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
     }
     private val message by lazy { FrameLayout(context) }
     private val grid by lazy {
-        TileGrid(context, { e -> distro?.let { actions.launch(it.id, e) } }, { v, e -> distro?.let { actions.menu(v, it.id, e) } })
+        TileGrid(
+            context, { e -> distro?.let { actions.launch(it.id, e) } }, { v, e -> distro?.let { actions.menu(v, it.id, e) } },
+            { v, g -> distro?.let { groupActions.menu(v, it.id, g) } },
+        )
     }
 
     /** A newer TAWC, until it is installed or put away. */
@@ -82,8 +99,8 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
     private var following: Job? = null
     private var messageOf: Any? = null
 
-    /** What [chips] shows. */
-    private var chipsOf: Any? = null
+    /** What [head] shows. */
+    private var headOf: Any? = null
 
     override fun create(): View {
         follow(Distros.all) { refresh() }
@@ -94,7 +111,7 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
         }
         follow(DistroFacts.changes()) {
             if (view.isAttachedToWindow) {
-                showChips(Distros.now(context))
+                showHead(Distros.now(context))
                 show()
             }
         }
@@ -110,7 +127,7 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
     override fun onDestroy() = AppLists.unwatch(this)
 
     override fun onBeside() {
-        layoutHead()
+        showHead(Distros.now(context))
     }
 
     private fun refresh() {
@@ -118,11 +135,13 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
         val now = OpenDistro.resolve(all)
         if (now?.id != distro?.id) {
             showHidden = false
+            hints.clear()
             entries = now?.let { AppLists.of(it.id).value }
             following?.cancel()
             if (now != null) {
                 AppLists.watch(now.id, this)
                 following = scope.launch {
+                    launch { AppLists.groups(now.id).collect { show() } }
                     AppLists.of(now.id).collect {
                         entries = it
                         show()
@@ -132,47 +151,68 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
             }
         }
         distro = now
-        showChips(all)
+        showHead(all)
         show()
     }
 
-    private fun showChips(all: List<Installation>) {
-        val now = all.map { listOf(it, it.id == distro?.id, DistroLock.isOpenNow(it.id), DistroFacts.isRunning(it.id)) }
-        if (now == chipsOf) return layoutHead()
-        chipsOf = now
-        var chosen: View? = null
-        chips.set(all.map { inst ->
-            val tones = context.tones(inst)
-            Chip(context, DistroRegistry.displayLabel(inst), context.doorView(inst), tones.soft, tones.ink).apply {
-                this.on = inst.id == distro?.id
-                if (this.on) chosen = this
-                if (inst.locked && !DistroLock.isOpenNow(inst.id)) trailing(context.symbolView(R.drawable.sym_lock), 16)
-                else if (DistroFacts.isRunning(inst.id)) trailing(context.dot(), 8)
+    /** The line on top: the distros side by side where there is room for all, else the open one, which unfolds the others. */
+    private fun showHead(all: List<Installation>) {
+        val room = context.resources.configuration.screenWidthDp - (if (host.wide) 104 else 0) - (if (host.shownBeside(Place.APPS)?.besideApps == true) 431 else 0)
+        val wide = room >= 860
+        val now = listOf(room, all.map { listOf(it, it.id == distro?.id, DistroLock.isOpenNow(it.id), DistroFacts.isRunning(it.id)) })
+        if (now == headOf) return
+        headOf = now
+        for (v in listOf(chips, find)) (v.parent as? ViewGroup)?.removeView(v)
+        head.removeAllViews()
+        findWord.text = str(if (wide) R.string.apps_search else R.string.apps_search_short)
+        if (wide) {
+            val views = all.map { inst -> distroChip(inst) { OpenDistro.set(inst.id) } }
+            chips.set(views)
+            views.firstOrNull { it.on }?.let(chips::reveal)
+            head.addView(chips, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            head.addView(find, LinearLayout.LayoutParams(context.dp(440), WRAP_CONTENT).also { it.marginEnd = context.dp(16) })
+            return
+        }
+        distro?.let { inst ->
+            val chip = distroChip(inst) {}
+            // Leaves the search what its word needs.
+            chip.maxText((room - 293).coerceIn(48, 220))
+            if (all.size > 1) {
+                chip.trailing(context.symbolView(R.drawable.sym_expand_more, context.tones(inst).ink), 20, gap = 2)
+                chip.setPaddingRelative(chip.paddingStart, 0, context.dp(8), 0)
+                chip.contentDescription = str(R.string.apps_pick_distro, DistroRegistry.displayLabel(inst))
+                chip.setOnClickListener { pickDistro(it, all) }
+            } else {
+                chip.setOnClickListener(null)
+                chip.isClickable = false
+                chip.isFocusable = false
+            }
+            head.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, context.dp(52)).also { it.marginStart = context.dp(16) })
+        }
+        head.addView(find, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).also { it.marginStart = context.dp(8); it.marginEnd = context.dp(16) })
+    }
+
+    private fun distroChip(inst: Installation, pick: () -> Unit): Chip {
+        val tones = context.tones(inst)
+        return Chip(context, DistroRegistry.displayLabel(inst), context.doorView(inst), tones.soft, tones.ink).apply {
+            on = inst.id == distro?.id
+            if (inst.locked && !DistroLock.isOpenNow(inst.id)) trailing(context.symbolView(R.drawable.sym_lock), 16)
+            else if (DistroFacts.isRunning(inst.id)) trailing(context.dot(), 8)
+            setOnClickListener { if (!on) pick() }
+        }
+    }
+
+    private fun pickDistro(anchor: View, all: List<Installation>) {
+        var window: PopupWindow? = null
+        window = context.dropDown(anchor, all.map { inst ->
+            distroChip(inst) {}.apply {
+                spread()
                 setOnClickListener {
-                    if (!this.on) OpenDistro.set(inst.id)
+                    window?.dismiss()
+                    if (!on) OpenDistro.set(inst.id)
                 }
             }
         })
-        chosen?.let(chips::reveal)
-        layoutHead()
-    }
-
-    private fun layoutHead() {
-        // The search beside the chips where there is room for both.
-        val room = context.resources.configuration.screenWidthDp - (if (host.wide) 104 else 0) - (if (host.shownBeside(Place.APPS)?.kind == Route.Kind.APP) 431 else 0)
-        val line = room >= 860
-        if (head.childCount == 2 && (head.orientation == LinearLayout.HORIZONTAL) == line) return
-        head.removeAllViews()
-        for (v in listOf(chips, find)) (v.parent as? android.view.ViewGroup)?.removeView(v)
-        head.orientation = if (line) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-        head.gravity = Gravity.CENTER_VERTICAL
-        if (line) {
-            head.addView(chips, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            head.addView(find, LinearLayout.LayoutParams(context.dp(440), WRAP_CONTENT).also { it.marginEnd = context.dp(16) })
-        } else {
-            head.addView(chips, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            head.addView(find, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).also { it.setMargins(context.dp(16), context.dp(8), context.dp(16), 0) })
-        }
     }
 
     private fun findRow(): View = LinearLayout(context).apply {
@@ -181,10 +221,10 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
             gravity = Gravity.CENTER_VERTICAL
             background = context.pressable(look.card, 26f, 26f, look.edge)
             foreground = context.focusRing(26f)
-            setPadding(dp(18), 0, dp(14), 0)
-            addView(context.symbolView(R.drawable.sym_search), LinearLayout.LayoutParams(dp(22), dp(22)).also { it.marginEnd = dp(12) })
-            addView(TextView(context).apply {
-                text = str(R.string.apps_search)
+            setPadding(dp(14), 0, dp(8), 0)
+            contentDescription = str(R.string.apps_search)
+            addView(context.symbolView(R.drawable.sym_search), LinearLayout.LayoutParams(dp(22), dp(22)).also { it.marginEnd = dp(8) })
+            addView(findWord.apply {
                 look(16f, look.muted)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -226,8 +266,10 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
         if (list != null) {
             val up = OpenApps.all.value.filter { it.installId == inst.id }.mapTo(HashSet()) { it.entryId }
             val shown = list.filter { showHidden || !it.hidden }
-            for ((group, of) in shown.groupBy(TileGroup::of).toSortedMap()) {
-                items += TileGrid.Item.Label(str(group.title))
+            val groups = AppLists.groups(inst.id).value
+            for ((group, of) in TileGroup.split(shown, groups)) {
+                items += TileGrid.Item.Label(group, group.title(context))
+                if (of.isEmpty()) items += TileGrid.Item.Fixed(hint(inst.id, group, list.any { TileGroup.of(it, groups) == group.id }))
                 of.mapTo(items) { TileGrid.Item.Tile(it, it.id in up) }
             }
             if (shown.isEmpty()) {
@@ -246,6 +288,18 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
             }
         }
         grid.show(items)
+        if (items.any { (it as? TileGrid.Item.Label)?.group?.id == GroupPage.added }) {
+            GroupPage.added = null
+            grid.scrollToPosition(0)
+        }
+    }
+
+    /** An own group without tiles to show stays: nothing else leads to it. */
+    private fun hint(distro: String, group: TileGroup, hidden: Boolean): Row = hints.getOrPut(group.id) {
+        context.row("", icon = R.drawable.sym_add) { groupActions.edit(distro, group) }.also { it.corners(first = true, last = true) }
+    }.apply {
+        title = str(if (hidden) R.string.apps_group_hidden else R.string.apps_group_empty)
+        detail = str(R.string.apps_group_choose)
     }
 
     private fun updateCard(new: Release): View {
@@ -351,6 +405,10 @@ class AppsPage(host: PageHost, route: Route) : Page(host, route) {
                 context.row(str(R.string.add_command), str(R.string.add_command_detail, name), R.drawable.sym_terminal, onClick = new(NewTile.COMMAND)),
             ),
             6,
+        )
+        sheet.add(
+            context.group(context.row(str(R.string.add_group), str(R.string.add_group_detail), R.drawable.sym_grid_view, onClick = then { open(GroupPage.fresh(inst.id)) })),
+            12,
         )
         sheet.show()
     }

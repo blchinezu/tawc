@@ -213,6 +213,33 @@ class SyncPassTest {
     }
 
     @Test
+    fun groupsOfAppsReachTheOtherDevice() {
+        val a = Device("a")
+        val b = Device("b")
+        a.edit { e, _ -> e.withShortcut("tawc:app:nas", tile("NAS")).withGroup("h1", "Home").inGroup(listOf("tawc:app:nas", "vlc"), "h1") }
+        b.edit { e, _ -> e.withShortcut("tawc:app:own", tile("Own")).withGroup("h2", "Home").inGroup(listOf("tawc:app:own"), "h2").withGroup("websites", "Sites") }
+        both(a, b)
+        for (d in listOf(a, b)) {
+            assertEquals(listOf("Home", "Sites", null, null), d.entries().allGroups.map { it.name })
+            val home = d.entries().allGroups.first().id
+            for (t in listOf("tawc:app:nas", "tawc:app:own", "vlc")) assertEquals("$t on ${d.name}", home, d.entries().fields(t)?.group)
+        }
+        // Made on both apart, later: one takes the tiles of the other.
+        a.edit { e, _ -> e.withGroup("g9", "Games").inGroup(listOf("doom"), "g9") }
+        b.edit { e, _ -> e.withGroup("g1", "Games").inGroup(listOf("chess"), "g1") }
+        both(a, b, rounds = 3)
+        for (d in listOf(a, b)) for (t in listOf("doom", "chess")) assertEquals("$t on ${d.name}", "g1", d.entries().fields(t)?.group)
+        val before = a.said() to b.said()
+        both(a, b)
+        assertEquals(before, a.said() to b.said())
+        // A store that is gone isn't a deletion.
+        a.launcher.file("d").delete()
+        both(a, b)
+        assertEquals(b.entries().allGroups, a.entries().allGroups)
+        assertEquals(listOf("g1", "h1", "websites", "programs", "terminals").toSet(), a.entries().allGroups.map { it.id }.toSet())
+    }
+
+    @Test
     fun nothingCanBeReadInTheFolder() {
         val a = Device("a")
         val b = Device("b")

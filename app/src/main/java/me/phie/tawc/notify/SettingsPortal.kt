@@ -5,9 +5,9 @@ package me.phie.tawc.notify
  * session bus (notes/appearance.md). TAWC owns
  * `org.freedesktop.portal.Desktop` so libadwaita, GTK, Firefox,
  * Chromium and Qt find the light / dark preference and accent colour
- * there. The only other interfaces are those of [screenCast], [shortcuts]
- * and [remote]; calls to the rest fail at once, which those toolkits treat
- * as "no portal" (file dialogs fall back to their own).
+ * there. The only other interfaces are those of [screenCast], [shortcuts],
+ * [remote] and [location]; calls to the rest fail at once, which those
+ * toolkits treat as "no portal" (file dialogs fall back to their own).
  *
  * Shares the bus connection with [NotificationServer], which hands
  * calls for [PATH] here ([handle]). [values] is read on every call;
@@ -18,6 +18,7 @@ internal class SettingsPortal(
     private val screenCast: ScreenCastPortal? = null,
     private val shortcuts: GlobalShortcutsPortal? = null,
     private val remote: RemoteDesktopPortal? = null,
+    private val location: LocationPortal? = null,
     private val values: () -> Map<String, Map<String, Variant>>,
 ) {
     private val lock = Any()
@@ -52,7 +53,9 @@ internal class SettingsPortal(
         if (msg.path != PATH && !onObject(msg.path)) return false
         try {
             if (msg.path == PATH) dispatch(msg)
-            else if (screenCast?.onObject(msg) != true && shortcuts?.onObject(msg) != true && remote?.onObject(msg) != true) {
+            else if (screenCast?.onObject(msg) != true && shortcuts?.onObject(msg) != true &&
+                remote?.onObject(msg) != true && location?.onObject(msg) != true
+            ) {
                 conn.error(msg, PortalCalls.ERR_UNKNOWN_OBJECT, "no object ${msg.path}")
             }
         } catch (e: DBusException) {
@@ -76,6 +79,7 @@ internal class SettingsPortal(
             ScreenCastPortal.IFACE -> screenCast?.call(msg) ?: unknownInterface(msg, msg.iface)
             GlobalShortcutsPortal.IFACE -> shortcuts?.call(msg) ?: unknownInterface(msg, msg.iface)
             RemoteDesktopPortal.IFACE -> remote?.call(msg) ?: unknownInterface(msg, msg.iface)
+            LocationPortal.IFACE -> location?.call(msg) ?: unknownInterface(msg, msg.iface)
             else -> unknownInterface(msg, msg.iface)
         }
     }
@@ -111,6 +115,7 @@ internal class SettingsPortal(
             ScreenCastPortal.IFACE -> screenCast?.properties
             GlobalShortcutsPortal.IFACE -> shortcuts?.properties
             RemoteDesktopPortal.IFACE -> remote?.properties
+            LocationPortal.IFACE -> location?.properties
             else -> null
         } ?: return unknownInterface(msg, iface)
         when (msg.member) {
@@ -161,6 +166,7 @@ internal class SettingsPortal(
 ${ScreenCastPortal.INTROSPECTION}
 ${GlobalShortcutsPortal.INTROSPECTION}
 ${RemoteDesktopPortal.INTROSPECTION}
+${LocationPortal.INTROSPECTION}
             </node>
         """.trimIndent()
 
